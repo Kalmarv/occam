@@ -310,7 +310,7 @@ pub fn resolve_layer_directory(layer: Option<&Path>) -> Result<(PathBuf, String)
     resolve_layer_directory_with_context(layer, exe.as_deref(), &cwd, &LayerSearchEnv::from_process())
 }
 
-fn layer_env(directory: &Path, layer_name: &str) -> Result<(std::ffi::OsString, std::ffi::OsString)> {
+pub(crate) fn layer_env(directory: &Path, layer_name: &str) -> Result<(std::ffi::OsString, std::ffi::OsString)> {
     let mut paths = vec![directory.to_owned()];
     if let Some(existing) = env::var_os("VK_LAYER_PATH") {
         paths.extend(env::split_paths(&existing));

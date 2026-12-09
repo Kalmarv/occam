@@ -16,6 +16,7 @@ pub mod nvml_watch;
 pub mod proc_watch;
 pub mod spirv_gen;
 pub mod stats;
+pub mod timeline;
 pub mod vk_pmu;
 
 use std::fmt::Write as _;

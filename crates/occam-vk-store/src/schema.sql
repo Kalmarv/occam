@@ -1,8 +1,9 @@
 PRAGMA application_id=1397182037;
-PRAGMA user_version=1;
+PRAGMA user_version=2;
 CREATE TABLE blobs(hash TEXT PRIMARY KEY, bytes BLOB NOT NULL) WITHOUT ROWID;
-CREATE TABLE events(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, object INTEGER NOT NULL, payload TEXT NOT NULL CHECK(json_valid(payload)));
+CREATE TABLE events(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, object INTEGER NOT NULL, payload TEXT NOT NULL CHECK(json_valid(payload)), ts_qpc INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX events_object ON events(object,id);
+CREATE INDEX events_ts_qpc ON events(ts_qpc);
 CREATE TABLE dispatches(id INTEGER PRIMARY KEY, label TEXT NOT NULL, frame INTEGER NOT NULL, submission INTEGER NOT NULL, command INTEGER NOT NULL, entry TEXT NOT NULL, shader TEXT NOT NULL REFERENCES blobs, push TEXT NOT NULL REFERENCES blobs, groups_x INTEGER NOT NULL, groups_y INTEGER NOT NULL, groups_z INTEGER NOT NULL, complete_accesses INTEGER NOT NULL);
 CREATE TABLE allocations(dispatch INTEGER NOT NULL REFERENCES dispatches,id INTEGER NOT NULL,size INTEGER NOT NULL CHECK(size>0),memory_type INTEGER NOT NULL, property_flags INTEGER NOT NULL, PRIMARY KEY(dispatch,id));
 CREATE TABLE buffers(dispatch INTEGER NOT NULL REFERENCES dispatches,id INTEGER NOT NULL,address INTEGER NOT NULL,size INTEGER NOT NULL CHECK(size>0),sparse INTEGER NOT NULL,PRIMARY KEY(dispatch,id));

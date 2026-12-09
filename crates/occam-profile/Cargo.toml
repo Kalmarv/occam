@@ -13,6 +13,7 @@ categories = ["development-tools::profiling"]
 [dependencies]
 anyhow.workspace = true
 occam-bin.workspace = true
+occam-timeline.workspace = true
 rustc-demangle.workspace = true
 serde.workspace = true
 serde_json.workspace = true

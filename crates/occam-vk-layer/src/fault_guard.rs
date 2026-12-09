@@ -2428,7 +2428,13 @@ unsafe extern "system" fn fg_vkQueuePresentKHR(
     else {
         return vk::Result::ERROR_EXTENSION_NOT_PRESENT;
     };
+    let swapchain_count = if info.is_null() {
+        0
+    } else {
+        (*info).swapchain_count
+    };
     let r = f(queue, info);
+    recorder().on_queue_present(queue.as_raw(), swapchain_count, r.as_raw());
     if r == vk::Result::ERROR_DEVICE_LOST {
         on_device_lost(d.table.handle(), "vkQueuePresentKHR", Some(queue));
     }

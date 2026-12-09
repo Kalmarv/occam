@@ -14,6 +14,8 @@ use crate::stats::SeriesStats;
 /// Single point-in-time / interval-delta OS telemetry sample for a target PID.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ProcSample {
+    #[serde(default)]
+    pub ts_qpc: i64,
     pub elapsed_ms: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page_faults_per_sec: Option<f64>,
@@ -86,8 +88,6 @@ pub fn summarize_proc_samples(
 mod platform {
     #![allow(unsafe_op_in_unsafe_fn)]
 
-    use std::time::Instant;
-
     use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
     use windows::Win32::System::ProcessStatus::{
         GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
@@ -105,7 +105,7 @@ mod platform {
     }
 
     struct RawSnapshot {
-        at: Instant,
+        ts_qpc: i64,
         kernel_100ns: Option<u64>,
         user_100ns: Option<u64>,
         page_faults: Option<u64>,
@@ -152,7 +152,7 @@ mod platform {
         }
 
         fn read_raw(&self) -> Option<RawSnapshot> {
-            let at = Instant::now();
+            let ts_qpc = occam_timeline::qpc_now();
             let mut creation = FILETIME::default();
             let mut exit = FILETIME::default();
             let mut kernel = FILETIME::default();
@@ -191,7 +191,7 @@ mod platform {
             };
 
             Some(RawSnapshot {
-                at,
+                ts_qpc,
                 kernel_100ns: times_ok.then(|| filetime_to_u64(kernel)),
                 user_100ns: times_ok.then(|| filetime_to_u64(user)),
                 page_faults: mem_ok.then_some(pmc_ex.PageFaultCount as u64),
@@ -208,6 +208,7 @@ mod platform {
             let mib = |b: u64| b as f64 / (1024.0 * 1024.0);
 
             let mut row = ProcSample {
+                ts_qpc: cur.ts_qpc,
                 elapsed_ms,
                 working_set_mib: cur.working_set_bytes.map(mib),
                 private_commit_mib: cur.private_commit_bytes.map(mib),
@@ -215,7 +216,10 @@ mod platform {
             };
 
             if let Some(ref prev) = self.prev {
-                let dt_s = cur.at.duration_since(prev.at).as_secs_f64();
+                let dt_s = occam_timeline::qpc_delta_to_ms(
+                    cur.ts_qpc - prev.ts_qpc,
+                    occam_timeline::qpc_freq(),
+                ) / 1000.0;
                 if dt_s > 1e-4 {
                     if let (Some(c_pf), Some(p_pf)) = (cur.page_faults, prev.page_faults) {
                         // PageFaultCount is a 32-bit wrapping counter in Win32 PROCESS_MEMORY_COUNTERS
@@ -315,6 +319,7 @@ mod tests {
                 private_commit_mib: Some(130.0),
                 io_read_mb_s: Some(12.0),
                 io_write_mb_s: Some(4.0),
+                ..Default::default()
             },
             ProcSample {
                 elapsed_ms: 40.0,
@@ -327,6 +332,7 @@ mod tests {
                 private_commit_mib: Some(140.0),
                 io_read_mb_s: Some(18.0),
                 io_write_mb_s: Some(6.0),
+                ..Default::default()
             },
         ];
         let sum = summarize_proc_samples(4242, &rows, 800);

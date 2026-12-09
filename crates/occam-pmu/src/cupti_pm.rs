@@ -259,6 +259,10 @@ impl Default for PmuCaptureOptions {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PmuSampleRow {
+    #[serde(default)]
+    pub start_qpc: i64,
+    #[serde(default)]
+    pub end_qpc: i64,
     pub start_ns: u64,
     pub end_ns: u64,
     pub values: BTreeMap<String, f64>,
@@ -1814,6 +1818,7 @@ where
     }
 
     // Start hardware PM sampling
+    let pass_start_qpc = occam_timeline::qpc_now();
     let mut ss_p = CuptiPmSamplingObjectParams {
         struct_size: std::mem::size_of::<CuptiPmSamplingObjectParams>(),
         p_priv: std::ptr::null_mut(),
@@ -1958,6 +1963,8 @@ where
                 }
                 if let Some(rm) = row_map {
                     rows.push(PmuSampleRow {
+                        start_qpc: 0,
+                        end_qpc: 0,
                         start_ns: si_p.start_timestamp,
                         end_ns: si_p.end_timestamp,
                         values: rm,
@@ -2005,12 +2012,30 @@ where
     let work_res = run_window(pass_idx, duration_ms, external_stop);
 
     let _ = unsafe { (api.pm_stop)(&mut ss_p) };
+    let pass_end_qpc = occam_timeline::qpc_now();
     decode_stop.store(true, Ordering::Relaxed);
 
-    let out = decode_thread
+    let mut out = decode_thread
         .join()
         .map_err(|_| PassErr::Cupti(PmuStatusKind::Error, "PMU decode thread panicked".to_string()))?
         .map_err(|e| PassErr::Cupti(PmuStatusKind::Error, e))?;
+
+    if !out.rows.is_empty() {
+        let freq = occam_timeline::qpc_freq();
+        let first_ns = out.rows.first().map(|r| r.start_ns).unwrap_or(0);
+        let last_ns = out.rows.last().map(|r| r.end_ns.max(r.start_ns)).unwrap_or(first_ns);
+        let cal = occam_timeline::NsToQpcCalibration::from_window(
+            pass_start_qpc,
+            pass_end_qpc,
+            first_ns,
+            last_ns,
+            freq,
+        );
+        for row in &mut out.rows {
+            row.start_qpc = cal.to_qpc(row.start_ns);
+            row.end_qpc = cal.to_qpc(row.end_ns.max(row.start_ns));
+        }
+    }
 
     if let Err(we) = work_res {
         return Err(PassErr::Workload(we));

@@ -6,6 +6,8 @@ use std::ffi::{OsStr, c_void};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -25,7 +27,9 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::PCWSTR;
 
-use crate::{ProfileOptions, ProfileReport, ResolvedFrame, aggregate_samples, write_folded};
+use crate::{
+    ProfileOptions, ProfileReport, ResolvedFrame, SampleRecord, aggregate_samples, write_folded,
+};
 
 const STILL_ACTIVE: u32 = 259;
 const IMAGE_FILE_MACHINE_AMD64: u32 = 0x8664;
@@ -237,6 +241,16 @@ impl SamplerDbgHelp {
 }
 
 pub fn run_sampler(opts: &ProfileOptions) -> Result<ProfileReport> {
+    let (report, _samples) = run_sampler_with_stop(opts, None)?;
+    Ok(report)
+}
+
+/// Run the Windows CPU sampler, returning both the aggregated `ProfileReport` and raw
+/// QPC-timestamped `SampleRecord`s for unified timeline export.
+pub fn run_sampler_with_stop(
+    opts: &ProfileOptions,
+    stop_flag: Option<Arc<AtomicBool>>,
+) -> Result<(ProfileReport, Vec<SampleRecord>)> {
     let mut child_opt: Option<Child> = None;
     let pid = if let Some(pid) = opts.pid {
         pid
@@ -265,11 +279,17 @@ pub fn run_sampler(opts: &ProfileOptions) -> Result<ProfileReport> {
     let hz = opts.hz.clamp(1, 2000);
     let period = Duration::from_secs_f64(1.0 / hz as f64);
     let max_depth = if opts.max_depth == 0 { 64 } else { opts.max_depth };
+    let qpc_freq = occam_timeline::qpc_freq();
+    let start_qpc = occam_timeline::qpc_now();
     let t_start = Instant::now();
-    let deadline = t_start + Duration::from_secs_f64(opts.duration_secs.max(0.05));
+    let deadline = if opts.duration_secs > 0.0 {
+        Some(t_start + Duration::from_secs_f64(opts.duration_secs.max(0.05)))
+    } else {
+        None
+    };
 
     let mut prev_cycles: HashMap<u32, u64> = HashMap::new();
-    let mut raw_ip_stacks: Vec<Vec<u64>> = Vec::new();
+    let mut raw_ip_stacks: Vec<(i64, u32, Vec<u64>)> = Vec::new();
     let mut ticks = 0u64;
     let mut skipped_idle = 0u64;
 
@@ -289,7 +309,13 @@ pub fn run_sampler(opts: &ProfileOptions) -> Result<ProfileReport> {
         std::thread::sleep(period);
     }
 
-    while Instant::now() < deadline {
+    while deadline.map_or(true, |dl| Instant::now() < dl) {
+        if stop_flag
+            .as_ref()
+            .is_some_and(|f| f.load(Ordering::Relaxed))
+        {
+            break;
+        }
         let tick_start = Instant::now();
         let mut exit_code = 0u32;
         if unsafe { GetExitCodeProcess(hproc, &mut exit_code).is_ok() } && exit_code != STILL_ACTIVE {
@@ -325,6 +351,7 @@ pub fn run_sampler(opts: &ProfileOptions) -> Result<ProfileReport> {
                 }
             }
 
+            let sample_qpc = occam_timeline::qpc_now();
             let prev_susp = unsafe { SuspendThread(hthread) };
             if prev_susp == u32::MAX {
                 continue;
@@ -339,9 +366,16 @@ pub fn run_sampler(opts: &ProfileOptions) -> Result<ProfileReport> {
                 let ips = dbghelp.walk(hproc, hthread, &mut aligned.0, max_depth);
                 drop(_sguard);
                 if !ips.is_empty() {
-                    raw_ip_stacks.push(ips);
+                    raw_ip_stacks.push((sample_qpc, tid, ips));
                 }
             }
+        }
+
+        if stop_flag
+            .as_ref()
+            .is_some_and(|f| f.load(Ordering::Relaxed))
+        {
+            break;
         }
 
         let spent = tick_start.elapsed();
@@ -355,7 +389,7 @@ pub fn run_sampler(opts: &ProfileOptions) -> Result<ProfileReport> {
     unsafe {
         let _ = (dbghelp.sym_cleanup)(hproc);
     }
-    let duration_ms = t_start.elapsed().as_secs_f64() * 1000.0;
+    let duration_ms = occam_timeline::qpc_delta_to_ms(occam_timeline::qpc_now() - start_qpc, qpc_freq);
 
     if let Some(mut child) = child_opt {
         let _ = child.wait();
@@ -365,28 +399,33 @@ pub fn run_sampler(opts: &ProfileOptions) -> Result<ProfileReport> {
     let mut sym_cache: HashMap<String, Option<SymbolIndex>> = HashMap::new();
     let mut addr_cache: HashMap<u64, ResolvedFrame> = HashMap::new();
 
-    let resolved_stacks: Vec<Vec<ResolvedFrame>> = raw_ip_stacks
-        .into_iter()
-        .map(|stack| {
-            stack
-                .into_iter()
-                .map(|ip| {
-                    addr_cache
-                        .entry(ip)
-                        .or_insert_with(|| {
-                            resolve_ip(ip, &modules, &opts.sym_paths, opts.raw_rva, &mut sym_cache)
-                        })
-                        .clone()
-                })
-                .collect()
-        })
-        .collect();
+    let mut sample_records: Vec<SampleRecord> = Vec::with_capacity(raw_ip_stacks.len());
+    let mut resolved_stacks: Vec<Vec<ResolvedFrame>> = Vec::with_capacity(raw_ip_stacks.len());
+    for (ts_qpc, tid, stack) in raw_ip_stacks {
+        let frames: Vec<ResolvedFrame> = stack
+            .into_iter()
+            .map(|ip| {
+                addr_cache
+                    .entry(ip)
+                    .or_insert_with(|| {
+                        resolve_ip(ip, &modules, &opts.sym_paths, opts.raw_rva, &mut sym_cache)
+                    })
+                    .clone()
+            })
+            .collect();
+        resolved_stacks.push(frames.clone());
+        sample_records.push(SampleRecord {
+            ts_qpc,
+            tid,
+            frames,
+        });
+    }
 
     let report = aggregate_samples(pid, duration_ms, opts, ticks, skipped_idle, &resolved_stacks);
     if let Some(ref folded_path) = opts.folded_out {
         write_folded(folded_path, &report.folded)?;
     }
-    Ok(report)
+    Ok((report, sample_records))
 }
 
 fn resolve_ip(

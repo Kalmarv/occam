@@ -89,6 +89,7 @@ impl Default for WatchOptions {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NvmlSample {
+    pub ts_qpc: i64,
     pub elapsed_ms: f64,
     pub sm_util_pct: Option<u32>,
     pub mem_util_pct: Option<u32>,
@@ -114,7 +115,7 @@ pub struct NvmlSample {
     pub proc: Option<ProcSample>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct NvmlSummary {
     pub sm_util_pct: SeriesStats,
     pub mem_util_pct: SeriesStats,
@@ -142,7 +143,7 @@ pub struct NvmlSummary {
     pub throttle_reason_counts: BTreeMap<String, usize>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct NvmlWatchReport {
     pub nvml_available: bool,
     pub device_index: u32,
@@ -569,6 +570,8 @@ pub fn watch_nvml(
 
     let mib = |b: u64| b as f64 / (1024.0 * 1024.0);
     let interval = Duration::from_millis(opts.interval_ms.max(5));
+    let qpc_freq = occam_timeline::qpc_freq();
+    let start_qpc = occam_timeline::qpc_now();
     let start = Instant::now();
     let deadline = if opts.duration_ms > 0 {
         Some(start + Duration::from_millis(opts.duration_ms))
@@ -581,9 +584,11 @@ pub fn watch_nvml(
 
     loop {
         let now = Instant::now();
-        let elapsed_ms = now.duration_since(start).as_secs_f64() * 1000.0;
+        let ts_qpc = occam_timeline::qpc_now();
+        let elapsed_ms = occam_timeline::qpc_delta_to_ms(ts_qpc - start_qpc, qpc_freq);
 
         let mut s = NvmlSample {
+            ts_qpc,
             elapsed_ms,
             sm_util_pct: None,
             mem_util_pct: None,

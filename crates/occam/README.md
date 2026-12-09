@@ -15,6 +15,9 @@ cargo build --release -p occam
 ## Subcommands
 
 ```powershell
+occam record --out run.sqlite -- myapp.exe       # Unified raw-QPC SQLite timeline across all available producers
+occam schema run.sqlite                          # Inspect tables, views, metadata & active/skipped producers
+occam sql run.sqlite "SELECT * FROM timeline_events ORDER BY ts_qpc" --limit 50 --offset 0
 occam pmu --metrics aperture -- myapp.exe        # Hardware PMU + L2 aperture split + OS telemetry
 occam gpu watch --pid 12345                      # Zero-admin NVML + DXGI + OS watcher
 occam fault-watch --out .\fault -- myapp.exe     # Bounded Vulkan GPU fault-guard

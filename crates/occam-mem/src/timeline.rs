@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -5876,8 +5877,16 @@ pub struct LiveTimelineOptions {
     pub cut: TimelineCutOptions,
 }
 
-/// Records a live non-admin unified QPC timeline (zero target suspends) and returns the symbolized report.
+/// Records a live unified QPC timeline (zero target suspends) and returns the symbolized report.
 pub fn capture_live_timeline(opts: LiveTimelineOptions) -> Result<TimelineReport, String> {
+    capture_live_timeline_with_stop(opts, None)
+}
+
+/// Records a live unified QPC timeline (zero target suspends), stopping early if `stop_flag` is set.
+pub fn capture_live_timeline_with_stop(
+    opts: LiveTimelineOptions,
+    stop_flag: Option<Arc<AtomicBool>>,
+) -> Result<TimelineReport, String> {
     let (alive_at_start, start_exit_code) = probe_process_alive(opts.pid);
     if !alive_at_start {
         let code_note = start_exit_code
@@ -5919,17 +5928,27 @@ pub fn capture_live_timeline(opts: LiveTimelineOptions) -> Result<TimelineReport
     let total_dur = Duration::from_secs_f64(opts.duration_secs.max(0.1));
     let mut exited_info: Option<(f64, Option<u32>)> = None;
     loop {
+        if stop_flag
+            .as_ref()
+            .is_some_and(|f| f.load(Ordering::Relaxed))
+        {
+            break;
+        }
         let elapsed = capture_start.elapsed();
         let (alive, exit_code) = probe_process_alive(opts.pid);
         if !alive {
             exited_info = Some((elapsed.as_secs_f64() * 1000.0, exit_code));
             break;
         }
-        if elapsed >= total_dur {
+        if opts.duration_secs > 0.0 && elapsed >= total_dur {
             break;
         }
-        let remain = total_dur.saturating_sub(elapsed);
-        std::thread::sleep(remain.min(Duration::from_millis(50)));
+        let remain = if opts.duration_secs > 0.0 {
+            total_dur.saturating_sub(elapsed).min(Duration::from_millis(50))
+        } else {
+            Duration::from_millis(50)
+        };
+        std::thread::sleep(remain);
     }
 
     // Final rundown for devices/contexts/hwqueues.
@@ -6894,6 +6913,112 @@ pub fn format_timeline_text(rep: &TimelineReport, opts: &TimelineFormatOptions) 
     }
 
     out
+}
+
+/// Export all QPC-timestamped ETW events from a `TimelineReport` into an `occam-timeline` store.
+/// Maps timed intervals (`GpuBusy`, `CSwitchWait`, `FenceWait` with duration) into `slices`,
+/// point events (`GpuSubmit`, `FenceSignal`, `Present`, `Paging`, `VirtualProtect`, `HardFault`,
+/// `CpuSample`, `DeviceRemoved`, `Tdr`) into `instants`, and submit/fence correlations into `flows`.
+pub fn export_report_to_timeline(
+    rep: &TimelineReport,
+    writer: &mut occam_timeline::TimelineWriter<'_>,
+) -> anyhow::Result<u64> {
+    let freq = if rep.qpc_freq_hz > 0 {
+        rep.qpc_freq_hz
+    } else {
+        occam_timeline::qpc_freq()
+    };
+    let mut written = 0u64;
+
+    for ev in &rep.events {
+        let cat = ev.kind.tag().to_ascii_lowercase();
+        let args = serde_json::json!({
+            "frame": ev.frame,
+            "detail": ev.detail,
+            "queue": ev.queue,
+            "stack": ev.stack,
+        });
+        let pid = (ev.pid != 0).then_some(ev.pid);
+        let tid = (ev.tid != 0).then_some(ev.tid);
+
+        match ev.kind {
+            TimelineEventKind::GpuBusy
+            | TimelineEventKind::CSwitchWait
+            | TimelineEventKind::FenceWait
+                if ev.duration_ms.unwrap_or(0.0) > 0.0 =>
+            {
+                let dur_qpc = occam_timeline::ms_to_qpc(ev.duration_ms.unwrap_or(0.0), freq).max(0);
+                let name = ev.queue.as_deref().unwrap_or(ev.kind.tag());
+                let slice_id = writer.insert_slice(&occam_timeline::SliceEvent {
+                    producer: "etw_mem",
+                    category: &cat,
+                    name,
+                    pid,
+                    tid,
+                    track: ev.queue.as_deref(),
+                    ts_qpc: ev.qpc,
+                    dur_qpc,
+                    args: Some(&args),
+                })?;
+                written += 1;
+
+                if matches!(ev.kind, TimelineEventKind::GpuBusy)
+                    && let Some(ref q) = ev.queue
+                {
+                    let flow_key = format!("etw:{q}:f{}", ev.frame);
+                    writer.insert_flow(&occam_timeline::FlowEvent {
+                        producer: "etw_mem",
+                        category: "gpu_queue",
+                        name: "gpu_busy",
+                        flow_key: &flow_key,
+                        phase: occam_timeline::FlowPhase::End,
+                        pid,
+                        tid,
+                        ts_qpc: ev.qpc,
+                        ref_table: Some("slices"),
+                        ref_id: Some(slice_id),
+                        args: None,
+                    })?;
+                    written += 1;
+                }
+            }
+            _ => {
+                let name = ev.queue.as_deref().unwrap_or(ev.kind.tag());
+                let inst_id = writer.insert_instant(&occam_timeline::InstantEvent {
+                    producer: "etw_mem",
+                    category: &cat,
+                    name,
+                    pid,
+                    tid,
+                    ts_qpc: ev.qpc,
+                    args: Some(&args),
+                })?;
+                written += 1;
+
+                if matches!(ev.kind, TimelineEventKind::GpuSubmit)
+                    && let Some(ref q) = ev.queue
+                {
+                    let flow_key = format!("etw:{q}:f{}", ev.frame);
+                    writer.insert_flow(&occam_timeline::FlowEvent {
+                        producer: "etw_mem",
+                        category: "gpu_queue",
+                        name: "gpu_submit",
+                        flow_key: &flow_key,
+                        phase: occam_timeline::FlowPhase::Start,
+                        pid,
+                        tid,
+                        ts_qpc: ev.qpc,
+                        ref_table: Some("instants"),
+                        ref_id: Some(inst_id),
+                        args: None,
+                    })?;
+                    written += 1;
+                }
+            }
+        }
+    }
+
+    Ok(written)
 }
 
 #[cfg(test)]

@@ -33,6 +33,7 @@ occam-profile.workspace = true
 occam-nsys.workspace = true
 occam-gpu.workspace = true
 occam-pmu.workspace = true
+occam-timeline.workspace = true
 occam-vk-store.workspace = true
 occam-vk-replay.workspace = true
 occam-vk-descriptors.workspace = true

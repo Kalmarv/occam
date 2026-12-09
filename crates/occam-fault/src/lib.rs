@@ -8,6 +8,7 @@
 pub mod address;
 pub mod format;
 pub mod report;
+pub mod timeline;
 
 use address::{AddressTracker, RecentUnbind};
 use anyhow::Result;
@@ -16,8 +17,9 @@ use serde_json::json;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs,
+    io::{BufWriter, Write},
     path::PathBuf,
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 pub const OP_RING_CAPACITY: usize = 262_144;
@@ -51,6 +53,7 @@ pub struct RecorderConfig {
     pub spirv_cache_bytes: usize,
     pub spirv_disk_cache_dir: Option<PathBuf>,
     pub write_sqlite: bool,
+    pub timeline_events_path: Option<PathBuf>,
 }
 
 impl Default for RecorderConfig {
@@ -60,6 +63,7 @@ impl Default for RecorderConfig {
             spirv_cache_bytes: DEFAULT_SPIRV_CACHE_BYTES,
             spirv_disk_cache_dir: None,
             write_sqlite: false,
+            timeline_events_path: None,
         }
     }
 }
@@ -78,11 +82,13 @@ impl RecorderConfig {
             .map(PathBuf::from);
         let write_sqlite = std::env::var_os("OCCAM_FAULT_SQLITE")
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        let timeline_events_path = std::env::var_os("OCCAM_TIMELINE_EVENTS").map(PathBuf::from);
         Self {
             out_dir,
             spirv_cache_bytes,
             spirv_disk_cache_dir,
             write_sqlite,
+            timeline_events_path,
         }
     }
 }
@@ -603,6 +609,7 @@ pub struct OpRecord {
     pub generation: u64,
     pub seq_in_cmd: u32,
     pub recorded_ns: u64,
+    pub recorded_qpc: i64,
     pub kind: OpKind,
     pub bound: BoundState,
 }
@@ -625,6 +632,8 @@ pub struct SubmitRecord {
     pub queue: u64,
     pub api: &'static str,
     pub timestamp_ns: u64,
+    pub ts_qpc: i64,
+    pub tid: u32,
     pub command_buffers: Vec<(u64, u64)>,
     pub op_ids: Vec<u64>,
     pub result: i32,
@@ -654,7 +663,9 @@ pub struct QueueMeta {
 
 pub struct FlightRecorder {
     pub config: RecorderConfig,
-    start: Instant,
+    start_qpc: i64,
+    qpc_freq_hz: u64,
+    timeline_sink: Option<BufWriter<fs::File>>,
     next_seq: u64,
     next_op_id: u64,
     next_submit_id: u64,
@@ -669,15 +680,43 @@ pub struct FlightRecorder {
     pub submits: VecDeque<SubmitRecord>,
 }
 
+#[cfg(windows)]
+fn current_tid() -> u32 {
+    unsafe extern "system" {
+        fn GetCurrentThreadId() -> u32;
+    }
+    unsafe { GetCurrentThreadId() }
+}
+
+#[cfg(not(windows))]
+fn current_tid() -> u32 {
+    0
+}
+
 impl FlightRecorder {
     pub fn new(config: RecorderConfig) -> Self {
         let spirv_cache = SpirvCache::new(
             config.spirv_cache_bytes,
             config.spirv_disk_cache_dir.clone(),
         );
+        let timeline_sink = config.timeline_events_path.as_ref().and_then(|path| {
+            if let Some(parent) = path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                let _ = fs::create_dir_all(parent);
+            }
+            fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .ok()
+                .map(BufWriter::new)
+        });
         Self {
             config,
-            start: Instant::now(),
+            start_qpc: occam_timeline::qpc_now(),
+            qpc_freq_hz: occam_timeline::qpc_freq(),
+            timeline_sink,
             next_seq: 0,
             next_op_id: 1,
             next_submit_id: 0,
@@ -694,8 +733,49 @@ impl FlightRecorder {
     }
 
     #[inline]
+    pub fn now_qpc(&self) -> i64 {
+        occam_timeline::qpc_now()
+    }
+
+    #[inline]
     pub fn now_ns(&self) -> u64 {
-        self.start.elapsed().as_nanos().min(u64::MAX as u128) as u64
+        let delta = self.now_qpc().saturating_sub(self.start_qpc).max(0);
+        occam_timeline::qpc_delta_to_ns(delta, self.qpc_freq_hz).max(0) as u64
+    }
+
+    fn emit_timeline_event(&mut self, ev: timeline::LayerTimelineEvent, flush: bool) {
+        if let Some(ref mut w) = self.timeline_sink
+            && serde_json::to_writer(&mut *w, &ev).is_ok()
+            && w.write_all(b"\n").is_ok()
+            && flush
+        {
+            let _ = w.flush();
+        }
+    }
+
+    pub fn flush_timeline(&mut self) {
+        if let Some(ref mut w) = self.timeline_sink {
+            let _ = w.flush();
+        }
+    }
+
+    pub fn on_queue_present(&mut self, queue: u64, swapchain_count: u32, result: i32) {
+        let ts_qpc = self.now_qpc();
+        self.emit_timeline_event(
+            timeline::LayerTimelineEvent {
+                ts_qpc,
+                pid: std::process::id(),
+                tid: current_tid(),
+                category: "vk_present".to_string(),
+                name: "vkQueuePresentKHR".to_string(),
+                queue: Some(queue),
+                submit_id: None,
+                op_count: Some(swapchain_count as usize),
+                result: Some(result),
+                detail: None,
+            },
+            true,
+        );
     }
 
     #[inline]
@@ -709,10 +789,43 @@ impl FlightRecorder {
     }
 
     pub fn register_device(&mut self, meta: DeviceMeta) {
+        let name = meta.name.clone();
         self.devices.insert(meta.handle, meta);
+        let ts_qpc = self.now_qpc();
+        self.emit_timeline_event(
+            timeline::LayerTimelineEvent {
+                ts_qpc,
+                pid: std::process::id(),
+                tid: current_tid(),
+                category: "vk_device".to_string(),
+                name: "vkCreateDevice".to_string(),
+                queue: None,
+                submit_id: None,
+                op_count: None,
+                result: Some(0),
+                detail: Some(name),
+            },
+            true,
+        );
     }
 
     pub fn unregister_device(&mut self, device: u64) {
+        let ts_qpc = self.now_qpc();
+        self.emit_timeline_event(
+            timeline::LayerTimelineEvent {
+                ts_qpc,
+                pid: std::process::id(),
+                tid: current_tid(),
+                category: "vk_device".to_string(),
+                name: "vkDestroyDevice".to_string(),
+                queue: None,
+                submit_id: None,
+                op_count: None,
+                result: Some(0),
+                detail: Some(format!("0x{device:x}")),
+            },
+            true,
+        );
         self.devices.remove(&device);
         self.queues.retain(|_, q| q.device != device);
         self.cmd_buffers.retain(|_, c| c.device != device);
@@ -1030,7 +1143,12 @@ impl FlightRecorder {
     pub fn record_op(&mut self, device: u64, cmd: u64, kind: OpKind) -> u64 {
         let op_id = self.next_op_id;
         self.next_op_id += 1;
-        let ts = self.now_ns();
+        let ts_qpc = self.now_qpc();
+        let ts = occam_timeline::qpc_delta_to_ns(
+            ts_qpc.saturating_sub(self.start_qpc).max(0),
+            self.qpc_freq_hz,
+        )
+        .max(0) as u64;
 
         let (generation, seq_in_cmd, bound) = {
             let state = self.cmd_buffers.entry(cmd).or_default();
@@ -1052,6 +1170,7 @@ impl FlightRecorder {
             generation,
             seq_in_cmd,
             recorded_ns: ts,
+            recorded_qpc: ts_qpc,
             kind,
             bound,
         };
@@ -1084,7 +1203,13 @@ impl FlightRecorder {
     ) -> u64 {
         self.next_submit_id += 1;
         let submit_id = self.next_submit_id;
-        let ts = self.now_ns();
+        let ts_qpc = self.now_qpc();
+        let ts = occam_timeline::qpc_delta_to_ns(
+            ts_qpc.saturating_sub(self.start_qpc).max(0),
+            self.qpc_freq_hz,
+        )
+        .max(0) as u64;
+        let tid = current_tid();
 
         let mut cb_refs = Vec::with_capacity(command_buffers.len());
         let mut op_ids = Vec::new();
@@ -1109,6 +1234,7 @@ impl FlightRecorder {
             }
         }
 
+        let op_count = op_ids.len();
         if self.submits.len() >= MAX_RECENT_SUBMITS {
             self.submits.pop_front();
         }
@@ -1118,10 +1244,28 @@ impl FlightRecorder {
             queue,
             api,
             timestamp_ns: ts,
+            ts_qpc,
+            tid,
             command_buffers: cb_refs,
             op_ids,
             result,
         });
+        let should_flush = result != 0 || (submit_id & 0x3F) == 0;
+        self.emit_timeline_event(
+            timeline::LayerTimelineEvent {
+                ts_qpc,
+                pid: std::process::id(),
+                tid,
+                category: "vk_submit".to_string(),
+                name: api.to_string(),
+                queue: Some(queue),
+                submit_id: Some(submit_id),
+                op_count: Some(op_count),
+                result: Some(result),
+                detail: None,
+            },
+            should_flush,
+        );
         submit_id
     }
 
@@ -1187,7 +1331,12 @@ impl FlightRecorder {
         raw_fault: &RawDeviceFault,
         raw_queues: &[RawQueueCheckpoints],
     ) -> FaultReport {
-        let fault_ns = self.now_ns();
+        let fault_qpc = self.now_qpc();
+        let fault_ns = occam_timeline::qpc_delta_to_ns(
+            fault_qpc.saturating_sub(self.start_qpc).max(0),
+            self.qpc_freq_hz,
+        )
+        .max(0) as u64;
         let unix_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
@@ -1473,6 +1622,8 @@ impl FlightRecorder {
                 queue: s.queue,
                 queue_hex: format!("0x{:x}", s.queue),
                 api: s.api.to_string(),
+                ts_qpc: s.ts_qpc,
+                tid: s.tid,
                 ms_ago: (fault_ns.saturating_sub(s.timestamp_ns) as f64) / 1_000_000.0,
                 command_buffer_count: s.command_buffers.len(),
                 op_count: s.op_ids.len(),
@@ -1501,6 +1652,9 @@ impl FlightRecorder {
         FaultReport {
             schema_version: REPORT_SCHEMA_VERSION,
             timestamp_unix_ms: unix_ms,
+            qpc_freq_hz: self.qpc_freq_hz,
+            fault_qpc,
+            pid: std::process::id(),
             uptime_ms: (fault_ns as f64) / 1_000_000.0,
             trigger_api: trigger_api.to_string(),
             trigger_queue,

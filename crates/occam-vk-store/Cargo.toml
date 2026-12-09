@@ -15,4 +15,5 @@ categories = ["development-tools::debugging", "graphics"]
 rusqlite.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
+occam-timeline.workspace = true
 blake3 = "1"

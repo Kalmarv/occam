@@ -1067,6 +1067,7 @@ dependencies = [
  "occam-pmu",
  "occam-profile",
  "occam-spv",
+ "occam-timeline",
  "occam-vk-descriptors",
  "occam-vk-frame",
  "occam-vk-graphics",
@@ -1197,6 +1198,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "blake3",
+ "occam-timeline",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1216,6 +1218,8 @@ dependencies = [
 name = "occam-mem"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "occam-timeline",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1239,6 +1243,7 @@ dependencies = [
  "anyhow",
  "ash",
  "blake3",
+ "occam-timeline",
  "serde",
  "serde_json",
  "windows",
@@ -1250,6 +1255,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "occam-bin",
+ "occam-timeline",
  "rustc-demangle",
  "serde",
  "serde_json",
@@ -1265,6 +1271,17 @@ dependencies = [
  "blake3",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "occam-timeline"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "windows",
 ]
 
 [[package]]
@@ -1358,6 +1375,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "blake3",
+ "occam-timeline",
  "rusqlite",
  "serde_json",
 ]

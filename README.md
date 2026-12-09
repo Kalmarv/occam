@@ -129,6 +129,7 @@ occam nsys trace.sqlite --json                      # Summarize nsys export --ty
 
 | Command | Crate(s) | Admin? | `--json` | Purpose |
 |---|---|:---:|:---:|---|
+| `occam record`<br>`occam schema`<br>`occam sql` | [`occam-timeline`](crates/occam-timeline/README.md), [`occam`](crates/occam/README.md) | Optional<br>(ETW/CUPTI degrade cleanly) | Yes | Universal raw-QPC SQLite timeline (`slices`, `instants`, `counters`, `flows`) fusing CUPTI, NVML, Win32 OS, ETW, CPU samples & Vulkan fault-guard, plus bounded paged SQL & schema inspection. |
 | `occam pmu` | [`occam-pmu`](crates/occam-pmu/README.md) | NVML: No<br>CUPTI: Counter perm | Yes | Native GPU hardware PMU (`overview`, `memory`, `pcie`, `aperture`, `stalls`, `lmem`, `rt`, `all`), L2 aperture split, GPU idle-gap stats, Windows OS process telemetry, `counters`, and `bench`. |
 | `occam gpu` | [`occam-gpu`](crates/occam-gpu/README.md), [`occam-pmu`](crates/occam-pmu/README.md) | No | Yes | Read-only NVML + DXGI snapshot or continuous `watch` (clocks, power, PCIe RX/TX, VRAM/BAR1/DDR5, idle gaps, per-PID VRAM + OS page faults/CPU). |
 | `occam fault-watch`<br>`occam fault` | [`occam-fault`](crates/occam-fault/README.md), [`occam-vk-layer`](crates/occam-vk-layer/README.md) | No | Yes | Memory-bounded Vulkan flight-recorder & GPU fault triage (`VK_NV_device_diagnostic_checkpoints` + `VK_EXT_device_fault` + live BDA/sparse VA reverse-lookup + faulting SPIR-V dump). |
@@ -192,7 +193,7 @@ Each crate includes its own compact `README.md` with API entry points and usage:
 
 | Category | Crates |
 |---|---|
-| **CLI** | [`occam`](crates/occam/README.md) |
+| **CLI & Timeline** | [`occam`](crates/occam/README.md), [`occam-timeline`](crates/occam-timeline/README.md) |
 | **GPU PMU & Telemetry** | [`occam-pmu`](crates/occam-pmu/README.md), [`occam-gpu`](crates/occam-gpu/README.md), [`occam-nsys`](crates/occam-nsys/README.md) |
 | **Vulkan Fault & Shaders** | [`occam-fault`](crates/occam-fault/README.md), [`occam-spv`](crates/occam-spv/README.md), [`occam-vk-layer`](crates/occam-vk-layer/README.md) |
 | **Vulkan Capture & Replay** | [`occam-vk-store`](crates/occam-vk-store/README.md), [`occam-vk-probe`](crates/occam-vk-probe/README.md), [`occam-vk-replay`](crates/occam-vk-replay/README.md), [`occam-vk-descriptors`](crates/occam-vk-descriptors/README.md), [`occam-vk-graphics`](crates/occam-vk-graphics/README.md), [`occam-vk-present`](crates/occam-vk-present/README.md), [`occam-vk-frame`](crates/occam-vk-frame/README.md) |

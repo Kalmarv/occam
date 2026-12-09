@@ -122,7 +122,7 @@ impl Store {
         let app: i64 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         ensure!(
-            app == APPLICATION_ID && version == 1,
+            app == APPLICATION_ID && (version == 1 || version == 2),
             "unrecognized Occam database or schema version"
         );
         db.execute_batch("PRAGMA foreign_keys=ON")?;
@@ -143,9 +143,18 @@ impl Store {
         Ok(bytes)
     }
     pub fn event(&self, kind: &str, object: u64, payload: &serde_json::Value) -> Result<i64> {
+        self.event_at(kind, object, payload, occam_timeline::qpc_now())
+    }
+    pub fn event_at(
+        &self,
+        kind: &str,
+        object: u64,
+        payload: &serde_json::Value,
+        ts_qpc: i64,
+    ) -> Result<i64> {
         self.db.execute(
-            "INSERT INTO events(kind,object,payload) VALUES(?,?,?)",
-            params![kind, object as i64, payload.to_string()],
+            "INSERT INTO events(kind,object,payload,ts_qpc) VALUES(?,?,?,?)",
+            params![kind, object as i64, payload.to_string(), ts_qpc],
         )?;
         Ok(self.db.last_insert_rowid())
     }
@@ -462,5 +471,31 @@ impl Store {
             relocations,
             gaps,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn events_table_records_raw_qpc_timestamps() {
+        let dir = std::env::temp_dir().join(format!("occam_vk_store_qpc_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("vk.sqlite");
+        let _ = std::fs::remove_file(&path);
+        let store = Store::create(&path).expect("create store");
+        let id = store
+            .event("vkQueueSubmit", 0x1234, &json!({"sequence": 1}))
+            .expect("insert event");
+        let ts_qpc: i64 = store
+            .db
+            .query_row("SELECT ts_qpc FROM events WHERE id = ?1", [id], |r| r.get(0))
+            .expect("select ts_qpc");
+        assert!(ts_qpc > 0, "expected positive raw QPC timestamp, got {ts_qpc}");
+        drop(store);
+        let _reopened = Store::read(&path).expect("reopen v2 store");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
-pub use win::run_sampler;
+pub use win::{run_sampler, run_sampler_with_stop};
 
 #[derive(Clone, Debug)]
 pub struct ProfileOptions {
@@ -74,10 +74,57 @@ pub struct ProfileReport {
 }
 
 /// A single resolved stack frame from leaf (index 0) toward root.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ResolvedFrame {
     pub module: Option<String>,
     pub label: String,
+}
+
+/// One timestamped CPU stack sample on raw Windows QPC time.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SampleRecord {
+    pub ts_qpc: i64,
+    pub tid: u32,
+    pub frames: Vec<ResolvedFrame>,
+}
+
+/// Write raw QPC-timestamped CPU stack samples into a unified `occam-timeline` store as `instants`.
+pub fn export_samples_to_timeline(
+    pid: u32,
+    samples: &[SampleRecord],
+    writer: &mut occam_timeline::TimelineWriter<'_>,
+) -> anyhow::Result<u64> {
+    let mut written = 0u64;
+    for sample in samples {
+        if sample.frames.is_empty() {
+            continue;
+        }
+        let leaf = &sample.frames[0].label;
+        let folded = sample
+            .frames
+            .iter()
+            .rev()
+            .map(|f| f.label.replace(';', "_"))
+            .collect::<Vec<_>>()
+            .join(";");
+        let frame_labels: Vec<&str> = sample.frames.iter().map(|f| f.label.as_str()).collect();
+        let args = serde_json::json!({
+            "folded": folded,
+            "frames": frame_labels,
+            "module": sample.frames[0].module,
+        });
+        writer.insert_instant(&occam_timeline::InstantEvent {
+            producer: "cpu_profile",
+            category: "cpu_sample",
+            name: leaf,
+            pid: Some(pid),
+            tid: Some(sample.tid),
+            ts_qpc: sample.ts_qpc,
+            args: Some(&args),
+        })?;
+        written += 1;
+    }
+    Ok(written)
 }
 
 /// Pure aggregation function (also unit-tested cross-platform).
@@ -263,5 +310,41 @@ mod tests {
         assert!(!self_names.contains(&"ntdll.dll!NtWaitForSingleObject"));
         assert_eq!(rep.top_inclusive[0].symbol, "app.exe!main");
         assert_eq!(rep.top_inclusive[0].samples, 2);
+    }
+
+    #[test]
+    fn exports_qpc_profile_samples_to_timeline() {
+        let dir = std::env::temp_dir().join(format!("occam_prof_tl_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let db_path = dir.join("prof.sqlite");
+        let t0 = occam_timeline::qpc_now();
+        let samples = vec![SampleRecord {
+            ts_qpc: t0,
+            tid: 77,
+            frames: vec![
+                ResolvedFrame {
+                    module: Some("app.exe".into()),
+                    label: "app.exe!hot_loop".into(),
+                },
+                ResolvedFrame {
+                    module: Some("app.exe".into()),
+                    label: "app.exe!main".into(),
+                },
+            ],
+        }];
+        let mut store = occam_timeline::TimelineStore::create(&db_path).unwrap();
+        {
+            let mut w = store.writer().unwrap();
+            let n = export_samples_to_timeline(1234, &samples, &mut w).unwrap();
+            assert_eq!(n, 1);
+            w.commit().unwrap();
+        }
+        let page = store
+            .query_bounded("SELECT producer, category, name, pid, tid, ts_qpc FROM instants", 10, 0)
+            .unwrap();
+        assert_eq!(page.returned, 1);
+        assert_eq!(page.rows[0][0], serde_json::json!("cpu_profile"));
+        assert_eq!(page.rows[0][2], serde_json::json!("app.exe!hot_loop"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

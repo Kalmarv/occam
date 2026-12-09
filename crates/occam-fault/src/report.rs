@@ -187,6 +187,10 @@ pub struct RecentSubmitSummary {
     pub queue: u64,
     pub queue_hex: String,
     pub api: String,
+    #[serde(default)]
+    pub ts_qpc: i64,
+    #[serde(default)]
+    pub tid: u32,
     pub ms_ago: f64,
     pub command_buffer_count: usize,
     pub op_count: usize,
@@ -216,6 +220,12 @@ pub struct RecorderStats {
 pub struct FaultReport {
     pub schema_version: u32,
     pub timestamp_unix_ms: u64,
+    #[serde(default)]
+    pub qpc_freq_hz: u64,
+    #[serde(default)]
+    pub fault_qpc: i64,
+    #[serde(default)]
+    pub pid: u32,
     pub uptime_ms: f64,
     pub trigger_api: String,
     #[serde(skip_serializing_if = "Option::is_none")]

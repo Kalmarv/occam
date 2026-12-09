@@ -5,7 +5,9 @@ mod mem_cmd;
 mod nsys_cmd;
 mod pmu_cmd;
 mod profile_cmd;
+mod record_cmd;
 mod spv_cmd;
+mod sql_cmd;
 mod verdict;
 mod vk_cmd;
 
@@ -30,6 +32,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Record every available producer (CUPTI, NVML, Win32 OS, ETW, CPU profile, Vulkan fault-guard) into one raw-QPC SQLite timeline store.
+    Record(record_cmd::RecordArgs),
+    /// Execute a bounded read-only SQL query against an occam timeline (or capture) SQLite store.
+    Sql(sql_cmd::SqlArgs),
+    /// Inspect tables, views, metadata, and producer status of an occam SQLite store.
+    Schema(sql_cmd::SchemaArgs),
     /// Run a Vulkan application under zero-bloat GPU fault-guard mode (Aftermath replacement).
     FaultWatch {
         /// Output directory for fault_report.json and active faulting shader SPIR-V.
@@ -97,6 +105,9 @@ enum Action {
 fn run() -> Result<()> {
     let mut out = io::stdout().lock();
     match Cli::parse().command {
+        Action::Record(args) => record_cmd::run(args, &mut out)?,
+        Action::Sql(args) => sql_cmd::run_sql(args, &mut out)?,
+        Action::Schema(args) => sql_cmd::run_schema(args, &mut out)?,
         Action::FaultWatch {
             out: out_dir,
             layer,
