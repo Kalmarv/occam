@@ -952,12 +952,21 @@ unsafe extern "system" fn fg_vkSetDebugUtilsObjectNameEXT(
     device: vk::Device,
     info: *const vk::DebugUtilsObjectNameInfoEXT<'_>,
 ) -> vk::Result {
-    let Some(f) =
-        next_fn::<vk::PFN_vkSetDebugUtilsObjectNameEXT>(device, c"vkSetDebugUtilsObjectNameEXT")
-    else {
-        return vk::Result::ERROR_EXTENSION_NOT_PRESENT;
+    // VK_EXT_debug_utils is an instance extension, so some loaders/ICDs only resolve
+    // vkSetDebugUtilsObjectNameEXT via vkGetInstanceProcAddr rather than vkGetDeviceProcAddr.
+    let next_pfn = next_fn::<vk::PFN_vkSetDebugUtilsObjectNameEXT>(
+        device,
+        c"vkSetDebugUtilsObjectNameEXT",
+    )
+    .or_else(|| {
+        let d = device_dispatch(device)?;
+        let p = next_instance_proc(d.instance.handle(), c"vkSetDebugUtilsObjectNameEXT")?;
+        Some(std::mem::transmute_copy(&p))
+    });
+    let r = match next_pfn {
+        Some(f) => f(device, info),
+        None => vk::Result::SUCCESS,
     };
-    let r = f(device, info);
     if r == vk::Result::SUCCESS && !info.is_null() {
         let i = &*info;
         if !i.p_object_name.is_null() && i.object_handle != 0 {
@@ -2288,13 +2297,17 @@ unsafe extern "system" fn fg_vkQueueSubmit(
                 .map(|c| c.as_raw())
         })
         .collect();
+    let enter_qpc = occam_fault::qpc_now();
     let r = (d.table.fp_v1_0().queue_submit)(queue, count, infos, fence);
-    recorder().on_queue_submit(
+    let exit_qpc = occam_fault::qpc_now();
+    recorder().on_queue_submit_timed(
         d.table.handle().as_raw(),
         queue.as_raw(),
         "vkQueueSubmit",
         &cmds,
         r.as_raw(),
+        enter_qpc,
+        exit_qpc,
     );
     if r == vk::Result::ERROR_DEVICE_LOST {
         on_device_lost(d.table.handle(), "vkQueueSubmit", Some(queue));
@@ -2324,13 +2337,17 @@ unsafe fn queue_submit2_impl(
                 .map(|c| c.command_buffer.as_raw())
         })
         .collect();
+    let enter_qpc = occam_fault::qpc_now();
     let r = f(queue, count, infos, fence);
-    recorder().on_queue_submit(
+    let exit_qpc = occam_fault::qpc_now();
+    recorder().on_queue_submit_timed(
         d.table.handle().as_raw(),
         queue.as_raw(),
         api_label,
         &cmds,
         r.as_raw(),
+        enter_qpc,
+        exit_qpc,
     );
     if r == vk::Result::ERROR_DEVICE_LOST {
         on_device_lost(d.table.handle(), api_label, Some(queue));
@@ -2433,8 +2450,10 @@ unsafe extern "system" fn fg_vkQueuePresentKHR(
     } else {
         (*info).swapchain_count
     };
+    let enter_qpc = occam_fault::qpc_now();
     let r = f(queue, info);
-    recorder().on_queue_present(queue.as_raw(), swapchain_count, r.as_raw());
+    let exit_qpc = occam_fault::qpc_now();
+    recorder().on_queue_present_timed(queue.as_raw(), swapchain_count, r.as_raw(), enter_qpc, exit_qpc);
     if r == vk::Result::ERROR_DEVICE_LOST {
         on_device_lost(d.table.handle(), "vkQueuePresentKHR", Some(queue));
     }

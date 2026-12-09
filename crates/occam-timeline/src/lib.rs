@@ -6,6 +6,7 @@
 //! `slices`, `instants`, `counters`, and `flows`.
 
 pub mod clock;
+pub mod correlate;
 pub mod query;
 
 use std::path::Path;
@@ -16,10 +17,15 @@ use rusqlite::{Connection, OpenFlags, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use clock::{NsToQpcCalibration, ms_to_qpc, ns_to_qpc, qpc_delta_to_ms, qpc_delta_to_ns, qpc_freq, qpc_now};
+pub use clock::{
+    ClockCalibrationMeta, ClockPair, NsToQpcCalibration, ms_to_qpc, ns_to_qpc, qpc_delta_to_ms,
+    qpc_delta_to_ns, qpc_delta_to_us, qpc_freq, qpc_now, sample_clock_pair,
+};
+pub use correlate::link_vk_submits_to_etw_gpu;
 pub use query::{
-    DEFAULT_SQL_LIMIT, ProducerRow, QueryPage, SchemaSummary, format_query_table, format_schema_text,
-    inspect_schema, open_readonly, query_bounded,
+    CatalogSummary, CounterVocabRow, DEFAULT_SQL_LIMIT, EventVocabRow, ProducerRow, QueryPage,
+    SchemaSummary, format_query_table, format_schema_text, inspect_schema, open_readonly,
+    query_bounded,
 };
 
 /// SQLite `PRAGMA application_id` for `occam-timeline` (`"OCTL"`).
@@ -475,12 +481,111 @@ mod tests {
     }
 
     #[test]
-    fn ns_to_qpc_calibration_preserves_intervals() {
-        let freq = 10_000_000u64;
-        let cal = NsToQpcCalibration::from_window(100_000, 300_000, 1_000_000_000, 1_010_000_000, freq);
-        let q0 = cal.to_qpc(1_000_000_000);
-        let q1 = cal.to_qpc(1_010_000_000);
-        assert_eq!(q1 - q0, 100_000); // 10ms at 10 MHz
-        assert!(q0 >= 100_000 && q1 <= 300_000);
+    fn clock_pair_calibration_anchors_precisely_without_teardown_bias() {
+        let freq = 10_000_000u64; // 10 MHz (100 ns / tick)
+        let start = ClockPair {
+            qpc: 1_000_000,
+            ext_ns: 5_000_000_000,
+            half_bracket_qpc: 5, // 0.5 us
+        };
+        let end = ClockPair {
+            qpc: 2_000_100, // +100.01 ms (+100 ppm drift)
+            ext_ns: 5_100_000_000,
+            half_bracket_qpc: 6,
+        };
+        let cal = NsToQpcCalibration::from_pair_endpoints(start, end, freq);
+        assert!(cal.two_point);
+        assert_eq!(cal.to_qpc(5_000_000_000), 1_000_000);
+        assert_eq!(cal.to_qpc(5_100_000_000), 2_000_100);
+        assert!((cal.drift_ppm.unwrap() - 100.0).abs() < 0.5);
+        assert!(cal.uncertainty_us < 1.0);
+    }
+
+    #[test]
+    fn links_vk_submit_slices_to_etw_gpu_busy_slices_and_populates_catalog() {
+        let dir = std::env::temp_dir().join(format!(
+            "occam_timeline_corr_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let db_path = dir.join("corr.sqlite");
+        let freq = 10_000_000u64; // 10 MHz
+        let t0 = 5_000_000i64;
+
+        let mut store = TimelineStore::create(&db_path).unwrap();
+        {
+            let mut w = store.writer().unwrap();
+            w.set_meta("qpc_freq_hz", freq).unwrap();
+            w.set_meta("start_qpc", t0).unwrap();
+            w.set_meta("end_qpc", t0 + 100_000).unwrap();
+
+            // CPU vkQueueSubmit slice spanning [t0 + 1000, t0 + 1500] (50 us)
+            let vk_args = json!({"submit_id": 42, "op_count": 3, "queue": "0x1234", "result": 0});
+            let vk_id = w
+                .insert_slice(&SliceEvent {
+                    producer: "vk_fault",
+                    category: "vk_submit",
+                    name: "vkQueueSubmit",
+                    pid: Some(1111),
+                    tid: Some(2222),
+                    track: Some("0x1234"),
+                    ts_qpc: t0 + 1000,
+                    dur_qpc: 500,
+                    args: Some(&vk_args),
+                })
+                .unwrap();
+            w.insert_flow(&FlowEvent {
+                producer: "vk_fault",
+                category: "vk_submit",
+                name: "submit_to_gpu",
+                flow_key: "vk_submit:1111:42",
+                phase: FlowPhase::Start,
+                pid: Some(1111),
+                tid: Some(2222),
+                ts_qpc: t0 + 1000,
+                ref_table: Some("slices"),
+                ref_id: Some(vk_id),
+                args: Some(&vk_args),
+            })
+            .unwrap();
+
+            // Kernel DxgKrnl gpu_busy submitted inside that exact vkQueueSubmit call (at t0 + 1200)
+            w.insert_slice(&SliceEvent {
+                producer: "etw_mem",
+                category: "gpu_busy",
+                name: "ctx=0xabc/n0",
+                pid: Some(1111),
+                tid: Some(2222),
+                track: Some("ctx=0xabc/n0"),
+                ts_qpc: t0 + 1200,
+                dur_qpc: 6500, // 0.65 ms GPU exec
+                args: Some(&json!({"detail": "hwq_dma pf=42"})),
+            })
+            .unwrap();
+            w.commit().unwrap();
+        }
+
+        let linked = link_vk_submits_to_etw_gpu(&mut store).unwrap();
+        assert_eq!(linked, 1);
+
+        let page = store
+            .query_bounded(
+                "SELECT submit_id, vk_api, op_count, gpu_track, gpu_dur_ms FROM vk_submit_gpu_exec",
+                10,
+                0,
+            )
+            .unwrap();
+        assert_eq!(page.returned, 1);
+        assert_eq!(page.rows[0][0], json!(42));
+        assert_eq!(page.rows[0][1], json!("vkQueueSubmit"));
+        assert_eq!(page.rows[0][2], json!(3));
+        assert_eq!(page.rows[0][3], json!("ctx=0xabc/n0"));
+
+        let schema = store.inspect_schema(&db_path).unwrap();
+        let cat = schema.catalog.as_ref().expect("catalog populated");
+        assert!(cat.slices.iter().any(|r| r.producer == "vk_fault" && r.name == "vkQueueSubmit"));
+        assert!(cat.flows.iter().any(|r| r.producer == "correlator" && r.name == "submit_to_gpu:end"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

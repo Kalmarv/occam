@@ -22,6 +22,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+pub use occam_timeline::qpc_now;
+
 pub const OP_RING_CAPACITY: usize = 262_144;
 pub const MAX_RECENT_SUBMITS: usize = 256;
 pub const DEFAULT_SPIRV_CACHE_BYTES: usize = 16 * 1024 * 1024;
@@ -760,10 +762,23 @@ impl FlightRecorder {
     }
 
     pub fn on_queue_present(&mut self, queue: u64, swapchain_count: u32, result: i32) {
-        let ts_qpc = self.now_qpc();
+        let now = self.now_qpc();
+        self.on_queue_present_timed(queue, swapchain_count, result, now, now);
+    }
+
+    pub fn on_queue_present_timed(
+        &mut self,
+        queue: u64,
+        swapchain_count: u32,
+        result: i32,
+        enter_qpc: i64,
+        exit_qpc: i64,
+    ) {
+        let dur_qpc = exit_qpc.saturating_sub(enter_qpc).max(0);
         self.emit_timeline_event(
             timeline::LayerTimelineEvent {
-                ts_qpc,
+                ts_qpc: enter_qpc,
+                dur_qpc: Some(dur_qpc),
                 pid: std::process::id(),
                 tid: current_tid(),
                 category: "vk_present".to_string(),
@@ -795,6 +810,7 @@ impl FlightRecorder {
         self.emit_timeline_event(
             timeline::LayerTimelineEvent {
                 ts_qpc,
+                dur_qpc: None,
                 pid: std::process::id(),
                 tid: current_tid(),
                 category: "vk_device".to_string(),
@@ -814,6 +830,7 @@ impl FlightRecorder {
         self.emit_timeline_event(
             timeline::LayerTimelineEvent {
                 ts_qpc,
+                dur_qpc: None,
                 pid: std::process::id(),
                 tid: current_tid(),
                 category: "vk_device".to_string(),
@@ -1201,9 +1218,25 @@ impl FlightRecorder {
         command_buffers: &[u64],
         result: i32,
     ) -> u64 {
+        let now = self.now_qpc();
+        self.on_queue_submit_timed(device, queue, api, command_buffers, result, now, now)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn on_queue_submit_timed(
+        &mut self,
+        device: u64,
+        queue: u64,
+        api: &'static str,
+        command_buffers: &[u64],
+        result: i32,
+        enter_qpc: i64,
+        exit_qpc: i64,
+    ) -> u64 {
         self.next_submit_id += 1;
         let submit_id = self.next_submit_id;
-        let ts_qpc = self.now_qpc();
+        let ts_qpc = enter_qpc;
+        let dur_qpc = exit_qpc.saturating_sub(enter_qpc).max(0);
         let ts = occam_timeline::qpc_delta_to_ns(
             ts_qpc.saturating_sub(self.start_qpc).max(0),
             self.qpc_freq_hz,
@@ -1250,10 +1283,11 @@ impl FlightRecorder {
             op_ids,
             result,
         });
-        let should_flush = result != 0 || (submit_id & 0x3F) == 0;
+        let should_flush = result != 0 || (submit_id & 0x0F) == 0;
         self.emit_timeline_event(
             timeline::LayerTimelineEvent {
                 ts_qpc,
+                dur_qpc: Some(dur_qpc),
                 pid: std::process::id(),
                 tid,
                 category: "vk_submit".to_string(),
@@ -2092,5 +2126,64 @@ mod tests {
         assert_eq!(report.in_flight_ops[0].op_id, op2);
         assert_eq!(report.last_completed_ops.len(), 1);
         assert_eq!(report.last_completed_ops[0].op_id, op1);
+    }
+
+    #[test]
+    fn shader_object_debug_name_propagates_to_fault_report_and_summary() {
+        let mut rec = FlightRecorder::new(RecorderConfig::default());
+        let shader_handle = 0x5000u64;
+        // Code type 1 = VK_SHADER_CODE_TYPE_BINARY_EXT (also covers SPIRV = 0).
+        rec.on_create_shader(
+            1,
+            shader_handle,
+            ShaderKind::Object,
+            0x20, // VK_SHADER_STAGE_COMPUTE_BIT
+            "main".into(),
+            1,
+            &[0xde, 0xad, 0xbe, 0xef, 0x01, 0x02, 0x03, 0x04],
+        );
+        rec.set_debug_name(shader_handle, "0123456789abcdef_CS".into());
+        rec.on_begin_command_buffer(1, 0x700);
+        rec.on_bind_shaders(0x700, &[0x20], &[shader_handle]);
+        let op1 = rec.record_op(1, 0x700, OpKind::Dispatch { groups: [8, 1, 1] });
+        rec.on_end_command_buffer(0x700);
+        rec.on_queue_submit(1, 0x900, "vkQueueSubmit", &[0x700], 0);
+
+        let raw_queues = vec![RawQueueCheckpoints {
+            queue: 0x900,
+            family: Some(0),
+            index: Some(0),
+            queried: true,
+            checkpoints: vec![
+                RawQueueCheckpoint {
+                    stage_mask: 0x0001,
+                    marker_raw: encode_checkpoint_marker(op1, true),
+                },
+                RawQueueCheckpoint {
+                    stage_mask: 0x2000,
+                    marker_raw: encode_checkpoint_marker(op1, false),
+                },
+            ],
+        }];
+        let report = rec.build_fault_report(
+            1,
+            "vkQueueSubmit",
+            Some(0x900),
+            &RawDeviceFault::default(),
+            &raw_queues,
+        );
+        assert_eq!(report.in_flight_ops.len(), 1);
+        assert_eq!(report.in_flight_ops[0].shaders.len(), 1);
+        assert_eq!(
+            report.in_flight_ops[0].shaders[0].debug_name.as_deref(),
+            Some("0123456789abcdef_CS")
+        );
+        let json_str = serde_json::to_string(&report).unwrap();
+        assert!(json_str.contains("\"debug_name\":\"0123456789abcdef_CS\""));
+        let summary = format::format_summary(&report);
+        assert!(
+            summary.contains("0123456789abcdef_CS"),
+            "expected debug_name in occam fault summary:\n{summary}"
+        );
     }
 }

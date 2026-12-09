@@ -1,26 +1,80 @@
-//! `occam record`: enable every available producer on raw Windows QPC time into one SQLite timeline store.
+//! `occam record`: enable every available producer on raw Windows QPC time into one
+//! crash-safe SQLite WAL timeline store with incremental flushing, Ctrl+C handling,
+//! real `cuptiGetTimestamp` QPC anchoring, and Vulkan-submit -> ETW GPU flow correlation.
 
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Child, Command};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use occam_pmu::cupti_pm::{
-    CuptiPmReport, PmuCaptureOptions, PmuStatusKind, sample_cupti_pmu_around,
+    CuptiPmReport, PmuCaptureOptions, PmuSampleRow, PmuStatusKind,
+    sample_cupti_pmu_around_streaming,
 };
 use occam_pmu::diagnose::classify_bottleneck_with_context;
-use occam_pmu::nvml_watch::{WatchOptions, watch_nvml};
+use occam_pmu::nvml_watch::{NvmlSample, WatchOptions, watch_nvml_streaming};
 use occam_timeline::{
-    ProducerRow, ProducerStatus, SliceEvent, TimelineStore, qpc_delta_to_ms, qpc_freq, qpc_now,
+    ProducerRow, ProducerStatus, SliceEvent, TimelineStore, link_vk_submits_to_etw_gpu,
+    qpc_delta_to_ms, qpc_freq, qpc_now,
 };
 use serde_json::json;
 
 use crate::vk_cmd;
+
+static CTRL_C_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(windows)]
+mod ctrl_c {
+    use super::CTRL_C_REQUESTED;
+    use std::sync::atomic::Ordering;
+
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(
+            handler_routine: Option<unsafe extern "system" fn(u32) -> i32>,
+            add: i32,
+        ) -> i32;
+    }
+
+    unsafe extern "system" fn handler(_ctrl_type: u32) -> i32 {
+        CTRL_C_REQUESTED.store(true, Ordering::SeqCst);
+        1
+    }
+
+    pub struct CtrlCGuard;
+
+    impl CtrlCGuard {
+        pub fn install() -> Self {
+            CTRL_C_REQUESTED.store(false, Ordering::SeqCst);
+            unsafe {
+                let _ = SetConsoleCtrlHandler(Some(handler), 1);
+            }
+            Self
+        }
+    }
+
+    impl Drop for CtrlCGuard {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = SetConsoleCtrlHandler(Some(handler), 0);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod ctrl_c {
+    pub struct CtrlCGuard;
+    impl CtrlCGuard {
+        pub fn install() -> Self {
+            Self
+        }
+    }
+}
 
 #[derive(Args)]
 pub struct RecordArgs {
@@ -68,6 +122,30 @@ pub struct RecordArgs {
     pub application: Vec<OsString>,
 }
 
+enum StreamMsg {
+    SetTarget {
+        pid: u32,
+        launch_qpc: i64,
+    },
+    NvmlSample(NvmlSample),
+    CuptiRows(Vec<PmuSampleRow>),
+    CpuSamples(Vec<occam_profile::SampleRecord>),
+    Finish,
+}
+
+#[derive(Default)]
+struct LiveFlushStats {
+    nvml_events: u64,
+    proc_events: u64,
+    cupti_events: u64,
+    cpu_events: u64,
+    vk_events: u64,
+    vk_byte_offset: u64,
+    fault_ingested: bool,
+    fault_trigger_api: Option<String>,
+    fault_copied_to: Option<PathBuf>,
+}
+
 fn classify_etw_error(err: &str) -> (ProducerStatus, String) {
     let lower = err.to_ascii_lowercase();
     if lower.contains("access")
@@ -80,7 +158,9 @@ fn classify_etw_error(err: &str) -> (ProducerStatus, String) {
     {
         (
             ProducerStatus::Skipped,
-            format!("not elevated (DxgKrnl/SystemMemory ETW requires Administrator or Performance Log Users): {err}"),
+            format!(
+                "not elevated (DxgKrnl/SystemMemory ETW requires Administrator or Performance Log Users): {err}"
+            ),
         )
     } else {
         (ProducerStatus::Error, err.to_string())
@@ -89,9 +169,12 @@ fn classify_etw_error(err: &str) -> (ProducerStatus, String) {
 
 pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
     if args.pid.is_none() && args.application.is_empty() {
-        bail!("provide either `--pid <PID>` or a target command after `--` (e.g. `occam record -- myapp.exe`)");
+        bail!(
+            "provide either `--pid <PID>` or a target command after `--` (e.g. `occam record -- myapp.exe`)"
+        );
     }
 
+    let _ctrl_c_guard = ctrl_c::CtrlCGuard::install();
     let freq = qpc_freq();
     let start_qpc = qpc_now();
     let created_unix_ms = SystemTime::now()
@@ -99,34 +182,13 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
 
-    let mut store = TimelineStore::create(&args.out)?;
+    let store = TimelineStore::create(&args.out)?;
     store.set_meta("start_qpc", start_qpc)?;
+    store.set_meta("end_qpc", start_qpc)?;
     store.set_meta("created_unix_ms", created_unix_ms)?;
 
-    // Scratch folder for injected Vulkan layer output (live QPC JSONL + optional fault_report.json).
-    let vk_scratch = std::env::temp_dir().join(format!(
-        "occam_record_vk_{}_{}",
-        std::process::id(),
-        start_qpc & 0xFFFF_FFFF
-    ));
-    let vk_events_path = vk_scratch.join("vk_events.jsonl");
-
-    // 1. Launch target (with Vulkan layer if available) or attach to existing PID.
-    let mut vk_producer_note: (ProducerStatus, String) = if args.no_vk {
-        (ProducerStatus::Skipped, "disabled by --no-vk".to_string())
-    } else if args.pid.is_some() {
-        (
-            ProducerStatus::Skipped,
-            "layer injection requires launching target via `occam record -- <app>` (skipped for --pid attach)".to_string(),
-        )
-    } else {
-        (ProducerStatus::Active, "Vulkan fault-guard + live QPC layer".to_string())
-    };
-
-    let mut child_opt: Option<Child> = None;
     let command_str: String;
     let exe_label: String;
-
     if let Some(pid) = args.pid {
         command_str = format!("pid:{pid}");
         exe_label = format!("pid:{pid}");
@@ -142,18 +204,159 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| args.application[0].to_string_lossy().into_owned());
     }
-
     store.set_meta("command", &command_str)?;
+
+    // Scratch folder for injected Vulkan layer output (live QPC JSONL + optional fault_report.json).
+    let vk_scratch = std::env::temp_dir().join(format!(
+        "occam_record_vk_{}_{}",
+        std::process::id(),
+        start_qpc & 0xFFFF_FFFF
+    ));
+    let vk_events_path = vk_scratch.join("vk_events.jsonl");
+
+    let initial_vk_note: (ProducerStatus, String) = if args.no_vk {
+        (ProducerStatus::Skipped, "disabled by --no-vk".to_string())
+    } else if args.pid.is_some() {
+        (
+            ProducerStatus::Skipped,
+            "layer injection requires launching target via `occam record -- <app>` (skipped for --pid attach)".to_string(),
+        )
+    } else {
+        (
+            ProducerStatus::Active,
+            "Vulkan fault-guard + live QPC layer".to_string(),
+        )
+    };
+
+    // Start dedicated incremental WAL flusher thread (commits every <= 250 ms so killing occam
+    // during a target hang still leaves a valid, queryable SQLite store on disk).
+    let (tx, rx) = mpsc::channel::<StreamMsg>();
+    let flusher_vk_events = vk_events_path.clone();
+    let flusher_vk_scratch = vk_scratch.clone();
+    let flusher_out_path = args.out.clone();
+    let flusher_handle = std::thread::spawn(move || -> Result<(TimelineStore, LiveFlushStats)> {
+        let mut store = store;
+        let mut stats = LiveFlushStats::default();
+        let mut target_pid: Option<u32> = None;
+        let mut pending_nvml: Vec<NvmlSample> = Vec::new();
+        let mut pending_cupti: Vec<PmuSampleRow> = Vec::new();
+        let mut pending_cpu: Vec<occam_profile::SampleRecord> = Vec::new();
+        let mut last_flush = Instant::now();
+        let mut finished = false;
+
+        let flush_once = |store: &mut TimelineStore,
+                          stats: &mut LiveFlushStats,
+                          target_pid: Option<u32>,
+                          pending_nvml: &mut Vec<NvmlSample>,
+                          pending_cupti: &mut Vec<PmuSampleRow>,
+                          pending_cpu: &mut Vec<occam_profile::SampleRecord>|
+         -> Result<()> {
+            let mut w = store.writer()?;
+            for s in pending_nvml.drain(..) {
+                let (n, p) = occam_pmu::timeline::export_nvml_sample_to_timeline(&s, target_pid, &mut w)?;
+                stats.nvml_events += n;
+                stats.proc_events += p;
+            }
+            if !pending_cupti.is_empty() {
+                stats.cupti_events += occam_pmu::timeline::export_cupti_rows_to_timeline(
+                    pending_cupti,
+                    target_pid,
+                    &mut w,
+                )?;
+                pending_cupti.clear();
+            }
+            if !pending_cpu.is_empty()
+                && let Some(pid) = target_pid
+            {
+                stats.cpu_events +=
+                    occam_profile::export_samples_to_timeline(pid, pending_cpu, &mut w)?;
+                pending_cpu.clear();
+            }
+            // Incrementally tail live Vulkan layer JSONL + watch for fault_report.json.
+            stats.vk_events += occam_fault::timeline::import_layer_events_jsonl_incremental(
+                &flusher_vk_events,
+                &mut stats.vk_byte_offset,
+                &mut w,
+            )?;
+            if !stats.fault_ingested {
+                let fault_json = flusher_vk_scratch.join("fault_report.json");
+                if fault_json.is_file()
+                    && let Ok(rep) = occam_fault::report::load_report(&fault_json)
+                {
+                    stats.vk_events +=
+                        occam_fault::timeline::export_fault_report_to_timeline(&rep, &mut w)?;
+                    stats.fault_trigger_api = Some(rep.trigger_api.clone());
+                    let dst = flusher_out_path.with_extension("fault_report.json");
+                    if std::fs::copy(&fault_json, &dst).is_ok() {
+                        stats.fault_copied_to = Some(dst);
+                    }
+                    stats.fault_ingested = true;
+                }
+            }
+            w.set_meta("end_qpc", qpc_now())?;
+            if stats.nvml_events > 0 {
+                w.record_producer("pmu_nvml", ProducerStatus::Active, "recording...", stats.nvml_events)?;
+            }
+            if stats.proc_events > 0 {
+                w.record_producer("proc_os", ProducerStatus::Active, "recording...", stats.proc_events)?;
+            }
+            if stats.cupti_events > 0 {
+                w.record_producer("pmu_cupti", ProducerStatus::Active, "recording...", stats.cupti_events)?;
+            }
+            if stats.cpu_events > 0 {
+                w.record_producer("cpu_profile", ProducerStatus::Active, "recording...", stats.cpu_events)?;
+            }
+            if stats.vk_events > 0 {
+                w.record_producer("vk_fault", ProducerStatus::Active, "recording...", stats.vk_events)?;
+            }
+            w.commit()?;
+            Ok(())
+        };
+
+        while !finished {
+            match rx.recv_timeout(Duration::from_millis(250)) {
+                Ok(StreamMsg::SetTarget { pid, launch_qpc }) => {
+                    target_pid = Some(pid);
+                    let _ = store.set_meta("target_pid", pid);
+                    let _ = store.set_meta("start_qpc", launch_qpc);
+                }
+                Ok(StreamMsg::NvmlSample(s)) => pending_nvml.push(s),
+                Ok(StreamMsg::CuptiRows(rows)) => pending_cupti.extend(rows),
+                Ok(StreamMsg::CpuSamples(samples)) => pending_cpu.extend(samples),
+                Ok(StreamMsg::Finish) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    finished = true;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+
+            let pending_total = pending_nvml.len() + pending_cupti.len() + pending_cpu.len();
+            if finished || pending_total >= 200 || last_flush.elapsed() >= Duration::from_millis(250) {
+                let _ = flush_once(
+                    &mut store,
+                    &mut stats,
+                    target_pid,
+                    &mut pending_nvml,
+                    &mut pending_cupti,
+                    &mut pending_cpu,
+                );
+                last_flush = Instant::now();
+            }
+        }
+
+        Ok((store, stats))
+    });
 
     // Duration policy: --pid defaults to 5000ms; launched app runs until exit unless --duration-ms is set.
     let duration_cap_ms = args.duration_ms.or_else(|| args.pid.map(|_| 5000));
     let stop_flag = Arc::new(AtomicBool::new(false));
+    let mut child_opt: Option<Child> = None;
 
     struct WindowOutcome {
         target_pid: u32,
         launch_qpc: i64,
         exit_qpc: i64,
         exit_code: Option<i32>,
+        interrupted: bool,
         nvml_res: Result<occam_pmu::nvml_watch::NvmlWatchReport>,
         etw_res: Option<std::result::Result<occam_mem::timeline::TimelineReport, String>>,
         profile_res: Option<Result<(occam_profile::ProfileReport, Vec<occam_profile::SampleRecord>)>>,
@@ -161,8 +364,9 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
     }
 
     let mut outcome: Option<WindowOutcome> = None;
+    let tx_window = tx.clone();
     let mut run_target_window = |ext_stop: &Option<Arc<AtomicBool>>| -> Result<()> {
-        let mut vk_note = vk_producer_note.clone();
+        let mut vk_note = initial_vk_note.clone();
         let launch_qpc: i64;
         let target_pid = if let Some(pid) = args.pid {
             launch_qpc = qpc_now();
@@ -207,20 +411,34 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
             pid
         };
 
+        let _ = tx_window.send(StreamMsg::SetTarget {
+            pid: target_pid,
+            launch_qpc,
+        });
+
         let local_stop = Arc::new(AtomicBool::new(false));
 
-        // Producer A: NVML + DXGI + Windows OS process telemetry (zero admin).
+        // Producer A: NVML + DXGI + Windows OS process telemetry (streaming live into WAL).
         let nvml_handle = {
             let stop = local_stop.clone();
+            let tx_nvml = tx_window.clone();
             let opts = WatchOptions {
                 device_index: 0,
                 interval_ms: args.interval_ms.max(5),
                 delay_ms: 0,
                 duration_ms: duration_cap_ms.unwrap_or(0),
                 pid: Some(target_pid),
-                include_samples: true,
+                include_samples: false,
             };
-            std::thread::spawn(move || watch_nvml(&opts, Some(stop)))
+            std::thread::spawn(move || {
+                watch_nvml_streaming(
+                    &opts,
+                    Some(stop),
+                    Some(move |s: &NvmlSample| {
+                        let _ = tx_nvml.send(StreamMsg::NvmlSample(s.clone()));
+                    }),
+                )
+            })
         };
 
         // Producer C: DxgKrnl + SystemMemory ETW (degrades cleanly when not elevated).
@@ -245,11 +463,12 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
             }))
         };
 
-        // Producer D: Non-admin Windows CPU stack profiler (`occam-profile`).
+        // Producer D: Non-admin Windows CPU stack profiler (streaming live every ~250ms into WAL).
         let profile_handle = if args.no_profile {
             None
         } else {
             let stop = local_stop.clone();
+            let tx_prof = tx_window.clone();
             let dur_secs = duration_cap_ms.map(|m| m as f64 / 1000.0).unwrap_or(0.0);
             let opts = occam_profile::ProfileOptions {
                 pid: Some(target_pid),
@@ -258,19 +477,30 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                 ..Default::default()
             };
             Some(std::thread::spawn(move || {
-                occam_profile::run_sampler_with_stop(&opts, Some(stop))
+                occam_profile::run_sampler_streaming(
+                    &opts,
+                    Some(stop),
+                    Some(move |batch: &[occam_profile::SampleRecord]| {
+                        let _ = tx_prof.send(StreamMsg::CpuSamples(batch.to_vec()));
+                    }),
+                )
             }))
         };
 
-        // Wait for child exit or duration cap.
+        // Wait for child exit, duration cap, or Ctrl+C.
         let wait_start = Instant::now();
         let deadline = duration_cap_ms.map(|ms| wait_start + Duration::from_millis(ms));
         let mut exit_code: Option<i32> = None;
+        let mut interrupted = false;
 
         if let Some(ref mut child) = child_opt {
             loop {
                 if let Ok(Some(status)) = child.try_wait() {
                     exit_code = status.code();
+                    break;
+                }
+                if CTRL_C_REQUESTED.load(Ordering::SeqCst) {
+                    interrupted = true;
                     break;
                 }
                 if let Some(dl) = deadline
@@ -286,6 +516,10 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
             }
         } else if let Some(dl) = deadline {
             while Instant::now() < dl {
+                if CTRL_C_REQUESTED.load(Ordering::SeqCst) {
+                    interrupted = true;
+                    break;
+                }
                 let rem = dl.saturating_duration_since(Instant::now());
                 std::thread::sleep(rem.min(Duration::from_millis(25)));
             }
@@ -308,6 +542,7 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
             launch_qpc,
             exit_qpc,
             exit_code,
+            interrupted,
             nvml_res,
             etw_res,
             profile_res,
@@ -317,7 +552,8 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
     };
 
     // Bracket target execution inside CUPTI init/start..stop/teardown so CUPTI never
-    // initializes or tears down CUDA/NvPerf while Vulkan submits are in flight!
+    // initializes or tears down CUDA/NvPerf while Vulkan submits are in flight, while
+    // streaming hardware-calibrated (`cuptiGetTimestamp`) rows live into the WAL flusher.
     let cupti_res: Option<CuptiPmReport> = if args.no_cupti {
         run_target_window(&None)?;
         None
@@ -328,11 +564,16 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
             duration_ms: duration_cap_ms.unwrap_or(600_000),
             sample_hz: args.sample_hz.clamp(20, 4000),
             metrics_spec: args.metrics.clone(),
-            include_samples: true,
+            include_samples: false,
         };
-        let rep = sample_cupti_pmu_around(
+        let tx_cupti = tx.clone();
+        let on_rows: occam_pmu::cupti_pm::CuptiRowCallback = Arc::new(move |rows: &[PmuSampleRow]| {
+            let _ = tx_cupti.send(StreamMsg::CuptiRows(rows.to_vec()));
+        });
+        let rep = sample_cupti_pmu_around_streaming(
             &cupti_opts,
             Some(stop_flag.clone()),
+            Some(on_rows),
             |pass_idx, _pass_ms, ext_stop| {
                 if pass_idx == 0 {
                     run_target_window(ext_stop)?;
@@ -343,36 +584,47 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
         Some(rep)
     };
 
+    let _ = tx.send(StreamMsg::Finish);
+    drop(tx);
+    drop(tx_window);
+
+    let (mut store, mut live_stats) = flusher_handle
+        .join()
+        .map_err(|_| anyhow::anyhow!("timeline WAL flusher thread panicked"))??;
+
     let WindowOutcome {
         target_pid,
         launch_qpc,
         exit_qpc,
         exit_code,
+        interrupted,
         nvml_res,
         etw_res,
         profile_res,
         mut vk_producer_note,
     } = outcome.context("target recording window did not execute")?;
 
-    store.set_meta("target_pid", target_pid)?;
-
     let end_qpc = qpc_now().max(exit_qpc);
     let mut producer_rows: Vec<ProducerRow> = Vec::new();
     let mut gpu_name: Option<String> = None;
-    let mut fault_copied_to: Option<PathBuf> = None;
 
     {
         let mut w = store.writer()?;
         w.set_meta("start_qpc", launch_qpc)?;
         w.set_meta("end_qpc", end_qpc)?;
+        w.set_meta("target_pid", target_pid)?;
         if let Some(code) = exit_code {
             w.set_meta("exit_code", code)?;
+        }
+        if interrupted {
+            w.set_meta("interrupted", "ctrl_c")?;
         }
 
         // Process lifetime slice
         let proc_args = json!({
             "command": command_str,
             "exit_code": exit_code,
+            "interrupted": interrupted,
         });
         w.insert_slice(&SliceEvent {
             producer: "record",
@@ -386,29 +638,27 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
             args: Some(&proc_args),
         })?;
 
-        // NVML + Windows OS process telemetry
+        // NVML + Windows OS process telemetry (already streamed live into WAL!)
         let mut nvml_report_opt = None;
         match nvml_res {
             Ok(rep) => {
                 gpu_name = Some(rep.device_name.clone());
                 w.set_meta("gpu_name", &rep.device_name)?;
-                let (nvml_n, proc_n) =
-                    occam_pmu::timeline::export_nvml_and_proc_to_timeline(&rep, Some(target_pid), &mut w)?;
-                let nvml_status = if nvml_n > 0 {
+                let nvml_status = if live_stats.nvml_events > 0 {
                     ProducerStatus::Active
                 } else {
                     ProducerStatus::Skipped
                 };
                 let nvml_detail = format!("{} ({} samples)", rep.device_name, rep.sample_count);
-                w.record_producer("pmu_nvml", nvml_status, &nvml_detail, nvml_n)?;
+                w.record_producer("pmu_nvml", nvml_status, &nvml_detail, live_stats.nvml_events)?;
                 producer_rows.push(ProducerRow {
                     name: "pmu_nvml".into(),
                     status: nvml_status.as_str().into(),
                     detail: nvml_detail,
-                    event_count: nvml_n as i64,
+                    event_count: live_stats.nvml_events as i64,
                 });
 
-                let (proc_status, proc_detail) = if proc_n > 0 {
+                let (proc_status, proc_detail) = if live_stats.proc_events > 0 {
                     (
                         ProducerStatus::Active,
                         format!("Win32 page-fault/CPU/IO counters (pid={target_pid})"),
@@ -419,35 +669,40 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                         format!("no OS process samples captured for pid={target_pid}"),
                     )
                 };
-                w.record_producer("proc_os", proc_status, &proc_detail, proc_n)?;
+                w.record_producer("proc_os", proc_status, &proc_detail, live_stats.proc_events)?;
                 producer_rows.push(ProducerRow {
                     name: "proc_os".into(),
                     status: proc_status.as_str().into(),
                     detail: proc_detail,
-                    event_count: proc_n as i64,
+                    event_count: live_stats.proc_events as i64,
                 });
                 nvml_report_opt = Some(rep);
             }
             Err(e) => {
                 let msg = format!("{e:#}");
-                w.record_producer("pmu_nvml", ProducerStatus::Error, &msg, 0)?;
+                w.record_producer("pmu_nvml", ProducerStatus::Error, &msg, live_stats.nvml_events)?;
                 producer_rows.push(ProducerRow {
                     name: "pmu_nvml".into(),
                     status: "error".into(),
-                    detail: msg.clone(),
-                    event_count: 0,
+                    detail: msg,
+                    event_count: live_stats.nvml_events as i64,
                 });
-                w.record_producer("proc_os", ProducerStatus::Skipped, "nvml watcher failed", 0)?;
+                w.record_producer(
+                    "proc_os",
+                    ProducerStatus::Skipped,
+                    "nvml watcher failed",
+                    live_stats.proc_events,
+                )?;
                 producer_rows.push(ProducerRow {
                     name: "proc_os".into(),
                     status: "skipped".into(),
                     detail: "nvml watcher failed".into(),
-                    event_count: 0,
+                    event_count: live_stats.proc_events as i64,
                 });
             }
         }
 
-        // CUPTI hardware PMU
+        // CUPTI hardware PMU (already streamed live with hardware `cuptiGetTimestamp` calibration!)
         let mut cupti_report_opt = None;
         if args.no_cupti {
             w.record_producer("pmu_cupti", ProducerStatus::Skipped, "disabled by --no-cupti", 0)?;
@@ -458,21 +713,31 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                 event_count: 0,
             });
         } else if let Some(rep) = cupti_res {
+            if let Some(ref cal) = rep.clock_calibration
+                && let Ok(cal_json) = serde_json::to_string(cal)
+            {
+                w.set_meta("cupti_clock_calibration", cal_json)?;
+            }
             match rep.status {
                 PmuStatusKind::Ok => {
-                    let n = occam_pmu::timeline::export_cupti_to_timeline(&rep, Some(target_pid), &mut w)?;
+                    let cal_note = rep
+                        .clock_calibration
+                        .as_ref()
+                        .map(|c| format!(" cal={} (±{:.1}us)", c.method, c.uncertainty_us))
+                        .unwrap_or_default();
                     let detail = format!(
-                        "{} preset={} ({} samples)",
+                        "{} preset={} ({} samples){}",
                         rep.chip_name.as_deref().unwrap_or("GPU"),
                         rep.preset_or_spec,
-                        rep.total_samples
+                        rep.total_samples,
+                        cal_note
                     );
-                    w.record_producer("pmu_cupti", ProducerStatus::Active, &detail, n)?;
+                    w.record_producer("pmu_cupti", ProducerStatus::Active, &detail, live_stats.cupti_events)?;
                     producer_rows.push(ProducerRow {
                         name: "pmu_cupti".into(),
                         status: "active".into(),
                         detail,
-                        event_count: n as i64,
+                        event_count: live_stats.cupti_events as i64,
                     });
                     cupti_report_opt = Some(rep);
                 }
@@ -508,7 +773,7 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
             }
         }
 
-        // Emit bottleneck verdict instant when NVML or CUPTI produced telemetry
+        // Bottleneck verdict instant
         if nvml_report_opt.is_some() || cupti_report_opt.is_some() {
             let empty_metrics = std::collections::BTreeMap::new();
             let pmu_metrics = cupti_report_opt
@@ -516,9 +781,7 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                 .map(|c| &c.metrics)
                 .unwrap_or(&empty_metrics);
             let pmu_derived = cupti_report_opt.as_ref().map(|c| &c.derived);
-            let pmu_idle = cupti_report_opt
-                .as_ref()
-                .and_then(|c| c.idle_gaps.as_ref());
+            let pmu_idle = cupti_report_opt.as_ref().and_then(|c| c.idle_gaps.as_ref());
             let verdict = classify_bottleneck_with_context(
                 pmu_metrics,
                 pmu_derived,
@@ -580,7 +843,7 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
             }
         }
 
-        // CPU stack profiler (`occam-profile`)
+        // CPU stack profiler (already streamed live into WAL!)
         if args.no_profile {
             w.record_producer("cpu_profile", ProducerStatus::Skipped, "disabled by --no-profile", 0)?;
             producer_rows.push(ProducerRow {
@@ -591,85 +854,129 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
             });
         } else if let Some(res) = profile_res {
             match res {
-                Ok((rep, samples)) => {
-                    let n = occam_profile::export_samples_to_timeline(target_pid, &samples, &mut w)?;
+                Ok((rep, _samples)) => {
                     let detail = format!(
                         "{} samples across {} ticks (hz={})",
                         rep.total_samples, rep.ticks, rep.target_hz
                     );
-                    w.record_producer("cpu_profile", ProducerStatus::Active, &detail, n)?;
+                    w.record_producer(
+                        "cpu_profile",
+                        ProducerStatus::Active,
+                        &detail,
+                        live_stats.cpu_events,
+                    )?;
                     producer_rows.push(ProducerRow {
                         name: "cpu_profile".into(),
                         status: "active".into(),
                         detail,
-                        event_count: n as i64,
+                        event_count: live_stats.cpu_events as i64,
                     });
                 }
                 Err(e) => {
                     let detail = format!("{e:#}");
-                    w.record_producer("cpu_profile", ProducerStatus::Error, &detail, 0)?;
+                    w.record_producer("cpu_profile", ProducerStatus::Error, &detail, live_stats.cpu_events)?;
                     producer_rows.push(ProducerRow {
                         name: "cpu_profile".into(),
                         status: "error".into(),
                         detail,
-                        event_count: 0,
+                        event_count: live_stats.cpu_events as i64,
                     });
                 }
             }
         }
 
-        // Vulkan layer QPC events + fault_report.json (`vk_fault`)
-        let mut vk_events = 0u64;
+        // Final tail of Vulkan layer events + fault_report.json
         if vk_producer_note.0 == ProducerStatus::Active {
-            vk_events += occam_fault::timeline::import_layer_events_jsonl(&vk_events_path, &mut w)?;
-            let fault_json = vk_scratch.join("fault_report.json");
-            if fault_json.is_file() {
-                let rep = occam_fault::report::load_report(&fault_json)?;
-                vk_events += occam_fault::timeline::export_fault_report_to_timeline(&rep, &mut w)?;
-                // Preserve fault_report.json beside the timeline store on actual GPU fault!
-                let dst = args.out.with_extension("fault_report.json");
-                if std::fs::copy(&fault_json, &dst).is_ok() {
-                    fault_copied_to = Some(dst);
+            live_stats.vk_events += occam_fault::timeline::import_layer_events_jsonl_incremental(
+                &vk_events_path,
+                &mut live_stats.vk_byte_offset,
+                &mut w,
+            )?;
+            if !live_stats.fault_ingested {
+                let fault_json = vk_scratch.join("fault_report.json");
+                if fault_json.is_file() {
+                    let rep = occam_fault::report::load_report(&fault_json)?;
+                    live_stats.vk_events +=
+                        occam_fault::timeline::export_fault_report_to_timeline(&rep, &mut w)?;
+                    live_stats.fault_trigger_api = Some(rep.trigger_api.clone());
+                    let dst = args.out.with_extension("fault_report.json");
+                    if std::fs::copy(&fault_json, &dst).is_ok() {
+                        live_stats.fault_copied_to = Some(dst);
+                    }
+                    live_stats.fault_ingested = true;
                 }
+            }
+            if let Some(ref api) = live_stats.fault_trigger_api {
                 vk_producer_note.1 = format!(
-                    "GPU FAULT CAPTURED ({}) + {} timeline events",
-                    rep.trigger_api, vk_events
+                    "GPU FAULT CAPTURED ({api}) + {} timeline events",
+                    live_stats.vk_events
                 );
-            } else if vk_events == 0 {
+            } else if live_stats.vk_events == 0 {
                 vk_producer_note.1 =
                     "Vulkan layer armed (0 Vulkan calls observed in target)".to_string();
             } else {
-                vk_producer_note.1 =
-                    format!("Vulkan layer active ({vk_events} QPC events, no GPU fault)");
+                vk_producer_note.1 = format!(
+                    "Vulkan layer active ({} QPC events, no GPU fault)",
+                    live_stats.vk_events
+                );
             }
         }
-        w.record_producer("vk_fault", vk_producer_note.0, &vk_producer_note.1, vk_events)?;
+        w.record_producer(
+            "vk_fault",
+            vk_producer_note.0,
+            &vk_producer_note.1,
+            live_stats.vk_events,
+        )?;
         producer_rows.push(ProducerRow {
             name: "vk_fault".into(),
             status: vk_producer_note.0.as_str().into(),
             detail: vk_producer_note.1.clone(),
-            event_count: vk_events as i64,
+            event_count: live_stats.vk_events as i64,
         });
 
         w.commit()?;
     }
 
+    // Correlate Vulkan CPU submit slices -> kernel DxgKrnl GPU execution slices via shared flows!
+    let linked_flows = link_vk_submits_to_etw_gpu(&mut store)?;
+    let (corr_status, corr_detail) = if linked_flows > 0 {
+        (
+            ProducerStatus::Active,
+            format!("linked {linked_flows} Vulkan submit -> DxgKrnl GPU exec flows"),
+        )
+    } else {
+        (
+            ProducerStatus::Skipped,
+            "no overlapping vk_submit + etw_mem gpu_busy slices to link".to_string(),
+        )
+    };
+    store.record_producer("correlator", corr_status, &corr_detail, linked_flows)?;
+    producer_rows.push(ProducerRow {
+        name: "correlator".into(),
+        status: corr_status.as_str().into(),
+        detail: corr_detail,
+        event_count: linked_flows as i64,
+    });
+
+    // Checkpoint WAL cleanly so the single .sqlite file is self-contained.
+    let _ = store.db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
     let _ = std::fs::remove_dir_all(&vk_scratch);
 
     let schema = store.inspect_schema(&args.out)?;
-    let duration_ms = qpc_delta_to_ms(end_qpc - start_qpc, freq);
+    let duration_ms = qpc_delta_to_ms(end_qpc - launch_qpc, freq);
 
     if args.json {
         let summary = json!({
             "store": args.out.display().to_string(),
             "pid": target_pid,
             "exit_code": exit_code,
+            "interrupted": interrupted,
             "gpu": gpu_name,
             "qpc_freq_hz": freq,
-            "start_qpc": start_qpc,
+            "start_qpc": launch_qpc,
             "end_qpc": end_qpc,
             "duration_ms": (duration_ms * 100.0).round() / 100.0,
-            "fault_report": fault_copied_to.as_ref().map(|p| p.display().to_string()),
+            "fault_report": live_stats.fault_copied_to.as_ref().map(|p| p.display().to_string()),
             "producers": producer_rows,
             "tables": schema.tables.iter().map(|t| json!({"name": t.name, "rows": t.row_count})).collect::<Vec<_>>(),
         });
@@ -679,17 +986,18 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
 
     writeln!(
         out,
-        "OCCAM RECORD | store={} | pid={} | exit={:?} | duration={:.1}ms | qpc_freq={}Hz",
+        "OCCAM RECORD | store={} | pid={} | exit={:?}{} | duration={:.1}ms | qpc_freq={}Hz",
         args.out.display(),
         target_pid,
         exit_code,
+        if interrupted { " (Ctrl+C)" } else { "" },
         duration_ms,
         freq
     )?;
     if let Some(ref g) = gpu_name {
         writeln!(out, "GPU          | {g}")?;
     }
-    if let Some(ref fp) = fault_copied_to {
+    if let Some(ref fp) = live_stats.fault_copied_to {
         writeln!(out, "GPU FAULT    | saved fault report to {}", fp.display())?;
     }
     writeln!(out, "\nPRODUCERS:")?;
@@ -718,7 +1026,7 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
     )?;
     writeln!(
         out,
-        "NEXT         | occam schema {}  |  occam sql {} \"SELECT shape, producer, name, t_ms, value FROM timeline_events ORDER BY ts_qpc\"",
+        "NEXT         | occam schema {}  |  occam sql {} \"SELECT submit_id, vk_api, op_count, submit_t_ms, submit_cpu_ms, gpu_track, gpu_dur_ms FROM vk_submit_gpu_exec ORDER BY gpu_dur_ms DESC\"",
         args.out.display(),
         args.out.display()
     )?;

@@ -327,6 +327,9 @@ pub struct CuptiPmReport {
     pub derived: BTreeMap<String, SeriesStats>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub dropped_metrics: Vec<String>,
+    /// Hardware clock-pair calibration (`cuptiGetTimestamp` <-> QPC) metadata.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clock_calibration: Option<occam_timeline::ClockCalibrationMeta>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub samples: Vec<PmuSampleRow>,
 }
@@ -508,6 +511,7 @@ struct CuptiApi {
     profiler_deinit: unsafe extern "system" fn(*mut CuptiProfilerInitParams) -> c_int,
     device_get_chip_name: unsafe extern "system" fn(*mut CuptiDeviceGetChipNameParams) -> c_int,
     get_result_string: Option<unsafe extern "system" fn(c_int, *mut *const c_char) -> c_int>,
+    get_timestamp: Option<unsafe extern "system" fn(*mut u64) -> c_int>,
     host_init: unsafe extern "system" fn(*mut CuptiProfilerHostInitParams) -> c_int,
     host_deinit: unsafe extern "system" fn(*mut CuptiProfilerHostDeinitParams) -> c_int,
     host_get_base_metrics:
@@ -669,6 +673,7 @@ impl CuptiApi {
                     continue;
                 };
                 let get_result_string = get_fn(lib.0, windows::core::s!("cuptiGetResultString"));
+                let get_timestamp = get_fn(lib.0, windows::core::s!("cuptiGetTimestamp"));
                 let pm_get_counter_availability =
                     get_fn(lib.0, windows::core::s!("cuptiPmSamplingGetCounterAvailability"));
 
@@ -680,6 +685,7 @@ impl CuptiApi {
                     profiler_deinit,
                     device_get_chip_name,
                     get_result_string,
+                    get_timestamp,
                     host_init,
                     host_deinit,
                     host_get_base_metrics,
@@ -732,6 +738,18 @@ impl CuptiApi {
             }
         }
         format!("CUPTI_ERROR({rc})")
+    }
+
+    /// Synchronous hardware timestamp query (`cuptiGetTimestamp`) in the exact same
+    /// nanosecond clock domain as CUPTI PM sampling records.
+    fn get_timestamp(&self) -> Option<u64> {
+        let f = self.get_timestamp?;
+        let mut ts = 0u64;
+        if unsafe { f(&mut ts) } == CUPTI_SUCCESS && ts > 0 {
+            Some(ts)
+        } else {
+            None
+        }
     }
 
     fn chip_name(&self, device_index: u32) -> Result<String> {
@@ -1334,6 +1352,8 @@ pub fn sample_cupti_pmu(
     .unwrap_or_else(|e| error_report(PmuStatusKind::Error, format!("{e:#}"), None, None, opts))
 }
 
+pub type CuptiRowCallback = Arc<dyn Fn(&[PmuSampleRow]) + Send + Sync>;
+
 /// Run CUPTI PM sampling across 1 or more passes, invoking `run_window(pass_idx, pass_ms, stop_flag)`
 /// strictly AFTER `cuptiPmSamplingStart` and BEFORE `cuptiPmSamplingStop`.
 /// This guarantees zero overlap between CUPTI session init/teardown and in-process Vulkan submits.
@@ -1342,6 +1362,20 @@ pub fn sample_cupti_pmu(
 pub fn sample_cupti_pmu_around<F>(
     opts: &PmuCaptureOptions,
     stop_flag: Option<Arc<AtomicBool>>,
+    run_window: F,
+) -> Result<CuptiPmReport>
+where
+    F: FnMut(usize, u64, &Option<Arc<AtomicBool>>) -> Result<()>,
+{
+    sample_cupti_pmu_around_streaming(opts, stop_flag, None, run_window)
+}
+
+/// Same as [`sample_cupti_pmu_around`], but streams hardware-calibrated [`PmuSampleRow`] batches
+/// incrementally via `on_rows` as soon as the background decode thread drains them.
+pub fn sample_cupti_pmu_around_streaming<F>(
+    opts: &PmuCaptureOptions,
+    stop_flag: Option<Arc<AtomicBool>>,
+    on_rows: Option<CuptiRowCallback>,
     mut run_window: F,
 ) -> Result<CuptiPmReport>
 where
@@ -1367,6 +1401,7 @@ where
                 metrics: BTreeMap::new(),
                 derived: BTreeMap::new(),
                 dropped_metrics: Vec::new(),
+                clock_calibration: None,
                 samples: Vec::new(),
             });
         }
@@ -1412,6 +1447,7 @@ where
     let mut all_derived: BTreeMap<String, Vec<(f64, bool)>> = BTreeMap::new();
     let mut gr_segments: Vec<Vec<(f64, f64)>> = Vec::new();
     let mut all_samples: Vec<PmuSampleRow> = Vec::new();
+    let mut last_clock_cal: Option<occam_timeline::ClockCalibrationMeta> = None;
     let mut dropped_all: Vec<String> = Vec::new();
     let mut total_samples = 0usize;
     let mut active_samples = 0usize;
@@ -1445,6 +1481,7 @@ where
             pass_idx,
             per_pass_ms,
             opts.include_samples,
+            on_rows.clone(),
             &stop_flag,
             &mut run_window,
         );
@@ -1468,6 +1505,9 @@ where
                 }
                 if opts.include_samples {
                     all_samples.extend(out.rows);
+                }
+                if out.clock_calibration.is_some() {
+                    last_clock_cal = out.clock_calibration;
                 }
             }
             Err(PassErr::Workload(we)) => return Err(we),
@@ -1528,6 +1568,7 @@ where
         metrics,
         derived,
         dropped_metrics: dropped_all,
+        clock_calibration: last_clock_cal,
         samples: all_samples,
     })
 }
@@ -1691,6 +1732,7 @@ struct PassOutput {
     per_metric: BTreeMap<String, Vec<(f64, bool)>>,
     gr_timeline: Vec<(f64, f64)>,
     rows: Vec<PmuSampleRow>,
+    clock_calibration: Option<occam_timeline::ClockCalibrationMeta>,
 }
 
 struct SendPtr(*mut c_void);
@@ -1717,6 +1759,7 @@ fn run_single_pass_around<F>(
     pass_idx: usize,
     duration_ms: u64,
     include_samples: bool,
+    on_rows: Option<CuptiRowCallback>,
     external_stop: &Option<Arc<AtomicBool>>,
     run_window: &mut F,
 ) -> std::result::Result<PassOutput, PassErr>
@@ -1818,6 +1861,7 @@ where
     }
 
     // Start hardware PM sampling
+    let qpc_freq = occam_timeline::qpc_freq();
     let pass_start_qpc = occam_timeline::qpc_now();
     let mut ss_p = CuptiPmSamplingObjectParams {
         struct_size: std::mem::size_of::<CuptiPmSamplingObjectParams>(),
@@ -1830,6 +1874,12 @@ where
         return Err(PassErr::Cupti(s, d));
     }
 
+    // Tight hardware clock-pair anchor (`cuptiGetTimestamp` <-> `QueryPerformanceCounter`)
+    // sampled immediately after `pm_start` so streamed samples have sub-10us QPC calibration.
+    let start_pair = occam_timeline::sample_clock_pair(|| api.get_timestamp(), 5);
+    let live_cal = start_pair.map(|p| occam_timeline::NsToQpcCalibration::from_pair(p, qpc_freq));
+    let capture_rows = include_samples || on_rows.is_some();
+
     // Background decode thread continuously drains the HW buffer into evaluated metric vectors
     let decode_stop = Arc::new(AtomicBool::new(false));
     let decode_stop_bg = decode_stop.clone();
@@ -1837,6 +1887,7 @@ where
     let metrics_bg = metrics.to_vec();
     let pm_ptr = SendPtr(pm_obj);
     let host_ptr = SendPtr(host);
+    let on_rows_bg = on_rows;
 
     let decode_thread = std::thread::spawn(move || -> std::result::Result<PassOutput, String> {
         let pm_obj = pm_ptr.as_ptr();
@@ -1902,6 +1953,11 @@ where
             }
 
             let completed = info_p.num_completed_samples;
+            let mut batch_stream: Vec<PmuSampleRow> = if on_rows_bg.is_some() {
+                Vec::with_capacity(completed)
+            } else {
+                Vec::new()
+            };
             for idx in 0..completed {
                 let mut si_p = CuptiPmSamplingCounterDataGetSampleInfoParams {
                     struct_size: std::mem::size_of::<CuptiPmSamplingCounterDataGetSampleInfoParams>(),
@@ -1947,7 +2003,7 @@ where
                     active_count += 1;
                 }
 
-                let mut row_map = if include_samples {
+                let mut row_map = if capture_rows {
                     Some(BTreeMap::new())
                 } else {
                     None
@@ -1962,14 +2018,34 @@ where
                     }
                 }
                 if let Some(rm) = row_map {
-                    rows.push(PmuSampleRow {
-                        start_qpc: 0,
-                        end_qpc: 0,
+                    let (start_qpc, end_qpc) = if let Some(cal) = live_cal {
+                        (
+                            cal.to_qpc(si_p.start_timestamp),
+                            cal.to_qpc(si_p.end_timestamp.max(si_p.start_timestamp)),
+                        )
+                    } else {
+                        (0, 0)
+                    };
+                    let row = PmuSampleRow {
+                        start_qpc,
+                        end_qpc,
                         start_ns: si_p.start_timestamp,
                         end_ns: si_p.end_timestamp,
                         values: rm,
-                    });
+                    };
+                    if include_samples {
+                        rows.push(row.clone());
+                    }
+                    if on_rows_bg.is_some() {
+                        batch_stream.push(row);
+                    }
                 }
+            }
+
+            if !batch_stream.is_empty()
+                && let Some(ref cb) = on_rows_bg
+            {
+                cb(&batch_stream);
             }
 
             if completed > 0 {
@@ -2005,14 +2081,16 @@ where
             per_metric,
             gr_timeline,
             rows,
+            clock_calibration: None,
         })
     });
 
     // Execute caller workload strictly inside the active PM sampling window
     let work_res = run_window(pass_idx, duration_ms, external_stop);
 
+    // Sample the closing hardware clock pair strictly before `pm_stop` / teardown.
+    let end_pair = occam_timeline::sample_clock_pair(|| api.get_timestamp(), 5);
     let _ = unsafe { (api.pm_stop)(&mut ss_p) };
-    let pass_end_qpc = occam_timeline::qpc_now();
     decode_stop.store(true, Ordering::Relaxed);
 
     let mut out = decode_thread
@@ -2020,17 +2098,43 @@ where
         .map_err(|_| PassErr::Cupti(PmuStatusKind::Error, "PMU decode thread panicked".to_string()))?
         .map_err(|e| PassErr::Cupti(PmuStatusKind::Error, e))?;
 
-    if !out.rows.is_empty() {
-        let freq = occam_timeline::qpc_freq();
-        let first_ns = out.rows.first().map(|r| r.start_ns).unwrap_or(0);
-        let last_ns = out.rows.last().map(|r| r.end_ns.max(r.start_ns)).unwrap_or(first_ns);
-        let cal = occam_timeline::NsToQpcCalibration::from_window(
-            pass_start_qpc,
-            pass_end_qpc,
-            first_ns,
-            last_ns,
-            freq,
-        );
+    let (cal_opt, method) = match (start_pair, end_pair) {
+        (Some(sp), Some(ep)) => {
+            let cal = occam_timeline::NsToQpcCalibration::from_pair_endpoints(sp, ep, qpc_freq);
+            let m = if cal.two_point {
+                "cupti_get_timestamp_2pt"
+            } else {
+                "cupti_get_timestamp_1pt"
+            };
+            (Some(cal), m)
+        }
+        (Some(sp), None) => (
+            Some(occam_timeline::NsToQpcCalibration::from_pair(sp, qpc_freq)),
+            "cupti_get_timestamp_1pt",
+        ),
+        (None, Some(ep)) => (
+            Some(occam_timeline::NsToQpcCalibration::from_pair(ep, qpc_freq)),
+            "cupti_get_timestamp_1pt",
+        ),
+        (None, None) => {
+            let first_ns = out.rows.first().map(|r| r.start_ns).unwrap_or(0);
+            if first_ns > 0 {
+                (
+                    Some(occam_timeline::NsToQpcCalibration::from_start_fallback(
+                        pass_start_qpc,
+                        first_ns,
+                        qpc_freq,
+                    )),
+                    "uncalibrated_start_fallback",
+                )
+            } else {
+                (None, "none")
+            }
+        }
+    };
+
+    if let Some(cal) = cal_opt {
+        out.clock_calibration = Some(cal.meta(method));
         for row in &mut out.rows {
             row.start_qpc = cal.to_qpc(row.start_ns);
             row.end_qpc = cal.to_qpc(row.end_ns.max(row.start_ns));
@@ -2093,6 +2197,7 @@ fn error_report(
         metrics: BTreeMap::new(),
         derived: BTreeMap::new(),
         dropped_metrics: Vec::new(),
+        clock_calibration: None,
         samples: Vec::new(),
     }
 }

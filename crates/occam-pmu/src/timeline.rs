@@ -5,15 +5,14 @@ use anyhow::Result;
 use occam_timeline::{CounterEvent, InstantEvent, SliceEvent, TimelineWriter};
 use serde_json::json;
 
-use crate::cupti_pm::CuptiPmReport;
+use crate::cupti_pm::{CuptiPmReport, PmuSampleRow};
 use crate::diagnose::DiagnoseVerdict;
-use crate::nvml_watch::NvmlWatchReport;
+use crate::nvml_watch::{NvmlSample, NvmlWatchReport};
 
-/// Export NVML GPU telemetry counters (`producer = "pmu_nvml"`) and Windows OS process
-/// telemetry counters (`producer = "proc_os"`) into `writer`.
+/// Export a single NVML + Windows OS process sample into `writer` (for incremental WAL streaming).
 /// Returns `(nvml_events_written, proc_events_written)`.
-pub fn export_nvml_and_proc_to_timeline(
-    nvml: &NvmlWatchReport,
+pub fn export_nvml_sample_to_timeline(
+    s: &NvmlSample,
     pid: Option<u32>,
     writer: &mut TimelineWriter<'_>,
 ) -> Result<(u64, u64)> {
@@ -44,65 +43,81 @@ pub fn export_nvml_and_proc_to_timeline(
         Ok(())
     };
 
-    for s in &nvml.samples {
-        let ts = s.ts_qpc;
-        push_nvml(writer, ts, "gpu.sm_util_pct", s.sm_util_pct.map(f64::from), "%")?;
-        push_nvml(writer, ts, "gpu.mem_util_pct", s.mem_util_pct.map(f64::from), "%")?;
-        push_nvml(writer, ts, "gpu.pcie_rx_gb_s", s.pcie_rx_gb_s, "GB/s")?;
-        push_nvml(writer, ts, "gpu.pcie_tx_gb_s", s.pcie_tx_gb_s, "GB/s")?;
-        push_nvml(writer, ts, "gpu.clock_gr_mhz", s.graphics_clock_mhz.map(f64::from), "MHz")?;
-        push_nvml(writer, ts, "gpu.clock_mem_mhz", s.memory_clock_mhz.map(f64::from), "MHz")?;
-        push_nvml(writer, ts, "gpu.power_w", s.power_watts, "W")?;
-        push_nvml(writer, ts, "gpu.temp_c", s.temperature_c.map(f64::from), "C")?;
-        push_nvml(writer, ts, "gpu.vram_used_mib", s.vram_used_mib, "MiB")?;
-        push_nvml(writer, ts, "gpu.bar1_used_mib", s.bar1_used_mib, "MiB")?;
-        push_nvml(writer, ts, "gpu.shared_ddr5_mib", s.dxgi_non_local_used_mib, "MiB")?;
-        push_nvml(writer, ts, "gpu.pid_vram_mib", s.pid_vram_mib, "MiB")?;
-        push_nvml(writer, ts, "gpu.pid_non_local_mib", s.pid_non_local_mib, "MiB")?;
+    let ts = s.ts_qpc;
+    push_nvml(writer, ts, "gpu.sm_util_pct", s.sm_util_pct.map(f64::from), "%")?;
+    push_nvml(writer, ts, "gpu.mem_util_pct", s.mem_util_pct.map(f64::from), "%")?;
+    push_nvml(writer, ts, "gpu.pcie_rx_gb_s", s.pcie_rx_gb_s, "GB/s")?;
+    push_nvml(writer, ts, "gpu.pcie_tx_gb_s", s.pcie_tx_gb_s, "GB/s")?;
+    push_nvml(writer, ts, "gpu.clock_gr_mhz", s.graphics_clock_mhz.map(f64::from), "MHz")?;
+    push_nvml(writer, ts, "gpu.clock_mem_mhz", s.memory_clock_mhz.map(f64::from), "MHz")?;
+    push_nvml(writer, ts, "gpu.power_w", s.power_watts, "W")?;
+    push_nvml(writer, ts, "gpu.temp_c", s.temperature_c.map(f64::from), "C")?;
+    push_nvml(writer, ts, "gpu.vram_used_mib", s.vram_used_mib, "MiB")?;
+    push_nvml(writer, ts, "gpu.bar1_used_mib", s.bar1_used_mib, "MiB")?;
+    push_nvml(writer, ts, "gpu.shared_ddr5_mib", s.dxgi_non_local_used_mib, "MiB")?;
+    push_nvml(writer, ts, "gpu.pid_vram_mib", s.pid_vram_mib, "MiB")?;
+    push_nvml(writer, ts, "gpu.pid_non_local_mib", s.pid_non_local_mib, "MiB")?;
 
-        if let Some(ref p) = s.proc {
-            let pts = if p.ts_qpc != 0 { p.ts_qpc } else { ts };
-            let mut push_proc = |name: &str, val: Option<f64>, unit: &str| -> Result<()> {
-                if let Some(v) = val
-                    && v.is_finite()
-                {
-                    writer.insert_counter(&CounterEvent {
-                        producer: "proc_os",
-                        name,
-                        pid,
-                        tid: None,
-                        ts_qpc: pts,
-                        value: v,
-                        unit: Some(unit),
-                        args: None,
-                    })?;
-                    proc_written += 1;
-                }
-                Ok(())
-            };
-            push_proc("proc.page_faults_per_sec", p.page_faults_per_sec, "faults/s")?;
-            push_proc("proc.kernel_cpu_pct", p.kernel_cpu_pct, "%")?;
-            push_proc("proc.user_cpu_pct", p.user_cpu_pct, "%")?;
-            push_proc("proc.total_cpu_pct", p.total_cpu_pct, "%")?;
-            push_proc("proc.kernel_share_pct", p.kernel_share_pct, "%")?;
-            push_proc("proc.working_set_mib", p.working_set_mib, "MiB")?;
-            push_proc("proc.private_commit_mib", p.private_commit_mib, "MiB")?;
-            push_proc("proc.io_read_mb_s", p.io_read_mb_s, "MB/s")?;
-            push_proc("proc.io_write_mb_s", p.io_write_mb_s, "MB/s")?;
-        }
+    if let Some(ref p) = s.proc {
+        let pts = if p.ts_qpc != 0 { p.ts_qpc } else { ts };
+        let mut push_proc = |name: &str, val: Option<f64>, unit: &str| -> Result<()> {
+            if let Some(v) = val
+                && v.is_finite()
+            {
+                writer.insert_counter(&CounterEvent {
+                    producer: "proc_os",
+                    name,
+                    pid,
+                    tid: None,
+                    ts_qpc: pts,
+                    value: v,
+                    unit: Some(unit),
+                    args: None,
+                })?;
+                proc_written += 1;
+            }
+            Ok(())
+        };
+        push_proc("proc.page_faults_per_sec", p.page_faults_per_sec, "faults/s")?;
+        push_proc("proc.kernel_cpu_pct", p.kernel_cpu_pct, "%")?;
+        push_proc("proc.user_cpu_pct", p.user_cpu_pct, "%")?;
+        push_proc("proc.total_cpu_pct", p.total_cpu_pct, "%")?;
+        push_proc("proc.kernel_share_pct", p.kernel_share_pct, "%")?;
+        push_proc("proc.working_set_mib", p.working_set_mib, "MiB")?;
+        push_proc("proc.private_commit_mib", p.private_commit_mib, "MiB")?;
+        push_proc("proc.io_read_mb_s", p.io_read_mb_s, "MB/s")?;
+        push_proc("proc.io_write_mb_s", p.io_write_mb_s, "MB/s")?;
     }
 
     Ok((nvml_written, proc_written))
 }
 
+/// Export NVML GPU telemetry counters (`producer = "pmu_nvml"`) and Windows OS process
+/// telemetry counters (`producer = "proc_os"`) into `writer`.
+/// Returns `(nvml_events_written, proc_events_written)`.
+pub fn export_nvml_and_proc_to_timeline(
+    nvml: &NvmlWatchReport,
+    pid: Option<u32>,
+    writer: &mut TimelineWriter<'_>,
+) -> Result<(u64, u64)> {
+    let mut nvml_written = 0u64;
+    let mut proc_written = 0u64;
+    for s in &nvml.samples {
+        let (n, p) = export_nvml_sample_to_timeline(s, pid, writer)?;
+        nvml_written += n;
+        proc_written += p;
+    }
+    Ok((nvml_written, proc_written))
+}
+
 /// Export calibrated CUPTI hardware PMU counter rows (`producer = "pmu_cupti"`) into `writer`.
-pub fn export_cupti_to_timeline(
-    cupti: &CuptiPmReport,
+pub fn export_cupti_rows_to_timeline(
+    rows: &[PmuSampleRow],
     pid: Option<u32>,
     writer: &mut TimelineWriter<'_>,
 ) -> Result<u64> {
     let mut written = 0u64;
-    for row in &cupti.samples {
+    for row in rows {
         let ts = if row.end_qpc != 0 { row.end_qpc } else { row.start_qpc };
         let dur_qpc = row.end_qpc.saturating_sub(row.start_qpc).max(0);
         if dur_qpc > 0 && row.values.contains_key("gr__cycles_active.avg.pct_of_peak_sustained_elapsed") {
@@ -146,6 +161,15 @@ pub fn export_cupti_to_timeline(
         }
     }
     Ok(written)
+}
+
+/// Export all calibrated CUPTI rows from a `CuptiPmReport` into `writer`.
+pub fn export_cupti_to_timeline(
+    cupti: &CuptiPmReport,
+    pid: Option<u32>,
+    writer: &mut TimelineWriter<'_>,
+) -> Result<u64> {
+    export_cupti_rows_to_timeline(&cupti.samples, pid, writer)
 }
 
 /// Record the bottleneck verdict as a summary instant at `ts_qpc`.

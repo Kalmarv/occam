@@ -1,10 +1,10 @@
 //! Export `occam-fault` reports and live Vulkan layer QPC events into `occam-timeline`.
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::Path;
 
 use anyhow::Result;
-use occam_timeline::{FlowEvent, FlowPhase, InstantEvent, TimelineWriter};
+use occam_timeline::{FlowEvent, FlowPhase, InstantEvent, SliceEvent, TimelineWriter};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -15,6 +15,8 @@ use crate::report::FaultReport;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LayerTimelineEvent {
     pub ts_qpc: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dur_qpc: Option<i64>,
     pub pid: u32,
     pub tid: u32,
     pub category: String,
@@ -36,18 +38,41 @@ pub fn import_layer_events_jsonl(
     path: &Path,
     writer: &mut TimelineWriter<'_>,
 ) -> Result<u64> {
+    let mut offset = 0u64;
+    import_layer_events_jsonl_incremental(path, &mut offset, writer)
+}
+
+/// Incrementally tail newly appended complete JSONL lines from `path` starting at `*byte_offset`.
+/// Safe to call repeatedly every ~250ms while the target process is running (or hung!).
+pub fn import_layer_events_jsonl_incremental(
+    path: &Path,
+    byte_offset: &mut u64,
+    writer: &mut TimelineWriter<'_>,
+) -> Result<u64> {
     if !path.is_file() {
         return Ok(0);
     }
-    let file = std::fs::File::open(path)?;
-    let reader = BufReader::new(file);
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    if len <= *byte_offset {
+        return Ok(0);
+    }
+    file.seek(SeekFrom::Start(*byte_offset))?;
+    let mut reader = BufReader::new(file);
     let mut written = 0u64;
+    let mut line = String::new();
 
-    for line in reader.lines() {
-        let line = match line {
-            Ok(l) => l,
-            Err(_) => continue,
-        };
+    loop {
+        line.clear();
+        let n = reader.read_line(&mut line)?;
+        if n == 0 {
+            break;
+        }
+        // Only consume complete newline-terminated lines so we never drop a partial write.
+        if !line.ends_with('\n') {
+            break;
+        }
+        *byte_offset += n as u64;
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -55,37 +80,56 @@ pub fn import_layer_events_jsonl(
         let Ok(ev) = serde_json::from_str::<LayerTimelineEvent>(trimmed) else {
             continue;
         };
+        let queue_hex = ev.queue.map(|q| format!("0x{q:x}"));
         let args = json!({
-            "queue": ev.queue.map(|q| format!("0x{q:x}")),
+            "queue": queue_hex,
             "submit_id": ev.submit_id,
             "op_count": ev.op_count,
             "result": ev.result,
             "detail": ev.detail,
         });
-        let inst_id = writer.insert_instant(&InstantEvent {
-            producer: "vk_fault",
-            category: &ev.category,
-            name: &ev.name,
-            pid: Some(ev.pid),
-            tid: (ev.tid != 0).then_some(ev.tid),
-            ts_qpc: ev.ts_qpc,
-            args: Some(&args),
-        })?;
-        written += 1;
+
+        let (ref_table, ref_id) = if let Some(dur) = ev.dur_qpc {
+            let sid = writer.insert_slice(&SliceEvent {
+                producer: "vk_fault",
+                category: &ev.category,
+                name: &ev.name,
+                pid: Some(ev.pid),
+                tid: (ev.tid != 0).then_some(ev.tid),
+                track: queue_hex.as_deref(),
+                ts_qpc: ev.ts_qpc,
+                dur_qpc: dur.max(0),
+                args: Some(&args),
+            })?;
+            written += 1;
+            ("slices", sid)
+        } else {
+            let iid = writer.insert_instant(&InstantEvent {
+                producer: "vk_fault",
+                category: &ev.category,
+                name: &ev.name,
+                pid: Some(ev.pid),
+                tid: (ev.tid != 0).then_some(ev.tid),
+                ts_qpc: ev.ts_qpc,
+                args: Some(&args),
+            })?;
+            written += 1;
+            ("instants", iid)
+        };
 
         if let Some(sub_id) = ev.submit_id {
             let flow_key = format!("vk_submit:{}:{sub_id}", ev.pid);
             writer.insert_flow(&FlowEvent {
                 producer: "vk_fault",
                 category: "vk_submit",
-                name: &ev.name,
+                name: "submit_to_gpu",
                 flow_key: &flow_key,
                 phase: FlowPhase::Start,
                 pid: Some(ev.pid),
                 tid: (ev.tid != 0).then_some(ev.tid),
                 ts_qpc: ev.ts_qpc,
-                ref_table: Some("instants"),
-                ref_id: Some(inst_id),
+                ref_table: Some(ref_table),
+                ref_id: Some(ref_id),
                 args: Some(&args),
             })?;
             written += 1;
@@ -273,8 +317,8 @@ mod tests {
             w.commit().unwrap();
         }
         let page = store
-            .query_bounded("SELECT producer, category, name, ts_qpc FROM instants ORDER BY ts_qpc", 50, 0)
-            .expect("query instants");
+            .query_bounded("SELECT producer, category, name, ts_qpc FROM timeline_events ORDER BY ts_qpc", 50, 0)
+            .expect("query timeline_events");
         assert!(page.returned >= 4);
 
         let _ = std::fs::remove_dir_all(&dir);

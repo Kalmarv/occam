@@ -52,6 +52,52 @@ pub struct ProducerRow {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EventVocabRow {
+    pub producer: String,
+    pub category: String,
+    pub name: String,
+    pub count: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CounterVocabRow {
+    pub producer: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    pub count: i64,
+    pub min: f64,
+    pub avg: f64,
+    pub max: f64,
+}
+
+/// Precomputed vocabulary catalog so agents know every available category, event name,
+/// and counter series from `occam schema` without running extra `SELECT DISTINCT` queries.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CatalogSummary {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slices: Vec<EventVocabRow>,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub slices_more: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub instants: Vec<EventVocabRow>,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub instants_more: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counters: Vec<CounterVocabRow>,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub counters_more: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flows: Vec<EventVocabRow>,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub flows_more: usize,
+}
+
+fn is_zero_usize(v: &usize) -> bool {
+    *v == 0
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SchemaSummary {
     pub path: String,
     pub application_id: i64,
@@ -61,6 +107,8 @@ pub struct SchemaSummary {
     pub meta: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub producers: Vec<ProducerRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog: Option<CatalogSummary>,
     pub tables: Vec<TableInfo>,
     pub views: Vec<ViewInfo>,
     pub indexes: Vec<String>,
@@ -250,6 +298,12 @@ pub fn inspect_schema(db: &Connection, path: &Path) -> Result<SchemaSummary> {
         }
     }
 
+    let catalog = if is_occam_timeline {
+        Some(build_catalog(db))
+    } else {
+        None
+    };
+
     Ok(SchemaSummary {
         path: path.display().to_string(),
         application_id,
@@ -257,10 +311,99 @@ pub fn inspect_schema(db: &Connection, path: &Path) -> Result<SchemaSummary> {
         is_occam_timeline,
         meta,
         producers,
+        catalog,
         tables,
         views,
         indexes,
     })
+}
+
+fn build_catalog(db: &Connection) -> CatalogSummary {
+    const MAX_VOCAB_ROWS: usize = 25;
+    let query_vocab = |sql: &str| -> (Vec<EventVocabRow>, usize) {
+        let mut rows_out = Vec::new();
+        let mut extra = 0usize;
+        if let Ok(mut stmt) = db.prepare(sql)
+            && let Ok(rows) = stmt.query_map([], |r| {
+                Ok(EventVocabRow {
+                    producer: r.get(0)?,
+                    category: r.get(1)?,
+                    name: r.get(2)?,
+                    count: r.get(3)?,
+                })
+            })
+        {
+            for r in rows.flatten() {
+                if rows_out.len() < MAX_VOCAB_ROWS {
+                    rows_out.push(r);
+                } else {
+                    extra += 1;
+                }
+            }
+        }
+        (rows_out, extra)
+    };
+
+    let (slices, slices_more) = query_vocab(
+        "SELECT producer, category, name, COUNT(*) AS n
+         FROM slices
+         GROUP BY producer, category, name
+         ORDER BY producer, category, n DESC, name",
+    );
+    // Group high-cardinality instant categories (like per-symbol cpu_profile) cleanly by showing
+    // top entries per table while reporting exact remaining unique count.
+    let (instants, instants_more) = query_vocab(
+        "SELECT producer, category,
+                CASE WHEN producer = 'cpu_profile' THEN '<symbolized_frames>' ELSE name END AS vname,
+                COUNT(*) AS n
+         FROM instants
+         GROUP BY producer, category, vname
+         ORDER BY producer, category, n DESC, vname",
+    );
+    let (flows, flows_more) = query_vocab(
+        "SELECT producer, category, name || ':' || phase, COUNT(*) AS n
+         FROM flows
+         GROUP BY producer, category, name, phase
+         ORDER BY producer, category, n DESC, name, phase",
+    );
+
+    let mut counters = Vec::new();
+    let mut counters_more = 0usize;
+    if let Ok(mut stmt) = db.prepare(
+        "SELECT producer, name, unit, COUNT(*), MIN(value), AVG(value), MAX(value)
+         FROM counters
+         GROUP BY producer, name, unit
+         ORDER BY producer, name",
+    ) && let Ok(rows) = stmt.query_map([], |r| {
+        Ok(CounterVocabRow {
+            producer: r.get(0)?,
+            name: r.get(1)?,
+            unit: r.get(2)?,
+            count: r.get(3)?,
+            min: r.get(4)?,
+            avg: r.get(5)?,
+            max: r.get(6)?,
+        })
+    }) {
+        for r in rows.flatten() {
+            if counters.len() < 40 {
+                counters.push(r);
+            } else {
+                counters_more += 1;
+            }
+        }
+    }
+
+    CatalogSummary {
+        slices,
+        slices_more,
+        instants,
+        instants_more,
+        counters,
+        counters_more,
+        flows,
+        flows_more,
+    }
 }
 
 /// Format a `QueryPage` as a compact, fixed-width terminal table with paging footer.
@@ -391,6 +534,63 @@ pub fn format_schema_text(schema: &SchemaSummary) -> String {
                     "  {:<14} {:<8} events={:<8} {}",
                     p.name, p.status, p.event_count, p.detail
                 );
+            }
+        }
+    }
+
+    if let Some(ref cat) = schema.catalog {
+        let _ = writeln!(&mut out, "\nCATALOG (vocabulary):");
+        if !cat.slices.is_empty() {
+            let _ = writeln!(&mut out, "  slices:");
+            for r in &cat.slices {
+                let _ = writeln!(
+                    &mut out,
+                    "    {:<12} {:<14} {:<30} n={}",
+                    r.producer, r.category, r.name, r.count
+                );
+            }
+            if cat.slices_more > 0 {
+                let _ = writeln!(&mut out, "    ... (+{} more distinct slice names)", cat.slices_more);
+            }
+        }
+        if !cat.instants.is_empty() {
+            let _ = writeln!(&mut out, "  instants:");
+            for r in &cat.instants {
+                let _ = writeln!(
+                    &mut out,
+                    "    {:<12} {:<14} {:<30} n={}",
+                    r.producer, r.category, r.name, r.count
+                );
+            }
+            if cat.instants_more > 0 {
+                let _ = writeln!(&mut out, "    ... (+{} more distinct instant names)", cat.instants_more);
+            }
+        }
+        if !cat.counters.is_empty() {
+            let _ = writeln!(&mut out, "  counters:");
+            for r in &cat.counters {
+                let unit = r.unit.as_deref().unwrap_or("");
+                let _ = writeln!(
+                    &mut out,
+                    "    {:<12} {:<30} {:<8} n={:<6} min={:.2} avg={:.2} max={:.2}",
+                    r.producer, r.name, unit, r.count, r.min, r.avg, r.max
+                );
+            }
+            if cat.counters_more > 0 {
+                let _ = writeln!(&mut out, "    ... (+{} more distinct counters)", cat.counters_more);
+            }
+        }
+        if !cat.flows.is_empty() {
+            let _ = writeln!(&mut out, "  flows:");
+            for r in &cat.flows {
+                let _ = writeln!(
+                    &mut out,
+                    "    {:<12} {:<14} {:<30} n={}",
+                    r.producer, r.category, r.name, r.count
+                );
+            }
+            if cat.flows_more > 0 {
+                let _ = writeln!(&mut out, "    ... (+{} more distinct flow kinds)", cat.flows_more);
             }
         }
     }

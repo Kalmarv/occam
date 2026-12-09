@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
-pub use win::{run_sampler, run_sampler_with_stop};
+pub use win::{run_sampler, run_sampler_streaming, run_sampler_with_stop};
 
 #[derive(Clone, Debug)]
 pub struct ProfileOptions {

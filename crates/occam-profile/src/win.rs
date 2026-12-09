@@ -251,6 +251,19 @@ pub fn run_sampler_with_stop(
     opts: &ProfileOptions,
     stop_flag: Option<Arc<AtomicBool>>,
 ) -> Result<(ProfileReport, Vec<SampleRecord>)> {
+    run_sampler_streaming(opts, stop_flag, None::<fn(&[SampleRecord])>)
+}
+
+/// Run the Windows CPU sampler, streaming newly symbolized [`SampleRecord`] batches
+/// every ~250ms via `on_batch` so crash-safe WAL timelines keep live CPU stacks even on hangs.
+pub fn run_sampler_streaming<F>(
+    opts: &ProfileOptions,
+    stop_flag: Option<Arc<AtomicBool>>,
+    mut on_batch: Option<F>,
+) -> Result<(ProfileReport, Vec<SampleRecord>)>
+where
+    F: FnMut(&[SampleRecord]),
+{
     let mut child_opt: Option<Child> = None;
     let pid = if let Some(pid) = opts.pid {
         pid
@@ -292,6 +305,14 @@ pub fn run_sampler_with_stop(
     let mut raw_ip_stacks: Vec<(i64, u32, Vec<u64>)> = Vec::new();
     let mut ticks = 0u64;
     let mut skipped_idle = 0u64;
+
+    // Live symbolization caches when streaming incrementally so samples hit disk during long runs/hangs.
+    let mut modules = enumerate_modules(pid).unwrap_or_default();
+    let mut sym_cache: HashMap<String, Option<SymbolIndex>> = HashMap::new();
+    let mut addr_cache: HashMap<u64, ResolvedFrame> = HashMap::new();
+    let mut streamed_records: Vec<SampleRecord> = Vec::new();
+    let mut last_stream_flush = Instant::now();
+    let mut last_mod_refresh = Instant::now();
 
     // Warm up thread cycle baseline on tick 0 if sampling active CPU threads only.
     if !opts.all_threads {
@@ -371,6 +392,43 @@ pub fn run_sampler_with_stop(
             }
         }
 
+        if let Some(ref mut cb) = on_batch
+            && !raw_ip_stacks.is_empty()
+            && last_stream_flush.elapsed() >= Duration::from_millis(250)
+        {
+            if last_mod_refresh.elapsed() >= Duration::from_secs(2)
+                && let Ok(fresh) = enumerate_modules(pid)
+                && fresh.len() != modules.len()
+            {
+                modules = fresh;
+                addr_cache.clear();
+                last_mod_refresh = Instant::now();
+            }
+            let batch_raw = std::mem::take(&mut raw_ip_stacks);
+            let mut batch_resolved = Vec::with_capacity(batch_raw.len());
+            for (ts_qpc, tid, stack) in batch_raw {
+                let frames: Vec<ResolvedFrame> = stack
+                    .into_iter()
+                    .map(|ip| {
+                        addr_cache
+                            .entry(ip)
+                            .or_insert_with(|| {
+                                resolve_ip(ip, &modules, &opts.sym_paths, opts.raw_rva, &mut sym_cache)
+                            })
+                            .clone()
+                    })
+                    .collect();
+                batch_resolved.push(SampleRecord {
+                    ts_qpc,
+                    tid,
+                    frames,
+                });
+            }
+            cb(&batch_resolved);
+            streamed_records.extend(batch_resolved);
+            last_stream_flush = Instant::now();
+        }
+
         if stop_flag
             .as_ref()
             .is_some_and(|f| f.load(Ordering::Relaxed))
@@ -384,8 +442,15 @@ pub fn run_sampler_with_stop(
         }
     }
 
-    // Snapshot module list before target potentially exits / SymCleanup.
-    let modules = enumerate_modules(pid).unwrap_or_default();
+    // Snapshot latest module list before target potentially exits / SymCleanup.
+    if let Ok(fresh) = enumerate_modules(pid)
+        && !fresh.is_empty()
+    {
+        if fresh.len() != modules.len() {
+            addr_cache.clear();
+        }
+        modules = fresh;
+    }
     unsafe {
         let _ = (dbghelp.sym_cleanup)(hproc);
     }
@@ -395,12 +460,8 @@ pub fn run_sampler_with_stop(
         let _ = child.wait();
     }
 
-    // Symbolize all captured IPs offline using cached per-module PDB + PE exports (fast!).
-    let mut sym_cache: HashMap<String, Option<SymbolIndex>> = HashMap::new();
-    let mut addr_cache: HashMap<u64, ResolvedFrame> = HashMap::new();
-
-    let mut sample_records: Vec<SampleRecord> = Vec::with_capacity(raw_ip_stacks.len());
-    let mut resolved_stacks: Vec<Vec<ResolvedFrame>> = Vec::with_capacity(raw_ip_stacks.len());
+    // Symbolize any remaining captured IPs offline using cached per-module PDB + PE exports.
+    let mut tail_records: Vec<SampleRecord> = Vec::with_capacity(raw_ip_stacks.len());
     for (ts_qpc, tid, stack) in raw_ip_stacks {
         let frames: Vec<ResolvedFrame> = stack
             .into_iter()
@@ -413,19 +474,26 @@ pub fn run_sampler_with_stop(
                     .clone()
             })
             .collect();
-        resolved_stacks.push(frames.clone());
-        sample_records.push(SampleRecord {
+        tail_records.push(SampleRecord {
             ts_qpc,
             tid,
             frames,
         });
     }
+    if let Some(ref mut cb) = on_batch
+        && !tail_records.is_empty()
+    {
+        cb(&tail_records);
+    }
+    streamed_records.extend(tail_records);
 
+    let resolved_stacks: Vec<Vec<ResolvedFrame>> =
+        streamed_records.iter().map(|r| r.frames.clone()).collect();
     let report = aggregate_samples(pid, duration_ms, opts, ticks, skipped_idle, &resolved_stacks);
     if let Some(ref folded_path) = opts.folded_out {
         write_folded(folded_path, &report.folded)?;
     }
-    Ok((report, sample_records))
+    Ok((report, streamed_records))
 }
 
 fn resolve_ip(

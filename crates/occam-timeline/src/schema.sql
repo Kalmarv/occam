@@ -226,3 +226,31 @@ SELECT
     flow_key AS unit,
     args
 FROM flows_ms;
+
+-- Correlated CPU Vulkan submit -> kernel DxgKrnl GPU execution join view
+CREATE VIEW vk_submit_gpu_exec AS
+SELECT
+    f_start.flow_key,
+    CAST(json_extract(s_cpu.args, '$.submit_id') AS INTEGER) AS submit_id,
+    s_cpu.id AS submit_slice_id,
+    s_cpu.pid,
+    s_cpu.tid,
+    s_cpu.name AS vk_api,
+    CAST(json_extract(s_cpu.args, '$.op_count') AS INTEGER) AS op_count,
+    s_cpu.t_ms AS submit_t_ms,
+    s_cpu.dur_ms AS submit_cpu_ms,
+    s_gpu.id AS gpu_slice_id,
+    s_gpu.track AS gpu_track,
+    s_gpu.t_ms AS gpu_t_ms,
+    s_gpu.dur_ms AS gpu_dur_ms,
+    ROUND((s_gpu.ts_qpc - s_cpu.ts_qpc) * 1000.0 / (SELECT qpc_freq_hz FROM clock_info), 3) AS submit_to_gpu_ms,
+    s_gpu.args AS gpu_args
+FROM flows f_start
+JOIN flows f_end
+  ON f_end.flow_key = f_start.flow_key
+ AND f_start.phase = 'start'
+ AND f_end.phase = 'end'
+ AND f_start.ref_table = 'slices'
+ AND f_end.ref_table = 'slices'
+JOIN slices_ms s_cpu ON s_cpu.id = f_start.ref_id
+JOIN slices_ms s_gpu ON s_gpu.id = f_end.ref_id;

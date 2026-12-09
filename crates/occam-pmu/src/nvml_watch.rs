@@ -538,6 +538,18 @@ pub fn watch_nvml(
     opts: &WatchOptions,
     stop_flag: Option<Arc<AtomicBool>>,
 ) -> Result<NvmlWatchReport> {
+    watch_nvml_streaming(opts, stop_flag, None::<fn(&NvmlSample)>)
+}
+
+/// Same as [`watch_nvml`], invoking `on_sample` after each 20 ms tick for crash-safe streaming.
+pub fn watch_nvml_streaming<F>(
+    opts: &WatchOptions,
+    stop_flag: Option<Arc<AtomicBool>>,
+    mut on_sample: Option<F>,
+) -> Result<NvmlWatchReport>
+where
+    F: FnMut(&NvmlSample),
+{
     let nvml = NvmlHandle::open(opts.device_index);
     let dxgi = find_dxgi_adapter(nvml.as_ref().map(|n| n.name.as_str()), opts.device_index);
     if nvml.is_none() && dxgi.is_none() {
@@ -718,6 +730,9 @@ pub fn watch_nvml(
             s.proc = pw.sample(elapsed_ms);
         }
 
+        if let Some(ref mut cb) = on_sample {
+            cb(&s);
+        }
         samples.push(s);
 
         if stop_flag
