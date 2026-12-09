@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-readme = "../../README.md"
+readme = "README.md"
 keywords = ["direct3d", "d3d11", "d3d12", "capture", "replay"]
 categories = ["development-tools::debugging", "graphics"]
 

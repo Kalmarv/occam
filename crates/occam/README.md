@@ -1,0 +1,33 @@
+# occam
+
+Unified CLI binary and library facade for the `occam` GPU, shader, binary, crash, CPU profiling, and memory debugging workspace.
+
+## Quickstart
+
+```powershell
+# Build the standalone CLI
+cargo build --release -p occam
+
+# Or build the full Windows bundle (CLI + Vulkan layer + D3D shims)
+./tools/build.ps1
+```
+
+## Subcommands
+
+```powershell
+occam pmu --metrics aperture -- myapp.exe        # Hardware PMU + L2 aperture split + OS telemetry
+occam gpu watch --pid 12345                      # Zero-admin NVML + DXGI + OS watcher
+occam fault-watch --out .\fault -- myapp.exe     # Bounded Vulkan GPU fault-guard
+occam spv stats .\shader.spv --sass              # SPIR-V registers, LMEM, SASS & compile ms
+occam bin disasm app.exe HotFunc                 # .pdata-bounded x64 disasm + PDB/IAT annotations
+occam dump stacks 12345 --lines                  # Live ~*k all-thread stacks (no debugger attach)
+occam profile --pid 12345 --duration 5           # Non-admin Windows CPU sampling profiler
+occam mem inspect --pid 12345                    # Zero-suspend Win32 VA + D3DKMT VRAM inspection
+occam nsys trace.sqlite --json                   # Summarize nsys export --type sqlite
+occam vk inspect capture.sqlite                  # Query native Vulkan SQLite/BLAKE3 captures
+occam d3d info last                              # Inspect/replay/diff Direct3D 11/12 captures
+```
+
+Run `occam <subcommand> --help` for flags; most commands accept `--json`.
+
+Part of the [occam](../../README.md) workspace. MIT licensed.

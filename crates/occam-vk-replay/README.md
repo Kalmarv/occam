@@ -1,11 +1,22 @@
-# Native compute replay
+# occam-vk-replay
 
-`occam_replay::replay(path, dispatch_id)` opens a read-only snapshot of the Occam SQLite database, checks blob hashes and the reviewed access contract through `occam-store`, and creates a fresh Vulkan 1.3 instance/device. It returns `Vec<ReplayOutput { buffer, offset, bytes }>` containing newly computed GPU bytes for each declared access, in access order. It uses ash directly; no capture tool or original process is required. Expected output bytes may be absent or mismatching: neither prevents export. `verify(path, dispatch_id)` additionally requires output checkpoints and compares the fresh results. `compare(&Dispatch, &[ReplayOutput])` compares already exported bytes without running Vulkan again.
+Offline native Vulkan compute dispatch replay and GPU readback verification.
 
-Sparse virtual buffer sizes, resident bindings, allocation identities and memory offsets are reconstructed. Memory placement is remapped to the replay device's compatible types rather than reusing captured indices. Explicit push-constant BDA relocations are checked against captured addresses and patched to new addresses. Device-local buffers use staging transfers. Independent GPU copies check the upload roundtrip before dispatch; this proves replay uploaded the recorded bytes, not that capture originally recorded correct inputs. After dispatch, GPU readback exports every declared range, including read-only ranges. Verification mismatches report access, buffer, byte offset and values.
+## Entry Points
 
-The supported contract is the reviewed `occam.copy_xor_u32.v1` shader in `copy-xor.json`. Both replay and verify require the atomically recorded `dispatch_contracts` manifest blob, with its content hash checked by the store. The manifest must match the known contract exactly, and its shader hash must match the recorded SPIR-V. Exact access and relocation slot counts, roles, ranges, and dispatch groups are derived from the known shader's push count and checked before issuing GPU work. This prevents omission of an entire output or relocation from yielding a partial success. A writable output is mandatory. Unknown shaders are rejected, including arbitrary shaders that might dereference uncaptured GPU pointers. Resident bytes outside the known accesses are neither initialized nor verified. This is a reviewed shader-specific boundary, not automatic general shader access analysis. Old captures without a bound contract cannot replay or verify through these APIs.
+- `occam_vk_replay::replay(path, dispatch_id)` — Opens a read-only `occam-vk-store` SQLite capture, validates BLAKE3 blob hashes and the reviewed shader contract, reconstructs sparse/device buffers and patched push-constant BDA relocations on a fresh Vulkan 1.3 device, and returns `Vec<ReplayOutput>`.
+- `occam_vk_replay::verify(path, dispatch_id)` — Replays and compares fresh GPU readback byte-for-byte against captured output checkpoints.
+- `occam_vk_replay::compare(&dispatch, &outputs)` — Compares exported bytes offline without running Vulkan.
 
-Fail-closed cases include capture gaps, missing/truncated snapshots, accesses through sparse holes, overlapping accesses/bindings, physical aliases, address-range ambiguity, absent/mismatching/overlapping relocations, possible unrecorded addresses in push constants or snapshots, unsupported shader capabilities/modes, specialization constants, descriptors, incompatible device alignment, and transfers not aligned to four bytes. The conservative address check can reject scalar data whose numeric value happens to lie within a captured address range. Graphics, descriptors, pointer relocation inside resources, and arbitrary cross-device shader-feature emulation are outside this crate.
+## Scope & Contract
 
-Run CPU checks with `cargo test -p occam-replay`. For an actual contracted capture, `cargo run -p occam-replay --example verify -- capture.sqlite 1 2 3`. The ignored integration test reads `OCCAM_REPLAY_DB`, verifies every captured dispatch, then proves that wrong/missing checkpoints do not prevent export, incorrect expected bytes fail comparison, and changing only one source input byte changes the corresponding exported destination byte while the remainder stays identical. Run this through the machine's GPU queue. The journal records capture device identity. Replay reports its selected physical device and can remap memory types. Native dispatch verification also checks shader, entry point, workgroup counts and push bytes against the submitted recording.
+Supports the reviewed `occam.copy_xor_u32.v1` contract (`crates/occam-vk-layer/copy-xor.json`). Fails closed on capture gaps, missing/overlapping relocations, sparse holes, unknown shaders, or unrecorded address ranges.
+
+## Usage
+
+```powershell
+cargo test -p occam-vk-replay
+cargo run -p occam-vk-replay --example verify -- capture.sqlite 1 2 3
+```
+
+Part of the [occam](../../README.md) workspace. MIT licensed.
