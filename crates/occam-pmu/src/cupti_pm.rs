@@ -26,7 +26,7 @@ use windows::Win32::System::LibraryLoader::{
 };
 use windows::core::{PCSTR, PCWSTR};
 
-use crate::stats::SeriesStats;
+use crate::stats::{IdleGapStats, SeriesStats};
 
 /// Exact equivalent of NVIDIA's C macro `CUPTI_PROFILER_STRUCT_SIZE(type_, lastfield_)`:
 /// `offset_of!(T, field) + size_of_field` (excludes trailing struct alignment padding!).
@@ -282,6 +282,23 @@ pub enum PmuStatusKind {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PresetPassValidation {
+    pub pass_index: usize,
+    pub requested: usize,
+    pub accepted: usize,
+    pub passes: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub dropped: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PresetValidation {
+    pub preset: String,
+    pub ok: bool,
+    pub passes: Vec<PresetPassValidation>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CuptiPmReport {
     pub status: PmuStatusKind,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -297,9 +314,12 @@ pub struct CuptiPmReport {
     pub active_samples: usize,
     pub hw_buffer_overflows: usize,
     pub duration_ms: f64,
+    /// GPU idle-gap statistics from the high-rate `gr__cycles_active` timeline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_gaps: Option<IdleGapStats>,
     /// Raw evaluated metrics (keyed by full CUPTI metric name) with stats.
     pub metrics: BTreeMap<String, SeriesStats>,
-    /// Friendly derived metrics (e.g. `dram_read_gb_s`, `dram_write_gb_s`, `pcie_rx_gb_s`, `pcie_tx_gb_s`).
+    /// Friendly derived metrics (e.g. `dram_read_gb_s`, `gpu_sysmem_read_gb_s`, `pcie_rx_non_sysmem_gb_s`).
     pub derived: BTreeMap<String, SeriesStats>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub dropped_metrics: Vec<String>,
@@ -897,8 +917,13 @@ impl CuptiApi {
     }
 }
 
+/// Standard named PMU presets supported by `occam pmu --metrics <preset>`.
+pub const NAMED_PRESETS: &[&str] = &[
+    "overview", "memory", "pcie", "aperture", "lmem", "stalls", "rt", "all",
+];
+
 /// Verified Blackwell `GB20x` (and Ada/Ampere/Turing compatible) PMU pass plans.
-/// Multi-pass presets (`stalls`, `lmem`, `all`) automatically time-multiplex their 1-pass windows.
+/// Multi-pass presets (`aperture`, `stalls`, `lmem`, `all`) automatically time-multiplex their 1-pass windows.
 pub fn resolve_metric_passes(spec: &str) -> Vec<Vec<String>> {
     let s = |list: &[&str]| -> Vec<String> { list.iter().map(|x| (*x).to_string()).collect() };
     match spec.trim().to_ascii_lowercase().as_str() {
@@ -917,6 +942,10 @@ pub fn resolve_metric_passes(spec: &str) -> Vec<Vec<String>> {
             "pcie__read_bytes.avg.pct_of_peak_sustained_elapsed",
             "l1tex__data_pipe_lsu_wavefronts_mem_lgds.avg.pct_of_peak_sustained_elapsed",
             "lts__average_t_sector_hit_rate_realtime.pct",
+            "syslts__t_sectors_aperture_sysmem_realtime.sum.per_second",
+            "syslts__t_sectors_aperture_sysmem_lookup_miss_realtime.sum.per_second",
+            "syslts__t_sectors_op_read_lookup_miss_realtime.sum.per_second",
+            "syslts__t_sectors_op_write_realtime.sum.per_second",
         ])],
         "memory" => vec![s(&[
             "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
@@ -927,6 +956,14 @@ pub fn resolve_metric_passes(spec: &str) -> Vec<Vec<String>> {
             "lts__average_t_sector_hit_rate_realtime.pct",
             "lts__t_sectors_realtime.sum.per_second",
             "lts__t_sectors_lookup_miss_realtime.sum.per_second",
+            "lts__t_sectors_op_read_realtime.sum.per_second",
+            "lts__t_sectors_op_write_realtime.sum.per_second",
+            "syslts__t_sectors_aperture_sysmem_realtime.sum.per_second",
+            "syslts__t_sectors_aperture_sysmem_lookup_miss_realtime.sum.per_second",
+            "syslts__t_sectors_op_read_realtime.sum.per_second",
+            "syslts__t_sectors_op_read_lookup_miss_realtime.sum.per_second",
+            "syslts__t_sectors_op_write_realtime.sum.per_second",
+            "syslts__t_sectors_op_write_lookup_miss_realtime.sum.per_second",
             "l1tex__t_sector_hit_rate.pct",
             "l1tex__t_sectors.sum.per_second",
             "l1tex__data_pipe_lsu_wavefronts_mem_lgds.avg.pct_of_peak_sustained_elapsed",
@@ -940,11 +977,49 @@ pub fn resolve_metric_passes(spec: &str) -> Vec<Vec<String>> {
             "pcie__read_bytes.sum.per_second",
             "pcie__write_bytes.avg.pct_of_peak_sustained_elapsed",
             "pcie__write_bytes.sum.per_second",
-            "pcie__rx_requests_aperture_bar1_op_read.sum",
-            "pcie__rx_requests_aperture_bar1_op_write.sum",
+            "pcie__rx_requests_aperture_bar1_op_read.sum.per_second",
+            "pcie__rx_requests_aperture_bar1_op_write.sum.per_second",
             "syslts__t_sectors_aperture_sysmem_realtime.sum.per_second",
+            "syslts__t_sectors_aperture_sysmem_lookup_miss_realtime.sum.per_second",
+            "syslts__t_sectors_op_read_realtime.sum.per_second",
+            "syslts__t_sectors_op_read_lookup_miss_realtime.sum.per_second",
+            "syslts__t_sectors_op_write_realtime.sum.per_second",
+            "syslts__t_sectors_op_write_lookup_miss_realtime.sum.per_second",
             "dram__read_throughput.avg.pct_of_peak_sustained_elapsed",
+            "dram__write_throughput.avg.pct_of_peak_sustained_elapsed",
+            "dram__sectors_op_read.sum.per_second",
+            "dram__sectors_op_write.sum.per_second",
         ])],
+        "aperture" => vec![
+            s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "pcie__read_bytes.sum.per_second",
+                "pcie__write_bytes.sum.per_second",
+                "pcie__read_bytes.avg.pct_of_peak_sustained_elapsed",
+                "pcie__write_bytes.avg.pct_of_peak_sustained_elapsed",
+                "pcie__rx_requests_aperture_bar1_op_read.sum.per_second",
+                "pcie__rx_requests_aperture_bar1_op_write.sum.per_second",
+                "lts__t_sectors_realtime.sum.per_second",
+                "lts__average_t_sector_aperture_sysmem_op_read.ratio",
+                "lts__average_t_sector_aperture_sysmem_op_write.ratio",
+                "syslts__t_sectors_aperture_sysmem_realtime.sum.per_second",
+                "syslts__t_sectors_aperture_sysmem_lookup_miss_realtime.sum.per_second",
+                "syslts__t_sectors_op_read_lookup_miss_realtime.sum.per_second",
+                "syslts__t_sectors_op_write_realtime.sum.per_second",
+                "dram__sectors_op_read.sum.per_second",
+                "dram__sectors_op_write.sum.per_second",
+                "dram__read_throughput.avg.pct_of_peak_sustained_elapsed",
+                "dram__write_throughput.avg.pct_of_peak_sustained_elapsed",
+            ]),
+            s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "lts__t_sectors_realtime.sum.per_second",
+                "lts__average_t_sector_aperture_device_op_read.ratio",
+                "lts__average_t_sector_aperture_device_op_write.ratio",
+                "dram__sectors_op_read.sum.per_second",
+                "dram__sectors_op_write.sum.per_second",
+            ]),
+        ],
         "lmem" => vec![
             s(&[
                 "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
@@ -976,18 +1051,6 @@ pub fn resolve_metric_passes(spec: &str) -> Vec<Vec<String>> {
             ]),
             s(&[
                 "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
-                "smsp__warps_issue_stalled_lg_throttle.avg.pct_of_peak_sustained_elapsed",
-            ]),
-            s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
-                "smsp__warps_issue_stalled_mio_throttle_pipe_mio.avg.pct_of_peak_sustained_elapsed",
-            ]),
-            s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
-                "smsp__warps_issue_stalled_math_pipe_throttle.avg.pct_of_peak_sustained_elapsed",
-            ]),
-            s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
                 "smsp__warps_issue_stalled_short_scoreboard.avg.pct_of_peak_sustained_elapsed",
             ]),
             s(&[
@@ -996,11 +1059,31 @@ pub fn resolve_metric_passes(spec: &str) -> Vec<Vec<String>> {
             ]),
             s(&[
                 "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
-                "smsp__warps_issue_stalled_not_selected.avg.pct_of_peak_sustained_elapsed",
+                "smsp__warps_issue_stalled_drain.avg.pct_of_peak_sustained_elapsed",
+            ]),
+            s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "smsp__warps_issue_stalled_membar.avg.pct_of_peak_sustained_elapsed",
             ]),
             s(&[
                 "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
                 "smsp__warps_issue_stalled_wait.avg.pct_of_peak_sustained_elapsed",
+            ]),
+            s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "smsp__warps_issue_stalled_not_selected.avg.pct_of_peak_sustained_elapsed",
+            ]),
+            s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "smsp__warps_issue_stalled_math_pipe_throttle.avg.pct_of_peak_sustained_elapsed",
+            ]),
+            s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "smsp__warps_issue_stalled_lg_throttle.avg.pct_of_peak_sustained_elapsed",
+            ]),
+            s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "smsp__warps_issue_stalled_mio_throttle_pipe_mio.avg.pct_of_peak_sustained_elapsed",
             ]),
             s(&[
                 "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
@@ -1017,17 +1100,21 @@ pub fn resolve_metric_passes(spec: &str) -> Vec<Vec<String>> {
             let mut passes = resolve_metric_passes("overview");
             passes.push(s(&[
                 "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "lts__t_sectors_realtime.sum.per_second",
+                "lts__average_t_sector_aperture_sysmem_op_read.ratio",
+                "lts__average_t_sector_aperture_sysmem_op_write.ratio",
+                "pcie__rx_requests_aperture_bar1_op_read.sum.per_second",
+                "pcie__rx_requests_aperture_bar1_op_write.sum.per_second",
                 "l1tex__average_t_sector_pipe_lsu_mem_local_op_ld.ratio",
                 "l1tex__t_sector_hit_rate.pct",
                 "rtcore__cycles_executed.avg.pct_of_peak_sustained_elapsed",
             ]));
             passes.push(s(&[
                 "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "lts__t_sectors_realtime.sum.per_second",
+                "lts__average_t_sector_aperture_device_op_read.ratio",
+                "lts__average_t_sector_aperture_device_op_write.ratio",
                 "l1tex__average_t_sector_pipe_lsu_mem_local_op_st.ratio",
-            ]));
-            passes.push(s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
-                "smsp__warps_issue_stalled_lg_throttle.avg.pct_of_peak_sustained_elapsed",
             ]));
             passes.push(s(&[
                 "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
@@ -1035,7 +1122,35 @@ pub fn resolve_metric_passes(spec: &str) -> Vec<Vec<String>> {
             ]));
             passes.push(s(&[
                 "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "smsp__warps_issue_stalled_short_scoreboard.avg.pct_of_peak_sustained_elapsed",
+            ]));
+            passes.push(s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "smsp__warps_issue_stalled_barrier.avg.pct_of_peak_sustained_elapsed",
+            ]));
+            passes.push(s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "smsp__warps_issue_stalled_drain.avg.pct_of_peak_sustained_elapsed",
+            ]));
+            passes.push(s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "smsp__warps_issue_stalled_membar.avg.pct_of_peak_sustained_elapsed",
+            ]));
+            passes.push(s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "smsp__warps_issue_stalled_wait.avg.pct_of_peak_sustained_elapsed",
+            ]));
+            passes.push(s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "smsp__warps_issue_stalled_not_selected.avg.pct_of_peak_sustained_elapsed",
+            ]));
+            passes.push(s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
                 "smsp__warps_issue_stalled_math_pipe_throttle.avg.pct_of_peak_sustained_elapsed",
+            ]));
+            passes.push(s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "smsp__warps_issue_stalled_lg_throttle.avg.pct_of_peak_sustained_elapsed",
             ]));
             passes
         }
@@ -1054,11 +1169,84 @@ pub fn resolve_metric_passes(spec: &str) -> Vec<Vec<String>> {
     }
 }
 
-/// Enumerate all available CUPTI PM-sampling base metrics for the detected NVIDIA chip.
-pub fn list_cupti_base_metrics(
+fn validate_presets_on_api(
+    api: &CuptiApi,
+    chip: &str,
+    avail: Option<&[u8]>,
+) -> Vec<PresetValidation> {
+    let mut results = Vec::with_capacity(NAMED_PRESETS.len());
+    for &preset in NAMED_PRESETS {
+        let plans = resolve_metric_passes(preset);
+        let mut pass_results = Vec::with_capacity(plans.len());
+        let mut preset_ok = true;
+        for (idx, plan) in plans.iter().enumerate() {
+            match api.try_build_config(chip, avail, plan) {
+                Ok((host, _cfg, passes)) => {
+                    api.destroy_host(host);
+                    let ok = passes == 1;
+                    if !ok {
+                        preset_ok = false;
+                    }
+                    pass_results.push(PresetPassValidation {
+                        pass_index: idx,
+                        requested: plan.len(),
+                        accepted: plan.len(),
+                        passes,
+                        dropped: Vec::new(),
+                    });
+                }
+                Err(_) => {
+                    preset_ok = false;
+                    match api.build_single_pass_config(chip, avail, plan) {
+                        Ok((host, _cfg, accepted, dropped)) => {
+                            api.destroy_host(host);
+                            pass_results.push(PresetPassValidation {
+                                pass_index: idx,
+                                requested: plan.len(),
+                                accepted: accepted.len(),
+                                passes: 1,
+                                dropped,
+                            });
+                        }
+                        Err(e) => {
+                            pass_results.push(PresetPassValidation {
+                                pass_index: idx,
+                                requested: plan.len(),
+                                accepted: 0,
+                                passes: 0,
+                                dropped: vec![format!("{e:#}")],
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        results.push(PresetValidation {
+            preset: preset.to_string(),
+            ok: preset_ok,
+            passes: pass_results,
+        });
+    }
+    results
+}
+
+/// Validate all named presets against the live GPU's CUPTI Profiler Host config builder
+/// (zero admin required: checks metric name resolution and 1-pass packing per slice).
+pub fn validate_cupti_presets(device_index: u32) -> Result<Vec<PresetValidation>> {
+    let api = CuptiApi::load()?;
+    let chip = api.chip_name(device_index)?;
+    let avail = api.try_counter_availability(device_index);
+    Ok(validate_presets_on_api(&api, &chip, avail.as_deref()))
+}
+
+/// Enumerate all available CUPTI PM-sampling base metrics for the detected NVIDIA chip,
+/// and optionally validate all named presets on the same `CuptiApi` session (avoids double
+/// `cuptiProfilerInitialize` / DLL reload in the same process).
+pub fn list_cupti_base_metrics_and_validate(
     device_index: u32,
     filter: Option<&str>,
-) -> Result<(String, PathBuf, Vec<PmuBaseMetric>)> {
+    verify_presets: bool,
+) -> Result<(String, PathBuf, Vec<PmuBaseMetric>, Vec<PresetValidation>)> {
     let api = CuptiApi::load()?;
     let chip = api.chip_name(device_index)?;
     let avail = api.try_counter_availability(device_index);
@@ -1103,7 +1291,23 @@ pub fn list_cupti_base_metrics(
     }
     api.destroy_host(host);
     out.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok((chip, api.library_path.clone(), out))
+
+    let validations = if verify_presets {
+        validate_presets_on_api(&api, &chip, avail.as_deref())
+    } else {
+        Vec::new()
+    };
+
+    Ok((chip, api.library_path.clone(), out, validations))
+}
+
+/// Enumerate all available CUPTI PM-sampling base metrics for the detected NVIDIA chip.
+pub fn list_cupti_base_metrics(
+    device_index: u32,
+    filter: Option<&str>,
+) -> Result<(String, PathBuf, Vec<PmuBaseMetric>)> {
+    let (chip, lib, list, _) = list_cupti_base_metrics_and_validate(device_index, filter, false)?;
+    Ok((chip, lib, list))
 }
 
 /// Run native Blackwell/Ada/Ampere/Turing hardware PMU periodic sampling.
@@ -1155,6 +1359,7 @@ where
                 active_samples: 0,
                 hw_buffer_overflows: 0,
                 duration_ms: 0.0,
+                idle_gaps: None,
                 metrics: BTreeMap::new(),
                 derived: BTreeMap::new(),
                 dropped_metrics: Vec::new(),
@@ -1200,6 +1405,8 @@ where
 
     let overall_start = Instant::now();
     let mut all_series: BTreeMap<String, Vec<(f64, bool)>> = BTreeMap::new();
+    let mut all_derived: BTreeMap<String, Vec<(f64, bool)>> = BTreeMap::new();
+    let mut gr_segments: Vec<Vec<(f64, f64)>> = Vec::new();
     let mut all_samples: Vec<PmuSampleRow> = Vec::new();
     let mut dropped_all: Vec<String> = Vec::new();
     let mut total_samples = 0usize;
@@ -1245,6 +1452,13 @@ where
                 total_samples += out.samples_count;
                 active_samples += out.active_count;
                 total_overflows += out.overflows;
+                if !out.gr_timeline.is_empty() {
+                    gr_segments.push(out.gr_timeline);
+                }
+                let pass_derived = compute_pass_derived_series(&out.per_metric);
+                for (k, vals) in pass_derived {
+                    all_derived.entry(k).or_default().extend(vals);
+                }
                 for (k, vals) in out.per_metric {
                     all_series.entry(k).or_default().extend(vals);
                 }
@@ -1282,7 +1496,17 @@ where
         );
     }
 
-    let derived = compute_derived_metrics(&all_series);
+    let mut derived = BTreeMap::new();
+    for (name, pairs) in &all_derived {
+        let vals: Vec<f64> = pairs.iter().map(|(v, _)| *v).collect();
+        let mask: Vec<bool> = pairs.iter().map(|(_, a)| *a).collect();
+        let any_active = mask.iter().any(|&a| a);
+        derived.insert(
+            name.clone(),
+            SeriesStats::from_values_with_active(&vals, any_active.then_some(mask.as_slice())),
+        );
+    }
+    let idle_gaps = IdleGapStats::from_segments(&gr_segments, 5.0);
 
     Ok(CuptiPmReport {
         status: PmuStatusKind::Ok,
@@ -1296,6 +1520,7 @@ where
         active_samples,
         hw_buffer_overflows: total_overflows,
         duration_ms,
+        idle_gaps,
         metrics,
         derived,
         dropped_metrics: dropped_all,
@@ -1303,47 +1528,155 @@ where
     })
 }
 
-fn compute_derived_metrics(
+/// Compute derived per-sample bandwidth series from a single pass's co-sampled metrics
+/// (exact 1:1 sample alignment so per-sample subtractions like `pcie_rx_non_sysmem_gb_s`
+/// never misalign across multi-pass windows).
+pub fn compute_pass_derived_series(
     series: &BTreeMap<String, Vec<(f64, bool)>>,
-) -> BTreeMap<String, SeriesStats> {
-    let mut out = BTreeMap::new();
-    let scale = |src: &str, factor: f64, dst: &str, out: &mut BTreeMap<String, SeriesStats>| {
-        if let Some(pairs) = series.get(src) {
-            let vals: Vec<f64> = pairs.iter().map(|(v, _)| v * factor).collect();
-            let mask: Vec<bool> = pairs.iter().map(|(_, a)| *a).collect();
-            let any_active = mask.iter().any(|&a| a);
-            out.insert(
-                dst.to_string(),
-                SeriesStats::from_values_with_active(&vals, any_active.then_some(mask.as_slice())),
-            );
-        }
+) -> BTreeMap<String, Vec<(f64, bool)>> {
+    let mut out: BTreeMap<String, Vec<(f64, bool)>> = BTreeMap::new();
+    let scale = |src: &str, factor: f64| -> Option<Vec<(f64, bool)>> {
+        series
+            .get(src)
+            .map(|pairs| pairs.iter().map(|&(v, a)| (v * factor, a)).collect())
     };
+    let ratio_gb_s = |sectors_key: &str, ratio_key: &str| -> Option<Vec<(f64, bool)>> {
+        let secs = series.get(sectors_key)?;
+        let ratios = series.get(ratio_key)?;
+        let len = secs.len().min(ratios.len());
+        Some(
+            (0..len)
+                .map(|i| {
+                    let gb_s = (secs[i].0 * ratios[i].0).max(0.0) * 32.0 / 1e9;
+                    (gb_s, secs[i].1 || ratios[i].1)
+                })
+                .collect(),
+        )
+    };
+
     // 1 DRAM/L2 sector = 32 bytes
-    scale("dram__sectors_op_read.sum.per_second", 32.0 / 1e9, "dram_read_gb_s", &mut out);
-    scale("dram__sectors_op_write.sum.per_second", 32.0 / 1e9, "dram_write_gb_s", &mut out);
+    if let Some(v) = scale("dram__sectors_op_read.sum.per_second", 32.0 / 1e9) {
+        out.insert("dram_read_gb_s".to_string(), v);
+    }
+    if let Some(v) = scale("dram__sectors_op_write.sum.per_second", 32.0 / 1e9) {
+        out.insert("dram_write_gb_s".to_string(), v);
+    }
     if let (Some(r), Some(w)) = (
         series.get("dram__sectors_op_read.sum.per_second"),
         series.get("dram__sectors_op_write.sum.per_second"),
     ) {
         let len = r.len().min(w.len());
-        let vals: Vec<f64> = (0..len).map(|i| (r[i].0 + w[i].0) * 32.0 / 1e9).collect();
-        let mask: Vec<bool> = (0..len).map(|i| r[i].1 || w[i].1).collect();
-        let any_active = mask.iter().any(|&a| a);
-        out.insert(
-            "dram_total_gb_s".to_string(),
-            SeriesStats::from_values_with_active(&vals, any_active.then_some(mask.as_slice())),
-        );
+        let vals = (0..len)
+            .map(|i| ((r[i].0 + w[i].0) * 32.0 / 1e9, r[i].1 || w[i].1))
+            .collect();
+        out.insert("dram_total_gb_s".to_string(), vals);
     }
-    scale("pcie__read_bytes.sum.per_second", 1.0 / 1e9, "pcie_rx_gb_s", &mut out);
-    scale("pcie__write_bytes.sum.per_second", 1.0 / 1e9, "pcie_tx_gb_s", &mut out);
-    scale("lts__t_sectors_realtime.sum.per_second", 32.0 / 1e9, "l2_total_gb_s", &mut out);
-    scale("l1tex__t_sectors.sum.per_second", 32.0 / 1e9, "l1_total_gb_s", &mut out);
-    scale(
+
+    let pcie_rx = scale("pcie__read_bytes.sum.per_second", 1.0 / 1e9);
+    if let Some(ref v) = pcie_rx {
+        out.insert("pcie_rx_gb_s".to_string(), v.clone());
+    }
+    if let Some(v) = scale("pcie__write_bytes.sum.per_second", 1.0 / 1e9) {
+        out.insert("pcie_tx_gb_s".to_string(), v);
+    }
+    if let Some(v) = scale("lts__t_sectors_realtime.sum.per_second", 32.0 / 1e9) {
+        out.insert("l2_total_gb_s".to_string(), v);
+    }
+    if let Some(v) = scale("l1tex__t_sectors.sum.per_second", 32.0 / 1e9) {
+        out.insert("l1_total_gb_s".to_string(), v);
+    }
+    if let Some(v) = scale(
         "syslts__t_sectors_aperture_sysmem_realtime.sum.per_second",
         32.0 / 1e9,
-        "sysmem_l2_gb_s",
-        &mut out,
+    ) {
+        out.insert("sysmem_l2_gb_s".to_string(), v);
+    }
+    if let Some(v) = scale(
+        "syslts__t_sectors_aperture_sysmem_lookup_miss_realtime.sum.per_second",
+        32.0 / 1e9,
+    ) {
+        out.insert("sysmem_l2_miss_gb_s".to_string(), v);
+    }
+
+    // L2 aperture ratios (when `aperture` or `all` preset collects LTS aperture proportions)
+    let l2_sysmem_rd = ratio_gb_s(
+        "lts__t_sectors_realtime.sum.per_second",
+        "lts__average_t_sector_aperture_sysmem_op_read.ratio",
     );
+    let l2_sysmem_wr = ratio_gb_s(
+        "lts__t_sectors_realtime.sum.per_second",
+        "lts__average_t_sector_aperture_sysmem_op_write.ratio",
+    );
+    let l2_device_rd = ratio_gb_s(
+        "lts__t_sectors_realtime.sum.per_second",
+        "lts__average_t_sector_aperture_device_op_read.ratio",
+    );
+    let l2_device_wr = ratio_gb_s(
+        "lts__t_sectors_realtime.sum.per_second",
+        "lts__average_t_sector_aperture_device_op_write.ratio",
+    );
+    if let Some(ref v) = l2_sysmem_rd {
+        out.insert("l2_aperture_sysmem_read_gb_s".to_string(), v.clone());
+    }
+    if let Some(ref v) = l2_sysmem_wr {
+        out.insert("l2_aperture_sysmem_write_gb_s".to_string(), v.clone());
+    }
+    if let Some(ref v) = l2_device_rd {
+        out.insert("l2_aperture_device_read_gb_s".to_string(), v.clone());
+    }
+    if let Some(ref v) = l2_device_wr {
+        out.insert("l2_aperture_device_write_gb_s".to_string(), v.clone());
+    }
+
+    // Actual GPU L2 misses reading SysMem/DDR5 over PCIe
+    let gpu_sysmem_rd = scale(
+        "syslts__t_sectors_op_read_lookup_miss_realtime.sum.per_second",
+        32.0 / 1e9,
+    )
+    .or_else(|| l2_sysmem_rd.clone());
+    if let Some(ref v) = gpu_sysmem_rd {
+        out.insert("gpu_sysmem_read_gb_s".to_string(), v.clone());
+    }
+
+    // Actual GPU L2 writes targeting SysMem/DDR5 over PCIe
+    let gpu_sysmem_wr = scale(
+        "syslts__t_sectors_op_write_realtime.sum.per_second",
+        32.0 / 1e9,
+    )
+    .or_else(|| {
+        scale(
+            "syslts__t_sectors_op_write_lookup_miss_realtime.sum.per_second",
+            32.0 / 1e9,
+        )
+    })
+    .or_else(|| l2_sysmem_wr.clone());
+    if let Some(v) = gpu_sysmem_wr {
+        out.insert("gpu_sysmem_write_gb_s".to_string(), v);
+    }
+
+    // Actual GDDR7 device-aperture read/write traffic
+    let gpu_vram_rd = scale("dram__sectors_op_read.sum.per_second", 32.0 / 1e9)
+        .or_else(|| scale("dram__bytes_op_read.sum.per_second", 1.0 / 1e9))
+        .or_else(|| l2_device_rd.clone());
+    if let Some(v) = gpu_vram_rd {
+        out.insert("gpu_vram_read_gb_s".to_string(), v);
+    }
+    let gpu_vram_wr = scale("dram__sectors_op_write.sum.per_second", 32.0 / 1e9)
+        .or_else(|| scale("dram__bytes_op_write.sum.per_second", 1.0 / 1e9))
+        .or_else(|| l2_device_wr.clone());
+    if let Some(v) = gpu_vram_wr {
+        out.insert("gpu_vram_write_gb_s".to_string(), v);
+    }
+
+    // Non-SysMem PCIe RX = max(0, pcie_rx - gpu_sysmem_read): CPU->BAR1 ReBAR writes + DMA copy uploads!
+    if let (Some(rx), Some(sys_rd)) = (pcie_rx.as_ref(), gpu_sysmem_rd.as_ref()) {
+        let len = rx.len().min(sys_rd.len());
+        let non_sys = (0..len)
+            .map(|i| ((rx[i].0 - sys_rd[i].0).max(0.0), rx[i].1 || sys_rd[i].1))
+            .collect();
+        out.insert("pcie_rx_non_sysmem_gb_s".to_string(), non_sys);
+    }
+
     out
 }
 
@@ -1352,6 +1685,7 @@ struct PassOutput {
     active_count: usize,
     overflows: usize,
     per_metric: BTreeMap<String, Vec<(f64, bool)>>,
+    gr_timeline: Vec<(f64, f64)>,
     rows: Vec<PmuSampleRow>,
 }
 
@@ -1514,6 +1848,8 @@ where
             per_metric.insert(m.clone(), Vec::new());
         }
         let mut rows = Vec::new();
+        let mut gr_timeline: Vec<(f64, f64)> = Vec::new();
+        let default_dt_ms = 1000.0 / (sample_hz.max(1) as f64);
         let mut samples_count = 0usize;
         let mut active_count = 0usize;
         let mut overflows = 0usize;
@@ -1593,6 +1929,14 @@ where
                 let is_active = gr_idx
                     .map(|gi| eval_vals[gi] >= 1.0)
                     .unwrap_or(true);
+                if let Some(gi) = gr_idx {
+                    let dt_ms = if si_p.end_timestamp > si_p.start_timestamp {
+                        (si_p.end_timestamp - si_p.start_timestamp) as f64 / 1e6
+                    } else {
+                        default_dt_ms
+                    };
+                    gr_timeline.push((dt_ms, eval_vals[gi]));
+                }
                 samples_count += 1;
                 if is_active {
                     active_count += 1;
@@ -1652,6 +1996,7 @@ where
             active_count,
             overflows,
             per_metric,
+            gr_timeline,
             rows,
         })
     });
@@ -1719,6 +2064,7 @@ fn error_report(
         active_samples: 0,
         hw_buffer_overflows: 0,
         duration_ms: 0.0,
+        idle_gaps: None,
         metrics: BTreeMap::new(),
         derived: BTreeMap::new(),
         dropped_metrics: Vec::new(),
@@ -1742,9 +2088,17 @@ mod tests {
         assert_eq!(resolve_metric_passes("overview").len(), 1);
         assert_eq!(resolve_metric_passes("memory").len(), 1);
         assert_eq!(resolve_metric_passes("pcie").len(), 1);
+        assert_eq!(resolve_metric_passes("aperture").len(), 2);
         assert_eq!(resolve_metric_passes("rt").len(), 1);
-        assert!(resolve_metric_passes("stalls").len() >= 4);
+        assert!(resolve_metric_passes("stalls").len() >= 10);
         assert!(resolve_metric_passes("lmem").len() >= 2);
+        assert!(resolve_metric_passes("all").len() >= 10);
+        // Verify drain and membar stalls are in stalls and all presets
+        let stalls_flat: Vec<String> = resolve_metric_passes("stalls").into_iter().flatten().collect();
+        assert!(stalls_flat.iter().any(|m| m.contains("stalled_barrier")));
+        assert!(stalls_flat.iter().any(|m| m.contains("stalled_drain")));
+        assert!(stalls_flat.iter().any(|m| m.contains("stalled_membar")));
+        assert!(stalls_flat.iter().any(|m| m.contains("stalled_long_scoreboard_pipe_l1tex")));
         assert_eq!(
             resolve_metric_passes("gr__cycles_active.sum.pct_of_peak_sustained_elapsed,pcie__read_bytes.sum.per_second"),
             vec![vec![
@@ -1752,5 +2106,43 @@ mod tests {
                 "pcie__read_bytes.sum.per_second".to_string()
             ]]
         );
+    }
+
+    #[test]
+    fn computes_aperture_split_and_non_sysmem_pcie_rx() {
+        let mut pass = BTreeMap::new();
+        // PCIe RX = 20 GB/s total, but GPU SysMem read misses = only 2 GB/s (62.5M sectors/s * 32B)
+        // => pcie_rx_non_sysmem_gb_s (CPU->BAR1 / DMA upload) = 18 GB/s!
+        pass.insert(
+            "pcie__read_bytes.sum.per_second".to_string(),
+            vec![(20.0e9, true), (22.0e9, true)],
+        );
+        pass.insert(
+            "pcie__write_bytes.sum.per_second".to_string(),
+            vec![(3.0e9, true), (3.0e9, true)],
+        );
+        pass.insert(
+            "syslts__t_sectors_op_read_lookup_miss_realtime.sum.per_second".to_string(),
+            vec![(2.0e9 / 32.0, true), (2.0e9 / 32.0, true)],
+        );
+        pass.insert(
+            "syslts__t_sectors_op_write_realtime.sum.per_second".to_string(),
+            vec![(1.5e9 / 32.0, true), (1.5e9 / 32.0, true)],
+        );
+        pass.insert(
+            "dram__sectors_op_read.sum.per_second".to_string(),
+            vec![(400.0e9 / 32.0, true), (400.0e9 / 32.0, true)],
+        );
+        pass.insert(
+            "dram__sectors_op_write.sum.per_second".to_string(),
+            vec![(100.0e9 / 32.0, true), (100.0e9 / 32.0, true)],
+        );
+        let derived = compute_pass_derived_series(&pass);
+        assert!((derived["gpu_sysmem_read_gb_s"][0].0 - 2.0).abs() < 1e-6);
+        assert!((derived["gpu_sysmem_write_gb_s"][0].0 - 1.5).abs() < 1e-6);
+        assert!((derived["gpu_vram_read_gb_s"][0].0 - 400.0).abs() < 1e-6);
+        assert!((derived["gpu_vram_write_gb_s"][0].0 - 100.0).abs() < 1e-6);
+        assert!((derived["pcie_rx_non_sysmem_gb_s"][0].0 - 18.0).abs() < 1e-6);
+        assert!((derived["pcie_rx_non_sysmem_gb_s"][1].0 - 20.0).abs() < 1e-6);
     }
 }

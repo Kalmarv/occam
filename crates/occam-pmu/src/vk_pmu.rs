@@ -24,7 +24,7 @@ use windows::Win32::System::Memory::{
 };
 
 use crate::cupti_pm::{CuptiPmReport, PmuCaptureOptions, sample_cupti_pmu_around};
-use crate::diagnose::{DiagnoseVerdict, PipelineHints, classify_bottleneck};
+use crate::diagnose::{DiagnoseVerdict, PipelineHints, classify_bottleneck_with_context};
 use crate::nvml_watch::{NvmlWatchReport, WatchOptions, watch_nvml};
 use crate::spirv_gen::{
     SynthPushConstants, build_alu_spv, build_lmem_spill_spv, build_stream_uvec4_spv,
@@ -982,17 +982,25 @@ pub fn run_bench(opts: &BenchOptions) -> Result<BenchReport> {
         (dispatch_stats.p50 > 0.0).then(|| (b as f64 / 1e9) / (dispatch_stats.p50 / 1000.0))
     });
 
+    let empty_map = std::collections::BTreeMap::new();
     let pmu_metrics = pmu_report
         .as_ref()
         .map(|r| &r.metrics)
-        .cloned()
-        .unwrap_or_default();
+        .unwrap_or(&empty_map);
+    let pmu_derived = pmu_report.as_ref().map(|r| &r.derived);
+    let pmu_idle_gaps = pmu_report.as_ref().and_then(|r| r.idle_gaps.as_ref());
     let hints = PipelineHints {
         lmem_bytes: pipeline_stats.lmem_bytes,
         stack_bytes: pipeline_stats.stack_bytes,
         registers: pipeline_stats.registers,
     };
-    let verdict = classify_bottleneck(&pmu_metrics, nvml_report.as_ref(), Some(&hints));
+    let verdict = classify_bottleneck_with_context(
+        pmu_metrics,
+        pmu_derived,
+        pmu_idle_gaps,
+        nvml_report.as_ref(),
+        Some(&hints),
+    );
 
     Ok(BenchReport {
         workload: workload_name,

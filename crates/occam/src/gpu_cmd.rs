@@ -35,7 +35,7 @@ pub enum GpuCommand {
         /// Total capture duration in ms (0 = until child exits).
         #[arg(long, default_value_t = 2000)]
         duration_ms: u64,
-        /// Optional target PID for per-process D3DKMT VRAM + shared DDR5 tracking.
+        /// Optional target PID for per-process OS telemetry (page faults, CPU %, commit, I/O) + D3DKMT VRAM.
         #[arg(long)]
         pid: Option<u32>,
         /// Include raw per-sample time-series in JSON output.

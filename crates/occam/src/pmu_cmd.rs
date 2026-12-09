@@ -8,7 +8,7 @@ use anyhow::{Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use occam_pmu::{
     PmuBackend, RunPmuOptions, bench_shader, format_bench_summary, format_counters_summary,
-    format_pmu_summary, list_counters, run_pmu,
+    format_pmu_summary, list_counters_with_validation, run_pmu,
     vk_pmu::{BenchOptions, SyntheticKind},
 };
 
@@ -41,11 +41,11 @@ pub struct PmuArgs {
     #[arg(long, default_value_t = 20)]
     pub interval_ms: u64,
 
-    /// Metric preset (overview|memory|stalls|pcie|lmem|rt|all) or comma-separated CUPTI metric names.
+    /// Metric preset (overview|memory|stalls|pcie|aperture|lmem|rt|all) or comma-separated CUPTI metric names.
     #[arg(long, default_value = "overview")]
     pub metrics: String,
 
-    /// Optional target PID for per-process D3DKMT VRAM tracking.
+    /// Optional target PID for per-process OS telemetry (page faults, CPU %, commit, I/O) + D3DKMT VRAM.
     #[arg(long)]
     pub pid: Option<u32>,
 
@@ -72,6 +72,9 @@ pub enum PmuSubcommand {
         /// Filter counter/metric names by case-insensitive substring.
         #[arg(long)]
         filter: Option<String>,
+        /// Validate all named CUPTI presets against the live GPU's Profiler Host config builder (zero admin).
+        #[arg(long)]
+        verify_presets: bool,
         /// Emit full structured JSON.
         #[arg(long)]
         json: bool,
@@ -101,7 +104,7 @@ pub enum PmuSubcommand {
         /// Hardware PMU periodic sampling rate in Hz.
         #[arg(long, default_value_t = 500)]
         sample_hz: u32,
-        /// Metric preset (overview|memory|stalls|pcie|lmem|rt|all) or comma-separated CUPTI metric names.
+        /// Metric preset (overview|memory|stalls|pcie|aperture|lmem|rt|all) or comma-separated CUPTI metric names.
         #[arg(long, default_value = "overview")]
         metrics: String,
         /// Backend: auto, cupti, nvperf, or nvml.
@@ -153,9 +156,10 @@ pub fn run(args: PmuArgs, out: &mut impl Write) -> Result<()> {
         Some(PmuSubcommand::Counters {
             device,
             filter,
+            verify_presets,
             json,
         }) => {
-            let rep = list_counters(device, filter.as_deref())?;
+            let rep = list_counters_with_validation(device, filter.as_deref(), verify_presets)?;
             if json {
                 writeln!(out, "{}", serde_json::to_string_pretty(&rep)?)?;
             } else {

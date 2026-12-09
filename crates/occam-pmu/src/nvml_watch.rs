@@ -30,7 +30,8 @@ use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION};
 use windows::core::{Interface, PCSTR, PCWSTR};
 
-use crate::stats::SeriesStats;
+use crate::proc_watch::{ProcSample, ProcSummary, ProcessWatcher};
+use crate::stats::{IdleGapStats, SeriesStats};
 
 const NVML_SUCCESS: c_int = 0;
 const NVML_CLOCK_GRAPHICS: c_uint = 0;
@@ -109,6 +110,8 @@ pub struct NvmlSample {
     pub pid_vram_mib: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pid_non_local_mib: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proc: Option<ProcSample>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -132,6 +135,10 @@ pub struct NvmlSummary {
     pub pid_vram_mib: Option<SeriesStats>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pid_non_local_mib: Option<SeriesStats>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_gaps: Option<IdleGapStats>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proc: Option<ProcSummary>,
     pub throttle_reason_counts: BTreeMap<String, usize>,
 }
 
@@ -539,6 +546,7 @@ pub fn watch_nvml(
     let d3dkmt = opts
         .pid
         .and_then(|_| dxgi.as_ref().and_then(|d| open_d3dkmt_adapter(d.luid)));
+    let mut proc_watcher = opts.pid.and_then(ProcessWatcher::open);
 
     if opts.delay_ms > 0 {
         let delay_end = Instant::now() + Duration::from_millis(opts.delay_ms);
@@ -595,6 +603,7 @@ pub fn watch_nvml(
             dxgi_non_local_used_mib: None,
             pid_vram_mib: None,
             pid_non_local_mib: None,
+            proc: None,
         };
 
         if let Some(ref n) = nvml {
@@ -700,6 +709,9 @@ pub fn watch_nvml(
             s.pid_vram_mib = l;
             s.pid_non_local_mib = nl;
         }
+        if let Some(ref mut pw) = proc_watcher {
+            s.proc = pw.sample(elapsed_ms);
+        }
 
         samples.push(s);
 
@@ -748,6 +760,14 @@ pub fn watch_nvml(
     };
     let _ = mask_opt;
 
+    let sm_timeline: Vec<(f64, f64)> = samples
+        .iter()
+        .filter_map(|s| s.sm_util_pct.map(|u| (s.elapsed_ms, u as f64)))
+        .collect();
+    let idle_gaps =
+        IdleGapStats::from_elapsed_timeline(&sm_timeline, opts.interval_ms.max(5) as f64, 5.0);
+    let proc_summary = proc_watcher.and_then(ProcessWatcher::finish);
+
     let summary = NvmlSummary {
         sm_util_pct: collect_opt(|s| s.sm_util_pct.map(|v| v as f64)),
         mem_util_pct: collect_opt(|s| s.mem_util_pct.map(|v| v as f64)),
@@ -766,6 +786,8 @@ pub fn watch_nvml(
         dxgi_non_local_used_mib: collect_opt(|s| s.dxgi_non_local_used_mib),
         pid_vram_mib: opts.pid.map(|_| collect_opt(|s| s.pid_vram_mib)),
         pid_non_local_mib: opts.pid.map(|_| collect_opt(|s| s.pid_non_local_mib)),
+        idle_gaps,
+        proc: proc_summary,
         throttle_reason_counts: throttle_counts,
     };
 

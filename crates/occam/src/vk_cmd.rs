@@ -137,33 +137,16 @@ fn query(store: &Store, sql: &str, params: impl Params, out: &mut impl Write) ->
     Ok(())
 }
 
-pub fn resolve_layer_directory(layer: Option<&Path>) -> Result<(PathBuf, String)> {
-    let manifest_name = "VkLayer_occam.json";
-    let layer = match layer {
-        Some(path) => path.to_owned(),
-        None => {
-            let next_to_exe = env::current_exe()?
-                .parent()
-                .context("no executable directory")?
-                .join(manifest_name);
-            if next_to_exe.is_file() {
-                next_to_exe
-            } else {
-                PathBuf::from("crates/occam-vk-layer").join(manifest_name)
-            }
-        }
-    };
-    let manifest = if layer.is_dir() {
-        layer.join(manifest_name)
-    } else {
-        layer
-    };
+fn inspect_manifest(manifest: &Path) -> Result<(PathBuf, String, PathBuf)> {
     let manifest = std::path::absolute(manifest)?;
     let directory = manifest
         .parent()
         .context("missing manifest directory")?
         .to_owned();
-    let config: Value = serde_json::from_slice(&fs::read(&manifest)?)?;
+    let config: Value = serde_json::from_slice(
+        &fs::read(&manifest)
+            .with_context(|| format!("failed to read layer manifest {}", manifest.display()))?,
+    )?;
     let desc = &config["layer"];
     let layer_name = desc["name"]
         .as_str()
@@ -174,12 +157,157 @@ pub fn resolve_layer_directory(layer: Option<&Path>) -> Result<(PathBuf, String)
             .as_str()
             .context("missing layer library_path")?,
     );
-    ensure!(
-        library.is_file(),
-        "build occam-vk-layer first: {}",
-        library.display()
-    );
-    Ok((directory, layer_name))
+    Ok((directory, layer_name, library))
+}
+
+struct LayerSearchEnv {
+    occam_layer_dir: Option<std::ffi::OsString>,
+    vk_layer_path: Option<std::ffi::OsString>,
+    cargo_manifest_dir: Option<std::ffi::OsString>,
+}
+
+impl LayerSearchEnv {
+    fn from_process() -> Self {
+        Self {
+            occam_layer_dir: env::var_os("OCCAM_LAYER_DIR"),
+            vk_layer_path: env::var_os("VK_LAYER_PATH"),
+            cargo_manifest_dir: env::var_os("CARGO_MANIFEST_DIR"),
+        }
+    }
+
+    #[cfg(test)]
+    fn empty() -> Self {
+        Self {
+            occam_layer_dir: None,
+            vk_layer_path: None,
+            cargo_manifest_dir: None,
+        }
+    }
+}
+
+fn default_layer_candidates(
+    exe_path: Option<&Path>,
+    cwd: &Path,
+    search_env: &LayerSearchEnv,
+) -> Vec<PathBuf> {
+    let manifest_name = "VkLayer_occam.json";
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        let abs = std::path::absolute(&p).unwrap_or(p);
+        if !candidates.iter().any(|existing| existing == &abs) {
+            candidates.push(abs);
+        }
+    };
+
+    if let Some(exe_dir) = exe_path.and_then(Path::parent) {
+        // 1. Directly beside occam.exe (installed bundle / target/occam)
+        push_unique(exe_dir.join(manifest_name));
+        // 2. Sibling `occam/` under target/ when running target/release/occam.exe or target/debug/occam.exe
+        if let Some(parent) = exe_dir.parent() {
+            push_unique(parent.join("occam").join(manifest_name));
+        }
+        // 3. Ancestor workspace roots (target/occam and crates/occam-vk-layer)
+        for anc in exe_dir.ancestors().skip(1).take(4) {
+            push_unique(anc.join("target").join("occam").join(manifest_name));
+            push_unique(anc.join("crates").join("occam-vk-layer").join(manifest_name));
+        }
+    }
+
+    // 4. Explicit environment overrides (runtime only — zero compile-time user paths)
+    if let Some(ref val) = search_env.occam_layer_dir {
+        let p = PathBuf::from(val);
+        if p.is_dir() {
+            push_unique(p.join(manifest_name));
+        } else {
+            push_unique(p);
+        }
+    }
+    if let Some(ref val) = search_env.vk_layer_path {
+        for dir in env::split_paths(val) {
+            push_unique(dir.join(manifest_name));
+        }
+    }
+    if let Some(ref val) = search_env.cargo_manifest_dir {
+        let base = PathBuf::from(val);
+        push_unique(base.join(manifest_name));
+        push_unique(base.join("target").join("occam").join(manifest_name));
+        push_unique(base.join("crates").join("occam-vk-layer").join(manifest_name));
+        if let Some(parent) = base.parent() {
+            push_unique(parent.join("occam-vk-layer").join(manifest_name));
+            push_unique(parent.join("target").join("occam").join(manifest_name));
+            if let Some(grand) = parent.parent() {
+                push_unique(grand.join("target").join("occam").join(manifest_name));
+            }
+        }
+    }
+
+    // 5. CWD-relative fallbacks
+    push_unique(cwd.join("target").join("occam").join(manifest_name));
+    push_unique(cwd.join("crates").join("occam-vk-layer").join(manifest_name));
+    candidates
+}
+
+fn resolve_layer_directory_with_context(
+    layer: Option<&Path>,
+    exe_path: Option<&Path>,
+    cwd: &Path,
+    search_env: &LayerSearchEnv,
+) -> Result<(PathBuf, String)> {
+    let manifest_name = "VkLayer_occam.json";
+    if let Some(path) = layer {
+        let manifest = if path.is_dir() {
+            path.join(manifest_name)
+        } else {
+            path.to_owned()
+        };
+        let (directory, layer_name, library) = inspect_manifest(&manifest)?;
+        ensure!(
+            library.is_file(),
+            "build occam-vk-layer first: {}",
+            library.display()
+        );
+        return Ok((directory, layer_name));
+    }
+
+    let candidates = default_layer_candidates(exe_path, cwd, search_env);
+    let mut first_manifest_missing_lib: Option<(PathBuf, PathBuf)> = None;
+
+    for manifest in &candidates {
+        if !manifest.is_file() {
+            continue;
+        }
+        if let Ok((directory, layer_name, library)) = inspect_manifest(manifest) {
+            if library.is_file() {
+                return Ok((directory, layer_name));
+            }
+            if first_manifest_missing_lib.is_none() {
+                first_manifest_missing_lib = Some((manifest.clone(), library));
+            }
+        }
+    }
+
+    if let Some((manifest, library)) = first_manifest_missing_lib {
+        anyhow::bail!(
+            "found {} but its layer library is missing (build occam-vk-layer or run ./tools/build.ps1): {}",
+            manifest.display(),
+            library.display()
+        );
+    }
+
+    let searched = candidates
+        .iter()
+        .map(|p| format!("  - {}", p.display()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    anyhow::bail!(
+        "could not locate {manifest_name}; pass --layer <dir> or build the bundle (./tools/build.ps1). Searched:\n{searched}"
+    )
+}
+
+pub fn resolve_layer_directory(layer: Option<&Path>) -> Result<(PathBuf, String)> {
+    let exe = env::current_exe().ok();
+    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    resolve_layer_directory_with_context(layer, exe.as_deref(), &cwd, &LayerSearchEnv::from_process())
 }
 
 fn layer_env(directory: &Path, layer_name: &str) -> Result<(std::ffi::OsString, std::ffi::OsString)> {
@@ -555,4 +683,73 @@ fn copy_journal(
     }
     tx.commit()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_layer_discovery_finds_sibling_target_occam_from_release_exe() {
+        let unique = format!(
+            "occam-layer-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let root = env::temp_dir().join(unique);
+        let release_dir = root.join("target").join("release");
+        let occam_bundle = root.join("target").join("occam");
+        let unrelated_cwd = root.join("some-other-cwd");
+        fs::create_dir_all(&release_dir).unwrap();
+        fs::create_dir_all(&occam_bundle).unwrap();
+        fs::create_dir_all(&unrelated_cwd).unwrap();
+
+        let fake_exe = release_dir.join("occam.exe");
+        fs::write(&fake_exe, b"").unwrap();
+        fs::write(occam_bundle.join("occam_vk_layer.dll"), b"dll").unwrap();
+        fs::write(
+            occam_bundle.join("VkLayer_occam.json"),
+            r#"{"layer":{"name":"VK_LAYER_OCCAM_capture","library_path":".\\occam_vk_layer.dll"}}"#,
+        )
+        .unwrap();
+
+        let (dir, name) = resolve_layer_directory_with_context(
+            None,
+            Some(&fake_exe),
+            &unrelated_cwd,
+            &LayerSearchEnv::empty(),
+        )
+        .unwrap();
+        assert_eq!(dir, std::path::absolute(&occam_bundle).unwrap());
+        assert_eq!(name, "VK_LAYER_OCCAM_capture");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn missing_default_layer_reports_searched_paths() {
+        let unique = format!(
+            "occam-layer-missing-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let root = env::temp_dir().join(unique);
+        let fake_exe = root.join("bin").join("occam.exe");
+        let err = resolve_layer_directory_with_context(
+            None,
+            Some(&fake_exe),
+            &root,
+            &LayerSearchEnv::empty(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("VkLayer_occam.json"), "unexpected err: {err}");
+        assert!(err.contains("Searched:"), "expected searched paths in err: {err}");
+    }
 }

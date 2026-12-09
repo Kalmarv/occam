@@ -13,6 +13,7 @@
 pub mod cupti_pm;
 pub mod diagnose;
 pub mod nvml_watch;
+pub mod proc_watch;
 pub mod spirv_gen;
 pub mod stats;
 pub mod vk_pmu;
@@ -25,10 +26,10 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::cupti_pm::{
-    CuptiPmReport, PmuBaseMetric, PmuCaptureOptions, PmuStatusKind, list_cupti_base_metrics,
-    sample_cupti_pmu,
+    CuptiPmReport, PmuBaseMetric, PmuCaptureOptions, PmuStatusKind, PresetValidation,
+    list_cupti_base_metrics_and_validate, sample_cupti_pmu,
 };
-use crate::diagnose::{DiagnoseVerdict, classify_bottleneck};
+use crate::diagnose::{DiagnoseVerdict, classify_bottleneck_with_context};
 use crate::nvml_watch::{NvmlWatchReport, WatchOptions, watch_nvml};
 use crate::vk_pmu::{
     BenchOptions, BenchReport, VkDevicePmuCapabilities, probe_vk_pmu_capabilities, run_bench,
@@ -110,6 +111,8 @@ pub struct CountersReport {
     pub cupti_error: Option<String>,
     pub cupti_base_metric_count: usize,
     pub cupti_base_metrics: Vec<PmuBaseMetric>,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub preset_validations: Vec<PresetValidation>,
 }
 
 /// Execute unified `occam pmu` capture (optional child command or timed window).
@@ -201,7 +204,10 @@ pub fn run_pmu(opts: &RunPmuOptions) -> Result<PmuReport> {
 
     let empty_map = std::collections::BTreeMap::new();
     let pmu_metrics = pmu.as_ref().map(|p| &p.metrics).unwrap_or(&empty_map);
-    let verdict = classify_bottleneck(pmu_metrics, nvml.as_ref(), None);
+    let pmu_derived = pmu.as_ref().map(|p| &p.derived);
+    let pmu_idle_gaps = pmu.as_ref().and_then(|p| p.idle_gaps.as_ref());
+    let verdict =
+        classify_bottleneck_with_context(pmu_metrics, pmu_derived, pmu_idle_gaps, nvml.as_ref(), None);
 
     Ok(PmuReport {
         backend_requested: format!("{:?}", opts.backend).to_ascii_lowercase(),
@@ -215,11 +221,26 @@ pub fn run_pmu(opts: &RunPmuOptions) -> Result<PmuReport> {
 
 /// Enumerate both Vulkan `VK_KHR_performance_query` counters and CUPTI PM-sampling base metrics.
 pub fn list_counters(device_index: u32, filter: Option<&str>) -> Result<CountersReport> {
+    list_counters_with_validation(device_index, filter, false)
+}
+
+/// Enumerate counters and optionally validate every named CUPTI preset against the live chip.
+pub fn list_counters_with_validation(
+    device_index: u32,
+    filter: Option<&str>,
+    verify_presets: bool,
+) -> Result<CountersReport> {
     let vulkan_devices = probe_vk_pmu_capabilities(filter).unwrap_or_default();
-    let (cupti_chip, cupti_library, cupti_error, cupti_base_metrics) =
-        match list_cupti_base_metrics(device_index, filter) {
-            Ok((chip, lib, list)) => (Some(chip), Some(lib.display().to_string()), None, list),
-            Err(e) => (None, None, Some(format!("{e:#}")), Vec::new()),
+    let (cupti_chip, cupti_library, cupti_error, cupti_base_metrics, preset_validations) =
+        match list_cupti_base_metrics_and_validate(device_index, filter, verify_presets) {
+            Ok((chip, lib, list, validations)) => (
+                Some(chip),
+                Some(lib.display().to_string()),
+                None,
+                list,
+                validations,
+            ),
+            Err(e) => (None, None, Some(format!("{e:#}")), Vec::new(), Vec::new()),
         };
 
     Ok(CountersReport {
@@ -229,6 +250,7 @@ pub fn list_counters(device_index: u32, filter: Option<&str>) -> Result<Counters
         cupti_error,
         cupti_base_metric_count: cupti_base_metrics.len(),
         cupti_base_metrics,
+        preset_validations,
     })
 }
 
@@ -256,6 +278,9 @@ pub fn format_pmu_summary(rep: &PmuReport) -> String {
         dev, chip, rep.backend_active, rep.backend_requested
     );
     let _ = writeln!(&mut s, "VERDICT   | {}", rep.verdict.headline);
+    for w in &rep.verdict.warnings {
+        let _ = writeln!(&mut s, "WARNING   | {w}");
+    }
 
     if let Some(ref p) = rep.pmu {
         if p.status == PmuStatusKind::Ok {
@@ -270,6 +295,17 @@ pub fn format_pmu_summary(rep: &PmuReport) -> String {
                 p.duration_ms,
                 p.sample_hz
             );
+            if let Some(ref g) = p.idle_gaps {
+                let _ = writeln!(
+                    &mut s,
+                    "IDLE GAPS | src=cupti idle={:.1}% | bubbles={} ({:.1}/s) | longest={:.1}ms mean={:.1}ms",
+                    g.idle_pct,
+                    g.idle_bubble_count,
+                    g.idle_bubbles_per_sec,
+                    g.longest_idle_bubble_ms,
+                    g.mean_idle_bubble_ms
+                );
+            }
             for (k, st) in &p.derived {
                 let _ = writeln!(
                     &mut s,
@@ -369,6 +405,36 @@ fn append_nvml_lines(s: &mut String, n: &NvmlWatchReport) {
         m.bar1_used_mib.max,
         m.dxgi_non_local_used_mib.max,
     );
+    if let Some(ref g) = m.idle_gaps {
+        let _ = writeln!(
+            s,
+            "IDLE GAPS | src=nvml idle={:.1}% | bubbles={} ({:.1}/s) | longest={:.1}ms mean={:.1}ms",
+            g.idle_pct,
+            g.idle_bubble_count,
+            g.idle_bubbles_per_sec,
+            g.longest_idle_bubble_ms,
+            g.mean_idle_bubble_ms,
+        );
+    }
+    if let Some(ref p) = m.proc {
+        let _ = writeln!(
+            s,
+            "PROC OS   | pid={} | pf/s={:.0} (p90={:.0} max={:.0} tot={}) | CPU={:.1}% (kern={:.1}% user={:.1}% kshare={:.1}%) | WS={:.0}MiB Commit={:.0}MiB | IO R={:.1} W={:.1} MB/s",
+            p.pid,
+            p.page_faults_per_sec.mean,
+            p.page_faults_per_sec.p90,
+            p.page_faults_per_sec.max,
+            p.total_page_faults,
+            p.total_cpu_pct.mean,
+            p.kernel_cpu_pct.mean,
+            p.user_cpu_pct.mean,
+            p.kernel_share_pct.mean,
+            p.working_set_mib.max,
+            p.private_commit_mib.max,
+            p.io_read_mb_s.mean,
+            p.io_write_mb_s.mean,
+        );
+    }
     if !m.throttle_reason_counts.is_empty() {
         let reasons: Vec<String> = m
             .throttle_reason_counts
@@ -419,6 +485,30 @@ pub fn format_counters_summary(rep: &CountersReport) -> String {
     if let Some(ref err) = rep.cupti_error {
         let _ = writeln!(&mut s, "  CUPTI ERR: {err}");
     }
+    if !rep.preset_validations.is_empty() {
+        let _ = writeln!(&mut s, "  PRESET VALIDATION:");
+        for pv in &rep.preset_validations {
+            let total_req: usize = pv.passes.iter().map(|p| p.requested).sum();
+            let total_acc: usize = pv.passes.iter().map(|p| p.accepted).sum();
+            let total_drop: usize = pv.passes.iter().map(|p| p.dropped.len()).sum();
+            let status = if pv.ok { "OK" } else { "PARTIAL" };
+            let _ = writeln!(
+                &mut s,
+                "    [{:<7}] {:<10} slices={} metrics={}/{} dropped={}",
+                status,
+                pv.preset,
+                pv.passes.len(),
+                total_acc,
+                total_req,
+                total_drop
+            );
+            for p in &pv.passes {
+                for d in &p.dropped {
+                    let _ = writeln!(&mut s, "      pass[{}] dropped: {d}", p.pass_index);
+                }
+            }
+        }
+    }
     for m in rep.cupti_base_metrics.iter().take(40) {
         let _ = writeln!(&mut s, "  [{:<10}] {}", m.kind, m.name);
     }
@@ -462,6 +552,9 @@ pub fn format_bench_summary(rep: &BenchReport) -> String {
         rep.pipeline_stats.smem_bytes
     );
     let _ = writeln!(&mut s, "VERDICT   | {}", rep.verdict.headline);
+    for w in &rep.verdict.warnings {
+        let _ = writeln!(&mut s, "WARNING   | {w}");
+    }
 
     if let Some(ref p) = rep.pmu {
         if p.status == PmuStatusKind::Ok {
@@ -475,6 +568,17 @@ pub fn format_bench_summary(rep: &BenchReport) -> String {
                 p.active_samples,
                 p.hw_buffer_overflows
             );
+            if let Some(ref g) = p.idle_gaps {
+                let _ = writeln!(
+                    &mut s,
+                    "IDLE GAPS | src=cupti idle={:.1}% | bubbles={} ({:.1}/s) | longest={:.1}ms mean={:.1}ms",
+                    g.idle_pct,
+                    g.idle_bubble_count,
+                    g.idle_bubbles_per_sec,
+                    g.longest_idle_bubble_ms,
+                    g.mean_idle_bubble_ms
+                );
+            }
             for (k, st) in &p.derived {
                 let _ = writeln!(
                     &mut s,
