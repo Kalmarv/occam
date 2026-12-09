@@ -13,7 +13,7 @@ use std::{
     },
 };
 
-const REVIEWED: &str = include_str!("../../../../integrations/xcl-vk-layer/copy-xor.json");
+const REVIEWED: &str = include_str!("../../copy-xor.json");
 fn manifest() -> Option<&'static Value> {
     static M: OnceLock<Option<Value>> = OnceLock::new();
     M.get_or_init(|| {

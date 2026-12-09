@@ -685,7 +685,7 @@ mod tests {
         // `RWByteAddressBuffer written : register(u0)`.
         program(
             "outputs-test-library",
-            include_bytes!("../../../occam-d3d-capture/src/testdata/dxil-library.cso"),
+            include_bytes!("../testdata/dxil-library.cso"),
         );
         let library = |key: &str| json!({"type": 5, "value": {"library": {"blob": key}, "exports": []}});
         // A collection of the library, a pipeline taking it, and one grown from that with a library of its own
@@ -759,7 +759,7 @@ mod tests {
         // `RWBuffer<uint> unbound_uav;` beside `RWBuffer<float> bound : register(u1);`.
         program(
             "outputs-test-unbound",
-            include_bytes!("../../../occam-d3d-capture/src/testdata/dxil-lib-unbound.cso"),
+            include_bytes!("../testdata/dxil-lib-unbound.cso"),
         );
         state_object(
             9020,
