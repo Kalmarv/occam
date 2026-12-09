@@ -5,3 +5,5 @@
 *.etl
 *.tmp
 .local/
+
+**/target/
