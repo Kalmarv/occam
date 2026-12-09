@@ -1,0 +1,218 @@
+diff --git a/crates/xcl-vk-runtime/Cargo.toml b/crates/xcl-vk-runtime/Cargo.toml
+index 50085fa0..5db6b2de 100644
+--- a/crates/xcl-vk-runtime/Cargo.toml
++++ b/crates/xcl-vk-runtime/Cargo.toml
+@@ -9,6 +9,10 @@ license.workspace = true
+ ash = "0.38"
+ xcl-config = { path = "../xcl-config" }
+ 
++[dev-dependencies]
++signum-descriptors = { path = "SIGNUM_DESCRIPTORS_CRATE" }
++signum-store = { path = "SIGNUM_STORE_CRATE" }
++
+ [dependencies.windows-sys]
+ version = "0.61"
+ features = [
+diff --git a/crates/xcl-vk-runtime/src/descriptors.rs b/crates/xcl-vk-runtime/src/descriptors.rs
+index 923bed6d..67a64f20 100644
+--- a/crates/xcl-vk-runtime/src/descriptors.rs
++++ b/crates/xcl-vk-runtime/src/descriptors.rs
+@@ -130,6 +130,8 @@ pub struct DescriptorBufferPool {
+     cursors: Mutex<Cursors>,
+     staging: Mutex<BufferAlloc>,
+     write_spv: Vec<u32>,
++    #[cfg(test)]
++    signum_writer: Mutex<Option<(Vec<u8>, [u32; 3])>>,
+ }
+ 
+ impl DescriptorBufferPool {
+@@ -140,8 +142,9 @@ impl DescriptorBufferPool {
+         let resource_usage = vk::BufferUsageFlags::RESOURCE_DESCRIPTOR_BUFFER_EXT
+             | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
+             | vk::BufferUsageFlags::STORAGE_BUFFER
++            | vk::BufferUsageFlags::TRANSFER_SRC
+             | vk::BufferUsageFlags::TRANSFER_DST;
+-        let sampler_usage = vk::BufferUsageFlags::SAMPLER_DESCRIPTOR_BUFFER_EXT | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
++        let sampler_usage = vk::BufferUsageFlags::SAMPLER_DESCRIPTOR_BUFFER_EXT | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS | vk::BufferUsageFlags::TRANSFER_SRC;
+         let host_tier = if ctx.memory_types.rebar.is_some() { MemTier::ReBar } else { MemTier::HostWC };
+         let resource = BufferAlloc::with_usage(ctx, resource_bytes, resource_usage, host_tier)?;
+         let sampler = BufferAlloc::with_usage(ctx, sampler_bytes, sampler_usage, host_tier)?;
+@@ -154,6 +157,8 @@ impl DescriptorBufferPool {
+             cursors: Mutex::new(Cursors { resource: 0, sampler: 0 }),
+             staging: Mutex::new(staging),
+             write_spv: descriptor_write_spv(),
++            #[cfg(test)]
++            signum_writer: Mutex::new(None),
+         })
+     }
+ 
+@@ -265,6 +270,8 @@ impl DescriptorBufferPool {
+         pc.extend_from_slice(&self.resource.gpu_va.to_le_bytes());
+         pc.extend_from_slice(&(writes.len() as u32).to_le_bytes());
+         pc.extend_from_slice(&0u32.to_le_bytes());
++        #[cfg(test)]
++        { *self.signum_writer.lock().unwrap()=Some((pc.clone(),[(writes.len() as u32).div_ceil(64),1,1])); }
+         let d = &self.ctx.device;
+         unsafe {
+             d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, pipeline);
+@@ -288,4 +295,16 @@ impl DescriptorBufferPool {
+         self.ctx.submit_and_wait(&self.ctx.async_compute_queue, |cmd| res = self.record_gpu_writes(cmd, writes))?;
+         res
+     }
++
++    #[cfg(test)]
++    pub(crate) fn signum_writer_snapshot(&self,cmd:vk::CommandBuffer,destination:vk::Buffer,size:u64) {
++        let staging=self.staging.lock().unwrap();
++        unsafe{self.ctx.device.cmd_copy_buffer(cmd,staging.buffer,destination,&[vk::BufferCopy::default().size(size)]);}
++    }
++
++    #[cfg(test)]
++    pub(crate) fn signum_writer_metadata(&self)->(Vec<u32>,Vec<u8>,[u32;3]) {
++        let (push,groups)=self.signum_writer.lock().unwrap().clone().unwrap();
++        (self.write_spv.clone(),push,groups)
++    }
+ }
+diff --git a/crates/xcl-vk-runtime/src/lib.rs b/crates/xcl-vk-runtime/src/lib.rs
+index 1e940589..b0a75aff 100644
+--- a/crates/xcl-vk-runtime/src/lib.rs
++++ b/crates/xcl-vk-runtime/src/lib.rs
+@@ -87,6 +87,7 @@ pub use vram_guard::{
+ /// `--test-threads=1`.
+ #[cfg(test)]
+ mod tests {
++    mod signum_descriptors;
+     use super::*;
+     use ash::vk;
+     use memory::*;
+@@ -465,7 +466,7 @@ mod tests {
+         let d = &ctx.device;
+         let pool = DescriptorBufferPool::new(&ctx, 1 << 20, 64 * 1024).unwrap();
+         use vk::ImageUsageFlags as U;
+-        let img = ImageAlloc::new(&ctx, ImageDesc::d2(vk::Format::R8G8B8A8_UNORM, 4, 4, U::SAMPLED | U::STORAGE | U::TRANSFER_DST)).unwrap();
++        let img = ImageAlloc::new(&ctx, ImageDesc::d2(vk::Format::R8G8B8A8_UNORM, 4, 4, U::SAMPLED | U::STORAGE | U::TRANSFER_DST | U::TRANSFER_SRC)).unwrap();
+         let staging = BufferAlloc::new(&ctx, 64, MemTier::HostWB).unwrap();
+         let texels: Vec<u8> = (0..16).flat_map(|i| texel(i % 4, i / 4)).collect();
+         staging.write(0, &texels).unwrap();
+@@ -480,14 +481,15 @@ mod tests {
+             img.transition(cmd, vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+         })
+         .unwrap();
++        let sampler_info=vk::SamplerCreateInfo::default()
++            .mag_filter(vk::Filter::NEAREST)
++            .min_filter(vk::Filter::NEAREST)
++            .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
++            .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
++            .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE);
+         let sampler = unsafe {
+             d.create_sampler(
+-                &vk::SamplerCreateInfo::default()
+-                    .mag_filter(vk::Filter::NEAREST)
+-                    .min_filter(vk::Filter::NEAREST)
+-                    .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+-                    .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+-                    .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE),
++                &sampler_info,
+                 None,
+             )
+         }
+@@ -533,15 +535,22 @@ mod tests {
+             GpuDescriptorWrite::from_bytes(buf_at as u32, &raw).unwrap(),
+         ];
+         let consumer = ComputePipeline::new(&ctx, &descriptor_consumer_spv(), &[set0.layout, set1.layout], 0, true, None).unwrap();
++        let capture_path=std::env::var_os("SIGNUM_DB");
++        let snapshot=capture_path.as_ref().map(|_|signum_descriptors::Snapshot::new(&ctx,&pool,&img,&out));
+         ctx.submit_and_wait(&ctx.gfx_queue, |cmd| {
+             pool.record_gpu_writes(cmd, &writes).unwrap();
++            if let Some(s)=&snapshot{s.before(&ctx,cmd,&pool,&img,&out);}
+             pool.bind_descriptor_buffers(cmd);
+             pool.set_offsets(cmd, vk::PipelineBindPoint::COMPUTE, consumer.layout, 0, 0, off0);
+             pool.set_offsets(cmd, vk::PipelineBindPoint::COMPUTE, consumer.layout, 1, 1, off1);
+             consumer.record(cmd, &[], [1, 1, 1]);
++            if let Some(s)=&snapshot{s.after(&ctx,cmd,&out);}
+             memory_barrier(&ctx, cmd, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_WRITE, vk::PipelineStageFlags2::HOST, vk::AccessFlags2::HOST_READ);
+         })
+         .unwrap();
++        if let (Some(s),Some(path))=(&snapshot,&capture_path){
++            s.save(&ctx,std::path::Path::new(path),&pool,&img,&out,sampler,&sampler_info,&descriptor_consumer_spv(),[img_at,buf_at,off1+set1.binding_offsets[0]]);
++        }
+         let mut got = [0u8; 4];
+         pool.resource.read(img_at, &mut got).unwrap();
+         assert_eq!(got.to_vec(), img_desc, "GPU wrote the 4 B image descriptor");
+diff --git a/crates/xcl-vk-runtime/src/tests/signum_descriptors.rs b/crates/xcl-vk-runtime/src/tests/signum_descriptors.rs
+new file mode 100644
+index 00000000..bdcc505e
+--- /dev/null
++++ b/crates/xcl-vk-runtime/src/tests/signum_descriptors.rs
+@@ -0,0 +1,72 @@
++//! Submission-local transfer snapshots, between the real GPU writer and consumer.
++use crate::*;
++use crate::memory::memory_barrier;
++use ash::vk::{self, Handle};
++use signum_descriptors as sg;
++use std::sync::Arc;
++
++pub(super) struct Snapshot {
++    resource: BufferAlloc,
++    sampler: BufferAlloc,
++    image: BufferAlloc,
++    before: BufferAlloc,
++    after: BufferAlloc,
++    writer_input: BufferAlloc,
++}
++impl Snapshot {
++    pub fn new(ctx:&Arc<VkContext>,pool:&DescriptorBufferPool,img:&ImageAlloc,out:&BufferAlloc)->Self {
++        let buffer=|n|BufferAlloc::new(ctx,n,MemTier::HostWB).unwrap();
++        Self {resource:buffer(pool.resource.size),sampler:buffer(pool.sampler.size),image:buffer(u64::from(img.desc.width)*u64::from(img.desc.height)*4),before:buffer(out.size),after:buffer(out.size),writer_input:buffer(2*std::mem::size_of::<GpuDescriptorWrite>() as u64)}
++    }
++    pub fn before(&self,ctx:&VkContext,cmd:vk::CommandBuffer,pool:&DescriptorBufferPool,img:&ImageAlloc,out:&BufferAlloc) {unsafe {
++        memory_barrier(ctx,cmd,vk::PipelineStageFlags2::ALL_COMMANDS|vk::PipelineStageFlags2::HOST,vk::AccessFlags2::MEMORY_WRITE|vk::AccessFlags2::HOST_WRITE,vk::PipelineStageFlags2::TRANSFER,vk::AccessFlags2::TRANSFER_READ);
++        pool.signum_writer_snapshot(cmd,self.writer_input.buffer,self.writer_input.size);
++        for (src,dst) in [(&pool.resource,&self.resource),(&pool.sampler,&self.sampler),(out,&self.before)] {
++            ctx.device.cmd_copy_buffer(cmd,src.buffer,dst.buffer,&[vk::BufferCopy::default().size(dst.size)]);
++        }
++        img.transition(cmd,vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
++        ctx.device.cmd_copy_image_to_buffer(cmd,img.image,vk::ImageLayout::TRANSFER_SRC_OPTIMAL,self.image.buffer,&[vk::BufferImageCopy::default().image_subresource(vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1)).image_extent(vk::Extent3D{width:img.desc.width,height:img.desc.height,depth:1})]);
++        img.transition(cmd,vk::ImageLayout::TRANSFER_SRC_OPTIMAL,vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
++        // Finish transfer reads before the consumer can overwrite its storage output.
++        memory_barrier(ctx,cmd,vk::PipelineStageFlags2::TRANSFER,vk::AccessFlags2::TRANSFER_READ|vk::AccessFlags2::TRANSFER_WRITE,vk::PipelineStageFlags2::COMPUTE_SHADER,vk::AccessFlags2::SHADER_READ|vk::AccessFlags2::SHADER_WRITE|vk::AccessFlags2::DESCRIPTOR_BUFFER_READ_EXT);
++    }}
++    pub fn after(&self,ctx:&VkContext,cmd:vk::CommandBuffer,out:&BufferAlloc) {unsafe {
++        memory_barrier(ctx,cmd,vk::PipelineStageFlags2::COMPUTE_SHADER,vk::AccessFlags2::SHADER_WRITE,vk::PipelineStageFlags2::TRANSFER,vk::AccessFlags2::TRANSFER_READ);
++        ctx.device.cmd_copy_buffer(cmd,out.buffer,self.after.buffer,&[vk::BufferCopy::default().size(out.size)]);
++        memory_barrier(ctx,cmd,vk::PipelineStageFlags2::TRANSFER,vk::AccessFlags2::TRANSFER_WRITE,vk::PipelineStageFlags2::HOST,vk::AccessFlags2::HOST_READ);
++    }}
++    #[allow(clippy::too_many_arguments)]
++    pub fn save(&self,ctx:&VkContext,path:&std::path::Path,pool:&DescriptorBufferPool,img:&ImageAlloc,out:&BufferAlloc,sampler:vk::Sampler,sampler_info:&vk::SamplerCreateInfo<'_>,spv:&[u32],slots:[u64;3]) {
++        let store=signum_store::Store::create(path).unwrap();
++        let read=|buf:&BufferAlloc| {
++            unsafe{ctx.device.invalidate_mapped_memory_ranges(&[vk::MappedMemoryRange::default().memory(buf.memory).size(vk::WHOLE_SIZE)]).unwrap();}
++            let mut data=vec![0;buf.size as usize];buf.read(0,&mut data).unwrap();data
++        };
++        let resource=read(&self.resource);
++        let sampler_bytes=read(&self.sampler);
++        let blob=|bytes:&[u8]|store.blob(bytes).unwrap();
++        let image_oracle=pool.get_sampled_image_descriptor(img.sampled_view);
++        let buffer_oracle=pool.get_storage_buffer_descriptor(out.gpu_va,out.size);
++        let sampler_oracle=pool.get_sampler_descriptor(sampler);
++        let (writer_spv,writer_push,writer_groups)=pool.signum_writer_metadata();
++        let slot=|set,binding,buffer,offset:u64,raw:&[u8],oracle:&[u8],gpu_written,resource|sg::Descriptor{set,binding,descriptor_buffer:buffer,allocation:if set==0{pool.resource.memory.as_raw()}else{pool.sampler.memory.as_raw()},allocation_offset:0,byte_offset:offset,raw:blob(&raw[offset as usize..offset as usize+oracle.len()]),oracle:blob(oracle),gpu_written,resource};
++        let capture=sg::Capture {
++            label:"xcl-vk::descriptor_buffer_gpu_written_4b_image_16b_bda_sampling/consumer".into(),submission:2,command:2,
++            shader:blob(&spv.iter().flat_map(|w|w.to_le_bytes()).collect::<Vec<_>>()),entry:"main".into(),groups:[1,1,1],
++            buffers:vec![sg::Buffer{object:out.buffer.as_raw(),allocation:out.memory.as_raw(),allocation_offset:0,address:out.gpu_va,before:blob(&read(&self.before)),after:Some(blob(&read(&self.after)))}],
++            images:vec![sg::Image{object:img.image.as_raw(),allocation:img.memory.as_raw(),allocation_offset:img.memory_offset,view:img.sampled_view.as_raw(),format:img.desc.format.as_raw(),extent:[img.desc.width,img.desc.height,1],mip:0,layer:0,bytes:blob(&read(&self.image))}],
++            samplers:vec![sg::Sampler{object:sampler.as_raw(),mag:sampler_info.mag_filter.as_raw(),min:sampler_info.min_filter.as_raw(),mipmap:sampler_info.mipmap_mode.as_raw(),address:[sampler_info.address_mode_u.as_raw(),sampler_info.address_mode_v.as_raw(),sampler_info.address_mode_w.as_raw()],min_lod:sampler_info.min_lod,max_lod:sampler_info.max_lod}],
++            descriptors:vec![
++                slot(0,0,pool.resource.buffer.as_raw(),slots[0],&resource,&image_oracle,true,sg::Resource::SampledImage{image:0,layout:vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL.as_raw()}),
++                slot(0,1,pool.resource.buffer.as_raw(),slots[1],&resource,&buffer_oracle,true,sg::Resource::StorageBuffer{buffer:0,offset:0,range:out.size}),
++                slot(1,0,pool.sampler.buffer.as_raw(),slots[2],&sampler_bytes,&sampler_oracle,false,sg::Resource::Sampler{sampler:0}),
++            ],
++            writer:Some(sg::Writer{
++                shader:blob(&writer_spv.iter().flat_map(|w|w.to_le_bytes()).collect::<Vec<_>>()),entry:"main".into(),groups:writer_groups,inputs:blob(&read(&self.writer_input)),push:blob(&writer_push),input_address_push_offset:0,output_address_push_offset:8,
++                patches:vec![sg::WriterPatch{descriptor:0,data_offset:8,destination_offset:0},sg::WriterPatch{descriptor:1,data_offset:32,destination_offset:24}],
++            }),
++        };
++        let id=sg::record(&store,&capture).unwrap();
++        println!("SIGNUM descriptor consumer event {id}, raw GPU-written descriptors + image + storage checkpoint");
++    }
++}

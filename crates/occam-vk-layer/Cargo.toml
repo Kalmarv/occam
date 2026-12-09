@@ -1,0 +1,36 @@
+[package]
+name = "occam-vk-layer"
+description = "Native Vulkan capture and zero-bloat GPU fault-guard layer (VK_NV_device_diagnostic_checkpoints + VK_EXT_device_fault)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords = ["vulkan", "gpu", "debugging", "graphics", "capture"]
+categories = ["development-tools::debugging", "graphics"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["journal", "descriptor-capture"]
+journal = []
+descriptor-capture = ["journal"]
+
+[dependencies]
+ash.workspace = true
+serde_json.workspace = true
+occam-vk-store.workspace = true
+occam-fault.workspace = true
+occam-vk-graphics = { workspace = true }
+occam-vk-present = { workspace = true }
+occam-vk-descriptors = { workspace = true }
+anyhow.workspace = true
+
+[dev-dependencies]
+syn = { version = "2", features = ["full", "extra-traits"] }
+quote = "1"
+roxmltree = "0.20"
+proc-macro2 = "1"

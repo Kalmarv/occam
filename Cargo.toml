@@ -1,0 +1,64 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/occam",
+    "crates/occam-fault",
+    "crates/occam-spv",
+    "crates/occam-mem",
+    "crates/occam-vk-store",
+    "crates/occam-vk-layer",
+    "crates/occam-vk-replay",
+    "crates/occam-vk-descriptors",
+    "crates/occam-vk-graphics",
+    "crates/occam-vk-present",
+    "crates/occam-vk-frame",
+    "crates/occam-vk-probe",
+    "crates/occam-d3d-capture",
+    "crates/occam-d3d11",
+    "crates/occam-d3d-hook",
+    "crates/occam-d3d-shims/d3d11",
+    "crates/occam-d3d-shims/dxgi",
+    "crates/occam-d3d-shims/d3d12",
+    "crates/occam-d3d-shims/nvapi64",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+repository = "https://github.com/Kalmarv/occam"
+homepage = "https://github.com/Kalmarv/occam"
+
+[workspace.dependencies]
+anyhow = "1"
+ash = "0.38"
+blake3 = "1"
+clap = { version = "4", features = ["derive"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows = { version = "=0.62.2", default-features = false }
+dxbc-reader = "0.11.0"
+dxcontainer = "0.11.0"
+dxil-reader = "0.11.0"
+primase-foundations = { version = "0.3.3", features = ["compress"] }
+primase-testdata = "0.2.6"
+
+occam-fault = { version = "0.1.0", path = "crates/occam-fault" }
+occam-spv = { version = "0.1.0", path = "crates/occam-spv" }
+occam-mem = { version = "0.1.0", path = "crates/occam-mem" }
+occam-vk-store = { version = "0.1.0", path = "crates/occam-vk-store" }
+occam-vk-layer = { version = "0.1.0", path = "crates/occam-vk-layer" }
+occam-vk-replay = { version = "0.1.0", path = "crates/occam-vk-replay" }
+occam-vk-descriptors = { version = "0.1.0", path = "crates/occam-vk-descriptors" }
+occam-vk-graphics = { version = "0.1.0", path = "crates/occam-vk-graphics" }
+occam-vk-present = { version = "0.1.0", path = "crates/occam-vk-present" }
+occam-vk-frame = { version = "0.1.0", path = "crates/occam-vk-frame" }
+occam-vk-probe = { version = "0.1.0", path = "crates/occam-vk-probe" }
+occam-d3d-capture = { version = "0.1.0", path = "crates/occam-d3d-capture" }
+occam-d3d11 = { version = "0.1.0", path = "crates/occam-d3d11" }
+
+[profile.release]
+debug = "line-tables-only"
+panic = "abort"

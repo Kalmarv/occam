@@ -1,0 +1,36 @@
+[package]
+name = "occam"
+description = "Unified GPU, shader, and memory debugging toolkit: zero-bloat Vulkan fault guard (Aftermath replacement), SPIR-V register/SASS/VRAM profiler, out-of-process Windows VidMm/ETW diagnostics, and Vulkan + Direct3D capture/replay."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords = ["vulkan", "direct3d", "gpu", "debugging", "spirv"]
+categories = ["development-tools::debugging", "graphics"]
+
+[lib]
+name = "occam"
+path = "src/lib.rs"
+
+[[bin]]
+name = "occam"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+occam-fault.workspace = true
+occam-spv.workspace = true
+occam-mem.workspace = true
+occam-vk-store.workspace = true
+occam-vk-replay.workspace = true
+occam-vk-descriptors.workspace = true
+occam-vk-graphics.workspace = true
+occam-vk-present.workspace = true
+occam-vk-frame.workspace = true
+occam-d3d-capture.workspace = true

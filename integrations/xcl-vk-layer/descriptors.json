@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "label": "xcl-vk descriptor_buffer_gpu_written_4b_image_16b_bda_sampling",
+  "consumer_shader": "1a8ef69c8520d663fd794333f98561c7eec3dd6a3aa558b81906c5c846ba8ef1",
+  "consumer_entry": "main",
+  "slots": [
+    {"set": 0, "binding": 0, "descriptor_type": 2, "gpu_written": true, "read": true, "write": false},
+    {"set": 0, "binding": 1, "descriptor_type": 7, "gpu_written": true, "read": false, "write": true},
+    {"set": 1, "binding": 0, "descriptor_type": 0, "gpu_written": false, "read": true, "write": false}
+  ],
+  "writer": {
+    "shader": "25401868093c5326e27f5f82b973b1b03b233fa8c533ffe4165bcce48b01d01e",
+    "entry": "main",
+    "input_address_push_offset": 0,
+    "output_address_push_offset": 8,
+    "input_size": 48,
+    "patches": [
+      {"descriptor": 0, "data_offset": 8, "destination_offset": 0},
+      {"descriptor": 1, "data_offset": 32, "destination_offset": 24}
+    ]
+  }
+}

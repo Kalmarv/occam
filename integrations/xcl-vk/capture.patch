@@ -1,0 +1,565 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 0b12f246..cafb95b8 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -8,6 +8,18 @@ version = "2.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+ 
++[[package]]
++name = "anyhow"
++version = "1.0.105"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
++
++[[package]]
++name = "arrayvec"
++version = "0.7.9"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
++
+ [[package]]
+ name = "ash"
+ version = "0.38.0+1.3.281"
+@@ -23,6 +35,25 @@ version = "1.3.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "bef38d45163c2f1dde094a7dfd33ccf595c92905c8f8f4fdc18d06fb1037718a"
+ 
++[[package]]
++name = "bitflags"
++version = "2.13.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
++
++[[package]]
++name = "blake3"
++version = "1.8.9"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
++dependencies = [
++ "arrayvec",
++ "cc",
++ "cfg-if",
++ "constant_time_eq",
++ "cpufeatures",
++]
++
+ [[package]]
+ name = "cc"
+ version = "1.11.2"
+@@ -39,18 +70,54 @@ version = "1.0.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
+ 
++[[package]]
++name = "constant_time_eq"
++version = "0.6.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
++dependencies = [
++ "rustversion",
++]
++
++[[package]]
++name = "cpufeatures"
++version = "0.3.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
++dependencies = [
++ "libc",
++]
++
+ [[package]]
+ name = "equivalent"
+ version = "1.0.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
+ 
++[[package]]
++name = "fallible-iterator"
++version = "0.3.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2acce4a10f12dc2fb14a218589d4f1f62ef011b2d0cc4b3cb1bba8e94da14649"
++
++[[package]]
++name = "fallible-streaming-iterator"
++version = "0.1.9"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
++
+ [[package]]
+ name = "find-msvc-tools"
+ version = "0.1.15"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
+ 
++[[package]]
++name = "foldhash"
++version = "0.2.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
++
+ [[package]]
+ name = "generic-array"
+ version = "0.14.9"
+@@ -66,6 +133,18 @@ name = "hashbrown"
+ version = "0.17.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
++dependencies = [
++ "foldhash",
++]
++
++[[package]]
++name = "hashlink"
++version = "0.12.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a596f1b20ed2cc5ecac41a164aaebc7258057060f06c0cf7a2ba3991ee7990fb"
++dependencies = [
++ "hashbrown",
++]
+ 
+ [[package]]
+ name = "indexmap"
+@@ -99,6 +178,17 @@ dependencies = [
+  "windows-link",
+ ]
+ 
++[[package]]
++name = "libsqlite3-sys"
++version = "0.39.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "14a5f01b87b92705d07b433c06f96cbc764637d81a0bffb5734ce17cf0f9a2b3"
++dependencies = [
++ "cc",
++ "pkg-config",
++ "vcpkg",
++]
++
+ [[package]]
+ name = "libudis86-sys"
+ version = "0.2.1"
+@@ -150,6 +240,12 @@ version = "1.21.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+ 
++[[package]]
++name = "pkg-config"
++version = "0.3.34"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
++
+ [[package]]
+ name = "proc-macro2"
+ version = "1.0.107"
+@@ -174,7 +270,7 @@ version = "3.0.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "e6b6ebd13bc009aef9cd476c1310d49ac354d36e240cf1bd753290f3dc7199a7"
+ dependencies = [
+- "bitflags",
++ "bitflags 1.3.2",
+  "libc",
+  "mach2",
+  "windows-sys 0.52.0",
+@@ -196,6 +292,36 @@ dependencies = [
+  "slice-pool2",
+ ]
+ 
++[[package]]
++name = "rsqlite-vfs"
++version = "0.2.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7"
++dependencies = [
++ "thiserror",
++]
++
++[[package]]
++name = "rusqlite"
++version = "0.41.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "da9bba6f3506135e120a6586df05be18b48d18896600646a4bec8f993d91a594"
++dependencies = [
++ "bitflags 2.13.2",
++ "fallible-iterator",
++ "fallible-streaming-iterator",
++ "hashlink",
++ "libsqlite3-sys",
++ "smallvec",
++ "sqlite-wasm-rs",
++]
++
++[[package]]
++name = "rustversion"
++version = "1.0.23"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
++
+ [[package]]
+ name = "serde"
+ version = "1.0.229"
+@@ -254,6 +380,25 @@ version = "2.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+ 
++[[package]]
++name = "signum-probe"
++version = "0.1.0"
++dependencies = [
++ "anyhow",
++ "serde_json",
++ "signum-store",
++]
++
++[[package]]
++name = "signum-store"
++version = "0.1.0"
++dependencies = [
++ "anyhow",
++ "blake3",
++ "rusqlite",
++ "serde_json",
++]
++
+ [[package]]
+ name = "simd-adler32"
+ version = "0.3.10"
+@@ -266,6 +411,22 @@ version = "0.4.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "7a3d689654af89bdfeba29a914ab6ac0236d382eb3b764f7454dde052f2821f8"
+ 
++[[package]]
++name = "smallvec"
++version = "1.16.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
++
++[[package]]
++name = "sqlite-wasm-rs"
++version = "0.6.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867"
++dependencies = [
++ "cc",
++ "rsqlite-vfs",
++]
++
+ [[package]]
+ name = "syn"
+ version = "2.0.119"
+@@ -292,6 +453,26 @@ dependencies = [
+ name = "testgame-mw"
+ version = "0.1.0"
+ 
++[[package]]
++name = "thiserror"
++version = "2.0.21"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
++dependencies = [
++ "thiserror-impl",
++]
++
++[[package]]
++name = "thiserror-impl"
++version = "2.0.21"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 3.0.10",
++]
++
+ [[package]]
+ name = "toml"
+ version = "1.2.1+spec-1.1.0"
+@@ -343,6 +524,12 @@ version = "1.0.27"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+ 
++[[package]]
++name = "vcpkg"
++version = "0.2.15"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
++
+ [[package]]
+ name = "version_check"
+ version = "0.9.5"
+@@ -614,6 +801,7 @@ name = "xcl-vk-runtime"
+ version = "0.1.0"
+ dependencies = [
+  "ash",
++ "signum-probe",
+  "windows-sys 0.61.2",
+  "xcl-config",
+ ]
+diff --git a/crates/xcl-vk-runtime/Cargo.toml b/crates/xcl-vk-runtime/Cargo.toml
+index 50085fa0..a15f6db6 100644
+--- a/crates/xcl-vk-runtime/Cargo.toml
++++ b/crates/xcl-vk-runtime/Cargo.toml
+@@ -20,3 +20,7 @@ features = [
+     "Win32_System_Threading",
+     "Win32_UI_WindowsAndMessaging",
+ ]
++
++[dev-dependencies]
++signum-probe = { path = "SIGNUM_PROBE_PATH" }
++
+diff --git a/crates/xcl-vk-runtime/src/lib.rs b/crates/xcl-vk-runtime/src/lib.rs
+index 1e940589..974d828a 100644
+--- a/crates/xcl-vk-runtime/src/lib.rs
++++ b/crates/xcl-vk-runtime/src/lib.rs
+@@ -87,6 +87,7 @@ pub use vram_guard::{
+ /// `--test-threads=1`.
+ #[cfg(test)]
+ mod tests {
++    mod signum_capture;
+     use super::*;
+     use ash::vk;
+     use memory::*;
+@@ -102,10 +103,15 @@ mod tests {
+     }
+ 
+     /// `copy_xor_u32` push block: `{ u64 src, u64 dst, u32 count, u32 xor }`.
+-    fn copy_xor(ctx: &VkContext, src: u64, dst: u64, count: u32, xorv: u32) {
++    fn copy_xor(ctx: &VkContext, mem: Option<&BlackwellMemory>, src: u64, dst: u64, count: u32, xorv: u32) {
+         let spv = spv::kernels::copy_xor_u32();
+         let pc = push(&[src, dst, (count as u64) | ((xorv as u64) << 32)]);
+-        ctx.run_compute_bda(&spv, &pc, [count.div_ceil(256), 1, 1]).expect("run_compute_bda");
++        let groups = [count.div_ceil(256), 1, 1];
++        if let Some(mem) = mem.filter(|_| std::env::var_os("SIGNUM_DB").is_some()) {
++            signum_capture::capture(mem, &spv, &pc, groups).expect("Signum actual dispatch capture");
++        } else {
++            ctx.run_compute_bda(&spv, &pc, groups).expect("run_compute_bda");
++        }
+     }
+ 
+     fn lcg(seed: &mut u64) -> u32 {
+@@ -226,17 +232,17 @@ mod tests {
+         for (i, w) in host.as_slice_mut().chunks_mut(4).enumerate() {
+             w.copy_from_slice(&(i as u32).wrapping_mul(2654435761).to_le_bytes());
+         }
+-        copy_xor(&ctx, hx_va, dl_va + 2 * MIB, n, 0x5555_aaaa);
++        copy_xor(&ctx, Some(&mem), hx_va, dl_va + 2 * MIB, n, 0x5555_aaaa);
+         // device local -> device local at 255 GiB -> ReBAR (CPU-visible).
+-        copy_xor(&ctx, dl_va + 2 * MIB, hi_va, n, 0);
+-        copy_xor(&ctx, hi_va, rb_va, n, 0x5555_aaaa);
++        copy_xor(&ctx, Some(&mem), dl_va + 2 * MIB, hi_va, n, 0);
++        copy_xor(&ctx, Some(&mem), hi_va, rb_va, n, 0x5555_aaaa);
+         let rb = unsafe { std::slice::from_raw_parts(rb_ptr as *const u32, n as usize) };
+         for i in 0..n as usize {
+             assert_eq!(rb[i], (i as u32).wrapping_mul(2654435761), "word {i} via host->dl->dl@255G->rebar");
+         }
+         // The 64 KiB tail tile is live too.
+-        copy_xor(&ctx, rb_va, dl_va + 4 * MIB, (TILE_64K / 4) as u32, 1);
+-        copy_xor(&ctx, dl_va + 4 * MIB, rb_va + MIB, (TILE_64K / 4) as u32, 0);
++        copy_xor(&ctx, Some(&mem), rb_va, dl_va + 4 * MIB, (TILE_64K / 4) as u32, 1);
++        copy_xor(&ctx, Some(&mem), dl_va + 4 * MIB, rb_va + MIB, (TILE_64K / 4) as u32, 0);
+         for i in 0..(TILE_64K / 4) as usize {
+             assert_eq!(rb[(MIB / 4) as usize + i], rb[i] ^ 1, "64 KiB tile word {i}");
+         }
+@@ -338,9 +344,9 @@ mod tests {
+         host.as_slice_mut().copy_from_slice(as_bytes(&data));
+         wc.write_u32s(0, &data).unwrap();
+         // host import -> device local -> ReBAR, and WC -> WB (a small sysmem write, not a fast path).
+-        copy_xor(&ctx, imported.gpu_va, dl.gpu_va, n, 7);
+-        copy_xor(&ctx, dl.gpu_va, rebar.gpu_va, n, 7);
+-        copy_xor(&ctx, wc.gpu_va, wb.gpu_va, n, 0);
++        copy_xor(&ctx, None, imported.gpu_va, dl.gpu_va, n, 7);
++        copy_xor(&ctx, None, dl.gpu_va, rebar.gpu_va, n, 7);
++        copy_xor(&ctx, None, wc.gpu_va, wb.gpu_va, n, 0);
+         assert_eq!(rebar.read_u32s(0, n as usize).unwrap(), data);
+         assert_eq!(wb.read_u32s(0, n as usize).unwrap(), data);
+         drop(imported);
+@@ -693,7 +699,7 @@ mod tests {
+         list.extend((0..64).map(|k| k * 97).filter(|p| !changed_pages.contains(p)));
+         let n = pds.run(src_va, dst_va, &list, 4096).unwrap();
+         assert_eq!(n, modified.len() as u64, "exactly the modified words were scattered");
+-        copy_xor(&ctx, dst_va, check_va, words as u32, 0);
++        copy_xor(&ctx, None, dst_va, check_va, words as u32, 0);
+         let h = unsafe { std::slice::from_raw_parts(host.ptr as *const u32, words) };
+         let c = unsafe { std::slice::from_raw_parts(check_ptr as *const u32, words) };
+         assert!(h == c, "device copy matches host after pull-diff-scatter");
+diff --git a/crates/xcl-vk-runtime/src/memory.rs b/crates/xcl-vk-runtime/src/memory.rs
+index 62e19ec1..5b1c2085 100644
+--- a/crates/xcl-vk-runtime/src/memory.rs
++++ b/crates/xcl-vk-runtime/src/memory.rs
+@@ -1779,6 +1779,8 @@ struct Tile {
+ }
+ 
+ struct Backing {
++    allocation_size: u64,
++    memory_type: u32,
+     memory: vk::DeviceMemory,
+     /// Bytes of this allocation still bound into the aperture.
+     live: u64,
+@@ -1982,6 +1984,26 @@ unsafe impl Send for BlackwellMemory {}
+ unsafe impl Sync for BlackwellMemory {}
+ 
+ impl BlackwellMemory {
++    /// Explicit capture-only view of the live allocator and sparse page table.
++    #[cfg(test)]
++    pub(crate) fn signum_metadata(&self) -> (Vec<signum_probe::Allocation>, signum_probe::Buffer) {
++        use ash::vk::Handle;
++        let table = self.lock();
++        assert!(table.tiles.values().all(|t| t.pending_bind_value == 0), "capture requires completed sparse binds");
++        let properties = unsafe { self.ctx.instance.get_physical_device_memory_properties(self.ctx.physical_device) };
++        let mut allocations: Vec<_> = table.backings.values().map(|b| signum_probe::Allocation {
++            id: b.memory.as_raw(), size: b.allocation_size, memory_type: b.memory_type,
++            property_flags: properties.memory_types[b.memory_type as usize].property_flags.as_raw(),
++        }).collect();
++        allocations.sort_by_key(|a| a.id);
++        let buffer = signum_probe::Buffer {
++            id: self.aperture.as_raw(), address: self.aperture_gpu_va, size: self.aperture_size, sparse: true,
++            binds: table.tiles.iter().map(|(&offset, t)| signum_probe::Bind {
++                offset, size: t.size, allocation: table.backings[&t.backing].memory.as_raw(), memory_offset: t.memory_offset,
++            }).collect(),
++        };
++        (allocations, buffer)
++    }
+     pub fn new(ctx: Arc<VkContext>, cfg: &xcl_config::MemoryConfig) -> Result<Self, String> {
+         let d = &ctx.device;
+         if !(ctx.caps.sparse_binding && ctx.caps.sparse_residency_buffer && ctx.caps.sparse_residency_aliased) {
+@@ -2242,7 +2264,7 @@ impl BlackwellMemory {
+             };
+             t.backings.insert(
+                 id,
+-                Backing { memory: *memory, live: 0, mapped: *mapped, host_va, host_size, device_local_bytes },
++                Backing { allocation_size: *size, memory_type: type_index, memory: *memory, live: 0, mapped: *mapped, host_va, host_size, device_local_bytes },
+             );
+             ids.push((id, *memory, *size, host_va, host_size));
+         }
+@@ -3070,6 +3092,7 @@ impl BlackwellMemory {
+             t.backings.insert(
+                 id,
+                 Backing {
++                    allocation_size: csize, memory_type: ty,
+                     memory: mem,
+                     live: 0,
+                     mapped: false,
+@@ -3411,6 +3434,7 @@ mod tests {
+         pt.backings.insert(
+             bid,
+             Backing {
++                allocation_size: sz, memory_type: 0,
+                 memory: vk::DeviceMemory::null(),
+                 live: sz,
+                 mapped: false,
+@@ -3463,6 +3487,7 @@ mod tests {
+         pt.backings.insert(
+             old_id,
+             Backing {
++                allocation_size: sz, memory_type: 0,
+                 memory: vk::DeviceMemory::null(),
+                 live: 0,
+                 mapped: false,
+@@ -3478,6 +3503,7 @@ mod tests {
+         pt.backings.insert(
+             new_id,
+             Backing {
++                allocation_size: sz, memory_type: 0,
+                 memory: vk::DeviceMemory::null(),
+                 live: sz,
+                 mapped: false,
+@@ -3584,6 +3610,7 @@ mod tests {
+             t.backings.insert(
+                 displaced_id,
+                 Backing {
++                    allocation_size: size, memory_type: import_ty,
+                     memory: displaced_mem,
+                     live: 0,
+                     mapped: false,
+diff --git a/crates/xcl-vk-runtime/src/tests/signum_capture.rs b/crates/xcl-vk-runtime/src/tests/signum_capture.rs
+new file mode 100644
+index 00000000..f88e9efd
+--- /dev/null
++++ b/crates/xcl-vk-runtime/src/tests/signum_capture.rs
+@@ -0,0 +1,86 @@
++//! Test-only explicit boundary. All inputs/checkpoints are GPU transfer readbacks.
++use crate::{memory::memory_barrier, BlackwellMemory, BufferAlloc, MemTier};
++use ash::vk;
++use signum_probe::{Access, Dispatch, Relocation, Store};
++use std::sync::atomic::{AtomicU64, Ordering};
++
++pub(super) fn capture(mem: &BlackwellMemory, spv: &[u32], push: &[u8], groups: [u32; 3]) -> Result<(), String> {
++    capture_inner(mem, spv, push, groups).map_err(|e| format!("{e:#}"))
++}
++
++fn capture_inner(mem: &BlackwellMemory, spv: &[u32], push: &[u8], groups: [u32; 3]) -> Result<(), Box<dyn std::error::Error>> {
++    static COMMAND: AtomicU64 = AtomicU64::new(0);
++    let command = COMMAND.fetch_add(1, Ordering::Relaxed) + 1;
++    let path = std::env::var_os("SIGNUM_DB").ok_or("missing SIGNUM_DB")?;
++    let path = std::path::Path::new(&path);
++    let mut store = if command == 1 { Store::create(path)? } else { Store::open(path)? };
++    if command == 1 {
++        let ctx = mem.ctx();
++        let mut ids = vk::PhysicalDeviceIDProperties::default();
++        let mut driver = vk::PhysicalDeviceDriverProperties::default();
++        let mut props = vk::PhysicalDeviceProperties2::default().push_next(&mut ids).push_next(&mut driver);
++        unsafe { ctx.instance.get_physical_device_properties2(ctx.physical_device, &mut props); }
++        let p = props.properties;
++        store.event("capture_environment", 0, &signum_probe::json!({
++            "device_name": unsafe { std::ffi::CStr::from_ptr(p.device_name.as_ptr()) }.to_string_lossy(),
++            "vendor_id":p.vendor_id,"device_id":p.device_id,"driver_version":p.driver_version,
++            "api_version":p.api_version,"device_uuid":ids.device_uuid,"driver_uuid":ids.driver_uuid,
++            "driver_name":unsafe { std::ffi::CStr::from_ptr(driver.driver_name.as_ptr()) }.to_string_lossy(),
++            "driver_info":unsafe { std::ffi::CStr::from_ptr(driver.driver_info.as_ptr()) }.to_string_lossy(),
++            "submission_identity":"probe ordinal, not VkQueueSubmit identity",
++            "xcl_revision":"016ce285e440540adc9b34b9190cc3853e28d50a"
++        }))?;
++    }
++    let (allocations, buffer) = mem.signum_metadata();
++    let id = buffer.id;
++    let src = u64::from_le_bytes(push[0..8].try_into()?);
++    let dst = u64::from_le_bytes(push[8..16].try_into()?);
++    let size = u32::from_le_bytes(push[16..20].try_into()?) as u64 * 4;
++    let src_offset = src.checked_sub(buffer.address).ok_or("source outside aperture")?;
++    let dst_offset = dst.checked_sub(buffer.address).ok_or("destination outside aperture")?;
++    let dispatch = Dispatch {
++        label: "xcl-vk::tests::aperture_256gib_tiers_and_gpu_rw/copy_xor".into(),
++        frame: 0, submission: command, command, entry: "main".into(),
++        spirv: spv.to_vec(), push: push.to_vec(), groups, allocations, buffers: vec![buffer],
++        accesses: vec![
++            Access { buffer: id, offset: src_offset, size, read: true, write: false, before: None, after: None },
++            Access { buffer: id, offset: dst_offset, size, read: false, write: true, before: None, after: None },
++        ],
++        relocations: vec![
++            Relocation { push_offset: 0, buffer: id, offset: src_offset },
++            Relocation { push_offset: 8, buffer: id, offset: dst_offset },
++        ],
++        complete_accesses: true, gaps: vec![],
++    };
++    let ctx = mem.ctx();
++    let result = signum_probe::capture(&mut store, dispatch,
++        |access| {
++            if access.buffer != id { return Err(signum_probe_error("readback buffer differs from live aperture".into())); }
++            let staging = BufferAlloc::new(ctx, access.size, MemTier::HostWB)
++                .map_err(signum_probe_error)?;
++            ctx.submit_and_wait(&ctx.async_compute_queue, |cmd| unsafe {
++                memory_barrier(ctx, cmd,
++                    vk::PipelineStageFlags2::ALL_COMMANDS | vk::PipelineStageFlags2::HOST,
++                    vk::AccessFlags2::MEMORY_WRITE | vk::AccessFlags2::HOST_WRITE,
++                    vk::PipelineStageFlags2::TRANSFER, vk::AccessFlags2::TRANSFER_READ);
++                ctx.device.cmd_copy_buffer(cmd, mem.aperture, staging.buffer,
++                    &[vk::BufferCopy { src_offset: access.offset, dst_offset: 0, size: access.size }]);
++                memory_barrier(ctx, cmd, vk::PipelineStageFlags2::TRANSFER, vk::AccessFlags2::TRANSFER_WRITE,
++                    vk::PipelineStageFlags2::HOST, vk::AccessFlags2::HOST_READ);
++            }).map_err(signum_probe_error)?;
++            // HostWB chooses HOST_COHERENT in xcl. Invalidate as well so this readback
++            // remains correct if the runtime later permits a noncoherent cached type.
++            unsafe { ctx.device.invalidate_mapped_memory_ranges(&[
++                vk::MappedMemoryRange::default().memory(staging.memory).offset(0).size(vk::WHOLE_SIZE)
++            ]) }.map_err(|e| signum_probe_error(format!("invalidate staging: {e:?}")))?;
++            let mut bytes = vec![0; access.size as usize];
++            staging.read(0, &mut bytes).map_err(signum_probe_error)?;
++            Ok(bytes)
++        },
++        |actual| ctx.run_compute_bda(&actual.spirv, &actual.push, actual.groups).map_err(signum_probe_error)
++    )?;
++    println!("SIGNUM captured actual dispatch {result}, command {command}, {size} bytes per range");
++    Ok(())
++}
++
++fn signum_probe_error(message: String) -> signum_probe::Error { signum_probe::Error::msg(message) }

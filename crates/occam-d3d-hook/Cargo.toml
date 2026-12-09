@@ -1,0 +1,55 @@
+[package]
+name = "occam-d3d-hook"
+description = "In-process Direct3D 11/12 and DXGI capture DLL for frame recording, readback, and overrides."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords = ["direct3d", "gpu", "memory", "debugging", "etw"]
+categories = ["development-tools::debugging", "graphics"]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+occam-d3d-capture.workspace = true
+occam-d3d11.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[target.'cfg(windows)'.build-dependencies]
+windows = { workspace = true, features = ["Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D_Fxc"] }
+
+[package.metadata.docs.rs]
+default-target = "x86_64-pc-windows-msvc"
+# docs.rs has no MSVC tools to build the bundled SQLite; documentation needs no linking, so take the linked path there
+cargo-args = ["--config", "env.LIBSQLITE3_SYS_USE_PKG_CONFIG=\"1\""]
+
+# the release download locum-x86_64-pc-windows-msvc.zip: locum.dll and the shims that go beside it, which the
+# workspace build dist runs makes too

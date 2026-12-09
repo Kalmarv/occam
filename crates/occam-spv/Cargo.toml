@@ -1,0 +1,19 @@
+[package]
+name = "occam-spv"
+description = "SPIR-V static opcode census, VK_KHR_pipeline_executable_properties Register/Stack/LMEM/SMEM/SASS and compile-time profiler, and VK_EXT_memory_budget per-shader VRAM-jump scanner."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords = ["spirv", "vulkan", "shader", "nvidia", "profiling"]
+categories = ["development-tools::profiling", "graphics"]
+
+[dependencies]
+anyhow.workspace = true
+ash.workspace = true
+blake3.workspace = true
+serde.workspace = true
+serde_json.workspace = true

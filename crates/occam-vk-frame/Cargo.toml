@@ -1,0 +1,21 @@
+[package]
+name = "occam-vk-frame"
+description = "Vulkan mixed-frame replay planner, executor, and image export."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords = ["vulkan", "gpu", "debugging", "graphics", "capture"]
+categories = ["development-tools::debugging", "graphics"]
+
+[dependencies]
+anyhow.workspace = true
+ash.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+occam-vk-store.workspace = true
+occam-vk-graphics = { workspace = true }
+occam-vk-present = { workspace = true }

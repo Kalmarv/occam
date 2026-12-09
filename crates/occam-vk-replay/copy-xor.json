@@ -1,0 +1,13 @@
+{
+  "kind": "signum.copy_xor_u32.v1",
+  "shader_blake3": "65b16b5c1be6313f05276a4ec5f08c826a3e8009d400826b30cb48fe8e7a56fc",
+  "entry": "main",
+  "push_size": 24,
+  "local_size": [256, 1, 1],
+  "count_offset": 16,
+  "count_scale": 4,
+  "accesses": [
+    { "push_offset": 0, "read": true, "write": false },
+    { "push_offset": 8, "read": false, "write": true }
+  ]
+}

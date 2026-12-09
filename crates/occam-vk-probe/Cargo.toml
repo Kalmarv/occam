@@ -1,0 +1,17 @@
+[package]
+name = "occam-vk-probe"
+description = "Opt-in native Vulkan compute dispatch capture probe."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords = ["vulkan", "gpu", "debugging", "graphics", "capture"]
+categories = ["development-tools::debugging", "graphics"]
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+occam-vk-store.workspace = true

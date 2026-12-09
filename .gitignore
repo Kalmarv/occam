@@ -1,0 +1,7 @@
+/target
+/Cargo.lock.bak
+*.sqlite
+*.db
+*.etl
+*.tmp
+.local/

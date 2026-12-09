@@ -1,0 +1,19 @@
+[package]
+name = "occam-fault"
+description = "Zero-bloat Vulkan GPU fault-guard engine, BDA/sparse VA reverse lookup, and fault_report.json triage."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords = ["vulkan", "gpu", "debugging", "graphics", "capture"]
+categories = ["development-tools::debugging", "graphics"]
+
+[dependencies]
+anyhow.workspace = true
+blake3.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true

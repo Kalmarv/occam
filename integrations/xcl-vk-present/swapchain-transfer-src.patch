@@ -1,0 +1,38 @@
+From 5b2188e8452eb65cbd386f8aa9afbb46594e228a Mon Sep 17 00:00:00 2001
+From: Kalmarv <59708937+Kalmarv@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 23:00:37 -0500
+Subject: [PATCH] Allow supported swapchain transfer-source checkpoints
+
+---
+ crates/xcl-vk-runtime/src/swapchain.rs | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/crates/xcl-vk-runtime/src/swapchain.rs b/crates/xcl-vk-runtime/src/swapchain.rs
+index aa134f55..2a8c5f4d 100644
+--- a/crates/xcl-vk-runtime/src/swapchain.rs
++++ b/crates/xcl-vk-runtime/src/swapchain.rs
+@@ -312,6 +312,12 @@ impl Swapchain {
+         if caps.max_image_count > 0 {
+             count = count.min(caps.max_image_count);
+         }
++        // Permit diagnostic GPU checkpoints of the actual acquired image where the
++        // surface supports transfers. Unsupported surfaces preserve their original usage.
++        let mut image_usage = vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::COLOR_ATTACHMENT;
++        if caps.supported_usage_flags.contains(vk::ImageUsageFlags::TRANSFER_SRC) {
++            image_usage |= vk::ImageUsageFlags::TRANSFER_SRC;
++        }
+         let old = self.swapchain;
+         let ci = vk::SwapchainCreateInfoKHR::default()
+             .surface(self.surface)
+@@ -320,7 +326,7 @@ impl Swapchain {
+             .image_color_space(format.color_space)
+             .image_extent(extent)
+             .image_array_layers(1)
+-            .image_usage(vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::COLOR_ATTACHMENT)
++            .image_usage(image_usage)
+             .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
+             .pre_transform(caps.current_transform)
+             .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)
+-- 
+2.47.0.windows.2
+

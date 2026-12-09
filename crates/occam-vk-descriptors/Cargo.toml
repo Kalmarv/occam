@@ -1,0 +1,19 @@
+[package]
+name = "occam-vk-descriptors"
+description = "Vulkan descriptor-buffer capture and offline replay verification."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords = ["vulkan", "gpu", "debugging", "graphics", "capture"]
+categories = ["development-tools::debugging", "graphics"]
+
+[dependencies]
+anyhow.workspace = true
+ash.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+occam-vk-store.workspace = true

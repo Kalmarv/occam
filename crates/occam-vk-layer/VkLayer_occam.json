@@ -1,0 +1,14 @@
+{
+  "file_format_version": "1.2.0",
+  "layer": {
+    "name": "VK_LAYER_OCCAM_capture",
+    "type": "GLOBAL",
+    "library_path": "..\\..\\target\\debug\\occam_vk_layer.dll",
+    "api_version": "1.4.0",
+    "implementation_version": "1",
+    "description": "Occam native Vulkan capture and zero-bloat GPU fault-guard layer",
+    "functions": {
+      "vkNegotiateLoaderLayerInterfaceVersion": "vkNegotiateLoaderLayerInterfaceVersion"
+    }
+  }
+}

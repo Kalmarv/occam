@@ -1,0 +1,49 @@
+[package]
+name = "occam-d3d-capture"
+description = "Direct3D 11/12 capture format, LZ4 blob store, DXGI layouts, stacks, and shader reflection."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords = ["direct3d", "gpu", "memory", "debugging", "etw"]
+categories = ["development-tools::debugging", "graphics"]
+
+[dependencies]
+dxbc-reader.workspace = true
+dxil-reader.workspace = true
+primase-foundations.workspace = true
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+rusqlite = { version = "0.41", features = ["bundled"] }
+sha2 = "0.11"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+windows = { workspace = true, features = [
+    "Wdk_Graphics_Direct3D",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_LibraryLoader",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }
+texture2ddecoder = "0.1.2"
+
+[dev-dependencies]
+primase-testdata.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+windows = { workspace = true, features = ["Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D_Fxc"] }
+
+[package.metadata.docs.rs]
+default-target = "x86_64-pc-windows-msvc"
+# docs.rs has no MSVC tools to build the bundled SQLite; documentation needs no linking, so take the linked path there
+cargo-args = ["--config", "env.LIBSQLITE3_SYS_USE_PKG_CONFIG=\"1\""]
