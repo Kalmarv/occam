@@ -5,8 +5,9 @@ use windows::Win32::Graphics::{Direct3D::Dxc::*, Direct3D12::*};
 use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetProcAddress, LoadLibraryW};
 use windows::core::{GUID, HRESULT, Interface, PCWSTR, s};
 
-/// The dxil-reader version linked, from Cargo.lock (build.rs).
+/// The dxil-reader and iridia versions linked, from Cargo.lock (build.rs).
 const DX: &str = env!("OCCAM_DX");
+const IRIDIA: &str = env!("OCCAM_IRIDIA");
 type Create = unsafe extern "system" fn(*const GUID, *const GUID, *mut *mut core::ffi::c_void) -> HRESULT;
 static COMPILER_IDENTITY: OnceLock<Value> = OnceLock::new();
 
@@ -695,7 +696,7 @@ fn answer<T: serde::Serialize>(result: Result<T, String>) -> Value {
     }
 }
 
-/// Keep both answers even when one fails. Disagreements are evidence, never a fallback.
+/// Keep all answers even when one fails. Disagreements are evidence, never a fallback.
 pub fn evidence(code: &[u8], source: &str) -> Value {
     let reader = reader_ranges(code, true);
     let program_ranges = reader_ranges(code, false);
@@ -707,17 +708,53 @@ pub fn evidence(code: &[u8], source: &str) -> Value {
         unsafe { info.GetVersion(&mut major, &mut minor) }.map_err(|e| e.to_string())?;
         Ok(json!({"major":major,"minor":minor,"module":COMPILER_IDENTITY.get()}))
     })();
-    let checked = reader.is_ok() && native.is_ok();
-    let agrees = checked && reader == native;
-    json!({"source":source,"shader_hash":occam_d3d_capture::hash::key(code),"dx":DX,
+    let interface = iridia_dxil::interface(code).map_err(|e| e.to_string());
+    let iridia_ranges = interface
+        .as_ref()
+        .map(|i| {
+            let mut ranges = i
+                .resources
+                .iter()
+                .filter_map(|r| {
+                    r.provenance.d3d.map(|b| {
+                        use iridia_ir::interface::D3dClass::*;
+                        json!({"class":match b.class {ConstantBuffer=>"cb", ShaderResource=>"srv", Sampler=>"sampler", UnorderedAccess=>"uav"},
+                            "register":b.register,"space":b.space,"count":r.count,"name":r.provenance.name})
+                    })
+                })
+                .collect::<Vec<_>>();
+            ranges.sort_by_key(Value::to_string);
+            ranges
+        })
+        .map_err(Clone::clone);
+    let checked = reader.is_ok() && native.is_ok() && iridia_ranges.is_ok();
+    let agrees = checked && reader == native && iridia_ranges == native;
+    let rdat = dxcontainer::chunks(code)
+        .ok()
+        .and_then(|parts| parts.into_iter().find(|p| &p.kind == b"RDAT"))
+        .map(|part| answer(iridia_dxil::subobjects(part.data).map_err(|e| e.to_string())));
+    json!({"source":source,"shader_hash":occam_d3d_capture::hash::key(code),"dx":DX,"iridia":IRIDIA,
         "scope":"display; resource capture is determined by API state, not these analyses", "microsoft_compiler":answer(version),
         "comparison":if agrees {"agree"} else if checked {"disagreement"} else {"incomplete"},
-        "dxil_reader":answer(reader),"dxil_program_ranges":answer(program_ranges),"microsoft":answer(native)})
+        "dxil_reader":answer(reader),"dxil_program_ranges":answer(program_ranges),"microsoft":answer(native),"iridia":answer(iridia_ranges),
+        "interface":answer(interface),"rdat_subobjects":rdat})
 }
 
-/// Readable WGSL lifting is unavailable in the crates.io build (requires unpublished `iridia 0.6` crates).
-pub fn wgsl(_code: &[u8]) -> Result<String, String> {
-    Err("WGSL lifting requires unpublished iridia 0.6 crates (not on crates.io)".into())
+/// A DXIL or DXBC program on iridia's IR, in the form its writers and analyses take (`iridia_passes::prepare`).
+pub fn lift(code: &[u8]) -> Result<iridia_ir::Program, String> {
+    let mut program = if is_dxil(code) {
+        iridia_dxil::ir::lift(code)
+    } else {
+        iridia_dxbc::ir::lift(code)
+    }
+    .map_err(|e| e.to_string())?;
+    iridia_passes::prepare(&mut program)?;
+    Ok(program)
+}
+
+/// Readable WGSL of a DXIL or DXBC program from iridia's IR, in naga's dialect: resources keep their D3D registers.
+pub fn wgsl(code: &[u8]) -> Result<String, String> {
+    iridia_naga::wgsl(&lift(code)?, &iridia_naga::Profile::NAGA).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -802,5 +839,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn wgsl_and_three_way_evidence_work_on_compiled_dxil() {
+        let src = r#"
+            cbuffer Params : register(b0) { float scale; };
+            RWStructuredBuffer<float> Out : register(u0);
+            [numthreads(1,1,1)]
+            void main(uint3 tid : SV_DispatchThreadID) {
+                Out[tid.x] = float(tid.x) * scale;
+            }
+        "#;
+        let compiled = compile(src, "cs_6_0").expect("compile cs_6_0");
+        let lifted = wgsl(&compiled).expect("lift to WGSL via iridia");
+        assert!(lifted.contains("@compute"), "expected @compute in WGSL:\n{lifted}");
+        let ev = evidence(&compiled, "unit-test");
+        assert_eq!(ev["comparison"].as_str(), Some("agree"), "evidence: {ev}");
+        assert!(ev["iridia"]["ok"].is_array(), "expected iridia ranges in evidence: {ev}");
     }
 }

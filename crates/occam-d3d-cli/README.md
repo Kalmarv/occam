@@ -16,6 +16,6 @@ occam d3d dump --pid 12345 --out snapshot.dmp     # PSS process snapshot
 ## Notes
 
 - Captures resolve by `capture.db`, folder path, name under `OCCAM_DIR` (default `%LOCALAPPDATA%\occam`), or `last`.
-- Zero `git` dependencies; `--wgsl` lifting and `trace` dataflow require unpublished `iridia 0.6` crates and return an explicit message in crates.io builds.
+- Zero `git` dependencies; includes `--wgsl` shader lifting, three-way DXIL reflection cross-checking (`dxil-reader`, `dxcompiler`, `iridia`), and `trace` shader dataflow analysis via `iridia 0.6.1`.
 
 Part of the [occam](../../README.md) workspace. MIT licensed.

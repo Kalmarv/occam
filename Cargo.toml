@@ -52,9 +52,15 @@ rustc-demangle = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 windows = { version = "=0.62.2", default-features = false }
-dxbc-reader = "0.11.0"
-dxcontainer = "0.11.0"
-dxil-reader = "0.11.0"
+dxbc-reader = "0.12.0"
+dxcontainer = "0.12.0"
+dxil-reader = "0.12.0"
+iridia-analysis = "0.6.1"
+iridia-dxbc = "0.6.1"
+iridia-dxil = "0.6.1"
+iridia-ir = "0.6.1"
+iridia-naga = "0.6.1"
+iridia-passes = "0.6.1"
 primase-foundations = { version = "0.3.3", features = ["compress"] }
 primase-testdata = "0.2.6"
 

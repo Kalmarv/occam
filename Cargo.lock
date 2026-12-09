@@ -110,6 +110,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
+name = "bit-set"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09ec2f926cc3060f09db9ebc5b52823d85268d24bb917e472c0c4bea35780a7d"
+dependencies = [
+ "bit-vec",
+]
+
+[[package]]
+name = "bit-vec"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b71798fca2c1fe1086445a7258a4bc81e6e49dcd24c8d0dd9a1e57395b603f51"
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -188,6 +203,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "cfg_aliases"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
+
+[[package]]
 name = "chacha20"
 version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -237,6 +258,15 @@ name = "clap_lex"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
+
+[[package]]
+name = "codespan-reporting"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af491d569909a7e4dee0ad7db7f5341fef5c614d5b8ec8cf765732aba3cff681"
+dependencies = [
+ "unicode-width",
+]
 
 [[package]]
 name = "colorchoice"
@@ -312,9 +342,9 @@ dependencies = [
 
 [[package]]
 name = "d3d9-reader"
-version = "0.11.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92d425781216a902c5a8bd7989bb800eb53e583d3407af92fb7477903ae72763"
+checksum = "c5de383ac97fbe3b752fbd135118a23dae0feecbdfd941ac04c49ed8adbc567d"
 dependencies = [
  "thiserror",
 ]
@@ -347,9 +377,9 @@ dependencies = [
 
 [[package]]
 name = "dxbc-reader"
-version = "0.11.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96d26dabbab1eed38a948279b3322c30677ee4849ea3704374e530549d2d5ad1"
+checksum = "ba230a28cf320b3f2aeff8be2c71147b486e81139eed3704f52f041c620389da"
 dependencies = [
  "d3d9-reader",
  "dxcontainer",
@@ -358,9 +388,9 @@ dependencies = [
 
 [[package]]
 name = "dxcontainer"
-version = "0.11.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "434e78a929a111671777fe4ca0a81aaabb51a51483b0acc0cf0653f6234b2136"
+checksum = "e88682dabbb043b2048aa966527791b0a2e89b465ff1898c5d01949108418f04"
 dependencies = [
  "primase-foundations",
  "thiserror",
@@ -368,9 +398,9 @@ dependencies = [
 
 [[package]]
 name = "dxil-reader"
-version = "0.11.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "663bdc332f401344e64903868769f593f33df7597336fac80de204679eaa17ac"
+checksum = "77291f42aa86aeed7a6f974bec5d3f41cf18d1fade73ee3d25856d164a043f64"
 dependencies = [
  "dxcontainer",
  "primase-foundations",
@@ -604,6 +634,7 @@ checksum = "6ea2d84b969582b4b1864a92dc5d27cd2b77b622a8d79306834f1be5ba20d84b"
 dependencies = [
  "cfg-if",
  "crunchy",
+ "num-traits",
  "zerocopy",
 ]
 
@@ -663,6 +694,99 @@ checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
 dependencies = [
  "equivalent",
  "hashbrown",
+]
+
+[[package]]
+name = "iridia"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8b839733a4f601e1407021acdc950542eb4dcad2587e712845e667cd6f0aa08a"
+dependencies = [
+ "iridia-interface",
+ "iridia-ir",
+ "iridia-passes",
+ "primase-naga",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "iridia-analysis"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "face74a9cdc7b7a6854663a6cebdaca45393c166cd32dc700bc0113f16d64e21"
+dependencies = [
+ "half",
+ "iridia-ir",
+ "iridia-passes",
+]
+
+[[package]]
+name = "iridia-dxbc"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bff643e13c8ac1535df731e5b63d1c722ed66f11e1426eb654581d0697dd18fe"
+dependencies = [
+ "dxbc-reader",
+ "dxcontainer",
+ "iridia",
+ "iridia-ir",
+ "primase-naga",
+]
+
+[[package]]
+name = "iridia-dxil"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "31d25d71da923690fff4ce1d43cf2a6022ab1563a0aeded81b2431896b02ebe7"
+dependencies = [
+ "dxcontainer",
+ "dxil-reader",
+ "half",
+ "iridia",
+ "iridia-ir",
+ "primase-naga",
+]
+
+[[package]]
+name = "iridia-interface"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "da7990ec661bf538f06e136d86b4a5da3ff03864a330f9cb6abdd916568ce16a"
+dependencies = [
+ "iridia-ir",
+ "serde",
+]
+
+[[package]]
+name = "iridia-ir"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41178cb02b4a045b68d342d11a4d415e45a1eb68ad779697788a782d2fb83417"
+dependencies = [
+ "libm",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "iridia-naga"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f568e83c48efc01c1abb5a1dfc70a62d962b2b86afcf20ff4d8751360f81b994"
+dependencies = [
+ "iridia-ir",
+ "naga",
+]
+
+[[package]]
+name = "iridia-passes"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a18ee99cd9d8db3a5444e1d1623b98e509fb825340851808dd3961fbd65ded3f"
+dependencies = [
+ "iridia-ir",
 ]
 
 [[package]]
@@ -728,6 +852,12 @@ dependencies = [
  "cfg-if",
  "windows-link 0.2.1",
 ]
+
+[[package]]
+name = "libm"
+version = "0.2.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "libsqlite3-sys"
@@ -849,6 +979,42 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
+name = "naga"
+version = "30.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a616d2fb8c89516ac2723a581f69d6c18576046bed761bd6b305e5618e6ae130"
+dependencies = [
+ "arrayvec",
+ "bit-set",
+ "bitflags",
+ "cfg-if",
+ "cfg_aliases",
+ "codespan-reporting",
+ "half",
+ "hashbrown",
+ "indexmap",
+ "libm",
+ "log",
+ "naga-types",
+ "num-traits",
+ "once_cell",
+ "rustc-hash",
+ "thiserror",
+]
+
+[[package]]
+name = "naga-types"
+version = "30.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "14474170feb673cfb18b3565111a9869797cc1d290fb9ec969c53f5e1e231c6d"
+dependencies = [
+ "hashbrown",
+ "indexmap",
+ "rustc-hash",
+ "thiserror",
+]
+
+[[package]]
 name = "nu-ansi-term"
 version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -881,6 +1047,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
 dependencies = [
  "autocfg",
+ "libm",
 ]
 
 [[package]]
@@ -947,6 +1114,12 @@ dependencies = [
  "clap",
  "dxcontainer",
  "dxil-reader",
+ "iridia-analysis",
+ "iridia-dxbc",
+ "iridia-dxil",
+ "iridia-ir",
+ "iridia-naga",
+ "iridia-passes",
  "memchr",
  "memmap2",
  "occam-d3d-capture",
@@ -1288,6 +1461,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "primase-naga"
+version = "30.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "64db6f77483f8d3fb74c4a7b8925b87e05b8a0a603ff4439500ec6393083d8bd"
+dependencies = [
+ "arrayvec",
+ "bit-set",
+ "bitflags",
+ "cfg-if",
+ "cfg_aliases",
+ "codespan-reporting",
+ "half",
+ "hashbrown",
+ "indexmap",
+ "libm",
+ "log",
+ "naga-types",
+ "num-traits",
+ "once_cell",
+ "rustc-hash",
+ "thiserror",
+]
+
+[[package]]
 name = "primase-testdata"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1472,6 +1669,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b74b56ffa8bb2830709a538c2cbcae9aa062db0d2a42563bfb09bdaae44020eb"
 
 [[package]]
+name = "rustc-hash"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
+
+[[package]]
 name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1583,9 +1786,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.3"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
+checksum = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
 dependencies = [
  "cfg-if",
  "cpufeatures",
@@ -1923,6 +2126,12 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-width"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "utf8parse"

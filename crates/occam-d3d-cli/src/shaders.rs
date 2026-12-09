@@ -328,7 +328,7 @@ fn show(
             std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
         }
         out!(
-            "reflection cross-check (dxil-reader, Microsoft's): {}{}",
+            "reflection cross-check (dxil-reader, Microsoft's, iridia): {}{}",
             report["comparison"].as_str().unwrap_or("?"),
             if evidence.is_none() && report["comparison"] != "agree" {
                 " (--evidence FILE writes every answer)"
@@ -339,6 +339,7 @@ fn show(
         for (key, who) in [
             ("dxil_reader", "dxil-reader"),
             ("microsoft", "Microsoft's"),
+            ("iridia", "iridia"),
         ] {
             if let Some(e) = report[key]["error"].as_str() {
                 out!("  {who}: {e}");

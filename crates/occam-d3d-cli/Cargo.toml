@@ -19,6 +19,12 @@ path = "src/lib.rs"
 clap = { workspace = true }
 dxcontainer.workspace = true
 dxil-reader.workspace = true
+iridia-analysis.workspace = true
+iridia-dxbc.workspace = true
+iridia-dxil.workspace = true
+iridia-ir.workspace = true
+iridia-naga.workspace = true
+iridia-passes.workspace = true
 memchr = "2.8"
 memmap2 = "0.9"
 occam-d3d-capture.workspace = true

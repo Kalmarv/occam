@@ -156,7 +156,7 @@ occam nsys trace.sqlite --json                      # Summarize nsys export --ty
 - **Vulkan replay (`occam vk replay`)**:
   - Compute replay enforces the reviewed `copy_xor` shader contract (`crates/occam-vk-layer/copy-xor.json`); `occam-vk-present` verifies complete blit-only frames; `occam-vk-frame` handles mixed graphics frames.
 - **Direct3D CLI (`occam d3d`)**:
-  - Zero `git` dependencies. Full D3D11/12 capture, replay, diff, export, reflection (`dxil-reader` + `dxcompiler`/`fxc`), and PSS dump are built in; `--wgsl` lifting and `trace` dataflow return an explicit unavailable notice until `iridia 0.6` is published.
+  - Zero `git` dependencies. Full D3D11/12 capture, replay, diff, export, reflection (`dxil-reader` + `dxcompiler`/`fxc` + `iridia`), `--wgsl` lifting, `trace` dataflow, and PSS dump are built in.
 
 ---
 

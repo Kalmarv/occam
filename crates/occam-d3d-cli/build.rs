@@ -18,22 +18,28 @@ fn main() {
     .into_iter()
     .find(|path| path.is_file());
 
-    let dx_ver = lock
-        .and_then(|lock_path| {
-            println!("cargo:rerun-if-changed={}", lock_path.display());
-            let text = std::fs::read_to_string(&lock_path).ok()?;
-            text.split("[[package]]").find_map(|entry| {
-                if entry.lines().any(|l| l == "name = \"dxil-reader\"") {
-                    entry
-                        .lines()
-                        .find_map(|l| l.strip_prefix("version = \""))
-                        .map(|v| format!("dxil-reader {}", v.trim_end_matches('"')))
-                } else {
-                    None
-                }
+    let lock_text = lock.and_then(|lock_path| {
+        println!("cargo:rerun-if-changed={}", lock_path.display());
+        std::fs::read_to_string(&lock_path).ok()
+    });
+    let pkg_ver = |pkg: &str| {
+        lock_text
+            .as_deref()
+            .and_then(|text| {
+                text.split("[[package]]").find_map(|entry| {
+                    if entry.lines().any(|l| l == format!("name = \"{pkg}\"")) {
+                        entry
+                            .lines()
+                            .find_map(|l| l.strip_prefix("version = \""))
+                            .map(|v| format!("{pkg} {}", v.trim_end_matches('"')))
+                    } else {
+                        None
+                    }
+                })
             })
-        })
-        .unwrap_or_else(|| "dxil-reader".to_string());
+            .unwrap_or_else(|| pkg.to_string())
+    };
 
-    println!("cargo:rustc-env=OCCAM_DX={dx_ver}");
+    println!("cargo:rustc-env=OCCAM_DX={}", pkg_ver("dxil-reader"));
+    println!("cargo:rustc-env=OCCAM_IRIDIA={}", pkg_ver("iridia-dxil"));
 }
