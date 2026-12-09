@@ -3,6 +3,7 @@ mod dump_cmd;
 mod gpu_cmd;
 mod mem_cmd;
 mod nsys_cmd;
+mod pmu_cmd;
 mod profile_cmd;
 mod spv_cmd;
 mod verdict;
@@ -77,8 +78,10 @@ enum Action {
     },
     /// Nsight Systems (`nsys export --type sqlite`) summary: GPU/DRAM/PCIe %, VRAM histogram, top dispatches/API calls.
     Nsys(nsys_cmd::NsysArgs),
-    /// Read-only NVML + DXGI GPU telemetry: device/driver, VRAM used/budget/total, clocks, utilization, per-PID GPU memory.
+    /// Read-only NVML + DXGI GPU telemetry: snapshot or continuous `watch` (PCIe RX/TX, clocks, power, VRAM/DDR5).
     Gpu(gpu_cmd::GpuArgs),
+    /// Native agent-first GPU hardware PMU profiler (CUPTI/NvPerf periodic sampler + NVML/DXGI + Vulkan counter probe & shader bench).
+    Pmu(pmu_cmd::PmuArgs),
     /// Native Vulkan capture, inspection, address lookup, replay, and verification.
     Vk {
         #[command(subcommand)]
@@ -128,6 +131,7 @@ fn run() -> Result<()> {
         }
         Action::Nsys(args) => nsys_cmd::run(args, &mut out)?,
         Action::Gpu(args) => gpu_cmd::run(args, &mut out)?,
+        Action::Pmu(args) => pmu_cmd::run(args, &mut out)?,
         Action::Vk { command } => vk_cmd::run(command, &mut out)?,
         Action::D3d { args } => {
             let mut full = Vec::with_capacity(args.len() + 1);

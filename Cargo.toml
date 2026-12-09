@@ -10,6 +10,7 @@ members = [
     "crates/occam-profile",
     "crates/occam-nsys",
     "crates/occam-gpu",
+    "crates/occam-pmu",
     "crates/occam-vk-store",
     "crates/occam-vk-layer",
     "crates/occam-vk-replay",
@@ -65,6 +66,7 @@ occam-dump = { version = "0.1.0", path = "crates/occam-dump" }
 occam-profile = { version = "0.1.0", path = "crates/occam-profile" }
 occam-nsys = { version = "0.1.0", path = "crates/occam-nsys" }
 occam-gpu = { version = "0.1.0", path = "crates/occam-gpu" }
+occam-pmu = { version = "0.1.0", path = "crates/occam-pmu" }
 occam-vk-store = { version = "0.1.0", path = "crates/occam-vk-store" }
 occam-vk-layer = { version = "0.1.0", path = "crates/occam-vk-layer" }
 occam-vk-replay = { version = "0.1.0", path = "crates/occam-vk-replay" }

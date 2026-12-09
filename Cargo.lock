@@ -897,6 +897,7 @@ dependencies = [
  "occam-gpu",
  "occam-mem",
  "occam-nsys",
+ "occam-pmu",
  "occam-profile",
  "occam-spv",
  "occam-vk-descriptors",
@@ -1056,6 +1057,18 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "occam-pmu"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ash",
+ "blake3",
+ "serde",
+ "serde_json",
+ "windows",
 ]
 
 [[package]]

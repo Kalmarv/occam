@@ -1,0 +1,511 @@
+//! Native agent-first GPU hardware PMU profiler (`occam-pmu`).
+//!
+//! Three clean layers, ZERO wrapping of `nsys`, `ncu`, or `nvidia-smi`:
+//! - **Layer A (`nvml_watch`)**: Continuous dynamic `nvml.dll` + DXGI `IDXGIAdapter3` + `D3DKMT`
+//!   telemetry (zero admin, works everywhere).
+//! - **Layer B (`cupti_pm`)**: Native Blackwell (`gb20x`) / Ada / Ampere / Turing hardware PMU
+//!   periodic sampler via dynamic `cupti64_*.dll` (`cuptiPmSampling*` + `cuptiProfilerHost*`).
+//! - **Layer C (`vk_pmu`)**: Vulkan `VK_KHR_performance_query` discovery/enumeration and native
+//!   compute shader benchmark driver (`occam pmu bench`) with GPU timestamps,
+//!   `VK_KHR_pipeline_executable_properties`, `VK_EXT_external_memory_host`, and 4 built-in
+//!   synthetic hardware proofs (`alu`, `gddr7`, `pcie`, `lmem`).
+
+pub mod cupti_pm;
+pub mod diagnose;
+pub mod nvml_watch;
+pub mod spirv_gen;
+pub mod stats;
+pub mod vk_pmu;
+
+use std::fmt::Write as _;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+
+use crate::cupti_pm::{
+    CuptiPmReport, PmuBaseMetric, PmuCaptureOptions, PmuStatusKind, list_cupti_base_metrics,
+    sample_cupti_pmu,
+};
+use crate::diagnose::{DiagnoseVerdict, classify_bottleneck};
+use crate::nvml_watch::{NvmlWatchReport, WatchOptions, watch_nvml};
+use crate::vk_pmu::{
+    BenchOptions, BenchReport, VkDevicePmuCapabilities, probe_vk_pmu_capabilities, run_bench,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PmuBackend {
+    Auto,
+    Cupti,
+    Nvperf,
+    Nvml,
+}
+
+impl PmuBackend {
+    pub fn parse(s: &str) -> Result<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Ok(Self::Auto),
+            "cupti" => Ok(Self::Cupti),
+            "nvperf" => Ok(Self::Nvperf),
+            "nvml" => Ok(Self::Nvml),
+            other => bail!("unknown PMU backend '{other}' (expected auto|cupti|nvperf|nvml)"),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct RunPmuOptions {
+    pub backend: PmuBackend,
+    pub device_index: u32,
+    pub delay_ms: u64,
+    pub duration_ms: u64,
+    pub sample_hz: u32,
+    pub nvml_interval_ms: u64,
+    pub metrics_spec: String,
+    pub pid: Option<u32>,
+    pub include_samples: bool,
+    pub command: Vec<std::ffi::OsString>,
+}
+
+impl Default for RunPmuOptions {
+    fn default() -> Self {
+        Self {
+            backend: PmuBackend::Auto,
+            device_index: 0,
+            delay_ms: 0,
+            duration_ms: 1500,
+            sample_hz: 500,
+            nvml_interval_ms: 20,
+            metrics_spec: "overview".to_string(),
+            pid: None,
+            include_samples: false,
+            command: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PmuReport {
+    pub backend_requested: String,
+    pub backend_active: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub child_exit_code: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pmu: Option<CuptiPmReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nvml: Option<NvmlWatchReport>,
+    pub verdict: DiagnoseVerdict,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CountersReport {
+    pub vulkan_devices: Vec<VkDevicePmuCapabilities>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cupti_chip: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cupti_library: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cupti_error: Option<String>,
+    pub cupti_base_metric_count: usize,
+    pub cupti_base_metrics: Vec<PmuBaseMetric>,
+}
+
+/// Execute unified `occam pmu` capture (optional child command or timed window).
+pub fn run_pmu(opts: &RunPmuOptions) -> Result<PmuReport> {
+    let mut child = if !opts.command.is_empty() {
+        Some(
+            std::process::Command::new(&opts.command[0])
+                .args(&opts.command[1..])
+                .spawn()
+                .with_context(|| format!("failed to spawn {:?}", opts.command[0]))?,
+        )
+    } else {
+        None
+    };
+
+    let target_pid = child.as_ref().map(|c| c.id()).or(opts.pid);
+    let stop_flag = Arc::new(AtomicBool::new(false));
+
+    let want_cupti = matches!(opts.backend, PmuBackend::Auto | PmuBackend::Cupti | PmuBackend::Nvperf);
+    let pmu_opts = PmuCaptureOptions {
+        device_index: opts.device_index,
+        delay_ms: opts.delay_ms,
+        duration_ms: opts.duration_ms,
+        sample_hz: opts.sample_hz,
+        metrics_spec: opts.metrics_spec.clone(),
+        include_samples: opts.include_samples,
+    };
+    let nvml_opts = WatchOptions {
+        device_index: opts.device_index,
+        interval_ms: opts.nvml_interval_ms,
+        delay_ms: opts.delay_ms,
+        duration_ms: opts.duration_ms,
+        pid: target_pid,
+        include_samples: opts.include_samples,
+    };
+
+    let pmu_thread = if want_cupti {
+        let sf = stop_flag.clone();
+        let po = pmu_opts.clone();
+        Some(std::thread::spawn(move || sample_cupti_pmu(&po, Some(sf))))
+    } else {
+        None
+    };
+
+    let nvml_thread = {
+        let sf = stop_flag.clone();
+        let no = nvml_opts.clone();
+        std::thread::spawn(move || watch_nvml(&no, Some(sf)))
+    };
+
+    let child_exit_code = if let Some(ref mut ch) = child {
+        let status = ch.wait().context("failed waiting for child command")?;
+        stop_flag.store(true, Ordering::Relaxed);
+        Some(status.code().unwrap_or(-1))
+    } else {
+        None
+    };
+
+    let pmu = match pmu_thread {
+        Some(h) => Some(h.join().map_err(|_| anyhow::anyhow!("PMU thread panicked"))?),
+        None => None,
+    };
+    let nvml = nvml_thread
+        .join()
+        .map_err(|_| anyhow::anyhow!("NVML watch thread panicked"))?
+        .ok();
+
+    // If user explicitly demanded cupti/nvperf (not auto) and it failed, return explicit actionable error.
+    if matches!(opts.backend, PmuBackend::Cupti | PmuBackend::Nvperf)
+        && let Some(ref pr) = pmu
+        && pr.status != PmuStatusKind::Ok
+    {
+        bail!(
+            "{}",
+            pr.status_detail
+                .as_deref()
+                .unwrap_or("CUPTI PM sampling failed")
+        );
+    }
+
+    let pmu_ok = pmu.as_ref().is_some_and(|p| p.status == PmuStatusKind::Ok);
+    let backend_active = match (pmu_ok, nvml.is_some()) {
+        (true, true) => "cupti+nvml",
+        (true, false) => "cupti",
+        (false, true) => "nvml",
+        (false, false) => "none",
+    }
+    .to_string();
+
+    let empty_map = std::collections::BTreeMap::new();
+    let pmu_metrics = pmu.as_ref().map(|p| &p.metrics).unwrap_or(&empty_map);
+    let verdict = classify_bottleneck(pmu_metrics, nvml.as_ref(), None);
+
+    Ok(PmuReport {
+        backend_requested: format!("{:?}", opts.backend).to_ascii_lowercase(),
+        backend_active,
+        child_exit_code,
+        pmu,
+        nvml,
+        verdict,
+    })
+}
+
+/// Enumerate both Vulkan `VK_KHR_performance_query` counters and CUPTI PM-sampling base metrics.
+pub fn list_counters(device_index: u32, filter: Option<&str>) -> Result<CountersReport> {
+    let vulkan_devices = probe_vk_pmu_capabilities(filter).unwrap_or_default();
+    let (cupti_chip, cupti_library, cupti_error, cupti_base_metrics) =
+        match list_cupti_base_metrics(device_index, filter) {
+            Ok((chip, lib, list)) => (Some(chip), Some(lib.display().to_string()), None, list),
+            Err(e) => (None, None, Some(format!("{e:#}")), Vec::new()),
+        };
+
+    Ok(CountersReport {
+        vulkan_devices,
+        cupti_chip,
+        cupti_library,
+        cupti_error,
+        cupti_base_metric_count: cupti_base_metrics.len(),
+        cupti_base_metrics,
+    })
+}
+
+/// Run `occam pmu bench` (custom `.spv` or built-in synthetic proof).
+pub fn bench_shader(opts: &BenchOptions) -> Result<BenchReport> {
+    run_bench(opts)
+}
+
+/// Compact ~12-15 line agent-first summary for `occam pmu`.
+pub fn format_pmu_summary(rep: &PmuReport) -> String {
+    let mut s = String::new();
+    let dev = rep
+        .nvml
+        .as_ref()
+        .map(|n| n.device_name.as_str())
+        .unwrap_or("<unknown>");
+    let chip = rep
+        .pmu
+        .as_ref()
+        .and_then(|p| p.chip_name.as_deref())
+        .unwrap_or("?");
+    let _ = writeln!(
+        &mut s,
+        "OCCAM PMU | {} ({}) | backend={} (req={})",
+        dev, chip, rep.backend_active, rep.backend_requested
+    );
+    let _ = writeln!(&mut s, "VERDICT   | {}", rep.verdict.headline);
+
+    if let Some(ref p) = rep.pmu {
+        if p.status == PmuStatusKind::Ok {
+            let _ = writeln!(
+                &mut s,
+                "PMU HW    | preset={} passes={} samples={} (active={}) overflows={} {:.0}ms @ {}Hz",
+                p.preset_or_spec,
+                p.passes_executed,
+                p.total_samples,
+                p.active_samples,
+                p.hw_buffer_overflows,
+                p.duration_ms,
+                p.sample_hz
+            );
+            for (k, st) in &p.derived {
+                let _ = writeln!(
+                    &mut s,
+                    "  [derived] {:<48} act={:>8.2}  mean={:>8.2}  p90={:>8.2}  max={:>8.2}",
+                    k,
+                    st.representative(),
+                    st.mean,
+                    st.p90,
+                    st.max
+                );
+            }
+            for (k, st) in &p.metrics {
+                let _ = writeln!(
+                    &mut s,
+                    "  {:<58} act={:>8.2}  mean={:>8.2}  p90={:>8.2}  max={:>8.2}",
+                    k,
+                    st.representative(),
+                    st.mean,
+                    st.p90,
+                    st.max
+                );
+            }
+        } else {
+            let _ = writeln!(
+                &mut s,
+                "PMU HW    | status={:?} | {}",
+                p.status,
+                p.status_detail.as_deref().unwrap_or("")
+            );
+        }
+    }
+
+    if let Some(ref n) = rep.nvml {
+        append_nvml_lines(&mut s, n);
+    }
+    s
+}
+
+/// Compact summary for `occam gpu watch`.
+pub fn format_watch_summary(n: &NvmlWatchReport) -> String {
+    let mut s = String::new();
+    let link = match (n.pcie_curr_gen, n.pcie_curr_width, n.pcie_max_gen, n.pcie_max_width) {
+        (Some(cg), Some(cw), Some(mg), Some(mw)) => format!("PCIe Gen{cg}x{cw} (max Gen{mg}x{mw})"),
+        _ => "PCIe ?".to_string(),
+    };
+    let _ = writeln!(
+        &mut s,
+        "OCCAM GPU WATCH | {} | driver={} | {} | {} samples over {:.0}ms",
+        n.device_name,
+        n.driver_version.as_deref().unwrap_or("?"),
+        link,
+        n.sample_count,
+        n.duration_ms
+    );
+    append_nvml_lines(&mut s, n);
+    s
+}
+
+fn append_nvml_lines(s: &mut String, n: &NvmlWatchReport) {
+    let m = &n.summary;
+    let _ = writeln!(
+        s,
+        "NVML UTIL | SM={:.1}% (p90={:.1} max={:.0}) | MemCtrl={:.1}% (p90={:.1} max={:.0})",
+        m.sm_util_pct.representative(),
+        m.sm_util_pct.p90,
+        m.sm_util_pct.max,
+        m.mem_util_pct.representative(),
+        m.mem_util_pct.p90,
+        m.mem_util_pct.max,
+    );
+    let _ = writeln!(
+        s,
+        "NVML PCIe | RX={:.2} GB/s ({:.1}% link, max={:.2}) | TX={:.2} GB/s ({:.1}% link, max={:.2})",
+        m.pcie_rx_gb_s.representative(),
+        m.pcie_rx_pct_link.representative(),
+        m.pcie_rx_gb_s.max,
+        m.pcie_tx_gb_s.representative(),
+        m.pcie_tx_pct_link.representative(),
+        m.pcie_tx_gb_s.max,
+    );
+    let _ = writeln!(
+        s,
+        "NVML CLKS | GR={:.0}MHz SM={:.0}MHz MEM={:.0}MHz | Pwr={:.1}/{:.0}W | Temp={:.0}C",
+        m.graphics_clock_mhz.p50,
+        m.sm_clock_mhz.p50,
+        m.memory_clock_mhz.p50,
+        m.power_watts.p50,
+        n.power_limit_watts.unwrap_or(0.0),
+        m.temperature_c.max,
+    );
+    let _ = writeln!(
+        s,
+        "NVML MEM  | VRAM={:.0}/{:.0}MiB (budget={:.0}MiB) | BAR1={:.0}MiB | SharedDDR5={:.0}MiB",
+        m.vram_used_mib.max,
+        n.vram_total_mib,
+        m.vram_budget_mib.p50,
+        m.bar1_used_mib.max,
+        m.dxgi_non_local_used_mib.max,
+    );
+    if !m.throttle_reason_counts.is_empty() {
+        let reasons: Vec<String> = m
+            .throttle_reason_counts
+            .iter()
+            .map(|(k, v)| format!("{k}:{v}"))
+            .collect();
+        let _ = writeln!(s, "THROTTLE  | {}", reasons.join(", "));
+    }
+}
+
+pub fn format_counters_summary(rep: &CountersReport) -> String {
+    let mut s = String::new();
+    let _ = writeln!(
+        &mut s,
+        "OCCAM PMU COUNTERS | vulkan_devices={} | cupti_chip={} | cupti_base_metrics={}",
+        rep.vulkan_devices.len(),
+        rep.cupti_chip.as_deref().unwrap_or("<unavailable>"),
+        rep.cupti_base_metric_count
+    );
+    for d in &rep.vulkan_devices {
+        let _ = writeln!(
+            &mut s,
+            "  VK[{}] {} (api {}) | VK_KHR_performance_query={} | pipe_exec={} | ext_host_mem={} | mem_budget={}",
+            d.device_index,
+            d.device_name,
+            d.api_version,
+            d.performance_query_supported,
+            d.pipeline_executable_properties_supported,
+            d.external_memory_host_supported,
+            d.memory_budget_supported
+        );
+        for qf in &d.queue_families {
+            if qf.counter_count > 0 {
+                let _ = writeln!(
+                    &mut s,
+                    "    qf[{}] ({}) -> {} Vulkan performance counters",
+                    qf.queue_family_index, qf.queue_flags, qf.counter_count
+                );
+                for c in qf.counters.iter().take(20) {
+                    let _ = writeln!(&mut s, "      [{}] {} ({})", c.category, c.name, c.unit);
+                }
+            }
+        }
+    }
+    if let Some(ref lib) = rep.cupti_library {
+        let _ = writeln!(&mut s, "  CUPTI DLL: {lib}");
+    }
+    if let Some(ref err) = rep.cupti_error {
+        let _ = writeln!(&mut s, "  CUPTI ERR: {err}");
+    }
+    for m in rep.cupti_base_metrics.iter().take(40) {
+        let _ = writeln!(&mut s, "  [{:<10}] {}", m.kind, m.name);
+    }
+    if rep.cupti_base_metrics.len() > 40 {
+        let _ = writeln!(
+            &mut s,
+            "  ... ({} more; pass --filter <substr> or --json for full list)",
+            rep.cupti_base_metrics.len() - 40
+        );
+    }
+    s
+}
+
+pub fn format_bench_summary(rep: &BenchReport) -> String {
+    let mut s = String::new();
+    let _ = writeln!(
+        &mut s,
+        "OCCAM PMU BENCH | {} | {} | wg={:?} | backing={}",
+        rep.workload, rep.device_name, rep.workgroups, rep.memory_backing
+    );
+    let bw = rep
+        .achieved_effective_gb_s
+        .map(|g| format!(" | eff_bw={g:.1} GB/s"))
+        .unwrap_or_default();
+    let _ = writeln!(
+        &mut s,
+        "DISPATCH  | n={} | gpu_ms p50={:.3} mean={:.3} p90={:.3} min={:.3}{}",
+        rep.dispatches_executed,
+        rep.dispatch_gpu_ms.p50,
+        rep.dispatch_gpu_ms.mean,
+        rep.dispatch_gpu_ms.p90,
+        rep.dispatch_gpu_ms.min,
+        bw
+    );
+    let _ = writeln!(
+        &mut s,
+        "PIPELINE  | regs={:?} lmem_bytes={:?} stack_bytes={:?} smem_bytes={:?}",
+        rep.pipeline_stats.registers,
+        rep.pipeline_stats.lmem_bytes,
+        rep.pipeline_stats.stack_bytes,
+        rep.pipeline_stats.smem_bytes
+    );
+    let _ = writeln!(&mut s, "VERDICT   | {}", rep.verdict.headline);
+
+    if let Some(ref p) = rep.pmu {
+        if p.status == PmuStatusKind::Ok {
+            let _ = writeln!(
+                &mut s,
+                "PMU HW    | chip={} preset={} passes={} samples={} (active={}) overflows={}",
+                p.chip_name.as_deref().unwrap_or("?"),
+                p.preset_or_spec,
+                p.passes_executed,
+                p.total_samples,
+                p.active_samples,
+                p.hw_buffer_overflows
+            );
+            for (k, st) in &p.derived {
+                let _ = writeln!(
+                    &mut s,
+                    "  [derived] {:<48} act={:>8.2}  p90={:>8.2}  max={:>8.2}",
+                    k,
+                    st.representative(),
+                    st.p90,
+                    st.max
+                );
+            }
+            for (k, st) in &p.metrics {
+                let _ = writeln!(
+                    &mut s,
+                    "  {:<58} act={:>8.2}  p90={:>8.2}  max={:>8.2}",
+                    k,
+                    st.representative(),
+                    st.p90,
+                    st.max
+                );
+            }
+        } else {
+            let _ = writeln!(
+                &mut s,
+                "PMU HW    | status={:?} | {}",
+                p.status,
+                p.status_detail.as_deref().unwrap_or("")
+            );
+        }
+    }
+    if let Some(ref n) = rep.nvml {
+        append_nvml_lines(&mut s, n);
+    }
+    s
+}
