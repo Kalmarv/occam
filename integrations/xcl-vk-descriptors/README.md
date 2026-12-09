@@ -5,12 +5,12 @@ loader-layer path on an unmodified xcl binary, use
 [`../xcl-vk-layer/DESCRIPTORS.md`](../xcl-vk-layer/DESCRIPTORS.md).
 
 Base: `016ce285e440540adc9b34b9190cc3853e28d50a`. Apply `apply.ps1 -Checkout <isolated-xcl-checkout>`.
-The patch adds test-only Signum dependencies and transfer-source usage needed for real GPU readback.
+The patch adds test-only Occam dependencies and transfer-source usage needed for real GPU readback.
 It does not change the existing checkout or require an external capture application.
 
-Build with a dedicated `CARGO_TARGET_DIR`, then set `SIGNUM_DB` to a new filename and run exactly
+Build with a dedicated `CARGO_TARGET_DIR`, then set `OCCAM_DB` to a new filename and run exactly
 `tests::descriptor_buffer_gpu_written_4b_image_16b_bda_sampling` through `gpu-queue.py`.
-No capture is written when `SIGNUM_DB` is unset. An existing database is never overwritten.
+No capture is written when `OCCAM_DB` is unset. An existing database is never overwritten.
 
 The test executes its original descriptor writer and consumer in one submission. Between them,
 transfer copies preserve the consumed resource/sampler descriptor bytes, the writer input buffer,
@@ -25,16 +25,16 @@ their destination-offset fields. This is explicit runtime provenance, not an inf
 descriptor layout. The image/sampler tokens are opaque. Descriptor provenance is accepted only
 when the consumed bytes equal `vkGetDescriptorEXT` output for the registered live resource.
 
-Replay uses only native Vulkan and the private Signum store:
+Replay uses only native Vulkan and the private Occam store:
 
 ```text
-cargo build -p signum-descriptors --examples
+cargo build -p occam-vk-descriptors --examples
 # Run each executable below through gpu-queue.py:
 target/debug/examples/verify.exe capture.sqlite 1
 target/debug/examples/audit.exe capture.sqlite 1
 ```
 
-The CLI entrypoint is `signum_descriptors::verify(path: &Path, id: i64) -> anyhow::Result<()>`.
+The CLI entrypoint is `occam_vk_descriptors::verify(path: &Path, id: i64) -> anyhow::Result<()>`.
 `id` is an **event id** with kind `descriptor-consumer-v1`, not a store dispatch id.
 `load(&Store,id)` returns the typed inspection record.
 `descriptor_consumers` exposes each consumed slot; `descriptor_resources` joins it to source

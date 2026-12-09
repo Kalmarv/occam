@@ -88,11 +88,7 @@ pub mod real {
         a2: u32,
     ) -> windows::core::BOOL {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandList3_Vtbl)))
-                .base__
-                .base__
-                .AssertResourceState)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandList3_Vtbl))).base__.base__.AssertResourceState)(inner, a0, a1, a2)
         }
     }
     /// `SetFeatureMask` on the real object.
@@ -101,11 +97,7 @@ pub mod real {
         a0: windows::Win32::Graphics::Direct3D12::D3D12_DEBUG_FEATURE,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandList3_Vtbl)))
-                .base__
-                .base__
-                .SetFeatureMask)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandList3_Vtbl))).base__.base__.SetFeatureMask)(inner, a0)
         }
     }
     /// `GetFeatureMask` on the real object.
@@ -113,11 +105,7 @@ pub mod real {
         inner: *mut c_void,
     ) -> windows::Win32::Graphics::Direct3D12::D3D12_DEBUG_FEATURE {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandList3_Vtbl)))
-                .base__
-                .base__
-                .GetFeatureMask)(inner)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandList3_Vtbl))).base__.base__.GetFeatureMask)(inner)
         }
     }
     /// `SetDebugParameter` on the real object.
@@ -128,10 +116,7 @@ pub mod real {
         a2: u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandList3_Vtbl)))
-                .base__
-                .SetDebugParameter)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandList3_Vtbl))).base__.SetDebugParameter)(inner, a0, a1, a2)
         }
     }
     /// `GetDebugParameter` on the real object.
@@ -142,10 +127,7 @@ pub mod real {
         a2: u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandList3_Vtbl)))
-                .base__
-                .GetDebugParameter)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandList3_Vtbl))).base__.GetDebugParameter)(inner, a0, a1, a2)
         }
     }
     /// `AssertResourceAccess` on the real object.
@@ -156,9 +138,7 @@ pub mod real {
         a2: windows::Win32::Graphics::Direct3D12::D3D12_BARRIER_ACCESS,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandList3_Vtbl)))
-                .AssertResourceAccess)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandList3_Vtbl))).AssertResourceAccess)(inner, a0, a1, a2)
         }
     }
     /// `AssertTextureLayout` on the real object.
@@ -169,9 +149,7 @@ pub mod real {
         a2: windows::Win32::Graphics::Direct3D12::D3D12_BARRIER_LAYOUT,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandList3_Vtbl)))
-                .AssertTextureLayout)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandList3_Vtbl))).AssertTextureLayout)(inner, a0, a1, a2)
         }
     }
 }

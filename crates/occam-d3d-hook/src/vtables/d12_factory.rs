@@ -75,14 +75,16 @@ pub mod real {
     /// `InitializeFromGlobalState` on the real object.
     pub unsafe fn InitializeFromGlobalState(inner: *mut c_void) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceFactory_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceFactory_Vtbl)))
                 .InitializeFromGlobalState)(inner)
         }
     }
     /// `ApplyToGlobalState` on the real object.
     pub unsafe fn ApplyToGlobalState(inner: *mut c_void) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceFactory_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceFactory_Vtbl)))
                 .ApplyToGlobalState)(inner)
         }
     }
@@ -92,7 +94,8 @@ pub mod real {
         a0: windows::Win32::Graphics::Direct3D12::D3D12_DEVICE_FACTORY_FLAGS,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceFactory_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceFactory_Vtbl)))
                 .SetFlags)(inner, a0)
         }
     }
@@ -101,7 +104,8 @@ pub mod real {
         inner: *mut c_void,
     ) -> windows::Win32::Graphics::Direct3D12::D3D12_DEVICE_FACTORY_FLAGS {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceFactory_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceFactory_Vtbl)))
                 .GetFlags)(inner)
         }
     }
@@ -113,7 +117,8 @@ pub mod real {
         a2: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceFactory_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceFactory_Vtbl)))
                 .GetConfigurationInterface)(inner, a0, a1, a2)
         }
     }
@@ -126,7 +131,8 @@ pub mod real {
         a3: *const u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceFactory_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceFactory_Vtbl)))
                 .EnableExperimentalFeatures)(inner, a0, a1, a2, a3)
         }
     }
@@ -139,7 +145,8 @@ pub mod real {
         a3: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceFactory_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceFactory_Vtbl)))
                 .CreateDevice)(inner, a0, a1, a2, a3)
         }
     }
@@ -295,7 +302,8 @@ unsafe impl Factory12Methods for crate::d3d12::Object {
 }
 
 /// The `ID3D12DeviceFactory` vtable whose entries call `T`'s methods.
-pub const fn vtable<T: Factory12Methods>() -> windows::Win32::Graphics::Direct3D12::ID3D12DeviceFactory_Vtbl {
+pub const fn vtable<T: Factory12Methods>()
+-> windows::Win32::Graphics::Direct3D12::ID3D12DeviceFactory_Vtbl {
     windows::Win32::Graphics::Direct3D12::ID3D12DeviceFactory_Vtbl {
         base__: windows::core::IUnknown_Vtbl {
             QueryInterface: QueryInterface::<T>,

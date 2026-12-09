@@ -68,7 +68,8 @@ pub mod real {
         a0: windows::Win32::Graphics::Direct3D12::D3D12_DEBUG_FEATURE,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugDevice2_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugDevice2_Vtbl)))
                 .base__
                 .SetFeatureMask)(inner, a0)
         }
@@ -78,7 +79,8 @@ pub mod real {
         inner: *mut c_void,
     ) -> windows::Win32::Graphics::Direct3D12::D3D12_DEBUG_FEATURE {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugDevice2_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugDevice2_Vtbl)))
                 .base__
                 .GetFeatureMask)(inner)
         }
@@ -89,7 +91,8 @@ pub mod real {
         a0: windows::Win32::Graphics::Direct3D12::D3D12_RLDO_FLAGS,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugDevice2_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugDevice2_Vtbl)))
                 .base__
                 .ReportLiveDeviceObjects)(inner, a0)
         }
@@ -102,7 +105,8 @@ pub mod real {
         a2: u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugDevice2_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugDevice2_Vtbl)))
                 .SetDebugParameter)(inner, a0, a1, a2)
         }
     }
@@ -114,7 +118,8 @@ pub mod real {
         a2: u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugDevice2_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugDevice2_Vtbl)))
                 .GetDebugParameter)(inner, a0, a1, a2)
         }
     }
@@ -238,8 +243,8 @@ unsafe impl DebugDevice12Methods for crate::d3d12::Object {
 }
 
 /// The `ID3D12DebugDevice2` vtable whose entries call `T`'s methods.
-pub const fn vtable<T: DebugDevice12Methods>() -> windows::Win32::Graphics::Direct3D12::ID3D12DebugDevice2_Vtbl
-{
+pub const fn vtable<T: DebugDevice12Methods>()
+-> windows::Win32::Graphics::Direct3D12::ID3D12DebugDevice2_Vtbl {
     windows::Win32::Graphics::Direct3D12::ID3D12DebugDevice2_Vtbl {
         base__: windows::Win32::Graphics::Direct3D12::ID3D12DebugDevice_Vtbl {
             base__: windows::core::IUnknown_Vtbl {

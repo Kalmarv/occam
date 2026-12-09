@@ -203,16 +203,16 @@ index 0b12f246..cafb95b8 100644
  checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
  
 +[[package]]
-+name = "signum-probe"
++name = "occam-vk-probe"
 +version = "0.1.0"
 +dependencies = [
 + "anyhow",
 + "serde_json",
-+ "signum-store",
++ "occam-vk-store",
 +]
 +
 +[[package]]
-+name = "signum-store"
++name = "occam-vk-store"
 +version = "0.1.0"
 +dependencies = [
 + "anyhow",
@@ -291,7 +291,7 @@ index 0b12f246..cafb95b8 100644
  version = "0.1.0"
  dependencies = [
   "ash",
-+ "signum-probe",
++ "occam-vk-probe",
   "windows-sys 0.61.2",
   "xcl-config",
  ]
@@ -305,7 +305,7 @@ index 50085fa0..a15f6db6 100644
  ]
 +
 +[dev-dependencies]
-+signum-probe = { path = "SIGNUM_PROBE_PATH" }
++occam-vk-probe = { path = "OCCAM_PROBE_PATH" }
 +
 diff --git a/crates/xcl-vk-runtime/src/lib.rs b/crates/xcl-vk-runtime/src/lib.rs
 index 1e940589..974d828a 100644
@@ -315,7 +315,7 @@ index 1e940589..974d828a 100644
  /// `--test-threads=1`.
  #[cfg(test)]
  mod tests {
-+    mod signum_capture;
++    mod occam_capture;
      use super::*;
      use ash::vk;
      use memory::*;
@@ -329,8 +329,8 @@ index 1e940589..974d828a 100644
          let pc = push(&[src, dst, (count as u64) | ((xorv as u64) << 32)]);
 -        ctx.run_compute_bda(&spv, &pc, [count.div_ceil(256), 1, 1]).expect("run_compute_bda");
 +        let groups = [count.div_ceil(256), 1, 1];
-+        if let Some(mem) = mem.filter(|_| std::env::var_os("SIGNUM_DB").is_some()) {
-+            signum_capture::capture(mem, &spv, &pc, groups).expect("Signum actual dispatch capture");
++        if let Some(mem) = mem.filter(|_| std::env::var_os("OCCAM_DB").is_some()) {
++            occam_capture::capture(mem, &spv, &pc, groups).expect("Occam actual dispatch capture");
 +        } else {
 +            ctx.run_compute_bda(&spv, &pc, groups).expect("run_compute_bda");
 +        }
@@ -401,19 +401,19 @@ index 62e19ec1..5b1c2085 100644
  impl BlackwellMemory {
 +    /// Explicit capture-only view of the live allocator and sparse page table.
 +    #[cfg(test)]
-+    pub(crate) fn signum_metadata(&self) -> (Vec<signum_probe::Allocation>, signum_probe::Buffer) {
++    pub(crate) fn occam_metadata(&self) -> (Vec<occam_vk_probe::Allocation>, occam_vk_probe::Buffer) {
 +        use ash::vk::Handle;
 +        let table = self.lock();
 +        assert!(table.tiles.values().all(|t| t.pending_bind_value == 0), "capture requires completed sparse binds");
 +        let properties = unsafe { self.ctx.instance.get_physical_device_memory_properties(self.ctx.physical_device) };
-+        let mut allocations: Vec<_> = table.backings.values().map(|b| signum_probe::Allocation {
++        let mut allocations: Vec<_> = table.backings.values().map(|b| occam_vk_probe::Allocation {
 +            id: b.memory.as_raw(), size: b.allocation_size, memory_type: b.memory_type,
 +            property_flags: properties.memory_types[b.memory_type as usize].property_flags.as_raw(),
 +        }).collect();
 +        allocations.sort_by_key(|a| a.id);
-+        let buffer = signum_probe::Buffer {
++        let buffer = occam_vk_probe::Buffer {
 +            id: self.aperture.as_raw(), address: self.aperture_gpu_va, size: self.aperture_size, sparse: true,
-+            binds: table.tiles.iter().map(|(&offset, t)| signum_probe::Bind {
++            binds: table.tiles.iter().map(|(&offset, t)| occam_vk_probe::Bind {
 +                offset, size: t.size, allocation: table.backings[&t.backing].memory.as_raw(), memory_offset: t.memory_offset,
 +            }).collect(),
 +        };
@@ -471,16 +471,16 @@ index 62e19ec1..5b1c2085 100644
                      memory: displaced_mem,
                      live: 0,
                      mapped: false,
-diff --git a/crates/xcl-vk-runtime/src/tests/signum_capture.rs b/crates/xcl-vk-runtime/src/tests/signum_capture.rs
+diff --git a/crates/xcl-vk-runtime/src/tests/occam_capture.rs b/crates/xcl-vk-runtime/src/tests/occam_capture.rs
 new file mode 100644
 index 00000000..f88e9efd
 --- /dev/null
-+++ b/crates/xcl-vk-runtime/src/tests/signum_capture.rs
++++ b/crates/xcl-vk-runtime/src/tests/occam_capture.rs
 @@ -0,0 +1,86 @@
 +//! Test-only explicit boundary. All inputs/checkpoints are GPU transfer readbacks.
 +use crate::{memory::memory_barrier, BlackwellMemory, BufferAlloc, MemTier};
 +use ash::vk;
-+use signum_probe::{Access, Dispatch, Relocation, Store};
++use occam_vk_probe::{Access, Dispatch, Relocation, Store};
 +use std::sync::atomic::{AtomicU64, Ordering};
 +
 +pub(super) fn capture(mem: &BlackwellMemory, spv: &[u32], push: &[u8], groups: [u32; 3]) -> Result<(), String> {
@@ -490,7 +490,7 @@ index 00000000..f88e9efd
 +fn capture_inner(mem: &BlackwellMemory, spv: &[u32], push: &[u8], groups: [u32; 3]) -> Result<(), Box<dyn std::error::Error>> {
 +    static COMMAND: AtomicU64 = AtomicU64::new(0);
 +    let command = COMMAND.fetch_add(1, Ordering::Relaxed) + 1;
-+    let path = std::env::var_os("SIGNUM_DB").ok_or("missing SIGNUM_DB")?;
++    let path = std::env::var_os("OCCAM_DB").ok_or("missing OCCAM_DB")?;
 +    let path = std::path::Path::new(&path);
 +    let mut store = if command == 1 { Store::create(path)? } else { Store::open(path)? };
 +    if command == 1 {
@@ -500,7 +500,7 @@ index 00000000..f88e9efd
 +        let mut props = vk::PhysicalDeviceProperties2::default().push_next(&mut ids).push_next(&mut driver);
 +        unsafe { ctx.instance.get_physical_device_properties2(ctx.physical_device, &mut props); }
 +        let p = props.properties;
-+        store.event("capture_environment", 0, &signum_probe::json!({
++        store.event("capture_environment", 0, &occam_vk_probe::json!({
 +            "device_name": unsafe { std::ffi::CStr::from_ptr(p.device_name.as_ptr()) }.to_string_lossy(),
 +            "vendor_id":p.vendor_id,"device_id":p.device_id,"driver_version":p.driver_version,
 +            "api_version":p.api_version,"device_uuid":ids.device_uuid,"driver_uuid":ids.driver_uuid,
@@ -510,7 +510,7 @@ index 00000000..f88e9efd
 +            "xcl_revision":"016ce285e440540adc9b34b9190cc3853e28d50a"
 +        }))?;
 +    }
-+    let (allocations, buffer) = mem.signum_metadata();
++    let (allocations, buffer) = mem.occam_metadata();
 +    let id = buffer.id;
 +    let src = u64::from_le_bytes(push[0..8].try_into()?);
 +    let dst = u64::from_le_bytes(push[8..16].try_into()?);
@@ -532,11 +532,11 @@ index 00000000..f88e9efd
 +        complete_accesses: true, gaps: vec![],
 +    };
 +    let ctx = mem.ctx();
-+    let result = signum_probe::capture(&mut store, dispatch,
++    let result = occam_vk_probe::capture(&mut store, dispatch,
 +        |access| {
-+            if access.buffer != id { return Err(signum_probe_error("readback buffer differs from live aperture".into())); }
++            if access.buffer != id { return Err(occam_vk_probe_error("readback buffer differs from live aperture".into())); }
 +            let staging = BufferAlloc::new(ctx, access.size, MemTier::HostWB)
-+                .map_err(signum_probe_error)?;
++                .map_err(occam_vk_probe_error)?;
 +            ctx.submit_and_wait(&ctx.async_compute_queue, |cmd| unsafe {
 +                memory_barrier(ctx, cmd,
 +                    vk::PipelineStageFlags2::ALL_COMMANDS | vk::PipelineStageFlags2::HOST,
@@ -546,20 +546,20 @@ index 00000000..f88e9efd
 +                    &[vk::BufferCopy { src_offset: access.offset, dst_offset: 0, size: access.size }]);
 +                memory_barrier(ctx, cmd, vk::PipelineStageFlags2::TRANSFER, vk::AccessFlags2::TRANSFER_WRITE,
 +                    vk::PipelineStageFlags2::HOST, vk::AccessFlags2::HOST_READ);
-+            }).map_err(signum_probe_error)?;
++            }).map_err(occam_vk_probe_error)?;
 +            // HostWB chooses HOST_COHERENT in xcl. Invalidate as well so this readback
 +            // remains correct if the runtime later permits a noncoherent cached type.
 +            unsafe { ctx.device.invalidate_mapped_memory_ranges(&[
 +                vk::MappedMemoryRange::default().memory(staging.memory).offset(0).size(vk::WHOLE_SIZE)
-+            ]) }.map_err(|e| signum_probe_error(format!("invalidate staging: {e:?}")))?;
++            ]) }.map_err(|e| occam_vk_probe_error(format!("invalidate staging: {e:?}")))?;
 +            let mut bytes = vec![0; access.size as usize];
-+            staging.read(0, &mut bytes).map_err(signum_probe_error)?;
++            staging.read(0, &mut bytes).map_err(occam_vk_probe_error)?;
 +            Ok(bytes)
 +        },
-+        |actual| ctx.run_compute_bda(&actual.spirv, &actual.push, actual.groups).map_err(signum_probe_error)
++        |actual| ctx.run_compute_bda(&actual.spirv, &actual.push, actual.groups).map_err(occam_vk_probe_error)
 +    )?;
-+    println!("SIGNUM captured actual dispatch {result}, command {command}, {size} bytes per range");
++    println!("OCCAM captured actual dispatch {result}, command {command}, {size} bytes per range");
 +    Ok(())
 +}
 +
-+fn signum_probe_error(message: String) -> signum_probe::Error { signum_probe::Error::msg(message) }
++fn occam_vk_probe_error(message: String) -> occam_vk_probe::Error { occam_vk_probe::Error::msg(message) }

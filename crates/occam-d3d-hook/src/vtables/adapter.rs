@@ -54,7 +54,11 @@ pub unsafe trait AdapterMethods: Sized {
     ) -> windows::core::HRESULT {
         unsafe { real::GetParent(self.inner(), a0, a1) }
     }
-    unsafe fn EnumOutputs(&self, a0: u32, a1: *mut *mut core::ffi::c_void) -> windows::core::HRESULT {
+    unsafe fn EnumOutputs(
+        &self,
+        a0: u32,
+        a1: *mut *mut core::ffi::c_void,
+    ) -> windows::core::HRESULT {
         unsafe { real::EnumOutputs(self.inner(), a0, a1) }
     }
     unsafe fn GetDesc(
@@ -338,9 +342,8 @@ pub mod real {
         a0: *mut windows::Win32::Graphics::Dxgi::DXGI_ADAPTER_DESC3,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Dxgi::IDXGIAdapter4_Vtbl))).GetDesc3)(
-                inner, a0,
-            )
+            ((*(*(inner as *const *const windows::Win32::Graphics::Dxgi::IDXGIAdapter4_Vtbl)))
+                .GetDesc3)(inner, a0)
         }
     }
 }
@@ -424,7 +427,9 @@ unsafe extern "system" fn GetDesc2<T: AdapterMethods>(
 ) -> windows::core::HRESULT {
     unsafe { (*(this as *const T)).GetDesc2(a0) }
 }
-unsafe extern "system" fn RegisterHardwareContentProtectionTeardownStatusEvent<T: AdapterMethods>(
+unsafe extern "system" fn RegisterHardwareContentProtectionTeardownStatusEvent<
+    T: AdapterMethods,
+>(
     this: *mut c_void,
     a0: windows::Win32::Foundation::HANDLE,
     a1: *mut u32,
@@ -507,7 +512,8 @@ pub const fn vtable<T: AdapterMethods>() -> windows::Win32::Graphics::Dxgi::IDXG
             SetVideoMemoryReservation: SetVideoMemoryReservation::<T>,
             RegisterVideoMemoryBudgetChangeNotificationEvent:
                 RegisterVideoMemoryBudgetChangeNotificationEvent::<T>,
-            UnregisterVideoMemoryBudgetChangeNotification: UnregisterVideoMemoryBudgetChangeNotification::<T>,
+            UnregisterVideoMemoryBudgetChangeNotification:
+                UnregisterVideoMemoryBudgetChangeNotification::<T>,
         },
         GetDesc3: GetDesc3::<T>,
     }

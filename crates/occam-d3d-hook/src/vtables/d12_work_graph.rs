@@ -44,7 +44,11 @@ pub unsafe trait WorkGraph12Methods: Sized {
     ) {
         unsafe { real::GetNodeID(self.inner(), a0, a1, a2) }
     }
-    unsafe fn GetNodeIndex(&self, a0: u32, a1: windows::Win32::Graphics::Direct3D12::D3D12_NODE_ID) -> u32 {
+    unsafe fn GetNodeIndex(
+        &self,
+        a0: u32,
+        a1: windows::Win32::Graphics::Direct3D12::D3D12_NODE_ID,
+    ) -> u32 {
         unsafe { real::GetNodeIndex(self.inner(), a0, a1) }
     }
     unsafe fn GetNodeLocalRootArgumentsTableIndex(&self, a0: u32, a1: u32) -> u32 {
@@ -91,33 +95,25 @@ pub mod real {
     /// `GetNumWorkGraphs` on the real object.
     pub unsafe fn GetNumWorkGraphs(inner: *mut c_void) -> u32 {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl)))
-                .GetNumWorkGraphs)(inner)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl))).GetNumWorkGraphs)(inner)
         }
     }
     /// `GetProgramName` on the real object.
     pub unsafe fn GetProgramName(inner: *mut c_void, a0: u32) -> windows::core::PCWSTR {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl)))
-                .GetProgramName)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl))).GetProgramName)(inner, a0)
         }
     }
     /// `GetWorkGraphIndex` on the real object.
     pub unsafe fn GetWorkGraphIndex(inner: *mut c_void, a0: windows::core::PCWSTR) -> u32 {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl)))
-                .GetWorkGraphIndex)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl))).GetWorkGraphIndex)(inner, a0)
         }
     }
     /// `GetNumNodes` on the real object.
     pub unsafe fn GetNumNodes(inner: *mut c_void, a0: u32) -> u32 {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl)))
-                .GetNumNodes)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl))).GetNumNodes)(inner, a0)
         }
     }
     /// `GetNodeID` on the real object.
@@ -128,9 +124,7 @@ pub mod real {
         a2: u32,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl)))
-                .GetNodeID)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl))).GetNodeID)(inner, a0, a1, a2)
         }
     }
     /// `GetNodeIndex` on the real object.
@@ -140,25 +134,19 @@ pub mod real {
         a1: windows::Win32::Graphics::Direct3D12::D3D12_NODE_ID,
     ) -> u32 {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl)))
-                .GetNodeIndex)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl))).GetNodeIndex)(inner, a0, a1)
         }
     }
     /// `GetNodeLocalRootArgumentsTableIndex` on the real object.
     pub unsafe fn GetNodeLocalRootArgumentsTableIndex(inner: *mut c_void, a0: u32, a1: u32) -> u32 {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl)))
-                .GetNodeLocalRootArgumentsTableIndex)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl))).GetNodeLocalRootArgumentsTableIndex)(inner, a0, a1)
         }
     }
     /// `GetNumEntrypoints` on the real object.
     pub unsafe fn GetNumEntrypoints(inner: *mut c_void, a0: u32) -> u32 {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl)))
-                .GetNumEntrypoints)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl))).GetNumEntrypoints)(inner, a0)
         }
     }
     /// `GetEntrypointID` on the real object.
@@ -169,9 +157,7 @@ pub mod real {
         a2: u32,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl)))
-                .GetEntrypointID)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl))).GetEntrypointID)(inner, a0, a1, a2)
         }
     }
     /// `GetEntrypointIndex` on the real object.
@@ -181,17 +167,13 @@ pub mod real {
         a1: windows::Win32::Graphics::Direct3D12::D3D12_NODE_ID,
     ) -> u32 {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl)))
-                .GetEntrypointIndex)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl))).GetEntrypointIndex)(inner, a0, a1)
         }
     }
     /// `GetEntrypointRecordSizeInBytes` on the real object.
     pub unsafe fn GetEntrypointRecordSizeInBytes(inner: *mut c_void, a0: u32, a1: u32) -> u32 {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl)))
-                .GetEntrypointRecordSizeInBytes)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl))).GetEntrypointRecordSizeInBytes)(inner, a0, a1)
         }
     }
     /// `GetWorkGraphMemoryRequirements` on the real object.
@@ -201,17 +183,13 @@ pub mod real {
         a1: *mut windows::Win32::Graphics::Direct3D12::D3D12_WORK_GRAPH_MEMORY_REQUIREMENTS,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl)))
-                .GetWorkGraphMemoryRequirements)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl))).GetWorkGraphMemoryRequirements)(inner, a0, a1)
         }
     }
     /// `GetEntrypointRecordAlignmentInBytes` on the real object.
     pub unsafe fn GetEntrypointRecordAlignmentInBytes(inner: *mut c_void, a0: u32, a1: u32) -> u32 {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl)))
-                .GetEntrypointRecordAlignmentInBytes)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12WorkGraphProperties_Vtbl))).GetEntrypointRecordAlignmentInBytes)(inner, a0, a1)
         }
     }
 }
@@ -273,7 +251,10 @@ unsafe extern "system" fn GetNodeLocalRootArgumentsTableIndex<T: WorkGraph12Meth
 ) -> u32 {
     unsafe { (*(this as *const T)).GetNodeLocalRootArgumentsTableIndex(a0, a1) }
 }
-unsafe extern "system" fn GetNumEntrypoints<T: WorkGraph12Methods>(this: *mut c_void, a0: u32) -> u32 {
+unsafe extern "system" fn GetNumEntrypoints<T: WorkGraph12Methods>(
+    this: *mut c_void,
+    a0: u32,
+) -> u32 {
     unsafe { (*(this as *const T)).GetNumEntrypoints(a0) }
 }
 unsafe extern "system" fn GetEntrypointID<T: WorkGraph12Methods>(
@@ -365,7 +346,11 @@ unsafe impl WorkGraph12Methods for crate::d3d12::Object {
             real::GetNodeID(self.real(), a0, a1, a2);
         }
     }
-    unsafe fn GetNodeIndex(&self, a0: u32, a1: windows::Win32::Graphics::Direct3D12::D3D12_NODE_ID) -> u32 {
+    unsafe fn GetNodeIndex(
+        &self,
+        a0: u32,
+        a1: windows::Win32::Graphics::Direct3D12::D3D12_NODE_ID,
+    ) -> u32 {
         unsafe {
             let result = real::GetNodeIndex(self.real(), a0, a1);
             result

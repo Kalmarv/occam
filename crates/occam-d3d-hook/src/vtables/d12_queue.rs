@@ -107,7 +107,10 @@ pub unsafe trait Queue12Methods: Sized {
     unsafe fn GetClockCalibration(&self, a0: *mut u64, a1: *mut u64) -> windows::core::HRESULT {
         unsafe { real::GetClockCalibration(self.inner(), a0, a1) }
     }
-    unsafe fn GetDesc(&self, a0: *mut windows::Win32::Graphics::Direct3D12::D3D12_COMMAND_QUEUE_DESC) {
+    unsafe fn GetDesc(
+        &self,
+        a0: *mut windows::Win32::Graphics::Direct3D12::D3D12_COMMAND_QUEUE_DESC,
+    ) {
         unsafe { real::GetDesc(self.inner(), a0) }
     }
 }
@@ -125,7 +128,8 @@ pub mod real {
         a2: *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -140,7 +144,8 @@ pub mod real {
         a2: *const core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -154,7 +159,8 @@ pub mod real {
         a1: *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -164,7 +170,8 @@ pub mod real {
     /// `SetName` on the real object.
     pub unsafe fn SetName(inner: *mut c_void, a0: windows::core::PCWSTR) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -178,7 +185,8 @@ pub mod real {
         a1: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
                 .base__
                 .base__
                 .GetDevice)(inner, a0, a1)
@@ -199,7 +207,8 @@ pub mod real {
         a9: windows::Win32::Graphics::Direct3D12::D3D12_TILE_MAPPING_FLAGS,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
                 .UpdateTileMappings)(inner, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)
         }
     }
@@ -214,56 +223,79 @@ pub mod real {
         a5: windows::Win32::Graphics::Direct3D12::D3D12_TILE_MAPPING_FLAGS,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
                 .CopyTileMappings)(inner, a0, a1, a2, a3, a4, a5)
         }
     }
     /// `ExecuteCommandLists` on the real object.
-    pub unsafe fn ExecuteCommandLists(inner: *mut c_void, a0: u32, a1: *const *mut core::ffi::c_void) {
+    pub unsafe fn ExecuteCommandLists(
+        inner: *mut c_void,
+        a0: u32,
+        a1: *const *mut core::ffi::c_void,
+    ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
                 .ExecuteCommandLists)(inner, a0, a1)
         }
     }
     /// `SetMarker` on the real object.
     pub unsafe fn SetMarker(inner: *mut c_void, a0: u32, a1: *const core::ffi::c_void, a2: u32) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
                 .SetMarker)(inner, a0, a1, a2)
         }
     }
     /// `BeginEvent` on the real object.
     pub unsafe fn BeginEvent(inner: *mut c_void, a0: u32, a1: *const core::ffi::c_void, a2: u32) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
                 .BeginEvent)(inner, a0, a1, a2)
         }
     }
     /// `EndEvent` on the real object.
     pub unsafe fn EndEvent(inner: *mut c_void) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
                 .EndEvent)(inner)
         }
     }
     /// `Signal` on the real object.
-    pub unsafe fn Signal(inner: *mut c_void, a0: *mut core::ffi::c_void, a1: u64) -> windows::core::HRESULT {
+    pub unsafe fn Signal(
+        inner: *mut c_void,
+        a0: *mut core::ffi::c_void,
+        a1: u64,
+    ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
                 .Signal)(inner, a0, a1)
         }
     }
     /// `Wait` on the real object.
-    pub unsafe fn Wait(inner: *mut c_void, a0: *mut core::ffi::c_void, a1: u64) -> windows::core::HRESULT {
+    pub unsafe fn Wait(
+        inner: *mut c_void,
+        a0: *mut core::ffi::c_void,
+        a1: u64,
+    ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
                 .Wait)(inner, a0, a1)
         }
     }
     /// `GetTimestampFrequency` on the real object.
-    pub unsafe fn GetTimestampFrequency(inner: *mut c_void, a0: *mut u64) -> windows::core::HRESULT {
+    pub unsafe fn GetTimestampFrequency(
+        inner: *mut c_void,
+        a0: *mut u64,
+    ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
                 .GetTimestampFrequency)(inner, a0)
         }
     }
@@ -274,7 +306,8 @@ pub mod real {
         a1: *mut u64,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
                 .GetClockCalibration)(inner, a0, a1)
         }
     }
@@ -284,7 +317,8 @@ pub mod real {
         a0: *mut windows::Win32::Graphics::Direct3D12::D3D12_COMMAND_QUEUE_DESC,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl)))
                 .GetDesc)(inner, a0)
         }
     }
@@ -517,7 +551,11 @@ unsafe impl Queue12Methods for crate::d3d12::Object {
         a9: windows::Win32::Graphics::Direct3D12::D3D12_TILE_MAPPING_FLAGS,
     ) {
         unsafe {
-            let mut queue_order = self.data.queue_seq.lock().unwrap_or_else(|e| e.into_inner());
+            let mut queue_order = self
+                .data
+                .queue_seq
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             *queue_order += 1;
             real::UpdateTileMappings(
                 self.real(),
@@ -532,7 +570,20 @@ unsafe impl Queue12Methods for crate::d3d12::Object {
                 a8,
                 a9,
             );
-            crate::d3d12::tiles::update(&self.data, *queue_order, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9);
+            crate::d3d12::tiles::update(
+                &self.data,
+                *queue_order,
+                a0,
+                a1,
+                a2,
+                a3,
+                a4,
+                a5,
+                a6,
+                a7,
+                a8,
+                a9,
+            );
         }
     }
     unsafe fn CopyTileMappings(
@@ -545,7 +596,11 @@ unsafe impl Queue12Methods for crate::d3d12::Object {
         a5: windows::Win32::Graphics::Direct3D12::D3D12_TILE_MAPPING_FLAGS,
     ) {
         unsafe {
-            let mut queue_order = self.data.queue_seq.lock().unwrap_or_else(|e| e.into_inner());
+            let mut queue_order = self
+                .data
+                .queue_seq
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             *queue_order += 1;
             real::CopyTileMappings(
                 self.real(),
@@ -563,9 +618,14 @@ unsafe impl Queue12Methods for crate::d3d12::Object {
         unsafe {
             let mapped1 = crate::d3d12::inputs::objects(a1, a0);
             self.called("ExecuteCommandLists");
-            let mut queue_order = self.data.queue_seq.lock().unwrap_or_else(|e| e.into_inner());
+            let mut queue_order = self
+                .data
+                .queue_seq
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             *queue_order += 1;
-            let mut submission = crate::d3d12::journal::submit(&self.data, self.real(), *queue_order, a0, a1);
+            let mut submission =
+                crate::d3d12::journal::submit(&self.data, self.real(), *queue_order, a0, a1);
             let (count, lists) = submission.arrange(a0, mapped1.ptr());
             real::ExecuteCommandLists(self.real(), count, lists);
             crate::d3d12::journal::submitted(&self.data, self.real(), submission);
@@ -588,7 +648,11 @@ unsafe impl Queue12Methods for crate::d3d12::Object {
     }
     unsafe fn Signal(&self, a0: *mut core::ffi::c_void, a1: u64) -> windows::core::HRESULT {
         unsafe {
-            let mut queue_order = self.data.queue_seq.lock().unwrap_or_else(|e| e.into_inner());
+            let mut queue_order = self
+                .data
+                .queue_seq
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             *queue_order += 1;
             let result = real::Signal(self.real(), crate::d3d12::unwrap(a0), a1);
             crate::d3d12::journal::sync(&self.data, *queue_order, "Signal", a0, a1, result);
@@ -597,7 +661,11 @@ unsafe impl Queue12Methods for crate::d3d12::Object {
     }
     unsafe fn Wait(&self, a0: *mut core::ffi::c_void, a1: u64) -> windows::core::HRESULT {
         unsafe {
-            let mut queue_order = self.data.queue_seq.lock().unwrap_or_else(|e| e.into_inner());
+            let mut queue_order = self
+                .data
+                .queue_seq
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             *queue_order += 1;
             let result = real::Wait(self.real(), crate::d3d12::unwrap(a0), a1);
             crate::d3d12::journal::sync(&self.data, *queue_order, "Wait", a0, a1, result);
@@ -616,7 +684,10 @@ unsafe impl Queue12Methods for crate::d3d12::Object {
             result
         }
     }
-    unsafe fn GetDesc(&self, a0: *mut windows::Win32::Graphics::Direct3D12::D3D12_COMMAND_QUEUE_DESC) {
+    unsafe fn GetDesc(
+        &self,
+        a0: *mut windows::Win32::Graphics::Direct3D12::D3D12_COMMAND_QUEUE_DESC,
+    ) {
         unsafe {
             real::GetDesc(self.real(), a0);
         }
@@ -624,7 +695,8 @@ unsafe impl Queue12Methods for crate::d3d12::Object {
 }
 
 /// The `ID3D12CommandQueue` vtable whose entries call `T`'s methods.
-pub const fn vtable<T: Queue12Methods>() -> windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl {
+pub const fn vtable<T: Queue12Methods>()
+-> windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl {
     windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue_Vtbl {
         base__: windows::Win32::Graphics::Direct3D12::ID3D12Pageable_Vtbl {
             base__: windows::Win32::Graphics::Direct3D12::ID3D12DeviceChild_Vtbl {

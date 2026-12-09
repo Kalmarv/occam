@@ -1,10 +1,10 @@
 # Native mixed-frame replay
 
-`signum-frame-replay::verify(path, id)` reconstructs the entire supported interval
+`occam-vk-frame-replay::verify(path, id)` reconstructs the entire supported interval
 between two real presentation calls. `id` identifies `present.capture`, not an
 isolated draw. `export(path,id,output)` executes the same frame without reading expected
 checkpoints and writes freshly replayed tightly packed target bytes. Existing
-output files are refused. The executable is `signum-frame DB ID
+output files are refused. The executable is `occam-vk-frame DB ID
 [OUTPUT.raw]`.
 
 One Vulkan device owns every replay image, pipeline, command buffer and staging
@@ -37,7 +37,7 @@ return errors. There is no fallback to isolated checkpoint verdicts.
 Build the integrated layer first. Then run:
 
 ```powershell
-./integrations/xcl-vk/capture-frame.ps1 -LayerRoot C:/path/to/integrated/signum
+./integrations/xcl-vk/capture-frame.ps1 -LayerRoot C:/path/to/integrated/occam
 ```
 
 An immutable layer snapshot may be selected with `-LayerManifest`. The runner
@@ -59,7 +59,7 @@ machine's GPU queue. Artifacts remain under the printed work folder.
 Adversarial validation against an existing real capture:
 
 ```powershell
-target/debug/signum-frame-check capture.sqlite EVENT target/debug/signum-frame.exe NEW-DIRECTORY
+target/debug/occam-vk-frame-check capture.sqlite EVENT target/debug/occam-vk-frame.exe NEW-DIRECTORY
 ```
 
 This checks that an absent blit-source checkpoint is harmless; suppressed draws
@@ -92,7 +92,7 @@ the selected replay GPU before execution.
 The feature guard supersedes that capture: current verification uses
 `.local/mixed-features.sqlite` events **149/167**, recorded by
 `release-device-features`. Both frames and all seven Rust adversarial checks
-passed with `SIGNUM_VALIDATE=1` (Khronos validation enabled). Logs are
+passed with `OCCAM_VALIDATE=1` (Khronos validation enabled). Logs are
 `.local/features-replay149.log`, `.local/features-replay167.log` and
 `.local/features-failures/`. `Gpu::validate_capture_device` enforces the captured
 required feature subset, and `Gpu::check_validation` rejects native validation

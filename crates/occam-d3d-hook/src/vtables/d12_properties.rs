@@ -56,37 +56,25 @@ pub mod real {
         a0: windows::core::PCWSTR,
     ) -> *mut core::ffi::c_void {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12StateObjectProperties1_Vtbl)))
-                .base__
-                .GetShaderIdentifier)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12StateObjectProperties1_Vtbl))).base__.GetShaderIdentifier)(inner, a0)
         }
     }
     /// `GetShaderStackSize` on the real object.
     pub unsafe fn GetShaderStackSize(inner: *mut c_void, a0: windows::core::PCWSTR) -> u64 {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12StateObjectProperties1_Vtbl)))
-                .base__
-                .GetShaderStackSize)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12StateObjectProperties1_Vtbl))).base__.GetShaderStackSize)(inner, a0)
         }
     }
     /// `GetPipelineStackSize` on the real object.
     pub unsafe fn GetPipelineStackSize(inner: *mut c_void) -> u64 {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12StateObjectProperties1_Vtbl)))
-                .base__
-                .GetPipelineStackSize)(inner)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12StateObjectProperties1_Vtbl))).base__.GetPipelineStackSize)(inner)
         }
     }
     /// `SetPipelineStackSize` on the real object.
     pub unsafe fn SetPipelineStackSize(inner: *mut c_void, a0: u64) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12StateObjectProperties1_Vtbl)))
-                .base__
-                .SetPipelineStackSize)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12StateObjectProperties1_Vtbl))).base__.SetPipelineStackSize)(inner, a0)
         }
     }
     /// `GetProgramIdentifier` on the real object.
@@ -96,9 +84,7 @@ pub mod real {
         a1: windows::core::PCWSTR,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12StateObjectProperties1_Vtbl)))
-                .GetProgramIdentifier)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12StateObjectProperties1_Vtbl))).GetProgramIdentifier)(inner, a0, a1)
         }
     }
 }

@@ -63,7 +63,11 @@ pub unsafe trait List12Methods: Sized {
     unsafe fn Close(&self) -> windows::core::HRESULT {
         unsafe { real::Close(self.inner()) }
     }
-    unsafe fn Reset(&self, a0: *mut core::ffi::c_void, a1: *mut core::ffi::c_void) -> windows::core::HRESULT {
+    unsafe fn Reset(
+        &self,
+        a0: *mut core::ffi::c_void,
+        a1: *mut core::ffi::c_void,
+    ) -> windows::core::HRESULT {
         unsafe { real::Reset(self.inner(), a0, a1) }
     }
     unsafe fn ClearState(&self, a0: *mut core::ffi::c_void) {
@@ -123,7 +127,10 @@ pub unsafe trait List12Methods: Sized {
     ) {
         unsafe { real::ResolveSubresource(self.inner(), a0, a1, a2, a3, a4) }
     }
-    unsafe fn IASetPrimitiveTopology(&self, a0: windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY) {
+    unsafe fn IASetPrimitiveTopology(
+        &self,
+        a0: windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY,
+    ) {
         unsafe { real::IASetPrimitiveTopology(self.inner(), a0) }
     }
     unsafe fn RSSetViewports(
@@ -184,10 +191,22 @@ pub unsafe trait List12Methods: Sized {
     unsafe fn SetGraphicsRoot32BitConstant(&self, a0: u32, a1: u32, a2: u32) {
         unsafe { real::SetGraphicsRoot32BitConstant(self.inner(), a0, a1, a2) }
     }
-    unsafe fn SetComputeRoot32BitConstants(&self, a0: u32, a1: u32, a2: *const core::ffi::c_void, a3: u32) {
+    unsafe fn SetComputeRoot32BitConstants(
+        &self,
+        a0: u32,
+        a1: u32,
+        a2: *const core::ffi::c_void,
+        a3: u32,
+    ) {
         unsafe { real::SetComputeRoot32BitConstants(self.inner(), a0, a1, a2, a3) }
     }
-    unsafe fn SetGraphicsRoot32BitConstants(&self, a0: u32, a1: u32, a2: *const core::ffi::c_void, a3: u32) {
+    unsafe fn SetGraphicsRoot32BitConstants(
+        &self,
+        a0: u32,
+        a1: u32,
+        a2: *const core::ffi::c_void,
+        a3: u32,
+    ) {
         unsafe { real::SetGraphicsRoot32BitConstants(self.inner(), a0, a1, a2, a3) }
     }
     unsafe fn SetComputeRootConstantBufferView(&self, a0: u32, a1: u64) {
@@ -426,12 +445,17 @@ pub unsafe trait List12Methods: Sized {
     ) {
         unsafe { real::InitializeMetaCommand(self.inner(), a0, a1, a2) }
     }
-    unsafe fn ExecuteMetaCommand(&self, a0: *mut core::ffi::c_void, a1: *const core::ffi::c_void, a2: usize) {
+    unsafe fn ExecuteMetaCommand(
+        &self,
+        a0: *mut core::ffi::c_void,
+        a1: *const core::ffi::c_void,
+        a2: usize,
+    ) {
         unsafe { real::ExecuteMetaCommand(self.inner(), a0, a1, a2) }
     }
     unsafe fn BuildRaytracingAccelerationStructure(
         &self,
-        a0: *const windows::Win32::Graphics::Direct3D12::D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC,
+        a0: * const windows :: Win32 :: Graphics :: Direct3D12 :: D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC,
         a1: u32,
         a2: * const windows :: Win32 :: Graphics :: Direct3D12 :: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC,
     ) {
@@ -456,7 +480,10 @@ pub unsafe trait List12Methods: Sized {
     unsafe fn SetPipelineState1(&self, a0: *mut core::ffi::c_void) {
         unsafe { real::SetPipelineState1(self.inner(), a0) }
     }
-    unsafe fn DispatchRays(&self, a0: *const windows::Win32::Graphics::Direct3D12::D3D12_DISPATCH_RAYS_DESC) {
+    unsafe fn DispatchRays(
+        &self,
+        a0: *const windows::Win32::Graphics::Direct3D12::D3D12_DISPATCH_RAYS_DESC,
+    ) {
         unsafe { real::DispatchRays(self.inner(), a0) }
     }
     unsafe fn RSSetShadingRate(
@@ -472,7 +499,11 @@ pub unsafe trait List12Methods: Sized {
     unsafe fn DispatchMesh(&self, a0: u32, a1: u32, a2: u32) {
         unsafe { real::DispatchMesh(self.inner(), a0, a1, a2) }
     }
-    unsafe fn Barrier(&self, a0: u32, a1: *const windows::Win32::Graphics::Direct3D12::D3D12_BARRIER_GROUP) {
+    unsafe fn Barrier(
+        &self,
+        a0: u32,
+        a1: *const windows::Win32::Graphics::Direct3D12::D3D12_BARRIER_GROUP,
+    ) {
         unsafe { real::Barrier(self.inner(), a0, a1) }
     }
     unsafe fn OMSetFrontAndBackStencilRef(&self, a0: u32, a1: u32) {
@@ -487,7 +518,10 @@ pub unsafe trait List12Methods: Sized {
     ) {
         unsafe { real::IASetIndexBufferStripCutValue(self.inner(), a0) }
     }
-    unsafe fn SetProgram(&self, a0: *const windows::Win32::Graphics::Direct3D12::D3D12_SET_PROGRAM_DESC) {
+    unsafe fn SetProgram(
+        &self,
+        a0: *const windows::Win32::Graphics::Direct3D12::D3D12_SET_PROGRAM_DESC,
+    ) {
         unsafe { real::SetProgram(self.inner(), a0) }
     }
     unsafe fn DispatchGraph(
@@ -511,22 +545,7 @@ pub mod real {
         a2: *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .GetPrivateData)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.GetPrivateData)(inner, a0, a1, a2)
         }
     }
     /// `SetPrivateData` on the real object.
@@ -537,22 +556,7 @@ pub mod real {
         a2: *const core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetPrivateData)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetPrivateData)(inner, a0, a1, a2)
         }
     }
     /// `SetPrivateDataInterface` on the real object.
@@ -562,43 +566,13 @@ pub mod real {
         a1: *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetPrivateDataInterface)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetPrivateDataInterface)(inner, a0, a1)
         }
     }
     /// `SetName` on the real object.
     pub unsafe fn SetName(inner: *mut c_void, a0: windows::core::PCWSTR) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetName)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetName)(inner, a0)
         }
     }
     /// `GetDevice` on the real object.
@@ -608,21 +582,7 @@ pub mod real {
         a1: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .GetDevice)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.GetDevice)(inner, a0, a1)
         }
     }
     /// `GetType` on the real object.
@@ -630,38 +590,13 @@ pub mod real {
         inner: *mut c_void,
     ) -> windows::Win32::Graphics::Direct3D12::D3D12_COMMAND_LIST_TYPE {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .GetType)(inner)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.GetType)(inner)
         }
     }
     /// `Close` on the real object.
     pub unsafe fn Close(inner: *mut c_void) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .Close)(inner)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.Close)(inner)
         }
     }
     /// `Reset` on the real object.
@@ -671,91 +606,38 @@ pub mod real {
         a1: *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .Reset)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.Reset)(inner, a0, a1)
         }
     }
     /// `ClearState` on the real object.
     pub unsafe fn ClearState(inner: *mut c_void, a0: *mut core::ffi::c_void) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .ClearState)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.ClearState)(inner, a0)
         }
     }
     /// `DrawInstanced` on the real object.
     pub unsafe fn DrawInstanced(inner: *mut c_void, a0: u32, a1: u32, a2: u32, a3: u32) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .DrawInstanced)(inner, a0, a1, a2, a3)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.DrawInstanced)(inner, a0, a1, a2, a3)
         }
     }
     /// `DrawIndexedInstanced` on the real object.
-    pub unsafe fn DrawIndexedInstanced(inner: *mut c_void, a0: u32, a1: u32, a2: u32, a3: i32, a4: u32) {
+    pub unsafe fn DrawIndexedInstanced(
+        inner: *mut c_void,
+        a0: u32,
+        a1: u32,
+        a2: u32,
+        a3: i32,
+        a4: u32,
+    ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .DrawIndexedInstanced)(inner, a0, a1, a2, a3, a4)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.DrawIndexedInstanced)(inner, a0, a1, a2, a3, a4)
         }
     }
     /// `Dispatch` on the real object.
     pub unsafe fn Dispatch(inner: *mut c_void, a0: u32, a1: u32, a2: u32) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .Dispatch)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.Dispatch)(inner, a0, a1, a2)
         }
     }
     /// `CopyBufferRegion` on the real object.
@@ -768,19 +650,7 @@ pub mod real {
         a4: u64,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .CopyBufferRegion)(inner, a0, a1, a2, a3, a4)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.CopyBufferRegion)(inner, a0, a1, a2, a3, a4)
         }
     }
     /// `CopyTextureRegion` on the real object.
@@ -794,37 +664,17 @@ pub mod real {
         a5: *const windows::Win32::Graphics::Direct3D12::D3D12_BOX,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .CopyTextureRegion)(inner, a0, a1, a2, a3, a4, a5)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.CopyTextureRegion)(inner, a0, a1, a2, a3, a4, a5)
         }
     }
     /// `CopyResource` on the real object.
-    pub unsafe fn CopyResource(inner: *mut c_void, a0: *mut core::ffi::c_void, a1: *mut core::ffi::c_void) {
+    pub unsafe fn CopyResource(
+        inner: *mut c_void,
+        a0: *mut core::ffi::c_void,
+        a1: *mut core::ffi::c_void,
+    ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .CopyResource)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.CopyResource)(inner, a0, a1)
         }
     }
     /// `CopyTiles` on the real object.
@@ -838,19 +688,7 @@ pub mod real {
         a5: windows::Win32::Graphics::Direct3D12::D3D12_TILE_COPY_FLAGS,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .CopyTiles)(inner, a0, a1, a2, a3, a4, a5)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.CopyTiles)(inner, a0, a1, a2, a3, a4, a5)
         }
     }
     /// `ResolveSubresource` on the real object.
@@ -863,19 +701,7 @@ pub mod real {
         a4: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .ResolveSubresource)(inner, a0, a1, a2, a3, a4)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.ResolveSubresource)(inner, a0, a1, a2, a3, a4)
         }
     }
     /// `IASetPrimitiveTopology` on the real object.
@@ -884,19 +710,7 @@ pub mod real {
         a0: windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .IASetPrimitiveTopology)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.IASetPrimitiveTopology)(inner, a0)
         }
     }
     /// `RSSetViewports` on the real object.
@@ -906,19 +720,7 @@ pub mod real {
         a1: *const windows::Win32::Graphics::Direct3D12::D3D12_VIEWPORT,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .RSSetViewports)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.RSSetViewports)(inner, a0, a1)
         }
     }
     /// `RSSetScissorRects` on the real object.
@@ -928,73 +730,25 @@ pub mod real {
         a1: *const windows::Win32::Foundation::RECT,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .RSSetScissorRects)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.RSSetScissorRects)(inner, a0, a1)
         }
     }
     /// `OMSetBlendFactor` on the real object.
     pub unsafe fn OMSetBlendFactor(inner: *mut c_void, a0: *const f32) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .OMSetBlendFactor)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.OMSetBlendFactor)(inner, a0)
         }
     }
     /// `OMSetStencilRef` on the real object.
     pub unsafe fn OMSetStencilRef(inner: *mut c_void, a0: u32) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .OMSetStencilRef)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.OMSetStencilRef)(inner, a0)
         }
     }
     /// `SetPipelineState` on the real object.
     pub unsafe fn SetPipelineState(inner: *mut c_void, a0: *mut core::ffi::c_void) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetPipelineState)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetPipelineState)(inner, a0)
         }
     }
     /// `ResourceBarrier` on the real object.
@@ -1004,91 +758,35 @@ pub mod real {
         a1: *const windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_BARRIER,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .ResourceBarrier)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.ResourceBarrier)(inner, a0, a1)
         }
     }
     /// `ExecuteBundle` on the real object.
     pub unsafe fn ExecuteBundle(inner: *mut c_void, a0: *mut core::ffi::c_void) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .ExecuteBundle)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.ExecuteBundle)(inner, a0)
         }
     }
     /// `SetDescriptorHeaps` on the real object.
-    pub unsafe fn SetDescriptorHeaps(inner: *mut c_void, a0: u32, a1: *const *mut core::ffi::c_void) {
+    pub unsafe fn SetDescriptorHeaps(
+        inner: *mut c_void,
+        a0: u32,
+        a1: *const *mut core::ffi::c_void,
+    ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetDescriptorHeaps)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetDescriptorHeaps)(inner, a0, a1)
         }
     }
     /// `SetComputeRootSignature` on the real object.
     pub unsafe fn SetComputeRootSignature(inner: *mut c_void, a0: *mut core::ffi::c_void) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetComputeRootSignature)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetComputeRootSignature)(inner, a0)
         }
     }
     /// `SetGraphicsRootSignature` on the real object.
     pub unsafe fn SetGraphicsRootSignature(inner: *mut c_void, a0: *mut core::ffi::c_void) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetGraphicsRootSignature)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetGraphicsRootSignature)(inner, a0)
         }
     }
     /// `SetComputeRootDescriptorTable` on the real object.
@@ -1098,19 +796,7 @@ pub mod real {
         a1: windows::Win32::Graphics::Direct3D12::D3D12_GPU_DESCRIPTOR_HANDLE,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetComputeRootDescriptorTable)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetComputeRootDescriptorTable)(inner, a0, a1)
         }
     }
     /// `SetGraphicsRootDescriptorTable` on the real object.
@@ -1120,55 +806,19 @@ pub mod real {
         a1: windows::Win32::Graphics::Direct3D12::D3D12_GPU_DESCRIPTOR_HANDLE,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetGraphicsRootDescriptorTable)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetGraphicsRootDescriptorTable)(inner, a0, a1)
         }
     }
     /// `SetComputeRoot32BitConstant` on the real object.
     pub unsafe fn SetComputeRoot32BitConstant(inner: *mut c_void, a0: u32, a1: u32, a2: u32) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetComputeRoot32BitConstant)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetComputeRoot32BitConstant)(inner, a0, a1, a2)
         }
     }
     /// `SetGraphicsRoot32BitConstant` on the real object.
     pub unsafe fn SetGraphicsRoot32BitConstant(inner: *mut c_void, a0: u32, a1: u32, a2: u32) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetGraphicsRoot32BitConstant)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetGraphicsRoot32BitConstant)(inner, a0, a1, a2)
         }
     }
     /// `SetComputeRoot32BitConstants` on the real object.
@@ -1180,19 +830,7 @@ pub mod real {
         a3: u32,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetComputeRoot32BitConstants)(inner, a0, a1, a2, a3)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetComputeRoot32BitConstants)(inner, a0, a1, a2, a3)
         }
     }
     /// `SetGraphicsRoot32BitConstants` on the real object.
@@ -1204,127 +842,43 @@ pub mod real {
         a3: u32,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetGraphicsRoot32BitConstants)(inner, a0, a1, a2, a3)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetGraphicsRoot32BitConstants)(inner, a0, a1, a2, a3)
         }
     }
     /// `SetComputeRootConstantBufferView` on the real object.
     pub unsafe fn SetComputeRootConstantBufferView(inner: *mut c_void, a0: u32, a1: u64) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetComputeRootConstantBufferView)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetComputeRootConstantBufferView)(inner, a0, a1)
         }
     }
     /// `SetGraphicsRootConstantBufferView` on the real object.
     pub unsafe fn SetGraphicsRootConstantBufferView(inner: *mut c_void, a0: u32, a1: u64) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetGraphicsRootConstantBufferView)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetGraphicsRootConstantBufferView)(inner, a0, a1)
         }
     }
     /// `SetComputeRootShaderResourceView` on the real object.
     pub unsafe fn SetComputeRootShaderResourceView(inner: *mut c_void, a0: u32, a1: u64) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetComputeRootShaderResourceView)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetComputeRootShaderResourceView)(inner, a0, a1)
         }
     }
     /// `SetGraphicsRootShaderResourceView` on the real object.
     pub unsafe fn SetGraphicsRootShaderResourceView(inner: *mut c_void, a0: u32, a1: u64) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetGraphicsRootShaderResourceView)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetGraphicsRootShaderResourceView)(inner, a0, a1)
         }
     }
     /// `SetComputeRootUnorderedAccessView` on the real object.
     pub unsafe fn SetComputeRootUnorderedAccessView(inner: *mut c_void, a0: u32, a1: u64) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetComputeRootUnorderedAccessView)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetComputeRootUnorderedAccessView)(inner, a0, a1)
         }
     }
     /// `SetGraphicsRootUnorderedAccessView` on the real object.
     pub unsafe fn SetGraphicsRootUnorderedAccessView(inner: *mut c_void, a0: u32, a1: u64) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetGraphicsRootUnorderedAccessView)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetGraphicsRootUnorderedAccessView)(inner, a0, a1)
         }
     }
     /// `IASetIndexBuffer` on the real object.
@@ -1333,19 +887,7 @@ pub mod real {
         a0: *const windows::Win32::Graphics::Direct3D12::D3D12_INDEX_BUFFER_VIEW,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .IASetIndexBuffer)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.IASetIndexBuffer)(inner, a0)
         }
     }
     /// `IASetVertexBuffers` on the real object.
@@ -1356,19 +898,7 @@ pub mod real {
         a2: *const windows::Win32::Graphics::Direct3D12::D3D12_VERTEX_BUFFER_VIEW,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .IASetVertexBuffers)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.IASetVertexBuffers)(inner, a0, a1, a2)
         }
     }
     /// `SOSetTargets` on the real object.
@@ -1379,19 +909,7 @@ pub mod real {
         a2: *const windows::Win32::Graphics::Direct3D12::D3D12_STREAM_OUTPUT_BUFFER_VIEW,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SOSetTargets)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SOSetTargets)(inner, a0, a1, a2)
         }
     }
     /// `OMSetRenderTargets` on the real object.
@@ -1403,19 +921,7 @@ pub mod real {
         a3: *const windows::Win32::Graphics::Direct3D12::D3D12_CPU_DESCRIPTOR_HANDLE,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .OMSetRenderTargets)(inner, a0, a1, a2, a3)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.OMSetRenderTargets)(inner, a0, a1, a2, a3)
         }
     }
     /// `ClearDepthStencilView` on the real object.
@@ -1429,19 +935,7 @@ pub mod real {
         a5: *const windows::Win32::Foundation::RECT,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .ClearDepthStencilView)(inner, a0, a1, a2, a3, a4, a5)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.ClearDepthStencilView)(inner, a0, a1, a2, a3, a4, a5)
         }
     }
     /// `ClearRenderTargetView` on the real object.
@@ -1453,19 +947,7 @@ pub mod real {
         a3: *const windows::Win32::Foundation::RECT,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .ClearRenderTargetView)(inner, a0, a1, a2, a3)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.ClearRenderTargetView)(inner, a0, a1, a2, a3)
         }
     }
     /// `ClearUnorderedAccessViewUint` on the real object.
@@ -1479,19 +961,7 @@ pub mod real {
         a5: *const windows::Win32::Foundation::RECT,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .ClearUnorderedAccessViewUint)(inner, a0, a1, a2, a3, a4, a5)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.ClearUnorderedAccessViewUint)(inner, a0, a1, a2, a3, a4, a5)
         }
     }
     /// `ClearUnorderedAccessViewFloat` on the real object.
@@ -1505,19 +975,7 @@ pub mod real {
         a5: *const windows::Win32::Foundation::RECT,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .ClearUnorderedAccessViewFloat)(inner, a0, a1, a2, a3, a4, a5)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.ClearUnorderedAccessViewFloat)(inner, a0, a1, a2, a3, a4, a5)
         }
     }
     /// `DiscardResource` on the real object.
@@ -1527,19 +985,7 @@ pub mod real {
         a1: *const windows::Win32::Graphics::Direct3D12::D3D12_DISCARD_REGION,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .DiscardResource)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.DiscardResource)(inner, a0, a1)
         }
     }
     /// `BeginQuery` on the real object.
@@ -1550,19 +996,7 @@ pub mod real {
         a2: u32,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .BeginQuery)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.BeginQuery)(inner, a0, a1, a2)
         }
     }
     /// `EndQuery` on the real object.
@@ -1573,19 +1007,7 @@ pub mod real {
         a2: u32,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .EndQuery)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.EndQuery)(inner, a0, a1, a2)
         }
     }
     /// `ResolveQueryData` on the real object.
@@ -1599,19 +1021,7 @@ pub mod real {
         a5: u64,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .ResolveQueryData)(inner, a0, a1, a2, a3, a4, a5)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.ResolveQueryData)(inner, a0, a1, a2, a3, a4, a5)
         }
     }
     /// `SetPredication` on the real object.
@@ -1622,73 +1032,25 @@ pub mod real {
         a2: windows::Win32::Graphics::Direct3D12::D3D12_PREDICATION_OP,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetPredication)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetPredication)(inner, a0, a1, a2)
         }
     }
     /// `SetMarker` on the real object.
     pub unsafe fn SetMarker(inner: *mut c_void, a0: u32, a1: *const core::ffi::c_void, a2: u32) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetMarker)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.SetMarker)(inner, a0, a1, a2)
         }
     }
     /// `BeginEvent` on the real object.
     pub unsafe fn BeginEvent(inner: *mut c_void, a0: u32, a1: *const core::ffi::c_void, a2: u32) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .BeginEvent)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.BeginEvent)(inner, a0, a1, a2)
         }
     }
     /// `EndEvent` on the real object.
     pub unsafe fn EndEvent(inner: *mut c_void) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .EndEvent)(inner)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.EndEvent)(inner)
         }
     }
     /// `ExecuteIndirect` on the real object.
@@ -1702,19 +1064,7 @@ pub mod real {
         a5: u64,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .ExecuteIndirect)(inner, a0, a1, a2, a3, a4, a5)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.base__.ExecuteIndirect)(inner, a0, a1, a2, a3, a4, a5)
         }
     }
     /// `AtomicCopyBufferUINT` on the real object.
@@ -1729,18 +1079,7 @@ pub mod real {
         a6: *const windows::Win32::Graphics::Direct3D12::D3D12_SUBRESOURCE_RANGE_UINT64,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .AtomicCopyBufferUINT)(inner, a0, a1, a2, a3, a4, a5, a6)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.AtomicCopyBufferUINT)(inner, a0, a1, a2, a3, a4, a5, a6)
         }
     }
     /// `AtomicCopyBufferUINT64` on the real object.
@@ -1755,35 +1094,13 @@ pub mod real {
         a6: *const windows::Win32::Graphics::Direct3D12::D3D12_SUBRESOURCE_RANGE_UINT64,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .AtomicCopyBufferUINT64)(inner, a0, a1, a2, a3, a4, a5, a6)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.AtomicCopyBufferUINT64)(inner, a0, a1, a2, a3, a4, a5, a6)
         }
     }
     /// `OMSetDepthBounds` on the real object.
     pub unsafe fn OMSetDepthBounds(inner: *mut c_void, a0: f32, a1: f32) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .OMSetDepthBounds)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.OMSetDepthBounds)(inner, a0, a1)
         }
     }
     /// `SetSamplePositions` on the real object.
@@ -1794,18 +1111,7 @@ pub mod real {
         a2: *const windows::Win32::Graphics::Direct3D12::D3D12_SAMPLE_POSITION,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetSamplePositions)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.SetSamplePositions)(inner, a0, a1, a2)
         }
     }
     /// `ResolveSubresourceRegion` on the real object.
@@ -1822,35 +1128,13 @@ pub mod real {
         a8: windows::Win32::Graphics::Direct3D12::D3D12_RESOLVE_MODE,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .ResolveSubresourceRegion)(inner, a0, a1, a2, a3, a4, a5, a6, a7, a8)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.ResolveSubresourceRegion)(inner, a0, a1, a2, a3, a4, a5, a6, a7, a8)
         }
     }
     /// `SetViewInstanceMask` on the real object.
     pub unsafe fn SetViewInstanceMask(inner: *mut c_void, a0: u32) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetViewInstanceMask)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.base__.SetViewInstanceMask)(inner, a0)
         }
     }
     /// `WriteBufferImmediate` on the real object.
@@ -1861,32 +1145,13 @@ pub mod real {
         a2: *const windows::Win32::Graphics::Direct3D12::D3D12_WRITEBUFFERIMMEDIATE_MODE,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .WriteBufferImmediate)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.base__.WriteBufferImmediate)(inner, a0, a1, a2)
         }
     }
     /// `SetProtectedResourceSession` on the real object.
     pub unsafe fn SetProtectedResourceSession(inner: *mut c_void, a0: *mut core::ffi::c_void) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetProtectedResourceSession)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.base__.SetProtectedResourceSession)(inner, a0)
         }
     }
     /// `BeginRenderPass` on the real object.
@@ -1898,29 +1163,13 @@ pub mod real {
         a3: windows::Win32::Graphics::Direct3D12::D3D12_RENDER_PASS_FLAGS,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .BeginRenderPass)(inner, a0, a1, a2, a3)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.BeginRenderPass)(inner, a0, a1, a2, a3)
         }
     }
     /// `EndRenderPass` on the real object.
     pub unsafe fn EndRenderPass(inner: *mut c_void) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .EndRenderPass)(inner)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.EndRenderPass)(inner)
         }
     }
     /// `InitializeMetaCommand` on the real object.
@@ -1931,15 +1180,7 @@ pub mod real {
         a2: usize,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .InitializeMetaCommand)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.InitializeMetaCommand)(inner, a0, a1, a2)
         }
     }
     /// `ExecuteMetaCommand` on the real object.
@@ -1950,34 +1191,18 @@ pub mod real {
         a2: usize,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .ExecuteMetaCommand)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.ExecuteMetaCommand)(inner, a0, a1, a2)
         }
     }
     /// `BuildRaytracingAccelerationStructure` on the real object.
     pub unsafe fn BuildRaytracingAccelerationStructure(
         inner: *mut c_void,
-        a0: *const windows::Win32::Graphics::Direct3D12::D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC,
+        a0: * const windows :: Win32 :: Graphics :: Direct3D12 :: D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC,
         a1: u32,
         a2: * const windows :: Win32 :: Graphics :: Direct3D12 :: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .BuildRaytracingAccelerationStructure)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.BuildRaytracingAccelerationStructure)(inner, a0, a1, a2)
         }
     }
     /// `EmitRaytracingAccelerationStructurePostbuildInfo` on the real object.
@@ -1988,15 +1213,7 @@ pub mod real {
         a2: *const u64,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .EmitRaytracingAccelerationStructurePostbuildInfo)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.EmitRaytracingAccelerationStructurePostbuildInfo)(inner, a0, a1, a2)
         }
     }
     /// `CopyRaytracingAccelerationStructure` on the real object.
@@ -2007,29 +1224,13 @@ pub mod real {
         a2: windows::Win32::Graphics::Direct3D12::D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .CopyRaytracingAccelerationStructure)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.CopyRaytracingAccelerationStructure)(inner, a0, a1, a2)
         }
     }
     /// `SetPipelineState1` on the real object.
     pub unsafe fn SetPipelineState1(inner: *mut c_void, a0: *mut core::ffi::c_void) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .SetPipelineState1)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.SetPipelineState1)(inner, a0)
         }
     }
     /// `DispatchRays` on the real object.
@@ -2038,15 +1239,7 @@ pub mod real {
         a0: *const windows::Win32::Graphics::Direct3D12::D3D12_DISPATCH_RAYS_DESC,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .DispatchRays)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.base__.DispatchRays)(inner, a0)
         }
     }
     /// `RSSetShadingRate` on the real object.
@@ -2056,39 +1249,19 @@ pub mod real {
         a1: *const windows::Win32::Graphics::Direct3D12::D3D12_SHADING_RATE_COMBINER,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .RSSetShadingRate)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.RSSetShadingRate)(inner, a0, a1)
         }
     }
     /// `RSSetShadingRateImage` on the real object.
     pub unsafe fn RSSetShadingRateImage(inner: *mut c_void, a0: *mut core::ffi::c_void) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .base__
-                .RSSetShadingRateImage)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.base__.RSSetShadingRateImage)(inner, a0)
         }
     }
     /// `DispatchMesh` on the real object.
     pub unsafe fn DispatchMesh(inner: *mut c_void, a0: u32, a1: u32, a2: u32) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .base__
-                .DispatchMesh)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.base__.DispatchMesh)(inner, a0, a1, a2)
         }
     }
     /// `Barrier` on the real object.
@@ -2098,31 +1271,19 @@ pub mod real {
         a1: *const windows::Win32::Graphics::Direct3D12::D3D12_BARRIER_GROUP,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .Barrier)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.base__.Barrier)(inner, a0, a1)
         }
     }
     /// `OMSetFrontAndBackStencilRef` on the real object.
     pub unsafe fn OMSetFrontAndBackStencilRef(inner: *mut c_void, a0: u32, a1: u32) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .base__
-                .OMSetFrontAndBackStencilRef)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.base__.OMSetFrontAndBackStencilRef)(inner, a0, a1)
         }
     }
     /// `RSSetDepthBias` on the real object.
     pub unsafe fn RSSetDepthBias(inner: *mut c_void, a0: f32, a1: f32, a2: f32) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .RSSetDepthBias)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.RSSetDepthBias)(inner, a0, a1, a2)
         }
     }
     /// `IASetIndexBufferStripCutValue` on the real object.
@@ -2131,10 +1292,7 @@ pub mod real {
         a0: windows::Win32::Graphics::Direct3D12::D3D12_INDEX_BUFFER_STRIP_CUT_VALUE,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .base__
-                .IASetIndexBufferStripCutValue)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).base__.IASetIndexBufferStripCutValue)(inner, a0)
         }
     }
     /// `SetProgram` on the real object.
@@ -2143,9 +1301,7 @@ pub mod real {
         a0: *const windows::Win32::Graphics::Direct3D12::D3D12_SET_PROGRAM_DESC,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .SetProgram)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).SetProgram)(inner, a0)
         }
     }
     /// `DispatchGraph` on the real object.
@@ -2154,9 +1310,7 @@ pub mod real {
         a0: *const windows::Win32::Graphics::Direct3D12::D3D12_DISPATCH_GRAPH_DESC,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl)))
-                .DispatchGraph)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList10_Vtbl))).DispatchGraph)(inner, a0)
         }
     }
 }
@@ -2229,7 +1383,10 @@ unsafe extern "system" fn Reset<T: List12Methods>(
 ) -> windows::core::HRESULT {
     unsafe { (*(this as *const T)).Reset(a0, a1) }
 }
-unsafe extern "system" fn ClearState<T: List12Methods>(this: *mut c_void, a0: *mut core::ffi::c_void) {
+unsafe extern "system" fn ClearState<T: List12Methods>(
+    this: *mut c_void,
+    a0: *mut core::ffi::c_void,
+) {
     unsafe { (*(this as *const T)).ClearState(a0) }
 }
 unsafe extern "system" fn DrawInstanced<T: List12Methods>(
@@ -2329,7 +1486,10 @@ unsafe extern "system" fn OMSetBlendFactor<T: List12Methods>(this: *mut c_void, 
 unsafe extern "system" fn OMSetStencilRef<T: List12Methods>(this: *mut c_void, a0: u32) {
     unsafe { (*(this as *const T)).OMSetStencilRef(a0) }
 }
-unsafe extern "system" fn SetPipelineState<T: List12Methods>(this: *mut c_void, a0: *mut core::ffi::c_void) {
+unsafe extern "system" fn SetPipelineState<T: List12Methods>(
+    this: *mut c_void,
+    a0: *mut core::ffi::c_void,
+) {
     unsafe { (*(this as *const T)).SetPipelineState(a0) }
 }
 unsafe extern "system" fn ResourceBarrier<T: List12Methods>(
@@ -2339,7 +1499,10 @@ unsafe extern "system" fn ResourceBarrier<T: List12Methods>(
 ) {
     unsafe { (*(this as *const T)).ResourceBarrier(a0, a1) }
 }
-unsafe extern "system" fn ExecuteBundle<T: List12Methods>(this: *mut c_void, a0: *mut core::ffi::c_void) {
+unsafe extern "system" fn ExecuteBundle<T: List12Methods>(
+    this: *mut c_void,
+    a0: *mut core::ffi::c_void,
+) {
     unsafe { (*(this as *const T)).ExecuteBundle(a0) }
 }
 unsafe extern "system" fn SetDescriptorHeaps<T: List12Methods>(
@@ -2692,7 +1855,7 @@ unsafe extern "system" fn ExecuteMetaCommand<T: List12Methods>(
 }
 unsafe extern "system" fn BuildRaytracingAccelerationStructure<T: List12Methods>(
     this: *mut c_void,
-    a0: *const windows::Win32::Graphics::Direct3D12::D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC,
+    a0: * const windows :: Win32 :: Graphics :: Direct3D12 :: D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC,
     a1: u32,
     a2: * const windows :: Win32 :: Graphics :: Direct3D12 :: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC,
 ) {
@@ -2714,7 +1877,10 @@ unsafe extern "system" fn CopyRaytracingAccelerationStructure<T: List12Methods>(
 ) {
     unsafe { (*(this as *const T)).CopyRaytracingAccelerationStructure(a0, a1, a2) }
 }
-unsafe extern "system" fn SetPipelineState1<T: List12Methods>(this: *mut c_void, a0: *mut core::ffi::c_void) {
+unsafe extern "system" fn SetPipelineState1<T: List12Methods>(
+    this: *mut c_void,
+    a0: *mut core::ffi::c_void,
+) {
     unsafe { (*(this as *const T)).SetPipelineState1(a0) }
 }
 unsafe extern "system" fn DispatchRays<T: List12Methods>(
@@ -2736,7 +1902,12 @@ unsafe extern "system" fn RSSetShadingRateImage<T: List12Methods>(
 ) {
     unsafe { (*(this as *const T)).RSSetShadingRateImage(a0) }
 }
-unsafe extern "system" fn DispatchMesh<T: List12Methods>(this: *mut c_void, a0: u32, a1: u32, a2: u32) {
+unsafe extern "system" fn DispatchMesh<T: List12Methods>(
+    this: *mut c_void,
+    a0: u32,
+    a1: u32,
+    a2: u32,
+) {
     unsafe { (*(this as *const T)).DispatchMesh(a0, a1, a2) }
 }
 unsafe extern "system" fn Barrier<T: List12Methods>(
@@ -2746,10 +1917,19 @@ unsafe extern "system" fn Barrier<T: List12Methods>(
 ) {
     unsafe { (*(this as *const T)).Barrier(a0, a1) }
 }
-unsafe extern "system" fn OMSetFrontAndBackStencilRef<T: List12Methods>(this: *mut c_void, a0: u32, a1: u32) {
+unsafe extern "system" fn OMSetFrontAndBackStencilRef<T: List12Methods>(
+    this: *mut c_void,
+    a0: u32,
+    a1: u32,
+) {
     unsafe { (*(this as *const T)).OMSetFrontAndBackStencilRef(a0, a1) }
 }
-unsafe extern "system" fn RSSetDepthBias<T: List12Methods>(this: *mut c_void, a0: f32, a1: f32, a2: f32) {
+unsafe extern "system" fn RSSetDepthBias<T: List12Methods>(
+    this: *mut c_void,
+    a0: f32,
+    a1: f32,
+    a2: f32,
+) {
     unsafe { (*(this as *const T)).RSSetDepthBias(a0, a1, a2) }
 }
 unsafe extern "system" fn IASetIndexBufferStripCutValue<T: List12Methods>(
@@ -2860,10 +2040,18 @@ unsafe impl List12Methods for crate::d3d12::Object {
             result
         }
     }
-    unsafe fn Reset(&self, a0: *mut core::ffi::c_void, a1: *mut core::ffi::c_void) -> windows::core::HRESULT {
+    unsafe fn Reset(
+        &self,
+        a0: *mut core::ffi::c_void,
+        a1: *mut core::ffi::c_void,
+    ) -> windows::core::HRESULT {
         unsafe {
             self.called("Reset");
-            let result = real::Reset(self.real(), crate::d3d12::unwrap(a0), crate::d3d12::unwrap(a1));
+            let result = real::Reset(
+                self.real(),
+                crate::d3d12::unwrap(a0),
+                crate::d3d12::unwrap(a1),
+            );
             self.data.reset(self.real(), result, a0, a1);
             result
         }
@@ -2950,7 +2138,14 @@ unsafe impl List12Methods for crate::d3d12::Object {
             self.data.record(self.real(), "CopyTextureRegion", || {
                 #[allow(unused_imports)]
                 use crate::d3d12::values::*;
-                serde_json::json!([texture_copy(a0), a1, a2, a3, texture_copy(a4), box_value(a5)])
+                serde_json::json!([
+                    texture_copy(a0),
+                    a1,
+                    a2,
+                    a3,
+                    texture_copy(a4),
+                    box_value(a5)
+                ])
             });
             real::CopyTextureRegion(self.real(), mapped0.ptr(), a1, a2, a3, mapped4.ptr(), a5);
         }
@@ -2962,7 +2157,11 @@ unsafe impl List12Methods for crate::d3d12::Object {
                 use crate::d3d12::values::*;
                 serde_json::json!([id(a0), id(a1)])
             });
-            real::CopyResource(self.real(), crate::d3d12::unwrap(a0), crate::d3d12::unwrap(a1));
+            real::CopyResource(
+                self.real(),
+                crate::d3d12::unwrap(a0),
+                crate::d3d12::unwrap(a1),
+            );
         }
     }
     unsafe fn CopyTiles(
@@ -2978,7 +2177,14 @@ unsafe impl List12Methods for crate::d3d12::Object {
             self.data.record(self.real(), "CopyTiles", || {
                 #[allow(unused_imports)]
                 use crate::d3d12::values::*;
-                serde_json::json!([id(a0), tile_coordinate(a1), tile_region(a2), id(a3), a4, a5.0])
+                serde_json::json!([
+                    id(a0),
+                    tile_coordinate(a1),
+                    tile_region(a2),
+                    id(a3),
+                    a4,
+                    a5.0
+                ])
             });
             real::CopyTiles(
                 self.real(),
@@ -3015,7 +2221,10 @@ unsafe impl List12Methods for crate::d3d12::Object {
             );
         }
     }
-    unsafe fn IASetPrimitiveTopology(&self, a0: windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY) {
+    unsafe fn IASetPrimitiveTopology(
+        &self,
+        a0: windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY,
+    ) {
         unsafe {
             self.data.record(self.real(), "IASetPrimitiveTopology", || {
                 #[allow(unused_imports)]
@@ -3106,28 +2315,33 @@ unsafe impl List12Methods for crate::d3d12::Object {
             self.data.record(self.real(), "SetDescriptorHeaps", || {
                 #[allow(unused_imports)]
                 use crate::d3d12::values::*;
-                serde_json::json!([slice(a1, a0 as usize).iter().map(|p| id(*p)).collect::<Vec<_>>()])
+                serde_json::json!([slice(a1, a0 as usize)
+                    .iter()
+                    .map(|p| id(*p))
+                    .collect::<Vec<_>>()])
             });
             real::SetDescriptorHeaps(self.real(), a0, mapped1.ptr());
         }
     }
     unsafe fn SetComputeRootSignature(&self, a0: *mut core::ffi::c_void) {
         unsafe {
-            self.data.record(self.real(), "SetComputeRootSignature", || {
-                #[allow(unused_imports)]
-                use crate::d3d12::values::*;
-                serde_json::json!([id(a0)])
-            });
+            self.data
+                .record(self.real(), "SetComputeRootSignature", || {
+                    #[allow(unused_imports)]
+                    use crate::d3d12::values::*;
+                    serde_json::json!([id(a0)])
+                });
             real::SetComputeRootSignature(self.real(), crate::d3d12::unwrap(a0));
         }
     }
     unsafe fn SetGraphicsRootSignature(&self, a0: *mut core::ffi::c_void) {
         unsafe {
-            self.data.record(self.real(), "SetGraphicsRootSignature", || {
-                #[allow(unused_imports)]
-                use crate::d3d12::values::*;
-                serde_json::json!([id(a0)])
-            });
+            self.data
+                .record(self.real(), "SetGraphicsRootSignature", || {
+                    #[allow(unused_imports)]
+                    use crate::d3d12::values::*;
+                    serde_json::json!([id(a0)])
+                });
             real::SetGraphicsRootSignature(self.real(), crate::d3d12::unwrap(a0));
         }
     }
@@ -3163,35 +2377,50 @@ unsafe impl List12Methods for crate::d3d12::Object {
     }
     unsafe fn SetComputeRoot32BitConstant(&self, a0: u32, a1: u32, a2: u32) {
         unsafe {
-            self.data.record(self.real(), "SetComputeRoot32BitConstant", || {
-                #[allow(unused_imports)]
-                use crate::d3d12::values::*;
-                serde_json::json!([a0, a1, a2])
-            });
+            self.data
+                .record(self.real(), "SetComputeRoot32BitConstant", || {
+                    #[allow(unused_imports)]
+                    use crate::d3d12::values::*;
+                    serde_json::json!([a0, a1, a2])
+                });
             real::SetComputeRoot32BitConstant(self.real(), a0, a1, a2);
         }
     }
     unsafe fn SetGraphicsRoot32BitConstant(&self, a0: u32, a1: u32, a2: u32) {
         unsafe {
-            self.data.record(self.real(), "SetGraphicsRoot32BitConstant", || {
-                #[allow(unused_imports)]
-                use crate::d3d12::values::*;
-                serde_json::json!([a0, a1, a2])
-            });
+            self.data
+                .record(self.real(), "SetGraphicsRoot32BitConstant", || {
+                    #[allow(unused_imports)]
+                    use crate::d3d12::values::*;
+                    serde_json::json!([a0, a1, a2])
+                });
             real::SetGraphicsRoot32BitConstant(self.real(), a0, a1, a2);
         }
     }
-    unsafe fn SetComputeRoot32BitConstants(&self, a0: u32, a1: u32, a2: *const core::ffi::c_void, a3: u32) {
+    unsafe fn SetComputeRoot32BitConstants(
+        &self,
+        a0: u32,
+        a1: u32,
+        a2: *const core::ffi::c_void,
+        a3: u32,
+    ) {
         unsafe {
-            self.data.record(self.real(), "SetComputeRoot32BitConstants", || {
-                #[allow(unused_imports)]
-                use crate::d3d12::values::*;
-                serde_json::json!([a0, slice(a2.cast::<u32>(), a1 as usize), a3])
-            });
+            self.data
+                .record(self.real(), "SetComputeRoot32BitConstants", || {
+                    #[allow(unused_imports)]
+                    use crate::d3d12::values::*;
+                    serde_json::json!([a0, slice(a2.cast::<u32>(), a1 as usize), a3])
+                });
             real::SetComputeRoot32BitConstants(self.real(), a0, a1, a2, a3);
         }
     }
-    unsafe fn SetGraphicsRoot32BitConstants(&self, a0: u32, a1: u32, a2: *const core::ffi::c_void, a3: u32) {
+    unsafe fn SetGraphicsRoot32BitConstants(
+        &self,
+        a0: u32,
+        a1: u32,
+        a2: *const core::ffi::c_void,
+        a3: u32,
+    ) {
         unsafe {
             self.data
                 .record(self.real(), "SetGraphicsRoot32BitConstants", || {
@@ -3386,18 +2615,27 @@ unsafe impl List12Methods for crate::d3d12::Object {
         a5: *const windows::Win32::Foundation::RECT,
     ) {
         unsafe {
-            self.data.record(self.real(), "ClearUnorderedAccessViewUint", || {
-                #[allow(unused_imports)]
-                use crate::d3d12::values::*;
-                serde_json::json!([
-                    descriptor(a0.ptr, true),
-                    descriptor(a1.ptr as u64, false),
-                    id(a2),
-                    slice(a3, 4),
-                    rects(a5, a4)
-                ])
-            });
-            real::ClearUnorderedAccessViewUint(self.real(), a0, a1, crate::d3d12::unwrap(a2), a3, a4, a5);
+            self.data
+                .record(self.real(), "ClearUnorderedAccessViewUint", || {
+                    #[allow(unused_imports)]
+                    use crate::d3d12::values::*;
+                    serde_json::json!([
+                        descriptor(a0.ptr, true),
+                        descriptor(a1.ptr as u64, false),
+                        id(a2),
+                        slice(a3, 4),
+                        rects(a5, a4)
+                    ])
+                });
+            real::ClearUnorderedAccessViewUint(
+                self.real(),
+                a0,
+                a1,
+                crate::d3d12::unwrap(a2),
+                a3,
+                a4,
+                a5,
+            );
         }
     }
     unsafe fn ClearUnorderedAccessViewFloat(
@@ -3423,7 +2661,15 @@ unsafe impl List12Methods for crate::d3d12::Object {
                         float_bits(a3, 4)
                     ])
                 });
-            real::ClearUnorderedAccessViewFloat(self.real(), a0, a1, crate::d3d12::unwrap(a2), a3, a4, a5);
+            real::ClearUnorderedAccessViewFloat(
+                self.real(),
+                a0,
+                a1,
+                crate::d3d12::unwrap(a2),
+                a3,
+                a4,
+                a5,
+            );
         }
     }
     unsafe fn DiscardResource(
@@ -3664,21 +2910,22 @@ unsafe impl List12Methods for crate::d3d12::Object {
         a8: windows::Win32::Graphics::Direct3D12::D3D12_RESOLVE_MODE,
     ) {
         unsafe {
-            self.data.record(self.real(), "ResolveSubresourceRegion", || {
-                #[allow(unused_imports)]
-                use crate::d3d12::values::*;
-                serde_json::json!([
-                    id(a0),
-                    a1,
-                    a2,
-                    a3,
-                    id(a4),
-                    a5,
-                    rects(a6, u32::from(!a6.is_null())),
-                    a7.0,
-                    a8.0
-                ])
-            });
+            self.data
+                .record(self.real(), "ResolveSubresourceRegion", || {
+                    #[allow(unused_imports)]
+                    use crate::d3d12::values::*;
+                    serde_json::json!([
+                        id(a0),
+                        a1,
+                        a2,
+                        a3,
+                        id(a4),
+                        a5,
+                        rects(a6, u32::from(!a6.is_null())),
+                        a7.0,
+                        a8.0
+                    ])
+                });
             real::ResolveSubresourceRegion(
                 self.real(),
                 crate::d3d12::unwrap(a0),
@@ -3720,11 +2967,12 @@ unsafe impl List12Methods for crate::d3d12::Object {
     }
     unsafe fn SetProtectedResourceSession(&self, a0: *mut core::ffi::c_void) {
         unsafe {
-            self.data.record(self.real(), "SetProtectedResourceSession", || {
-                #[allow(unused_imports)]
-                use crate::d3d12::values::*;
-                serde_json::json!([id(a0)])
-            });
+            self.data
+                .record(self.real(), "SetProtectedResourceSession", || {
+                    #[allow(unused_imports)]
+                    use crate::d3d12::values::*;
+                    serde_json::json!([id(a0)])
+                });
             real::SetProtectedResourceSession(self.real(), crate::d3d12::unwrap(a0));
         }
     }
@@ -3771,7 +3019,12 @@ unsafe impl List12Methods for crate::d3d12::Object {
             real::InitializeMetaCommand(self.real(), crate::d3d12::unwrap(a0), a1, a2);
         }
     }
-    unsafe fn ExecuteMetaCommand(&self, a0: *mut core::ffi::c_void, a1: *const core::ffi::c_void, a2: usize) {
+    unsafe fn ExecuteMetaCommand(
+        &self,
+        a0: *mut core::ffi::c_void,
+        a1: *const core::ffi::c_void,
+        a2: usize,
+    ) {
         unsafe {
             self.data.record(self.real(), "ExecuteMetaCommand", || {
                 #[allow(unused_imports)]
@@ -3783,7 +3036,7 @@ unsafe impl List12Methods for crate::d3d12::Object {
     }
     unsafe fn BuildRaytracingAccelerationStructure(
         &self,
-        a0: *const windows::Win32::Graphics::Direct3D12::D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC,
+        a0: * const windows :: Win32 :: Graphics :: Direct3D12 :: D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC,
         a1: u32,
         a2: * const windows :: Win32 :: Graphics :: Direct3D12 :: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC,
     ) {
@@ -3844,7 +3097,10 @@ unsafe impl List12Methods for crate::d3d12::Object {
             real::SetPipelineState1(self.real(), crate::d3d12::unwrap(a0));
         }
     }
-    unsafe fn DispatchRays(&self, a0: *const windows::Win32::Graphics::Direct3D12::D3D12_DISPATCH_RAYS_DESC) {
+    unsafe fn DispatchRays(
+        &self,
+        a0: *const windows::Win32::Graphics::Direct3D12::D3D12_DISPATCH_RAYS_DESC,
+    ) {
         unsafe {
             self.called("DispatchRays");
             self.data.record(self.real(), "DispatchRays", || {
@@ -3889,7 +3145,11 @@ unsafe impl List12Methods for crate::d3d12::Object {
             real::DispatchMesh(self.real(), a0, a1, a2);
         }
     }
-    unsafe fn Barrier(&self, a0: u32, a1: *const windows::Win32::Graphics::Direct3D12::D3D12_BARRIER_GROUP) {
+    unsafe fn Barrier(
+        &self,
+        a0: u32,
+        a1: *const windows::Win32::Graphics::Direct3D12::D3D12_BARRIER_GROUP,
+    ) {
         unsafe {
             let mapped1 = crate::d3d12::inputs::barrier_groups(a1, a0);
             self.data.record(self.real(), "Barrier", || {
@@ -3902,11 +3162,12 @@ unsafe impl List12Methods for crate::d3d12::Object {
     }
     unsafe fn OMSetFrontAndBackStencilRef(&self, a0: u32, a1: u32) {
         unsafe {
-            self.data.record(self.real(), "OMSetFrontAndBackStencilRef", || {
-                #[allow(unused_imports)]
-                use crate::d3d12::values::*;
-                serde_json::json!([a0, a1])
-            });
+            self.data
+                .record(self.real(), "OMSetFrontAndBackStencilRef", || {
+                    #[allow(unused_imports)]
+                    use crate::d3d12::values::*;
+                    serde_json::json!([a0, a1])
+                });
             real::OMSetFrontAndBackStencilRef(self.real(), a0, a1);
         }
     }
@@ -3934,7 +3195,10 @@ unsafe impl List12Methods for crate::d3d12::Object {
             real::IASetIndexBufferStripCutValue(self.real(), a0);
         }
     }
-    unsafe fn SetProgram(&self, a0: *const windows::Win32::Graphics::Direct3D12::D3D12_SET_PROGRAM_DESC) {
+    unsafe fn SetProgram(
+        &self,
+        a0: *const windows::Win32::Graphics::Direct3D12::D3D12_SET_PROGRAM_DESC,
+    ) {
         unsafe {
             self.data.record(self.real(), "SetProgram", || {
                 #[allow(unused_imports)]

@@ -24,7 +24,10 @@ pub unsafe trait Configuration12Methods: Sized {
     ) -> windows::core::HRESULT;
     unsafe fn AddRef(&self) -> u32;
     unsafe fn Release(&self) -> u32;
-    unsafe fn GetDesc(&self, a0: *mut windows::Win32::Graphics::Direct3D12::D3D12_DEVICE_CONFIGURATION_DESC) {
+    unsafe fn GetDesc(
+        &self,
+        a0: *mut windows::Win32::Graphics::Direct3D12::D3D12_DEVICE_CONFIGURATION_DESC,
+    ) {
         unsafe { real::GetDesc(self.inner(), a0) }
     }
     unsafe fn GetEnabledExperimentalFeatures(
@@ -83,10 +86,7 @@ pub mod real {
         a0: *mut windows::Win32::Graphics::Direct3D12::D3D12_DEVICE_CONFIGURATION_DESC,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceConfiguration1_Vtbl)))
-                .base__
-                .GetDesc)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceConfiguration1_Vtbl))).base__.GetDesc)(inner, a0)
         }
     }
     /// `GetEnabledExperimentalFeatures` on the real object.
@@ -96,10 +96,7 @@ pub mod real {
         a1: u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceConfiguration1_Vtbl)))
-                .base__
-                .GetEnabledExperimentalFeatures)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceConfiguration1_Vtbl))).base__.GetEnabledExperimentalFeatures)(inner, a0, a1)
         }
     }
     /// `SerializeVersionedRootSignature` on the real object.
@@ -110,10 +107,7 @@ pub mod real {
         a2: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceConfiguration1_Vtbl)))
-                .base__
-                .SerializeVersionedRootSignature)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceConfiguration1_Vtbl))).base__.SerializeVersionedRootSignature)(inner, a0, a1, a2)
         }
     }
     /// `CreateVersionedRootSignatureDeserializer` on the real object.
@@ -125,10 +119,7 @@ pub mod real {
         a3: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceConfiguration1_Vtbl)))
-                .base__
-                .CreateVersionedRootSignatureDeserializer)(inner, a0, a1, a2, a3)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceConfiguration1_Vtbl))).base__.CreateVersionedRootSignatureDeserializer)(inner, a0, a1, a2, a3)
         }
     }
     /// `CreateVersionedRootSignatureDeserializerFromSubobjectInLibrary` on the real object.
@@ -141,11 +132,7 @@ pub mod real {
         a4: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceConfiguration1_Vtbl)))
-                .CreateVersionedRootSignatureDeserializerFromSubobjectInLibrary)(
-                inner, a0, a1, a2, a3, a4
-            )
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DeviceConfiguration1_Vtbl))).CreateVersionedRootSignatureDeserializerFromSubobjectInLibrary)(inner, a0, a1, a2, a3, a4)
         }
     }
 }
@@ -231,7 +218,10 @@ unsafe impl Configuration12Methods for crate::d3d12::Object {
     unsafe fn Release(&self) -> u32 {
         unsafe { self.release() }
     }
-    unsafe fn GetDesc(&self, a0: *mut windows::Win32::Graphics::Direct3D12::D3D12_DEVICE_CONFIGURATION_DESC) {
+    unsafe fn GetDesc(
+        &self,
+        a0: *mut windows::Win32::Graphics::Direct3D12::D3D12_DEVICE_CONFIGURATION_DESC,
+    ) {
         unsafe {
             real::GetDesc(self.real(), a0);
         }
@@ -265,7 +255,8 @@ unsafe impl Configuration12Methods for crate::d3d12::Object {
         a3: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            let result = real::CreateVersionedRootSignatureDeserializer(self.real(), a0, a1, a2, a3);
+            let result =
+                real::CreateVersionedRootSignatureDeserializer(self.real(), a0, a1, a2, a3);
             crate::d3d12::wrap_output(result, a2, a3);
             result
         }

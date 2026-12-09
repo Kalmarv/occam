@@ -54,7 +54,9 @@ pub unsafe trait Dred12Methods: Sized {
     ) -> windows::core::HRESULT {
         unsafe { real::GetPageFaultAllocationOutput2(self.inner(), a0) }
     }
-    unsafe fn GetDeviceState(&self) -> windows::Win32::Graphics::Direct3D12::D3D12_DRED_DEVICE_STATE {
+    unsafe fn GetDeviceState(
+        &self,
+    ) -> windows::Win32::Graphics::Direct3D12::D3D12_DRED_DEVICE_STATE {
         unsafe { real::GetDeviceState(self.inner()) }
     }
 }
@@ -235,7 +237,9 @@ unsafe impl Dred12Methods for crate::d3d12::Object {
             result
         }
     }
-    unsafe fn GetDeviceState(&self) -> windows::Win32::Graphics::Direct3D12::D3D12_DRED_DEVICE_STATE {
+    unsafe fn GetDeviceState(
+        &self,
+    ) -> windows::Win32::Graphics::Direct3D12::D3D12_DRED_DEVICE_STATE {
         unsafe {
             let result = real::GetDeviceState(self.real());
             result

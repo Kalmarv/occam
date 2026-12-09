@@ -77,7 +77,8 @@ pub mod real {
         a2: u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GBVDiagnostics_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GBVDiagnostics_Vtbl)))
                 .GetGBVEntireSubresourceStatesData)(inner, a0, a1, a2)
         }
     }
@@ -89,7 +90,8 @@ pub mod real {
         a2: *mut i32,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GBVDiagnostics_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GBVDiagnostics_Vtbl)))
                 .GetGBVSubresourceState)(inner, a0, a1, a2)
         }
     }
@@ -100,7 +102,8 @@ pub mod real {
         a1: *mut i32,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GBVDiagnostics_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GBVDiagnostics_Vtbl)))
                 .GetGBVResourceUniformState)(inner, a0, a1)
         }
     }
@@ -113,21 +116,24 @@ pub mod real {
         a3: *const u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GBVDiagnostics_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GBVDiagnostics_Vtbl)))
                 .GetGBVResourceInfo)(inner, a0, a1, a2, a3)
         }
     }
     /// `GBVReserved0` on the real object.
     pub unsafe fn GBVReserved0(inner: *mut c_void) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GBVDiagnostics_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GBVDiagnostics_Vtbl)))
                 .GBVReserved0)(inner)
         }
     }
     /// `GBVReserved1` on the real object.
     pub unsafe fn GBVReserved1(inner: *mut c_void) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GBVDiagnostics_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12GBVDiagnostics_Vtbl)))
                 .GBVReserved1)(inner)
         }
     }
@@ -214,8 +220,12 @@ unsafe impl Gbv12Methods for crate::d3d12::Object {
         a2: u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            let result =
-                real::GetGBVEntireSubresourceStatesData(self.real(), crate::d3d12::unwrap(a0), a1, a2);
+            let result = real::GetGBVEntireSubresourceStatesData(
+                self.real(),
+                crate::d3d12::unwrap(a0),
+                a1,
+                a2,
+            );
             result
         }
     }
@@ -226,7 +236,8 @@ unsafe impl Gbv12Methods for crate::d3d12::Object {
         a2: *mut i32,
     ) -> windows::core::HRESULT {
         unsafe {
-            let result = real::GetGBVSubresourceState(self.real(), crate::d3d12::unwrap(a0), a1, a2);
+            let result =
+                real::GetGBVSubresourceState(self.real(), crate::d3d12::unwrap(a0), a1, a2);
             result
         }
     }
@@ -236,7 +247,8 @@ unsafe impl Gbv12Methods for crate::d3d12::Object {
         a1: *mut i32,
     ) -> windows::core::HRESULT {
         unsafe {
-            let result = real::GetGBVResourceUniformState(self.real(), crate::d3d12::unwrap(a0), a1);
+            let result =
+                real::GetGBVResourceUniformState(self.real(), crate::d3d12::unwrap(a0), a1);
             result
         }
     }
@@ -248,7 +260,8 @@ unsafe impl Gbv12Methods for crate::d3d12::Object {
         a3: *const u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            let result = real::GetGBVResourceInfo(self.real(), crate::d3d12::unwrap(a0), a1, a2, a3);
+            let result =
+                real::GetGBVResourceInfo(self.real(), crate::d3d12::unwrap(a0), a1, a2, a3);
             result
         }
     }
@@ -265,7 +278,8 @@ unsafe impl Gbv12Methods for crate::d3d12::Object {
 }
 
 /// The `ID3D12GBVDiagnostics` vtable whose entries call `T`'s methods.
-pub const fn vtable<T: Gbv12Methods>() -> windows::Win32::Graphics::Direct3D12::ID3D12GBVDiagnostics_Vtbl {
+pub const fn vtable<T: Gbv12Methods>()
+-> windows::Win32::Graphics::Direct3D12::ID3D12GBVDiagnostics_Vtbl {
     windows::Win32::Graphics::Direct3D12::ID3D12GBVDiagnostics_Vtbl {
         base__: windows::core::IUnknown_Vtbl {
             QueryInterface: QueryInterface::<T>,

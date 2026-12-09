@@ -24,7 +24,12 @@ pub unsafe trait Sharing12Methods: Sized {
     ) -> windows::core::HRESULT;
     unsafe fn AddRef(&self) -> u32;
     unsafe fn Release(&self) -> u32;
-    unsafe fn Present(&self, a0: *mut core::ffi::c_void, a1: u32, a2: windows::Win32::Foundation::HWND) {
+    unsafe fn Present(
+        &self,
+        a0: *mut core::ffi::c_void,
+        a1: u32,
+        a2: windows::Win32::Foundation::HWND,
+    ) {
         unsafe { real::Present(self.inner(), a0, a1, a2) }
     }
     unsafe fn SharedFenceSignal(&self, a0: *mut core::ffi::c_void, a1: u64) {
@@ -51,29 +56,25 @@ pub mod real {
         a2: windows::Win32::Foundation::HWND,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SharingContract_Vtbl)))
-                .Present)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SharingContract_Vtbl))).Present)(inner, a0, a1, a2)
         }
     }
     /// `SharedFenceSignal` on the real object.
     pub unsafe fn SharedFenceSignal(inner: *mut c_void, a0: *mut core::ffi::c_void, a1: u64) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SharingContract_Vtbl)))
-                .SharedFenceSignal)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SharingContract_Vtbl))).SharedFenceSignal)(inner, a0, a1)
         }
     }
     /// `BeginCapturableWork` on the real object.
     pub unsafe fn BeginCapturableWork(inner: *mut c_void, a0: *const windows::core::GUID) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SharingContract_Vtbl)))
-                .BeginCapturableWork)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SharingContract_Vtbl))).BeginCapturableWork)(inner, a0)
         }
     }
     /// `EndCapturableWork` on the real object.
     pub unsafe fn EndCapturableWork(inner: *mut c_void, a0: *const windows::core::GUID) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SharingContract_Vtbl)))
-                .EndCapturableWork)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SharingContract_Vtbl))).EndCapturableWork)(inner, a0)
         }
     }
 }
@@ -141,7 +142,12 @@ unsafe impl Sharing12Methods for crate::d3d12::Object {
     unsafe fn Release(&self) -> u32 {
         unsafe { self.release() }
     }
-    unsafe fn Present(&self, a0: *mut core::ffi::c_void, a1: u32, a2: windows::Win32::Foundation::HWND) {
+    unsafe fn Present(
+        &self,
+        a0: *mut core::ffi::c_void,
+        a1: u32,
+        a2: windows::Win32::Foundation::HWND,
+    ) {
         unsafe {
             real::Present(self.real(), crate::d3d12::unwrap(a0), a1, a2);
         }
@@ -164,8 +170,8 @@ unsafe impl Sharing12Methods for crate::d3d12::Object {
 }
 
 /// The `ID3D12SharingContract` vtable whose entries call `T`'s methods.
-pub const fn vtable<T: Sharing12Methods>() -> windows::Win32::Graphics::Direct3D12::ID3D12SharingContract_Vtbl
-{
+pub const fn vtable<T: Sharing12Methods>()
+-> windows::Win32::Graphics::Direct3D12::ID3D12SharingContract_Vtbl {
     windows::Win32::Graphics::Direct3D12::ID3D12SharingContract_Vtbl {
         base__: windows::core::IUnknown_Vtbl {
             QueryInterface: QueryInterface::<T>,

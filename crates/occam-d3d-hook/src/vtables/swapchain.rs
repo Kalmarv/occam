@@ -112,7 +112,10 @@ pub unsafe trait SwapChainMethods: Sized {
     ) -> windows::core::HRESULT {
         unsafe { real::ResizeTarget(self.inner(), a0) }
     }
-    unsafe fn GetContainingOutput(&self, a0: *mut *mut core::ffi::c_void) -> windows::core::HRESULT {
+    unsafe fn GetContainingOutput(
+        &self,
+        a0: *mut *mut core::ffi::c_void,
+    ) -> windows::core::HRESULT {
         unsafe { real::GetContainingOutput(self.inner(), a0) }
     }
     unsafe fn GetFrameStatistics(
@@ -157,7 +160,10 @@ pub unsafe trait SwapChainMethods: Sized {
     unsafe fn IsTemporaryMonoSupported(&self) -> windows::core::BOOL {
         unsafe { real::IsTemporaryMonoSupported(self.inner()) }
     }
-    unsafe fn GetRestrictToOutput(&self, a0: *mut *mut core::ffi::c_void) -> windows::core::HRESULT {
+    unsafe fn GetRestrictToOutput(
+        &self,
+        a0: *mut *mut core::ffi::c_void,
+    ) -> windows::core::HRESULT {
         unsafe { real::GetRestrictToOutput(self.inner(), a0) }
     }
     unsafe fn SetBackgroundColor(
@@ -639,7 +645,11 @@ pub mod real {
         }
     }
     /// `GetSourceSize` on the real object.
-    pub unsafe fn GetSourceSize(inner: *mut c_void, a0: *mut u32, a1: *mut u32) -> windows::core::HRESULT {
+    pub unsafe fn GetSourceSize(
+        inner: *mut c_void,
+        a0: *mut u32,
+        a1: *mut u32,
+    ) -> windows::core::HRESULT {
         unsafe {
             ((*(*(inner as *const *const windows::Win32::Graphics::Dxgi::IDXGISwapChain4_Vtbl)))
                 .base__
@@ -657,7 +667,10 @@ pub mod real {
         }
     }
     /// `GetMaximumFrameLatency` on the real object.
-    pub unsafe fn GetMaximumFrameLatency(inner: *mut c_void, a0: *mut u32) -> windows::core::HRESULT {
+    pub unsafe fn GetMaximumFrameLatency(
+        inner: *mut c_void,
+        a0: *mut u32,
+    ) -> windows::core::HRESULT {
         unsafe {
             ((*(*(inner as *const *const windows::Win32::Graphics::Dxgi::IDXGISwapChain4_Vtbl)))
                 .base__
@@ -666,7 +679,9 @@ pub mod real {
         }
     }
     /// `GetFrameLatencyWaitableObject` on the real object.
-    pub unsafe fn GetFrameLatencyWaitableObject(inner: *mut c_void) -> windows::Win32::Foundation::HANDLE {
+    pub unsafe fn GetFrameLatencyWaitableObject(
+        inner: *mut c_void,
+    ) -> windows::Win32::Foundation::HANDLE {
         unsafe {
             ((*(*(inner as *const *const windows::Win32::Graphics::Dxgi::IDXGISwapChain4_Vtbl)))
                 .base__

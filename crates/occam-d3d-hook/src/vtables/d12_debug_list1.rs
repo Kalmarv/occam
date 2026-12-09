@@ -63,9 +63,7 @@ pub mod real {
         a2: u32,
     ) -> windows::core::BOOL {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandList1_Vtbl)))
-                .AssertResourceState)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandList1_Vtbl))).AssertResourceState)(inner, a0, a1, a2)
         }
     }
     /// `SetDebugParameter` on the real object.
@@ -76,9 +74,7 @@ pub mod real {
         a2: u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandList1_Vtbl)))
-                .SetDebugParameter)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandList1_Vtbl))).SetDebugParameter)(inner, a0, a1, a2)
         }
     }
     /// `GetDebugParameter` on the real object.
@@ -89,9 +85,7 @@ pub mod real {
         a2: u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandList1_Vtbl)))
-                .GetDebugParameter)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandList1_Vtbl))).GetDebugParameter)(inner, a0, a1, a2)
         }
     }
 }

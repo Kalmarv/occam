@@ -72,7 +72,8 @@ pub mod real {
         a2: *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12QueryHeap_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12QueryHeap_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -87,7 +88,8 @@ pub mod real {
         a2: *const core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12QueryHeap_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12QueryHeap_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -101,7 +103,8 @@ pub mod real {
         a1: *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12QueryHeap_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12QueryHeap_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -111,7 +114,8 @@ pub mod real {
     /// `SetName` on the real object.
     pub unsafe fn SetName(inner: *mut c_void, a0: windows::core::PCWSTR) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12QueryHeap_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12QueryHeap_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -125,7 +129,8 @@ pub mod real {
         a1: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12QueryHeap_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12QueryHeap_Vtbl)))
                 .base__
                 .base__
                 .GetDevice)(inner, a0, a1)
@@ -264,7 +269,8 @@ unsafe impl Query12Methods for crate::d3d12::Object {
 }
 
 /// The `ID3D12QueryHeap` vtable whose entries call `T`'s methods.
-pub const fn vtable<T: Query12Methods>() -> windows::Win32::Graphics::Direct3D12::ID3D12QueryHeap_Vtbl {
+pub const fn vtable<T: Query12Methods>()
+-> windows::Win32::Graphics::Direct3D12::ID3D12QueryHeap_Vtbl {
     windows::Win32::Graphics::Direct3D12::ID3D12QueryHeap_Vtbl {
         base__: windows::Win32::Graphics::Direct3D12::ID3D12Pageable_Vtbl {
             base__: windows::Win32::Graphics::Direct3D12::ID3D12DeviceChild_Vtbl {

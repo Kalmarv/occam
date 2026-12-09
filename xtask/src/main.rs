@@ -1565,7 +1565,7 @@ fn generate_all(root: &Path) {
     let mod_rs = out.join("mod.rs");
     std::fs::write(&mod_rs, mods).expect("write vtables/mod.rs");
     rustfmt(&mod_rs);
-    let portable = root.join("occam/src/d3d12/portable.rs");
+    let portable = root.join("crates/occam-d3d-hook/src/d3d12/portable.rs");
     std::fs::write(&portable, d3d12_capture::portable(&windows)).unwrap();
     rustfmt(&portable);
     println!("windows features the generated vtables need:");

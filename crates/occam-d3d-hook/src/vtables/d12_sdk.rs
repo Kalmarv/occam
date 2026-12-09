@@ -53,10 +53,7 @@ pub mod real {
         a1: windows::core::PCSTR,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SDKConfiguration1_Vtbl)))
-                .base__
-                .SetSDKVersion)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SDKConfiguration1_Vtbl))).base__.SetSDKVersion)(inner, a0, a1)
         }
     }
     /// `CreateDeviceFactory` on the real object.
@@ -68,17 +65,13 @@ pub mod real {
         a3: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SDKConfiguration1_Vtbl)))
-                .CreateDeviceFactory)(inner, a0, a1, a2, a3)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SDKConfiguration1_Vtbl))).CreateDeviceFactory)(inner, a0, a1, a2, a3)
         }
     }
     /// `FreeUnusedSDKs` on the real object.
     pub unsafe fn FreeUnusedSDKs(inner: *mut c_void) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SDKConfiguration1_Vtbl)))
-                .FreeUnusedSDKs)(inner)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SDKConfiguration1_Vtbl))).FreeUnusedSDKs)(inner)
         }
     }
 }
@@ -165,7 +158,8 @@ unsafe impl Sdk12Methods for crate::d3d12::Object {
 }
 
 /// The `ID3D12SDKConfiguration1` vtable whose entries call `T`'s methods.
-pub const fn vtable<T: Sdk12Methods>() -> windows::Win32::Graphics::Direct3D12::ID3D12SDKConfiguration1_Vtbl {
+pub const fn vtable<T: Sdk12Methods>()
+-> windows::Win32::Graphics::Direct3D12::ID3D12SDKConfiguration1_Vtbl {
     windows::Win32::Graphics::Direct3D12::ID3D12SDKConfiguration1_Vtbl {
         base__: windows::Win32::Graphics::Direct3D12::ID3D12SDKConfiguration_Vtbl {
             base__: windows::core::IUnknown_Vtbl {

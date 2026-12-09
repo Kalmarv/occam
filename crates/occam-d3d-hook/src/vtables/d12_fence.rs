@@ -254,7 +254,10 @@ unsafe extern "system" fn SetEventOnCompletion<T: Fence12Methods>(
 ) -> windows::core::HRESULT {
     unsafe { (*(this as *const T)).SetEventOnCompletion(a0, a1) }
 }
-unsafe extern "system" fn Signal<T: Fence12Methods>(this: *mut c_void, a0: u64) -> windows::core::HRESULT {
+unsafe extern "system" fn Signal<T: Fence12Methods>(
+    this: *mut c_void,
+    a0: u64,
+) -> windows::core::HRESULT {
     unsafe { (*(this as *const T)).Signal(a0) }
 }
 unsafe extern "system" fn GetCreationFlags<T: Fence12Methods>(
@@ -368,7 +371,8 @@ unsafe impl Fence12Methods for crate::d3d12::Object {
 }
 
 /// The `ID3D12Fence1` vtable whose entries call `T`'s methods.
-pub const fn vtable<T: Fence12Methods>() -> windows::Win32::Graphics::Direct3D12::ID3D12Fence1_Vtbl {
+pub const fn vtable<T: Fence12Methods>() -> windows::Win32::Graphics::Direct3D12::ID3D12Fence1_Vtbl
+{
     windows::Win32::Graphics::Direct3D12::ID3D12Fence1_Vtbl {
         base__: windows::Win32::Graphics::Direct3D12::ID3D12Fence_Vtbl {
             base__: windows::Win32::Graphics::Direct3D12::ID3D12Pageable_Vtbl {

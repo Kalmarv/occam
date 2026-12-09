@@ -72,11 +72,7 @@ pub mod real {
         a2: *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandSignature_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .GetPrivateData)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandSignature_Vtbl))).base__.base__.base__.GetPrivateData)(inner, a0, a1, a2)
         }
     }
     /// `SetPrivateData` on the real object.
@@ -87,11 +83,7 @@ pub mod real {
         a2: *const core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandSignature_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .SetPrivateData)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandSignature_Vtbl))).base__.base__.base__.SetPrivateData)(inner, a0, a1, a2)
         }
     }
     /// `SetPrivateDataInterface` on the real object.
@@ -101,21 +93,13 @@ pub mod real {
         a1: *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandSignature_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .SetPrivateDataInterface)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandSignature_Vtbl))).base__.base__.base__.SetPrivateDataInterface)(inner, a0, a1)
         }
     }
     /// `SetName` on the real object.
     pub unsafe fn SetName(inner: *mut c_void, a0: windows::core::PCWSTR) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandSignature_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .SetName)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandSignature_Vtbl))).base__.base__.base__.SetName)(inner, a0)
         }
     }
     /// `GetDevice` on the real object.
@@ -125,10 +109,7 @@ pub mod real {
         a1: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandSignature_Vtbl)))
-                .base__
-                .base__
-                .GetDevice)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12CommandSignature_Vtbl))).base__.base__.GetDevice)(inner, a0, a1)
         }
     }
 }

@@ -63,10 +63,7 @@ pub mod real {
         a2: u32,
     ) -> windows::core::BOOL {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandQueue1_Vtbl)))
-                .base__
-                .AssertResourceState)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandQueue1_Vtbl))).base__.AssertResourceState)(inner, a0, a1, a2)
         }
     }
     /// `AssertResourceAccess` on the real object.
@@ -77,9 +74,7 @@ pub mod real {
         a2: windows::Win32::Graphics::Direct3D12::D3D12_BARRIER_ACCESS,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandQueue1_Vtbl)))
-                .AssertResourceAccess)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandQueue1_Vtbl))).AssertResourceAccess)(inner, a0, a1, a2)
         }
     }
     /// `AssertTextureLayout` on the real object.
@@ -90,9 +85,7 @@ pub mod real {
         a2: windows::Win32::Graphics::Direct3D12::D3D12_BARRIER_LAYOUT,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandQueue1_Vtbl)))
-                .AssertTextureLayout)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugCommandQueue1_Vtbl))).AssertTextureLayout)(inner, a0, a1, a2)
         }
     }
 }

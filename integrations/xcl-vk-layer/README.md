@@ -17,7 +17,7 @@ The application binary and original xcl checkout are never edited.
 `copy-xor.json` is a reviewed declaration for one exact SPIR-V BLAKE3 hash. It
 binds `main`, a 24-byte push block, local size `[256,1,1]`, the count at byte 16,
 and complete source/destination ranges addressed through push slots 0 and 8.
-Only an exact match is accepted. `SIGNUM_COMPUTE_MANIFEST` explicitly opts into
+Only an exact match is accepted. `OCCAM_COMPUTE_MANIFEST` explicitly opts into
 that contract; unknown shaders remain journaled but cannot acquire this proof.
 
 The layer obtains shader/pipeline/push/groups from native calls. It injects

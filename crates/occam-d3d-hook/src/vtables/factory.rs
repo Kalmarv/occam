@@ -54,7 +54,11 @@ pub unsafe trait FactoryMethods: Sized {
     ) -> windows::core::HRESULT {
         unsafe { real::GetParent(self.inner(), a0, a1) }
     }
-    unsafe fn EnumAdapters(&self, a0: u32, a1: *mut *mut core::ffi::c_void) -> windows::core::HRESULT {
+    unsafe fn EnumAdapters(
+        &self,
+        a0: u32,
+        a1: *mut *mut core::ffi::c_void,
+    ) -> windows::core::HRESULT {
         unsafe { real::EnumAdapters(self.inner(), a0, a1) }
     }
     unsafe fn MakeWindowAssociation(
@@ -85,7 +89,11 @@ pub unsafe trait FactoryMethods: Sized {
     ) -> windows::core::HRESULT {
         unsafe { real::CreateSoftwareAdapter(self.inner(), a0, a1) }
     }
-    unsafe fn EnumAdapters1(&self, a0: u32, a1: *mut *mut core::ffi::c_void) -> windows::core::HRESULT {
+    unsafe fn EnumAdapters1(
+        &self,
+        a0: u32,
+        a1: *mut *mut core::ffi::c_void,
+    ) -> windows::core::HRESULT {
         unsafe { real::EnumAdapters1(self.inner(), a0, a1) }
     }
     unsafe fn IsCurrent(&self) -> windows::core::BOOL {
@@ -674,7 +682,10 @@ pub mod real {
         }
     }
     /// `UnregisterAdaptersChangedEvent` on the real object.
-    pub unsafe fn UnregisterAdaptersChangedEvent(inner: *mut c_void, a0: u32) -> windows::core::HRESULT {
+    pub unsafe fn UnregisterAdaptersChangedEvent(
+        inner: *mut c_void,
+        a0: u32,
+    ) -> windows::core::HRESULT {
         unsafe {
             ((*(*(inner as *const *const windows::Win32::Graphics::Dxgi::IDXGIFactory7_Vtbl)))
                 .UnregisterAdaptersChangedEvent)(inner, a0)

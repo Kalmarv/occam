@@ -3,7 +3,8 @@ use core::ffi::c_void;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::core::{GUID, Interface};
 pub fn table(iid: &GUID) -> Option<(*const c_void, &'static str)> {
-    static D12_DEBUG_BASE: ID3D12Debug6_Vtbl = super::d12_debug_base::vtable::<crate::d3d12::Object>();
+    static D12_DEBUG_BASE: ID3D12Debug6_Vtbl =
+        super::d12_debug_base::vtable::<crate::d3d12::Object>();
     if *iid == ID3D12Debug::IID {
         return Some((&D12_DEBUG_BASE as *const _ as *const c_void, "ID3D12Debug"));
     }
@@ -76,9 +77,13 @@ pub fn table(iid: &GUID) -> Option<(*const c_void, &'static str)> {
         return Some((&D12_QUEUE as *const _ as *const c_void, "ID3D12Pageable"));
     }
     if *iid == ID3D12CommandQueue::IID {
-        return Some((&D12_QUEUE as *const _ as *const c_void, "ID3D12CommandQueue"));
+        return Some((
+            &D12_QUEUE as *const _ as *const c_void,
+            "ID3D12CommandQueue",
+        ));
     }
-    static D12_LIST: ID3D12GraphicsCommandList10_Vtbl = super::d12_list::vtable::<crate::d3d12::Object>();
+    static D12_LIST: ID3D12GraphicsCommandList10_Vtbl =
+        super::d12_list::vtable::<crate::d3d12::Object>();
     if *iid == ID3D12CommandList::IID {
         return Some((&D12_LIST as *const _ as *const c_void, "ID3D12CommandList"));
     }
@@ -156,15 +161,22 @@ pub fn table(iid: &GUID) -> Option<(*const c_void, &'static str)> {
             "ID3D12CommandAllocator",
         ));
     }
-    static D12_RESOURCE: ID3D12Resource2_Vtbl = super::d12_resource::vtable::<crate::d3d12::Object>();
+    static D12_RESOURCE: ID3D12Resource2_Vtbl =
+        super::d12_resource::vtable::<crate::d3d12::Object>();
     if *iid == ID3D12Resource::IID {
         return Some((&D12_RESOURCE as *const _ as *const c_void, "ID3D12Resource"));
     }
     if *iid == ID3D12Resource1::IID {
-        return Some((&D12_RESOURCE as *const _ as *const c_void, "ID3D12Resource1"));
+        return Some((
+            &D12_RESOURCE as *const _ as *const c_void,
+            "ID3D12Resource1",
+        ));
     }
     if *iid == ID3D12Resource2::IID {
-        return Some((&D12_RESOURCE as *const _ as *const c_void, "ID3D12Resource2"));
+        return Some((
+            &D12_RESOURCE as *const _ as *const c_void,
+            "ID3D12Resource2",
+        ));
     }
     static D12_HEAP: ID3D12Heap1_Vtbl = super::d12_heap::vtable::<crate::d3d12::Object>();
     if *iid == ID3D12Heap::IID {
@@ -190,7 +202,10 @@ pub fn table(iid: &GUID) -> Option<(*const c_void, &'static str)> {
     }
     static D12_ROOT: ID3D12RootSignature_Vtbl = super::d12_root::vtable::<crate::d3d12::Object>();
     if *iid == ID3D12RootSignature::IID {
-        return Some((&D12_ROOT as *const _ as *const c_void, "ID3D12RootSignature"));
+        return Some((
+            &D12_ROOT as *const _ as *const c_void,
+            "ID3D12RootSignature",
+        ));
     }
     static D12_PSO: ID3D12PipelineState_Vtbl = super::d12_pso::vtable::<crate::d3d12::Object>();
     if *iid == ID3D12PipelineState::IID {
@@ -208,9 +223,13 @@ pub fn table(iid: &GUID) -> Option<(*const c_void, &'static str)> {
     if *iid == ID3D12QueryHeap::IID {
         return Some((&D12_QUERY as *const _ as *const c_void, "ID3D12QueryHeap"));
     }
-    static D12_LIBRARY: ID3D12PipelineLibrary1_Vtbl = super::d12_library::vtable::<crate::d3d12::Object>();
+    static D12_LIBRARY: ID3D12PipelineLibrary1_Vtbl =
+        super::d12_library::vtable::<crate::d3d12::Object>();
     if *iid == ID3D12PipelineLibrary::IID {
-        return Some((&D12_LIBRARY as *const _ as *const c_void, "ID3D12PipelineLibrary"));
+        return Some((
+            &D12_LIBRARY as *const _ as *const c_void,
+            "ID3D12PipelineLibrary",
+        ));
     }
     if *iid == ID3D12PipelineLibrary1::IID {
         return Some((
@@ -271,7 +290,8 @@ pub fn table(iid: &GUID) -> Option<(*const c_void, &'static str)> {
     if *iid == ID3D12MetaCommand::IID {
         return Some((&D12_META as *const _ as *const c_void, "ID3D12MetaCommand"));
     }
-    static D12_CACHE: ID3D12ShaderCacheSession_Vtbl = super::d12_cache::vtable::<crate::d3d12::Object>();
+    static D12_CACHE: ID3D12ShaderCacheSession_Vtbl =
+        super::d12_cache::vtable::<crate::d3d12::Object>();
     if *iid == ID3D12ShaderCacheSession::IID {
         return Some((
             &D12_CACHE as *const _ as *const c_void,
@@ -396,14 +416,24 @@ pub fn table(iid: &GUID) -> Option<(*const c_void, &'static str)> {
     }
     static D12_SDK: ID3D12SDKConfiguration1_Vtbl = super::d12_sdk::vtable::<crate::d3d12::Object>();
     if *iid == ID3D12SDKConfiguration::IID {
-        return Some((&D12_SDK as *const _ as *const c_void, "ID3D12SDKConfiguration"));
+        return Some((
+            &D12_SDK as *const _ as *const c_void,
+            "ID3D12SDKConfiguration",
+        ));
     }
     if *iid == ID3D12SDKConfiguration1::IID {
-        return Some((&D12_SDK as *const _ as *const c_void, "ID3D12SDKConfiguration1"));
+        return Some((
+            &D12_SDK as *const _ as *const c_void,
+            "ID3D12SDKConfiguration1",
+        ));
     }
-    static D12_FACTORY: ID3D12DeviceFactory_Vtbl = super::d12_factory::vtable::<crate::d3d12::Object>();
+    static D12_FACTORY: ID3D12DeviceFactory_Vtbl =
+        super::d12_factory::vtable::<crate::d3d12::Object>();
     if *iid == ID3D12DeviceFactory::IID {
-        return Some((&D12_FACTORY as *const _ as *const c_void, "ID3D12DeviceFactory"));
+        return Some((
+            &D12_FACTORY as *const _ as *const c_void,
+            "ID3D12DeviceFactory",
+        ));
     }
     static D12_CONFIGURATION: ID3D12DeviceConfiguration1_Vtbl =
         super::d12_configuration::vtable::<crate::d3d12::Object>();
@@ -423,13 +453,20 @@ pub fn table(iid: &GUID) -> Option<(*const c_void, &'static str)> {
     if *iid == ID3D12Tools::IID {
         return Some((&D12_TOOLS as *const _ as *const c_void, "ID3D12Tools"));
     }
-    static D12_SHARING: ID3D12SharingContract_Vtbl = super::d12_sharing::vtable::<crate::d3d12::Object>();
+    static D12_SHARING: ID3D12SharingContract_Vtbl =
+        super::d12_sharing::vtable::<crate::d3d12::Object>();
     if *iid == ID3D12SharingContract::IID {
-        return Some((&D12_SHARING as *const _ as *const c_void, "ID3D12SharingContract"));
+        return Some((
+            &D12_SHARING as *const _ as *const c_void,
+            "ID3D12SharingContract",
+        ));
     }
     static D12_GBV: ID3D12GBVDiagnostics_Vtbl = super::d12_gbv::vtable::<crate::d3d12::Object>();
     if *iid == ID3D12GBVDiagnostics::IID {
-        return Some((&D12_GBV as *const _ as *const c_void, "ID3D12GBVDiagnostics"));
+        return Some((
+            &D12_GBV as *const _ as *const c_void,
+            "ID3D12GBVDiagnostics",
+        ));
     }
     static D12_WRITE_TRACKING: ID3D12ManualWriteTrackingResource_Vtbl =
         super::d12_write_tracking::vtable::<crate::d3d12::Object>();
@@ -463,7 +500,8 @@ pub fn table(iid: &GUID) -> Option<(*const c_void, &'static str)> {
             "ID3D12LifetimeOwner",
         ));
     }
-    static D12_LIFETIME: ID3D12LifetimeTracker_Vtbl = super::d12_lifetime::vtable::<crate::d3d12::Object>();
+    static D12_LIFETIME: ID3D12LifetimeTracker_Vtbl =
+        super::d12_lifetime::vtable::<crate::d3d12::Object>();
     if *iid == ID3D12LifetimeTracker::IID {
         return Some((
             &D12_LIFETIME as *const _ as *const c_void,

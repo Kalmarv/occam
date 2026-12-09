@@ -10,16 +10,16 @@ It never modifies the source checkout or copies its uncommitted changes.
 ./integrations/xcl-vk/capture.ps1
 ```
 
-Override `-XclSource`, `-SignumRoot`, `-WorkRoot`, and `-GpuQueue` if needed.
+Override `-XclSource`, `-OccamRoot`, `-WorkRoot`, and `-GpuQueue` if needed.
 `WorkRoot` must not exist. The script prints the database path and retains the
 patched checkout, isolated build, and test log there. Capture writes native Rust
-`signum-store` records; no Python capture program or generated expected bytes is
+`occam-vk-store` records; no Python capture program or generated expected bytes is
 involved. The Python invocation is only the machine's mandatory GPU queue.
 
-The patch is test instrumentation, not a new runtime setting. `SIGNUM_DB` enables
+The patch is test instrumentation, not a new runtime setting. `OCCAM_DB` enables
 capture only at this test's five existing `copy_xor` boundaries. The helper's
 actual SPIR-V, 24-byte push block and group counts are passed through
-`signum_probe::capture` into the original `run_compute_bda` call unchanged.
+`occam_vk_probe::capture` into the original `run_compute_bda` call unchanged.
 The copy kernel declares exactly `count * 4` source-read and destination-write
 bytes, with 64-bit push relocations at offsets 0 and 8. Other tests use the
 unchanged dispatch path.
@@ -38,7 +38,7 @@ before bytes are actual uninitialized/prior contents, never computed output.
 The original test's source initialization and output assertions remain intact;
 the capture code does not use those assertions to construct snapshots.
 
-`BlackwellMemory::signum_metadata` reads the locked live page table. Original
+`BlackwellMemory::occam_metadata` reads the locked live page table. Original
 allocation size and memory type are retained at allocation registration; the
 capture records those plus property flags, actual memory identities, aperture
 BDA/size, and every tile's resource offset, size and physical memory offset.
@@ -48,13 +48,13 @@ synchronous capture boundary.
 
 Validation performed on the desktop RTX 5070 Ti:
 
-- Native `cargo check -p signum-probe` and isolated runtime test build passed.
+- Native `cargo check -p occam-vk-probe` and isolated runtime test build passed.
 - Exact original GPU test: 1 passed, 62 filtered out; five actual dispatches.
 - Every record: 256 GiB sparse buffer, four allocations, six binds, two complete
   accesses, two relocations. Dispatches 1–3 capture 2 MiB per range and issue
   `[2048,1,1]`; 4–5 capture 64 KiB per range and issue `[64,1,1]`.
 - SQLite integrity and snapshot lengths passed; every source before/after blob
-  is identical. GPU replay is owned by `signum-replay` and is a separate check.
+  is identical. GPU replay is owned by `occam-vk-replay` and is a separate check.
 
 Final reference evidence: `.local/aperture-reference-final.sqlite`, `.local/reference-final.log`.
 Database SHA-256:

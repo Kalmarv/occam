@@ -126,7 +126,8 @@ pub mod real {
         a2: *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -143,7 +144,8 @@ pub mod real {
         a2: *const core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -159,7 +161,8 @@ pub mod real {
         a1: *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -171,7 +174,8 @@ pub mod real {
     /// `SetName` on the real object.
     pub unsafe fn SetName(inner: *mut c_void, a0: windows::core::PCWSTR) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -187,7 +191,8 @@ pub mod real {
         a1: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -203,7 +208,8 @@ pub mod real {
         a2: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
                 .base__
                 .base__
                 .Map)(inner, a0, a1, a2)
@@ -216,7 +222,8 @@ pub mod real {
         a1: *const windows::Win32::Graphics::Direct3D12::D3D12_RANGE,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
                 .base__
                 .base__
                 .Unmap)(inner, a0, a1)
@@ -228,7 +235,8 @@ pub mod real {
         a0: *mut windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DESC,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
                 .base__
                 .base__
                 .GetDesc)(inner, a0)
@@ -237,7 +245,8 @@ pub mod real {
     /// `GetGPUVirtualAddress` on the real object.
     pub unsafe fn GetGPUVirtualAddress(inner: *mut c_void) -> u64 {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
                 .base__
                 .base__
                 .GetGPUVirtualAddress)(inner)
@@ -253,7 +262,8 @@ pub mod real {
         a4: u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
                 .base__
                 .base__
                 .WriteToSubresource)(inner, a0, a1, a2, a3, a4)
@@ -269,7 +279,8 @@ pub mod real {
         a4: *const windows::Win32::Graphics::Direct3D12::D3D12_BOX,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
                 .base__
                 .base__
                 .ReadFromSubresource)(inner, a0, a1, a2, a3, a4)
@@ -282,7 +293,8 @@ pub mod real {
         a1: *mut windows::Win32::Graphics::Direct3D12::D3D12_HEAP_FLAGS,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
                 .base__
                 .base__
                 .GetHeapProperties)(inner, a0, a1)
@@ -295,7 +307,8 @@ pub mod real {
         a1: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
                 .base__
                 .GetProtectedResourceSession)(inner, a0, a1)
         }
@@ -306,7 +319,8 @@ pub mod real {
         a0: *mut windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DESC1,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl)))
                 .GetDesc1)(inner, a0)
         }
     }
@@ -590,7 +604,8 @@ unsafe impl Resource12Methods for crate::d3d12::Object {
 }
 
 /// The `ID3D12Resource2` vtable whose entries call `T`'s methods.
-pub const fn vtable<T: Resource12Methods>() -> windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl {
+pub const fn vtable<T: Resource12Methods>()
+-> windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl {
     windows::Win32::Graphics::Direct3D12::ID3D12Resource2_Vtbl {
         base__: windows::Win32::Graphics::Direct3D12::ID3D12Resource1_Vtbl {
             base__: windows::Win32::Graphics::Direct3D12::ID3D12Resource_Vtbl {

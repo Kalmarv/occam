@@ -56,9 +56,7 @@ pub mod real {
     /// `GetLUID` on the real object.
     pub unsafe fn GetLUID(inner: *mut c_void, a0: *mut windows::Win32::Foundation::LUID) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SwapChainAssistant_Vtbl)))
-                .GetLUID)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SwapChainAssistant_Vtbl))).GetLUID)(inner, a0)
         }
     }
     /// `GetSwapChainObject` on the real object.
@@ -68,9 +66,7 @@ pub mod real {
         a1: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SwapChainAssistant_Vtbl)))
-                .GetSwapChainObject)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SwapChainAssistant_Vtbl))).GetSwapChainObject)(inner, a0, a1)
         }
     }
     /// `GetCurrentResourceAndCommandQueue` on the real object.
@@ -82,17 +78,13 @@ pub mod real {
         a3: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SwapChainAssistant_Vtbl)))
-                .GetCurrentResourceAndCommandQueue)(inner, a0, a1, a2, a3)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SwapChainAssistant_Vtbl))).GetCurrentResourceAndCommandQueue)(inner, a0, a1, a2, a3)
         }
     }
     /// `InsertImplicitSync` on the real object.
     pub unsafe fn InsertImplicitSync(inner: *mut c_void) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SwapChainAssistant_Vtbl)))
-                .InsertImplicitSync)(inner)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12SwapChainAssistant_Vtbl))).InsertImplicitSync)(inner)
         }
     }
 }

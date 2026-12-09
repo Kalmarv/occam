@@ -24,7 +24,11 @@ pub unsafe trait WriteTracking12Methods: Sized {
     ) -> windows::core::HRESULT;
     unsafe fn AddRef(&self) -> u32;
     unsafe fn Release(&self) -> u32;
-    unsafe fn TrackWrite(&self, a0: u32, a1: *const windows::Win32::Graphics::Direct3D12::D3D12_RANGE) {
+    unsafe fn TrackWrite(
+        &self,
+        a0: u32,
+        a1: *const windows::Win32::Graphics::Direct3D12::D3D12_RANGE,
+    ) {
         unsafe { real::TrackWrite(self.inner(), a0, a1) }
     }
 }
@@ -89,7 +93,11 @@ unsafe impl WriteTracking12Methods for crate::d3d12::Object {
     unsafe fn Release(&self) -> u32 {
         unsafe { self.release() }
     }
-    unsafe fn TrackWrite(&self, a0: u32, a1: *const windows::Win32::Graphics::Direct3D12::D3D12_RANGE) {
+    unsafe fn TrackWrite(
+        &self,
+        a0: u32,
+        a1: *const windows::Win32::Graphics::Direct3D12::D3D12_RANGE,
+    ) {
         unsafe {
             real::TrackWrite(self.real(), a0, a1);
         }

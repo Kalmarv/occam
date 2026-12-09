@@ -24,7 +24,10 @@ pub unsafe trait LifetimeOwner12Methods: Sized {
     ) -> windows::core::HRESULT;
     unsafe fn AddRef(&self) -> u32;
     unsafe fn Release(&self) -> u32;
-    unsafe fn LifetimeStateUpdated(&self, a0: windows::Win32::Graphics::Direct3D12::D3D12_LIFETIME_STATE) {
+    unsafe fn LifetimeStateUpdated(
+        &self,
+        a0: windows::Win32::Graphics::Direct3D12::D3D12_LIFETIME_STATE,
+    ) {
         unsafe { real::LifetimeStateUpdated(self.inner(), a0) }
     }
 }
@@ -40,7 +43,8 @@ pub mod real {
         a0: windows::Win32::Graphics::Direct3D12::D3D12_LIFETIME_STATE,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12LifetimeOwner_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12LifetimeOwner_Vtbl)))
                 .LifetimeStateUpdated)(inner, a0)
         }
     }
@@ -88,7 +92,10 @@ unsafe impl LifetimeOwner12Methods for crate::d3d12::Object {
     unsafe fn Release(&self) -> u32 {
         unsafe { self.release() }
     }
-    unsafe fn LifetimeStateUpdated(&self, a0: windows::Win32::Graphics::Direct3D12::D3D12_LIFETIME_STATE) {
+    unsafe fn LifetimeStateUpdated(
+        &self,
+        a0: windows::Win32::Graphics::Direct3D12::D3D12_LIFETIME_STATE,
+    ) {
         unsafe {
             real::LifetimeStateUpdated(self.real(), a0);
         }

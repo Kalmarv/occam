@@ -3,7 +3,7 @@ use xcl_vk_runtime::{ash::vk, VkContext, GraphicsDesc, DynamicGraphicsPipeline, 
 fn main(){run().unwrap();}
 fn run()->Result<(),String>{
     let ctx=VkContext::new(&xcl_config::XclVkConfig::default())?;
-    let window=Window::new("Signum mixed native frame",320,240)?;
+    let window=Window::new("Occam mixed native frame",320,240)?;
     let mut swapchain=Swapchain::new(&ctx,&window,xcl_config::PresentMode::Mailbox)?;
     let size=vk::Extent2D{width:160,height:120};let formats=[vk::Format::R8G8B8A8_UNORM];
     let color=ImageAlloc::new(&ctx,ImageDesc::d2(formats[0],160,120,vk::ImageUsageFlags::COLOR_ATTACHMENT|vk::ImageUsageFlags::TRANSFER_SRC))?;

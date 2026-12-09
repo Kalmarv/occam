@@ -88,13 +88,23 @@ pub mod tag {
     pub const TiledResourceBarrier: u32 = 75;
 }
 impl Tape {
-    pub unsafe fn VSSetConstantBuffers(&mut self, a0: u32, a1: u32, a2: *const *mut core::ffi::c_void) {
+    pub unsafe fn VSSetConstantBuffers(
+        &mut self,
+        a0: u32,
+        a1: u32,
+        a2: *const *mut core::ffi::c_void,
+    ) {
         self.tag(tag::VSSetConstantBuffers);
         self.put(a0);
         self.put(a1);
         unsafe { self.objects(a2, a1) };
     }
-    pub unsafe fn PSSetShaderResources(&mut self, a0: u32, a1: u32, a2: *const *mut core::ffi::c_void) {
+    pub unsafe fn PSSetShaderResources(
+        &mut self,
+        a0: u32,
+        a1: u32,
+        a2: *const *mut core::ffi::c_void,
+    ) {
         self.tag(tag::PSSetShaderResources);
         self.put(a0);
         self.put(a1);
@@ -139,7 +149,12 @@ impl Tape {
         self.put(a0);
         self.put(a1);
     }
-    pub unsafe fn PSSetConstantBuffers(&mut self, a0: u32, a1: u32, a2: *const *mut core::ffi::c_void) {
+    pub unsafe fn PSSetConstantBuffers(
+        &mut self,
+        a0: u32,
+        a1: u32,
+        a2: *const *mut core::ffi::c_void,
+    ) {
         self.tag(tag::PSSetConstantBuffers);
         self.put(a0);
         self.put(a1);
@@ -190,7 +205,12 @@ impl Tape {
         self.put(a2);
         self.put(a3);
     }
-    pub unsafe fn GSSetConstantBuffers(&mut self, a0: u32, a1: u32, a2: *const *mut core::ffi::c_void) {
+    pub unsafe fn GSSetConstantBuffers(
+        &mut self,
+        a0: u32,
+        a1: u32,
+        a2: *const *mut core::ffi::c_void,
+    ) {
         self.tag(tag::GSSetConstantBuffers);
         self.put(a0);
         self.put(a1);
@@ -214,7 +234,12 @@ impl Tape {
         self.tag(tag::IASetPrimitiveTopology);
         self.put(a0);
     }
-    pub unsafe fn VSSetShaderResources(&mut self, a0: u32, a1: u32, a2: *const *mut core::ffi::c_void) {
+    pub unsafe fn VSSetShaderResources(
+        &mut self,
+        a0: u32,
+        a1: u32,
+        a2: *const *mut core::ffi::c_void,
+    ) {
         self.tag(tag::VSSetShaderResources);
         self.put(a0);
         self.put(a1);
@@ -239,7 +264,12 @@ impl Tape {
         unsafe { self.object(a0) };
         self.put(a1);
     }
-    pub unsafe fn GSSetShaderResources(&mut self, a0: u32, a1: u32, a2: *const *mut core::ffi::c_void) {
+    pub unsafe fn GSSetShaderResources(
+        &mut self,
+        a0: u32,
+        a1: u32,
+        a2: *const *mut core::ffi::c_void,
+    ) {
         self.tag(tag::GSSetShaderResources);
         self.put(a0);
         self.put(a1);
@@ -292,7 +322,12 @@ impl Tape {
         unsafe { self.object(a0) };
         self.put(a1);
     }
-    pub unsafe fn SOSetTargets(&mut self, a0: u32, a1: *const *mut core::ffi::c_void, a2: *const u32) {
+    pub unsafe fn SOSetTargets(
+        &mut self,
+        a0: u32,
+        a1: *const *mut core::ffi::c_void,
+        a2: *const u32,
+    ) {
         self.tag(tag::SOSetTargets);
         self.put(a0);
         unsafe { self.objects(a1, a0) };
@@ -335,7 +370,11 @@ impl Tape {
         self.put(a0);
         unsafe { self.array(a1, a0) };
     }
-    pub unsafe fn RSSetScissorRects(&mut self, a0: u32, a1: *const windows::Win32::Foundation::RECT) {
+    pub unsafe fn RSSetScissorRects(
+        &mut self,
+        a0: u32,
+        a1: *const windows::Win32::Foundation::RECT,
+    ) {
         self.tag(tag::RSSetScissorRects);
         self.put(a0);
         unsafe { self.array(a1, a0) };
@@ -382,17 +421,31 @@ impl Tape {
         unsafe { self.object(a0) };
         unsafe { self.array(a1, 4) };
     }
-    pub unsafe fn ClearUnorderedAccessViewUint(&mut self, a0: *mut core::ffi::c_void, a1: *const u32) {
+    pub unsafe fn ClearUnorderedAccessViewUint(
+        &mut self,
+        a0: *mut core::ffi::c_void,
+        a1: *const u32,
+    ) {
         self.tag(tag::ClearUnorderedAccessViewUint);
         unsafe { self.object(a0) };
         unsafe { self.array(a1, 4) };
     }
-    pub unsafe fn ClearUnorderedAccessViewFloat(&mut self, a0: *mut core::ffi::c_void, a1: *const f32) {
+    pub unsafe fn ClearUnorderedAccessViewFloat(
+        &mut self,
+        a0: *mut core::ffi::c_void,
+        a1: *const f32,
+    ) {
         self.tag(tag::ClearUnorderedAccessViewFloat);
         unsafe { self.object(a0) };
         unsafe { self.array(a1, 4) };
     }
-    pub unsafe fn ClearDepthStencilView(&mut self, a0: *mut core::ffi::c_void, a1: u32, a2: f32, a3: u8) {
+    pub unsafe fn ClearDepthStencilView(
+        &mut self,
+        a0: *mut core::ffi::c_void,
+        a1: u32,
+        a2: f32,
+        a3: u8,
+    ) {
         self.tag(tag::ClearDepthStencilView);
         unsafe { self.object(a0) };
         self.put(a1);
@@ -423,7 +476,12 @@ impl Tape {
         self.put(a3);
         self.put(a4);
     }
-    pub unsafe fn HSSetShaderResources(&mut self, a0: u32, a1: u32, a2: *const *mut core::ffi::c_void) {
+    pub unsafe fn HSSetShaderResources(
+        &mut self,
+        a0: u32,
+        a1: u32,
+        a2: *const *mut core::ffi::c_void,
+    ) {
         self.tag(tag::HSSetShaderResources);
         self.put(a0);
         self.put(a1);
@@ -446,13 +504,23 @@ impl Tape {
         self.put(a1);
         unsafe { self.objects(a2, a1) };
     }
-    pub unsafe fn HSSetConstantBuffers(&mut self, a0: u32, a1: u32, a2: *const *mut core::ffi::c_void) {
+    pub unsafe fn HSSetConstantBuffers(
+        &mut self,
+        a0: u32,
+        a1: u32,
+        a2: *const *mut core::ffi::c_void,
+    ) {
         self.tag(tag::HSSetConstantBuffers);
         self.put(a0);
         self.put(a1);
         unsafe { self.objects(a2, a1) };
     }
-    pub unsafe fn DSSetShaderResources(&mut self, a0: u32, a1: u32, a2: *const *mut core::ffi::c_void) {
+    pub unsafe fn DSSetShaderResources(
+        &mut self,
+        a0: u32,
+        a1: u32,
+        a2: *const *mut core::ffi::c_void,
+    ) {
         self.tag(tag::DSSetShaderResources);
         self.put(a0);
         self.put(a1);
@@ -475,13 +543,23 @@ impl Tape {
         self.put(a1);
         unsafe { self.objects(a2, a1) };
     }
-    pub unsafe fn DSSetConstantBuffers(&mut self, a0: u32, a1: u32, a2: *const *mut core::ffi::c_void) {
+    pub unsafe fn DSSetConstantBuffers(
+        &mut self,
+        a0: u32,
+        a1: u32,
+        a2: *const *mut core::ffi::c_void,
+    ) {
         self.tag(tag::DSSetConstantBuffers);
         self.put(a0);
         self.put(a1);
         unsafe { self.objects(a2, a1) };
     }
-    pub unsafe fn CSSetShaderResources(&mut self, a0: u32, a1: u32, a2: *const *mut core::ffi::c_void) {
+    pub unsafe fn CSSetShaderResources(
+        &mut self,
+        a0: u32,
+        a1: u32,
+        a2: *const *mut core::ffi::c_void,
+    ) {
         self.tag(tag::CSSetShaderResources);
         self.put(a0);
         self.put(a1);
@@ -517,7 +595,12 @@ impl Tape {
         self.put(a1);
         unsafe { self.objects(a2, a1) };
     }
-    pub unsafe fn CSSetConstantBuffers(&mut self, a0: u32, a1: u32, a2: *const *mut core::ffi::c_void) {
+    pub unsafe fn CSSetConstantBuffers(
+        &mut self,
+        a0: u32,
+        a1: u32,
+        a2: *const *mut core::ffi::c_void,
+    ) {
         self.tag(tag::CSSetConstantBuffers);
         self.put(a0);
         self.put(a1);
@@ -735,7 +818,11 @@ impl Tape {
         unsafe { self.object(a0) };
         self.put(a1);
     }
-    pub unsafe fn TiledResourceBarrier(&mut self, a0: *mut core::ffi::c_void, a1: *mut core::ffi::c_void) {
+    pub unsafe fn TiledResourceBarrier(
+        &mut self,
+        a0: *mut core::ffi::c_void,
+        a1: *mut core::ffi::c_void,
+    ) {
         self.tag(tag::TiledResourceBarrier);
         unsafe { self.object(a0) };
         unsafe { self.object(a1) };
@@ -810,7 +897,9 @@ pub unsafe fn call(tag: u32, r: &mut Reader, context: *mut c_void) -> windows::c
             let a2 = r.objects();
             let a3: *const u32 = r.array();
             let a4: *const u32 = r.array();
-            unsafe { crate::vtables::context::real::IASetVertexBuffers(context, a0, a1, a2, a3, a4) };
+            unsafe {
+                crate::vtables::context::real::IASetVertexBuffers(context, a0, a1, a2, a3, a4)
+            };
             Ok(())
         }
         tag::IASetIndexBuffer => {
@@ -826,7 +915,9 @@ pub unsafe fn call(tag: u32, r: &mut Reader, context: *mut c_void) -> windows::c
             let a2: u32 = r.get();
             let a3: i32 = r.get();
             let a4: u32 = r.get();
-            unsafe { crate::vtables::context::real::DrawIndexedInstanced(context, a0, a1, a2, a3, a4) };
+            unsafe {
+                crate::vtables::context::real::DrawIndexedInstanced(context, a0, a1, a2, a3, a4)
+            };
             Ok(())
         }
         tag::DrawInstanced => {
@@ -998,7 +1089,9 @@ pub unsafe fn call(tag: u32, r: &mut Reader, context: *mut c_void) -> windows::c
             let a6: u32 = r.get();
             let a7: *const windows::Win32::Graphics::Direct3D11::D3D11_BOX = r.array();
             unsafe {
-                crate::vtables::context::real::CopySubresourceRegion(context, a0, a1, a2, a3, a4, a5, a6, a7)
+                crate::vtables::context::real::CopySubresourceRegion(
+                    context, a0, a1, a2, a3, a4, a5, a6, a7,
+                )
             };
             Ok(())
         }
@@ -1030,7 +1123,9 @@ pub unsafe fn call(tag: u32, r: &mut Reader, context: *mut c_void) -> windows::c
         tag::ClearUnorderedAccessViewFloat => {
             let a0 = r.object();
             let a1: *const f32 = r.array();
-            unsafe { crate::vtables::context::real::ClearUnorderedAccessViewFloat(context, a0, a1) };
+            unsafe {
+                crate::vtables::context::real::ClearUnorderedAccessViewFloat(context, a0, a1)
+            };
             Ok(())
         }
         tag::ClearDepthStencilView => {
@@ -1038,7 +1133,9 @@ pub unsafe fn call(tag: u32, r: &mut Reader, context: *mut c_void) -> windows::c
             let a1: u32 = r.get();
             let a2: f32 = r.get();
             let a3: u8 = r.get();
-            unsafe { crate::vtables::context::real::ClearDepthStencilView(context, a0, a1, a2, a3) };
+            unsafe {
+                crate::vtables::context::real::ClearDepthStencilView(context, a0, a1, a2, a3)
+            };
             Ok(())
         }
         tag::GenerateMips => {
@@ -1058,7 +1155,9 @@ pub unsafe fn call(tag: u32, r: &mut Reader, context: *mut c_void) -> windows::c
             let a2 = r.object();
             let a3: u32 = r.get();
             let a4: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT = r.get();
-            unsafe { crate::vtables::context::real::ResolveSubresource(context, a0, a1, a2, a3, a4) };
+            unsafe {
+                crate::vtables::context::real::ResolveSubresource(context, a0, a1, a2, a3, a4)
+            };
             Ok(())
         }
         tag::HSSetShaderResources => {
@@ -1129,7 +1228,9 @@ pub unsafe fn call(tag: u32, r: &mut Reader, context: *mut c_void) -> windows::c
             let a1: u32 = r.get();
             let a2 = r.objects();
             let a3: *const u32 = r.array();
-            unsafe { crate::vtables::context::real::CSSetUnorderedAccessViews(context, a0, a1, a2, a3) };
+            unsafe {
+                crate::vtables::context::real::CSSetUnorderedAccessViews(context, a0, a1, a2, a3)
+            };
             Ok(())
         }
         tag::CSSetShader => {
@@ -1190,7 +1291,9 @@ pub unsafe fn call(tag: u32, r: &mut Reader, context: *mut c_void) -> windows::c
             let a2 = r.objects();
             let a3: *const u32 = r.array();
             let a4: *const u32 = r.array();
-            unsafe { crate::vtables::context::real::VSSetConstantBuffers1(context, a0, a1, a2, a3, a4) };
+            unsafe {
+                crate::vtables::context::real::VSSetConstantBuffers1(context, a0, a1, a2, a3, a4)
+            };
             Ok(())
         }
         tag::HSSetConstantBuffers1 => {
@@ -1199,7 +1302,9 @@ pub unsafe fn call(tag: u32, r: &mut Reader, context: *mut c_void) -> windows::c
             let a2 = r.objects();
             let a3: *const u32 = r.array();
             let a4: *const u32 = r.array();
-            unsafe { crate::vtables::context::real::HSSetConstantBuffers1(context, a0, a1, a2, a3, a4) };
+            unsafe {
+                crate::vtables::context::real::HSSetConstantBuffers1(context, a0, a1, a2, a3, a4)
+            };
             Ok(())
         }
         tag::DSSetConstantBuffers1 => {
@@ -1208,7 +1313,9 @@ pub unsafe fn call(tag: u32, r: &mut Reader, context: *mut c_void) -> windows::c
             let a2 = r.objects();
             let a3: *const u32 = r.array();
             let a4: *const u32 = r.array();
-            unsafe { crate::vtables::context::real::DSSetConstantBuffers1(context, a0, a1, a2, a3, a4) };
+            unsafe {
+                crate::vtables::context::real::DSSetConstantBuffers1(context, a0, a1, a2, a3, a4)
+            };
             Ok(())
         }
         tag::GSSetConstantBuffers1 => {
@@ -1217,7 +1324,9 @@ pub unsafe fn call(tag: u32, r: &mut Reader, context: *mut c_void) -> windows::c
             let a2 = r.objects();
             let a3: *const u32 = r.array();
             let a4: *const u32 = r.array();
-            unsafe { crate::vtables::context::real::GSSetConstantBuffers1(context, a0, a1, a2, a3, a4) };
+            unsafe {
+                crate::vtables::context::real::GSSetConstantBuffers1(context, a0, a1, a2, a3, a4)
+            };
             Ok(())
         }
         tag::PSSetConstantBuffers1 => {
@@ -1226,7 +1335,9 @@ pub unsafe fn call(tag: u32, r: &mut Reader, context: *mut c_void) -> windows::c
             let a2 = r.objects();
             let a3: *const u32 = r.array();
             let a4: *const u32 = r.array();
-            unsafe { crate::vtables::context::real::PSSetConstantBuffers1(context, a0, a1, a2, a3, a4) };
+            unsafe {
+                crate::vtables::context::real::PSSetConstantBuffers1(context, a0, a1, a2, a3, a4)
+            };
             Ok(())
         }
         tag::CSSetConstantBuffers1 => {
@@ -1235,7 +1346,9 @@ pub unsafe fn call(tag: u32, r: &mut Reader, context: *mut c_void) -> windows::c
             let a2 = r.objects();
             let a3: *const u32 = r.array();
             let a4: *const u32 = r.array();
-            unsafe { crate::vtables::context::real::CSSetConstantBuffers1(context, a0, a1, a2, a3, a4) };
+            unsafe {
+                crate::vtables::context::real::CSSetConstantBuffers1(context, a0, a1, a2, a3, a4)
+            };
             Ok(())
         }
         tag::ClearView => {
@@ -1256,7 +1369,8 @@ pub unsafe fn call(tag: u32, r: &mut Reader, context: *mut c_void) -> windows::c
         tag::UpdateTileMappings => {
             let a0 = r.object();
             let a1: u32 = r.get();
-            let a2: *const windows::Win32::Graphics::Direct3D11::D3D11_TILED_RESOURCE_COORDINATE = r.array();
+            let a2: *const windows::Win32::Graphics::Direct3D11::D3D11_TILED_RESOURCE_COORDINATE =
+                r.array();
             let a3: *const windows::Win32::Graphics::Direct3D11::D3D11_TILE_REGION_SIZE = r.array();
             let a4 = r.object();
             let a5: u32 = r.get();
@@ -1273,16 +1387,22 @@ pub unsafe fn call(tag: u32, r: &mut Reader, context: *mut c_void) -> windows::c
         }
         tag::CopyTileMappings => {
             let a0 = r.object();
-            let a1: *const windows::Win32::Graphics::Direct3D11::D3D11_TILED_RESOURCE_COORDINATE = r.array();
+            let a1: *const windows::Win32::Graphics::Direct3D11::D3D11_TILED_RESOURCE_COORDINATE =
+                r.array();
             let a2 = r.object();
-            let a3: *const windows::Win32::Graphics::Direct3D11::D3D11_TILED_RESOURCE_COORDINATE = r.array();
+            let a3: *const windows::Win32::Graphics::Direct3D11::D3D11_TILED_RESOURCE_COORDINATE =
+                r.array();
             let a4: *const windows::Win32::Graphics::Direct3D11::D3D11_TILE_REGION_SIZE = r.array();
             let a5: u32 = r.get();
-            unsafe { crate::vtables::context::real::CopyTileMappings(context, a0, a1, a2, a3, a4, a5) }.ok()
+            unsafe {
+                crate::vtables::context::real::CopyTileMappings(context, a0, a1, a2, a3, a4, a5)
+            }
+            .ok()
         }
         tag::CopyTiles => {
             let a0 = r.object();
-            let a1: *const windows::Win32::Graphics::Direct3D11::D3D11_TILED_RESOURCE_COORDINATE = r.array();
+            let a1: *const windows::Win32::Graphics::Direct3D11::D3D11_TILED_RESOURCE_COORDINATE =
+                r.array();
             let a2: *const windows::Win32::Graphics::Direct3D11::D3D11_TILE_REGION_SIZE = r.array();
             let a3 = r.object();
             let a4: u64 = r.get();

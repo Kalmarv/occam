@@ -77,7 +77,10 @@ pub mod real {
         }
     }
     /// `SetEnableSynchronizedCommandQueueValidation` on the real object.
-    pub unsafe fn SetEnableSynchronizedCommandQueueValidation(inner: *mut c_void, a0: windows::core::BOOL) {
+    pub unsafe fn SetEnableSynchronizedCommandQueueValidation(
+        inner: *mut c_void,
+        a0: windows::core::BOOL,
+    ) {
         unsafe {
             ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Debug6_Vtbl)))
                 .base__
@@ -238,7 +241,8 @@ unsafe impl DebugBase12Methods for crate::d3d12::Object {
 }
 
 /// The `ID3D12Debug6` vtable whose entries call `T`'s methods.
-pub const fn vtable<T: DebugBase12Methods>() -> windows::Win32::Graphics::Direct3D12::ID3D12Debug6_Vtbl {
+pub const fn vtable<T: DebugBase12Methods>()
+-> windows::Win32::Graphics::Direct3D12::ID3D12Debug6_Vtbl {
     windows::Win32::Graphics::Direct3D12::ID3D12Debug6_Vtbl {
         base__: windows::Win32::Graphics::Direct3D12::ID3D12Debug5_Vtbl {
             base__: windows::Win32::Graphics::Direct3D12::ID3D12Debug4_Vtbl {
@@ -252,9 +256,8 @@ pub const fn vtable<T: DebugBase12Methods>() -> windows::Win32::Graphics::Direct
                         EnableDebugLayer: EnableDebugLayer::<T>,
                     },
                     SetEnableGPUBasedValidation: SetEnableGPUBasedValidation::<T>,
-                    SetEnableSynchronizedCommandQueueValidation: SetEnableSynchronizedCommandQueueValidation::<
-                        T,
-                    >,
+                    SetEnableSynchronizedCommandQueueValidation:
+                        SetEnableSynchronizedCommandQueueValidation::<T>,
                     SetGPUBasedValidationFlags: SetGPUBasedValidationFlags::<T>,
                 },
                 DisableDebugLayer: DisableDebugLayer::<T>,

@@ -78,7 +78,10 @@ pub unsafe trait Cache12Methods: Sized {
     unsafe fn SetDeleteOnDestroy(&self) {
         unsafe { real::SetDeleteOnDestroy(self.inner()) }
     }
-    unsafe fn GetDesc(&self, a0: *mut windows::Win32::Graphics::Direct3D12::D3D12_SHADER_CACHE_SESSION_DESC) {
+    unsafe fn GetDesc(
+        &self,
+        a0: *mut windows::Win32::Graphics::Direct3D12::D3D12_SHADER_CACHE_SESSION_DESC,
+    ) {
         unsafe { real::GetDesc(self.inner(), a0) }
     }
 }
@@ -96,11 +99,7 @@ pub mod real {
         a2: *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl)))
-                .base__
-                .base__
-                .GetPrivateData)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl))).base__.base__.GetPrivateData)(inner, a0, a1, a2)
         }
     }
     /// `SetPrivateData` on the real object.
@@ -111,11 +110,7 @@ pub mod real {
         a2: *const core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl)))
-                .base__
-                .base__
-                .SetPrivateData)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl))).base__.base__.SetPrivateData)(inner, a0, a1, a2)
         }
     }
     /// `SetPrivateDataInterface` on the real object.
@@ -125,21 +120,13 @@ pub mod real {
         a1: *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl)))
-                .base__
-                .base__
-                .SetPrivateDataInterface)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl))).base__.base__.SetPrivateDataInterface)(inner, a0, a1)
         }
     }
     /// `SetName` on the real object.
     pub unsafe fn SetName(inner: *mut c_void, a0: windows::core::PCWSTR) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl)))
-                .base__
-                .base__
-                .SetName)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl))).base__.base__.SetName)(inner, a0)
         }
     }
     /// `GetDevice` on the real object.
@@ -149,10 +136,7 @@ pub mod real {
         a1: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl)))
-                .base__
-                .GetDevice)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl))).base__.GetDevice)(inner, a0, a1)
         }
     }
     /// `FindValue` on the real object.
@@ -164,9 +148,7 @@ pub mod real {
         a3: *mut u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl)))
-                .FindValue)(inner, a0, a1, a2, a3)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl))).FindValue)(inner, a0, a1, a2, a3)
         }
     }
     /// `StoreValue` on the real object.
@@ -178,17 +160,13 @@ pub mod real {
         a3: u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl)))
-                .StoreValue)(inner, a0, a1, a2, a3)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl))).StoreValue)(inner, a0, a1, a2, a3)
         }
     }
     /// `SetDeleteOnDestroy` on the real object.
     pub unsafe fn SetDeleteOnDestroy(inner: *mut c_void) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl)))
-                .SetDeleteOnDestroy)(inner)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl))).SetDeleteOnDestroy)(inner)
         }
     }
     /// `GetDesc` on the real object.
@@ -197,9 +175,7 @@ pub mod real {
         a0: *mut windows::Win32::Graphics::Direct3D12::D3D12_SHADER_CACHE_SESSION_DESC,
     ) {
         unsafe {
-            ((*(*(inner
-                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl)))
-                .GetDesc)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl))).GetDesc)(inner, a0)
         }
     }
 }
@@ -388,7 +364,10 @@ unsafe impl Cache12Methods for crate::d3d12::Object {
             real::SetDeleteOnDestroy(self.real());
         }
     }
-    unsafe fn GetDesc(&self, a0: *mut windows::Win32::Graphics::Direct3D12::D3D12_SHADER_CACHE_SESSION_DESC) {
+    unsafe fn GetDesc(
+        &self,
+        a0: *mut windows::Win32::Graphics::Direct3D12::D3D12_SHADER_CACHE_SESSION_DESC,
+    ) {
         unsafe {
             real::GetDesc(self.real(), a0);
         }
@@ -396,8 +375,8 @@ unsafe impl Cache12Methods for crate::d3d12::Object {
 }
 
 /// The `ID3D12ShaderCacheSession` vtable whose entries call `T`'s methods.
-pub const fn vtable<T: Cache12Methods>() -> windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl
-{
+pub const fn vtable<T: Cache12Methods>()
+-> windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl {
     windows::Win32::Graphics::Direct3D12::ID3D12ShaderCacheSession_Vtbl {
         base__: windows::Win32::Graphics::Direct3D12::ID3D12DeviceChild_Vtbl {
             base__: windows::Win32::Graphics::Direct3D12::ID3D12Object_Vtbl {

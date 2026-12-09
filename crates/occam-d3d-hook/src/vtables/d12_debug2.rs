@@ -102,7 +102,8 @@ unsafe impl Debug2_12Methods for crate::d3d12::Object {
 }
 
 /// The `ID3D12Debug2` vtable whose entries call `T`'s methods.
-pub const fn vtable<T: Debug2_12Methods>() -> windows::Win32::Graphics::Direct3D12::ID3D12Debug2_Vtbl {
+pub const fn vtable<T: Debug2_12Methods>() -> windows::Win32::Graphics::Direct3D12::ID3D12Debug2_Vtbl
+{
     windows::Win32::Graphics::Direct3D12::ID3D12Debug2_Vtbl {
         base__: windows::core::IUnknown_Vtbl {
             QueryInterface: QueryInterface::<T>,

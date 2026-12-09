@@ -1,9 +1,9 @@
 param([Parameter(Mandatory=$true)][string]$Checkout)
 $ErrorActionPreference = 'Stop'
-$signumRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path.Replace('\','/')
+$occamRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path.Replace('\','/')
 $checkoutRoot = (Resolve-Path $Checkout).Path
 $patch = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'capture.patch'))
-$patch = $patch.Replace('SIGNUM_DESCRIPTORS_CRATE', "$signumRoot/crates/descriptors").Replace('SIGNUM_STORE_CRATE', "$signumRoot/crates/store")
+$patch = $patch.Replace('OCCAM_DESCRIPTORS_CRATE', "$occamRoot/crates/occam-vk-descriptors").Replace('OCCAM_STORE_CRATE', "$occamRoot/crates/occam-vk-store")
 $temporaryPatch = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 try {
     [IO.File]::WriteAllText($temporaryPatch, $patch, [Text.UTF8Encoding]::new($false))

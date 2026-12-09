@@ -30,7 +30,10 @@ pub unsafe trait DredSettings12Methods: Sized {
     ) {
         unsafe { real::SetAutoBreadcrumbsEnablement(self.inner(), a0) }
     }
-    unsafe fn SetPageFaultEnablement(&self, a0: windows::Win32::Graphics::Direct3D12::D3D12_DRED_ENABLEMENT) {
+    unsafe fn SetPageFaultEnablement(
+        &self,
+        a0: windows::Win32::Graphics::Direct3D12::D3D12_DRED_ENABLEMENT,
+    ) {
         unsafe { real::SetPageFaultEnablement(self.inner(), a0) }
     }
     unsafe fn SetWatsonDumpEnablement(
@@ -173,7 +176,10 @@ unsafe impl DredSettings12Methods for crate::d3d12::Object {
             real::SetAutoBreadcrumbsEnablement(self.real(), a0);
         }
     }
-    unsafe fn SetPageFaultEnablement(&self, a0: windows::Win32::Graphics::Direct3D12::D3D12_DRED_ENABLEMENT) {
+    unsafe fn SetPageFaultEnablement(
+        &self,
+        a0: windows::Win32::Graphics::Direct3D12::D3D12_DRED_ENABLEMENT,
+    ) {
         unsafe {
             real::SetPageFaultEnablement(self.real(), a0);
         }
@@ -204,20 +210,5 @@ unsafe impl DredSettings12Methods for crate::d3d12::Object {
 /// The `ID3D12DeviceRemovedExtendedDataSettings2` vtable whose entries call `T`'s methods.
 pub const fn vtable<T: DredSettings12Methods>()
 -> windows::Win32::Graphics::Direct3D12::ID3D12DeviceRemovedExtendedDataSettings2_Vtbl {
-    windows::Win32::Graphics::Direct3D12::ID3D12DeviceRemovedExtendedDataSettings2_Vtbl {
-        base__: windows::Win32::Graphics::Direct3D12::ID3D12DeviceRemovedExtendedDataSettings1_Vtbl {
-            base__: windows::Win32::Graphics::Direct3D12::ID3D12DeviceRemovedExtendedDataSettings_Vtbl {
-                base__: windows::core::IUnknown_Vtbl {
-                    QueryInterface: QueryInterface::<T>,
-                    AddRef: AddRef::<T>,
-                    Release: Release::<T>,
-                },
-                SetAutoBreadcrumbsEnablement: SetAutoBreadcrumbsEnablement::<T>,
-                SetPageFaultEnablement: SetPageFaultEnablement::<T>,
-                SetWatsonDumpEnablement: SetWatsonDumpEnablement::<T>,
-            },
-            SetBreadcrumbContextEnablement: SetBreadcrumbContextEnablement::<T>,
-        },
-        UseMarkersOnlyAutoBreadcrumbs: UseMarkersOnlyAutoBreadcrumbs::<T>,
-    }
+    windows::Win32::Graphics::Direct3D12::ID3D12DeviceRemovedExtendedDataSettings2_Vtbl { base__: windows::Win32::Graphics::Direct3D12::ID3D12DeviceRemovedExtendedDataSettings1_Vtbl { base__: windows::Win32::Graphics::Direct3D12::ID3D12DeviceRemovedExtendedDataSettings_Vtbl { base__: windows::core::IUnknown_Vtbl { QueryInterface: QueryInterface::<T>, AddRef: AddRef::<T>, Release: Release::<T> }, SetAutoBreadcrumbsEnablement: SetAutoBreadcrumbsEnablement::<T>, SetPageFaultEnablement: SetPageFaultEnablement::<T>, SetWatsonDumpEnablement: SetWatsonDumpEnablement::<T> }, SetBreadcrumbContextEnablement: SetBreadcrumbContextEnablement::<T> }, UseMarkersOnlyAutoBreadcrumbs: UseMarkersOnlyAutoBreadcrumbs::<T> }
 }

@@ -3,7 +3,7 @@
 `descriptors.json` is an explicit access declaration for the pristine
 `descriptor_buffer_gpu_written_4b_image_16b_bda_sampling` runtime test at xcl-vk
 `016ce285e440540adc9b34b9190cc3853e28d50a`. No xcl source patch or test-only
-Signum dependency is used by this path.
+Occam dependency is used by this path.
 
 It pins the BLAKE3 hashes of both original SPIR-V modules, entrypoints, consumer
 descriptor slots and access directions. The writer declaration follows the source
@@ -13,17 +13,17 @@ This is reviewed source semantics, not inference from opaque driver bits.
 The manifest contains no captured handles, addresses, resource contents, pixels,
 or expected checkpoint output.
 
-Build `signum` and `signum-layer` with default features. Set
-`SIGNUM_DESCRIPTOR_MANIFEST` to this JSON, then use the normal launcher:
+Build `occam` and `occam-vk-layer` with default features. Set
+`OCCAM_DESCRIPTOR_MANIFEST` to this JSON, then use the normal launcher:
 
 ```powershell
-$env:SIGNUM_DESCRIPTOR_MANIFEST = (Resolve-Path integrations/xcl-vk-layer/descriptors.json).Path
+$env:OCCAM_DESCRIPTOR_MANIFEST = (Resolve-Path integrations/xcl-vk-layer/descriptors.json).Path
 # Run through gpu-queue.py:
-target/debug/signum.exe capture capture.sqlite --layer crates/layer/VkLayer_signum.json -- <pristine-runtime-test.exe> --exact tests::descriptor_buffer_gpu_written_4b_image_16b_bda_sampling --nocapture --test-threads=1
-target/debug/signum.exe verify-descriptors capture.sqlite <descriptor-event-id>
+target/debug/occam.exe vk capture capture.sqlite --layer crates/occam-vk-layer/VkLayer_occam.json -- <pristine-runtime-test.exe> --exact tests::descriptor_buffer_gpu_written_4b_image_16b_bda_sampling --nocapture --test-threads=1
+target/debug/occam.exe vk verify-descriptors capture.sqlite <descriptor-event-id>
 ```
 
-The launcher creates `SIGNUM_CAPTURE_ID`; direct invocation without that identity
+The launcher creates `OCCAM_CAPTURE_ID`; direct invocation without that identity
 is rejected by descriptor manifest loading. `descriptor-capture-identity` relates
 the descriptor event to the launcher, manifest blob, executable and exact observed
 queue-submit sequence. Verification applies `Store::require_observed_calls` through
@@ -63,7 +63,7 @@ Final proof with the immutable `release-f15f530` recorder:
 * `.local/descriptors-release.sqlite`, descriptor event **79**, observed submission
   sequence **76**, capture ID `f85546997952882e30f6bf65941a1a49`.
 * 108 recorded events, zero `unsupported_host` or `unsupported_queue` rows.
-* Bundled `signum.exe verify-descriptors ... 79` passed the final observed-call
+* Bundled `occam.exe vk verify-descriptors ... 79` passed the final observed-call
   gate and matched all 256 GPU checkpoint bytes.
 * Native `audit.exe` verified all three SQL resource joins and provenance rejection.
   A separate database with expected byte 0 changed failed GPU verification:

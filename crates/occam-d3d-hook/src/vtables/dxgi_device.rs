@@ -103,7 +103,10 @@ pub unsafe trait DxgiDeviceMethods: Sized {
     ) -> windows::core::HRESULT {
         unsafe { real::ReclaimResources(self.inner(), a0, a1, a2) }
     }
-    unsafe fn EnqueueSetEvent(&self, a0: windows::Win32::Foundation::HANDLE) -> windows::core::HRESULT {
+    unsafe fn EnqueueSetEvent(
+        &self,
+        a0: windows::Win32::Foundation::HANDLE,
+    ) -> windows::core::HRESULT {
         unsafe { real::EnqueueSetEvent(self.inner(), a0) }
     }
     unsafe fn Trim(&self) {
@@ -200,7 +203,10 @@ pub mod real {
         }
     }
     /// `GetAdapter` on the real object.
-    pub unsafe fn GetAdapter(inner: *mut c_void, a0: *mut *mut core::ffi::c_void) -> windows::core::HRESULT {
+    pub unsafe fn GetAdapter(
+        inner: *mut c_void,
+        a0: *mut *mut core::ffi::c_void,
+    ) -> windows::core::HRESULT {
         unsafe {
             ((*(*(inner as *const *const windows::Win32::Graphics::Dxgi::IDXGIDevice4_Vtbl)))
                 .base__
@@ -277,7 +283,10 @@ pub mod real {
         }
     }
     /// `GetMaximumFrameLatency` on the real object.
-    pub unsafe fn GetMaximumFrameLatency(inner: *mut c_void, a0: *mut u32) -> windows::core::HRESULT {
+    pub unsafe fn GetMaximumFrameLatency(
+        inner: *mut c_void,
+        a0: *mut u32,
+    ) -> windows::core::HRESULT {
         unsafe {
             ((*(*(inner as *const *const windows::Win32::Graphics::Dxgi::IDXGIDevice4_Vtbl)))
                 .base__
@@ -343,9 +352,8 @@ pub mod real {
         a3: u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Dxgi::IDXGIDevice4_Vtbl))).OfferResources1)(
-                inner, a0, a1, a2, a3,
-            )
+            ((*(*(inner as *const *const windows::Win32::Graphics::Dxgi::IDXGIDevice4_Vtbl)))
+                .OfferResources1)(inner, a0, a1, a2, a3)
         }
     }
     /// `ReclaimResources1` on the real object.

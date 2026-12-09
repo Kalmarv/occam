@@ -112,11 +112,7 @@ pub mod real {
         a2: *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .GetPrivateData)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl))).base__.base__.base__.GetPrivateData)(inner, a0, a1, a2)
         }
     }
     /// `SetPrivateData` on the real object.
@@ -127,11 +123,7 @@ pub mod real {
         a2: *const core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .SetPrivateData)(inner, a0, a1, a2)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl))).base__.base__.base__.SetPrivateData)(inner, a0, a1, a2)
         }
     }
     /// `SetPrivateDataInterface` on the real object.
@@ -141,21 +133,13 @@ pub mod real {
         a1: *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .SetPrivateDataInterface)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl))).base__.base__.base__.SetPrivateDataInterface)(inner, a0, a1)
         }
     }
     /// `SetName` on the real object.
     pub unsafe fn SetName(inner: *mut c_void, a0: windows::core::PCWSTR) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl)))
-                .base__
-                .base__
-                .base__
-                .SetName)(inner, a0)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl))).base__.base__.base__.SetName)(inner, a0)
         }
     }
     /// `GetDevice` on the real object.
@@ -165,10 +149,7 @@ pub mod real {
         a1: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl)))
-                .base__
-                .base__
-                .GetDevice)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl))).base__.base__.GetDevice)(inner, a0, a1)
         }
     }
     /// `StorePipeline` on the real object.
@@ -178,9 +159,7 @@ pub mod real {
         a1: *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl)))
-                .base__
-                .StorePipeline)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl))).base__.StorePipeline)(inner, a0, a1)
         }
     }
     /// `LoadGraphicsPipeline` on the real object.
@@ -192,9 +171,7 @@ pub mod real {
         a3: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl)))
-                .base__
-                .LoadGraphicsPipeline)(inner, a0, a1, a2, a3)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl))).base__.LoadGraphicsPipeline)(inner, a0, a1, a2, a3)
         }
     }
     /// `LoadComputePipeline` on the real object.
@@ -206,17 +183,13 @@ pub mod real {
         a3: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl)))
-                .base__
-                .LoadComputePipeline)(inner, a0, a1, a2, a3)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl))).base__.LoadComputePipeline)(inner, a0, a1, a2, a3)
         }
     }
     /// `GetSerializedSize` on the real object.
     pub unsafe fn GetSerializedSize(inner: *mut c_void) -> usize {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl)))
-                .base__
-                .GetSerializedSize)(inner)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl))).base__.GetSerializedSize)(inner)
         }
     }
     /// `Serialize` on the real object.
@@ -226,9 +199,7 @@ pub mod real {
         a1: usize,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl)))
-                .base__
-                .Serialize)(inner, a0, a1)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl))).base__.Serialize)(inner, a0, a1)
         }
     }
     /// `LoadPipeline` on the real object.
@@ -240,8 +211,7 @@ pub mod real {
         a3: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl)))
-                .LoadPipeline)(inner, a0, a1, a2, a3)
+            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl))).LoadPipeline)(inner, a0, a1, a2, a3)
         }
     }
 }
@@ -513,8 +483,8 @@ unsafe impl Library12Methods for crate::d3d12::Object {
 }
 
 /// The `ID3D12PipelineLibrary1` vtable whose entries call `T`'s methods.
-pub const fn vtable<T: Library12Methods>() -> windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl
-{
+pub const fn vtable<T: Library12Methods>()
+-> windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl {
     windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary1_Vtbl {
         base__: windows::Win32::Graphics::Direct3D12::ID3D12PipelineLibrary_Vtbl {
             base__: windows::Win32::Graphics::Direct3D12::ID3D12DeviceChild_Vtbl {

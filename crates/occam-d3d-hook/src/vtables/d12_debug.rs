@@ -55,7 +55,10 @@ pub mod real {
         }
     }
     /// `SetEnableSynchronizedCommandQueueValidation` on the real object.
-    pub unsafe fn SetEnableSynchronizedCommandQueueValidation(inner: *mut c_void, a0: windows::core::BOOL) {
+    pub unsafe fn SetEnableSynchronizedCommandQueueValidation(
+        inner: *mut c_void,
+        a0: windows::core::BOOL,
+    ) {
         unsafe {
             ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Debug1_Vtbl)))
                 .SetEnableSynchronizedCommandQueueValidation)(inner, a0)
@@ -132,7 +135,8 @@ unsafe impl Debug12Methods for crate::d3d12::Object {
 }
 
 /// The `ID3D12Debug1` vtable whose entries call `T`'s methods.
-pub const fn vtable<T: Debug12Methods>() -> windows::Win32::Graphics::Direct3D12::ID3D12Debug1_Vtbl {
+pub const fn vtable<T: Debug12Methods>() -> windows::Win32::Graphics::Direct3D12::ID3D12Debug1_Vtbl
+{
     windows::Win32::Graphics::Direct3D12::ID3D12Debug1_Vtbl {
         base__: windows::core::IUnknown_Vtbl {
             QueryInterface: QueryInterface::<T>,

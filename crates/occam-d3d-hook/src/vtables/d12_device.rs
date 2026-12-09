@@ -281,7 +281,11 @@ pub unsafe trait Device12Methods: Sized {
     ) -> windows::core::HRESULT {
         unsafe { real::OpenSharedHandleByName(self.inner(), a0, a1, a2) }
     }
-    unsafe fn MakeResident(&self, a0: u32, a1: *const *mut core::ffi::c_void) -> windows::core::HRESULT {
+    unsafe fn MakeResident(
+        &self,
+        a0: u32,
+        a1: *const *mut core::ffi::c_void,
+    ) -> windows::core::HRESULT {
         unsafe { real::MakeResident(self.inner(), a0, a1) }
     }
     unsafe fn Evict(&self, a0: u32, a1: *const *mut core::ffi::c_void) -> windows::core::HRESULT {
@@ -518,15 +522,15 @@ pub unsafe trait Device12Methods: Sized {
     }
     unsafe fn GetRaytracingAccelerationStructurePrebuildInfo(
         &self,
-        a0: *const windows::Win32::Graphics::Direct3D12::D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS,
-        a1: *mut windows::Win32::Graphics::Direct3D12::D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO,
+        a0: * const windows :: Win32 :: Graphics :: Direct3D12 :: D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS,
+        a1: * mut windows :: Win32 :: Graphics :: Direct3D12 :: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO,
     ) {
         unsafe { real::GetRaytracingAccelerationStructurePrebuildInfo(self.inner(), a0, a1) }
     }
     unsafe fn CheckDriverMatchingIdentifier(
         &self,
         a0: windows::Win32::Graphics::Direct3D12::D3D12_SERIALIZED_DATA_TYPE,
-        a1: *const windows::Win32::Graphics::Direct3D12::D3D12_SERIALIZED_DATA_DRIVER_MATCHING_IDENTIFIER,
+        a1: * const windows :: Win32 :: Graphics :: Direct3D12 :: D3D12_SERIALIZED_DATA_DRIVER_MATCHING_IDENTIFIER,
     ) -> windows::Win32::Graphics::Direct3D12::D3D12_DRIVER_MATCHING_IDENTIFIER_STATUS {
         unsafe { real::CheckDriverMatchingIdentifier(self.inner(), a0, a1) }
     }
@@ -649,7 +653,9 @@ pub unsafe trait Device12Methods: Sized {
         a8: *const windows::core::GUID,
         a9: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
-        unsafe { real::CreateCommittedResource3(self.inner(), a0, a1, a2, a3, a4, a5, a6, a7, a8, a9) }
+        unsafe {
+            real::CreateCommittedResource3(self.inner(), a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)
+        }
     }
     unsafe fn CreatePlacedResource2(
         &self,
@@ -715,7 +721,9 @@ pub unsafe trait Device12Methods: Sized {
         a4: *const windows::core::GUID,
         a5: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
-        unsafe { real::CreateRootSignatureFromSubobjectInLibrary(self.inner(), a0, a1, a2, a3, a4, a5) }
+        unsafe {
+            real::CreateRootSignatureFromSubobjectInLibrary(self.inner(), a0, a1, a2, a3, a4, a5)
+        }
     }
 }
 
@@ -732,7 +740,8 @@ pub mod real {
         a2: *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -759,7 +768,8 @@ pub mod real {
         a2: *const core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -785,7 +795,8 @@ pub mod real {
         a1: *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -807,7 +818,8 @@ pub mod real {
     /// `SetName` on the real object.
     pub unsafe fn SetName(inner: *mut c_void, a0: windows::core::PCWSTR) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -829,7 +841,8 @@ pub mod real {
     /// `GetNodeCount` on the real object.
     pub unsafe fn GetNodeCount(inner: *mut c_void) -> u32 {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -855,7 +868,8 @@ pub mod real {
         a2: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -881,7 +895,8 @@ pub mod real {
         a2: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -907,7 +922,8 @@ pub mod real {
         a2: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -933,7 +949,8 @@ pub mod real {
         a2: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -962,7 +979,8 @@ pub mod real {
         a5: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -988,7 +1006,8 @@ pub mod real {
         a2: u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1014,7 +1033,8 @@ pub mod real {
         a2: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1038,7 +1058,8 @@ pub mod real {
         a0: windows::Win32::Graphics::Direct3D12::D3D12_DESCRIPTOR_HEAP_TYPE,
     ) -> u32 {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1066,7 +1087,8 @@ pub mod real {
         a4: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1091,7 +1113,8 @@ pub mod real {
         a1: windows::Win32::Graphics::Direct3D12::D3D12_CPU_DESCRIPTOR_HANDLE,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1117,7 +1140,8 @@ pub mod real {
         a2: windows::Win32::Graphics::Direct3D12::D3D12_CPU_DESCRIPTOR_HANDLE,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1144,7 +1168,8 @@ pub mod real {
         a3: windows::Win32::Graphics::Direct3D12::D3D12_CPU_DESCRIPTOR_HANDLE,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1170,7 +1195,8 @@ pub mod real {
         a2: windows::Win32::Graphics::Direct3D12::D3D12_CPU_DESCRIPTOR_HANDLE,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1196,7 +1222,8 @@ pub mod real {
         a2: windows::Win32::Graphics::Direct3D12::D3D12_CPU_DESCRIPTOR_HANDLE,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1221,7 +1248,8 @@ pub mod real {
         a1: windows::Win32::Graphics::Direct3D12::D3D12_CPU_DESCRIPTOR_HANDLE,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1251,7 +1279,8 @@ pub mod real {
         a6: windows::Win32::Graphics::Direct3D12::D3D12_DESCRIPTOR_HEAP_TYPE,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1278,7 +1307,8 @@ pub mod real {
         a3: windows::Win32::Graphics::Direct3D12::D3D12_DESCRIPTOR_HEAP_TYPE,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1305,7 +1335,8 @@ pub mod real {
         a3: *const windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DESC,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1331,7 +1362,8 @@ pub mod real {
         a2: windows::Win32::Graphics::Direct3D12::D3D12_HEAP_TYPE,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1361,7 +1393,8 @@ pub mod real {
         a6: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1387,7 +1420,8 @@ pub mod real {
         a2: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1417,7 +1451,8 @@ pub mod real {
         a6: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1445,7 +1480,8 @@ pub mod real {
         a4: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1473,7 +1509,8 @@ pub mod real {
         a4: *mut windows::Win32::Foundation::HANDLE,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1499,7 +1536,8 @@ pub mod real {
         a2: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1525,7 +1563,8 @@ pub mod real {
         a2: *mut windows::Win32::Foundation::HANDLE,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1550,7 +1589,8 @@ pub mod real {
         a1: *const *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1575,7 +1615,8 @@ pub mod real {
         a1: *const *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1602,7 +1643,8 @@ pub mod real {
         a3: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1623,7 +1665,8 @@ pub mod real {
     /// `GetDeviceRemovedReason` on the real object.
     pub unsafe fn GetDeviceRemovedReason(inner: *mut c_void) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1654,7 +1697,8 @@ pub mod real {
         a7: *mut u64,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1680,7 +1724,8 @@ pub mod real {
         a2: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1699,9 +1744,13 @@ pub mod real {
         }
     }
     /// `SetStablePowerState` on the real object.
-    pub unsafe fn SetStablePowerState(inner: *mut c_void, a0: windows::core::BOOL) -> windows::core::HRESULT {
+    pub unsafe fn SetStablePowerState(
+        inner: *mut c_void,
+        a0: windows::core::BOOL,
+    ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1728,7 +1777,8 @@ pub mod real {
         a3: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1758,7 +1808,8 @@ pub mod real {
         a6: *mut windows::Win32::Graphics::Direct3D12::D3D12_SUBRESOURCE_TILING,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1779,7 +1830,8 @@ pub mod real {
     /// `GetAdapterLuid` on the real object.
     pub unsafe fn GetAdapterLuid(inner: *mut c_void, a0: *mut windows::Win32::Foundation::LUID) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1806,7 +1858,8 @@ pub mod real {
         a3: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1833,7 +1886,8 @@ pub mod real {
         a4: windows::Win32::Foundation::HANDLE,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1858,7 +1912,8 @@ pub mod real {
         a2: *const windows::Win32::Graphics::Direct3D12::D3D12_RESIDENCY_PRIORITY,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1883,7 +1938,8 @@ pub mod real {
         a2: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1907,7 +1963,8 @@ pub mod real {
         a2: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1930,7 +1987,8 @@ pub mod real {
         a2: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1955,7 +2013,8 @@ pub mod real {
         a4: u64,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -1980,7 +2039,8 @@ pub mod real {
         a4: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2002,7 +2062,8 @@ pub mod real {
         a2: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2029,7 +2090,8 @@ pub mod real {
         a7: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2052,7 +2114,8 @@ pub mod real {
         a3: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2077,7 +2140,8 @@ pub mod real {
         a5: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2101,7 +2165,8 @@ pub mod real {
         a4: *mut windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_ALLOCATION_INFO1,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2123,7 +2188,8 @@ pub mod real {
         a2: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2139,7 +2205,8 @@ pub mod real {
     /// `RemoveDevice` on the real object.
     pub unsafe fn RemoveDevice(inner: *mut c_void) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2159,7 +2226,8 @@ pub mod real {
         a1: *mut windows::Win32::Graphics::Direct3D12::D3D12_META_COMMAND_DESC,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2182,7 +2250,8 @@ pub mod real {
         a4: *mut windows::Win32::Graphics::Direct3D12::D3D12_META_COMMAND_PARAMETER_DESC,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2206,7 +2275,8 @@ pub mod real {
         a5: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2227,7 +2297,8 @@ pub mod real {
         a2: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2243,11 +2314,12 @@ pub mod real {
     /// `GetRaytracingAccelerationStructurePrebuildInfo` on the real object.
     pub unsafe fn GetRaytracingAccelerationStructurePrebuildInfo(
         inner: *mut c_void,
-        a0: *const windows::Win32::Graphics::Direct3D12::D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS,
-        a1: *mut windows::Win32::Graphics::Direct3D12::D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO,
+        a0: * const windows :: Win32 :: Graphics :: Direct3D12 :: D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS,
+        a1: * mut windows :: Win32 :: Graphics :: Direct3D12 :: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2264,10 +2336,11 @@ pub mod real {
     pub unsafe fn CheckDriverMatchingIdentifier(
         inner: *mut c_void,
         a0: windows::Win32::Graphics::Direct3D12::D3D12_SERIALIZED_DATA_TYPE,
-        a1: *const windows::Win32::Graphics::Direct3D12::D3D12_SERIALIZED_DATA_DRIVER_MATCHING_IDENTIFIER,
+        a1: * const windows :: Win32 :: Graphics :: Direct3D12 :: D3D12_SERIALIZED_DATA_DRIVER_MATCHING_IDENTIFIER,
     ) -> windows::Win32::Graphics::Direct3D12::D3D12_DRIVER_MATCHING_IDENTIFIER_STATUS {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2289,7 +2362,8 @@ pub mod real {
         a3: *mut windows::core::BOOL,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2310,7 +2384,8 @@ pub mod real {
         a3: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2329,7 +2404,8 @@ pub mod real {
         a2: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2350,7 +2426,8 @@ pub mod real {
         a4: *mut windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_ALLOCATION_INFO1,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2373,7 +2450,8 @@ pub mod real {
         a7: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2395,7 +2473,8 @@ pub mod real {
         a6: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2413,7 +2492,8 @@ pub mod real {
         a2: windows::Win32::Graphics::Direct3D12::D3D12_CPU_DESCRIPTOR_HANDLE,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2436,7 +2516,8 @@ pub mod real {
         a7: *mut u64,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2454,7 +2535,8 @@ pub mod real {
         a2: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2470,7 +2552,8 @@ pub mod real {
         a1: windows::Win32::Graphics::Direct3D12::D3D12_SHADER_CACHE_CONTROL_FLAGS,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2488,7 +2571,8 @@ pub mod real {
         a3: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2512,7 +2596,8 @@ pub mod real {
         a9: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2534,7 +2619,8 @@ pub mod real {
         a8: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2555,7 +2641,8 @@ pub mod real {
         a7: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2570,7 +2657,8 @@ pub mod real {
         a1: windows::Win32::Graphics::Direct3D12::D3D12_CPU_DESCRIPTOR_HANDLE,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .base__
@@ -2589,7 +2677,8 @@ pub mod real {
         a6: *mut windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_ALLOCATION_INFO1,
     ) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .base__
                 .GetResourceAllocationInfo3)(inner, a0, a1, a2, a3, a4, a5, a6)
@@ -2604,7 +2693,8 @@ pub mod real {
         a3: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
                 .base__
                 .OpenExistingHeapFromAddress1)(inner, a0, a1, a2, a3)
         }
@@ -2620,8 +2710,11 @@ pub mod real {
         a5: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
-                .CreateRootSignatureFromSubobjectInLibrary)(inner, a0, a1, a2, a3, a4, a5)
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl)))
+                .CreateRootSignatureFromSubobjectInLibrary)(
+                inner, a0, a1, a2, a3, a4, a5
+            )
         }
     }
 }
@@ -3156,15 +3249,15 @@ unsafe extern "system" fn CreateStateObject<T: Device12Methods>(
 }
 unsafe extern "system" fn GetRaytracingAccelerationStructurePrebuildInfo<T: Device12Methods>(
     this: *mut c_void,
-    a0: *const windows::Win32::Graphics::Direct3D12::D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS,
-    a1: *mut windows::Win32::Graphics::Direct3D12::D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO,
+    a0: * const windows :: Win32 :: Graphics :: Direct3D12 :: D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS,
+    a1: * mut windows :: Win32 :: Graphics :: Direct3D12 :: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO,
 ) {
     unsafe { (*(this as *const T)).GetRaytracingAccelerationStructurePrebuildInfo(a0, a1) }
 }
 unsafe extern "system" fn CheckDriverMatchingIdentifier<T: Device12Methods>(
     this: *mut c_void,
     a0: windows::Win32::Graphics::Direct3D12::D3D12_SERIALIZED_DATA_TYPE,
-    a1: *const windows::Win32::Graphics::Direct3D12::D3D12_SERIALIZED_DATA_DRIVER_MATCHING_IDENTIFIER,
+    a1: * const windows :: Win32 :: Graphics :: Direct3D12 :: D3D12_SERIALIZED_DATA_DRIVER_MATCHING_IDENTIFIER,
 ) -> windows::Win32::Graphics::Direct3D12::D3D12_DRIVER_MATCHING_IDENTIFIER_STATUS {
     unsafe { (*(this as *const T)).CheckDriverMatchingIdentifier(a0, a1) }
 }
@@ -3287,7 +3380,9 @@ unsafe extern "system" fn CreateCommittedResource3<T: Device12Methods>(
     a8: *const windows::core::GUID,
     a9: *mut *mut core::ffi::c_void,
 ) -> windows::core::HRESULT {
-    unsafe { (*(this as *const T)).CreateCommittedResource3(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9) }
+    unsafe {
+        (*(this as *const T)).CreateCommittedResource3(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)
+    }
 }
 unsafe extern "system" fn CreatePlacedResource2<T: Device12Methods>(
     this: *mut c_void,
@@ -3353,7 +3448,9 @@ unsafe extern "system" fn CreateRootSignatureFromSubobjectInLibrary<T: Device12M
     a4: *const windows::core::GUID,
     a5: *mut *mut core::ffi::c_void,
 ) -> windows::core::HRESULT {
-    unsafe { (*(this as *const T)).CreateRootSignatureFromSubobjectInLibrary(a0, a1, a2, a3, a4, a5) }
+    unsafe {
+        (*(this as *const T)).CreateRootSignatureFromSubobjectInLibrary(a0, a1, a2, a3, a4, a5)
+    }
 }
 
 #[allow(clippy::let_and_return)] // Uniform post-call interception in generated methods.
@@ -3464,7 +3561,9 @@ unsafe impl Device12Methods for crate::d3d12::Object {
             crate::d3d12::wrap_output(result, a1, a2);
             if result.is_ok() {
                 crate::d3d12::shaders::graphics(a0);
-                crate::d3d12::pipelines::created(self.data.id, a2, || crate::d3d12::pipelines::graphics(a0));
+                crate::d3d12::pipelines::created(self.data.id, a2, || {
+                    crate::d3d12::pipelines::graphics(a0)
+                });
             }
             result
         }
@@ -3481,7 +3580,9 @@ unsafe impl Device12Methods for crate::d3d12::Object {
             crate::d3d12::wrap_output(result, a1, a2);
             if result.is_ok() {
                 crate::d3d12::shaders::compute(a0);
-                crate::d3d12::pipelines::created(self.data.id, a2, || crate::d3d12::pipelines::compute(a0));
+                crate::d3d12::pipelines::created(self.data.id, a2, || {
+                    crate::d3d12::pipelines::compute(a0)
+                });
             }
             result
         }
@@ -3733,8 +3834,16 @@ unsafe impl Device12Methods for crate::d3d12::Object {
         a6: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            let result =
-                real::CreatePlacedResource(self.real(), crate::d3d12::unwrap(a0), a1, a2, a3, a4, a5, a6);
+            let result = real::CreatePlacedResource(
+                self.real(),
+                crate::d3d12::unwrap(a0),
+                a1,
+                a2,
+                a3,
+                a4,
+                a5,
+                a6,
+            );
             crate::d3d12::wrap_output(result, a5, a6);
             if result.is_ok() {
                 crate::d3d12::values::created_resource(
@@ -3778,7 +3887,8 @@ unsafe impl Device12Methods for crate::d3d12::Object {
         a4: *mut windows::Win32::Foundation::HANDLE,
     ) -> windows::core::HRESULT {
         unsafe {
-            let result = real::CreateSharedHandle(self.real(), crate::d3d12::unwrap(a0), a1, a2, a3, a4);
+            let result =
+                real::CreateSharedHandle(self.real(), crate::d3d12::unwrap(a0), a1, a2, a3, a4);
             result
         }
     }
@@ -3805,7 +3915,11 @@ unsafe impl Device12Methods for crate::d3d12::Object {
             result
         }
     }
-    unsafe fn MakeResident(&self, a0: u32, a1: *const *mut core::ffi::c_void) -> windows::core::HRESULT {
+    unsafe fn MakeResident(
+        &self,
+        a0: u32,
+        a1: *const *mut core::ffi::c_void,
+    ) -> windows::core::HRESULT {
         unsafe {
             let mapped1 = crate::d3d12::inputs::objects(a1, a0);
             let result = real::MakeResident(self.real(), a0, mapped1.ptr());
@@ -3879,7 +3993,8 @@ unsafe impl Device12Methods for crate::d3d12::Object {
         a3: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            let result = real::CreateCommandSignature(self.real(), a0, crate::d3d12::unwrap(a1), a2, a3);
+            let result =
+                real::CreateCommandSignature(self.real(), a0, crate::d3d12::unwrap(a1), a2, a3);
             crate::d3d12::wrap_output(result, a2, a3);
             if result.is_ok() {
                 crate::d3d12::values::created_command_signature(self.data.id, a3, a0, a1);
@@ -3898,7 +4013,16 @@ unsafe impl Device12Methods for crate::d3d12::Object {
         a6: *mut windows::Win32::Graphics::Direct3D12::D3D12_SUBRESOURCE_TILING,
     ) {
         unsafe {
-            real::GetResourceTiling(self.real(), crate::d3d12::unwrap(a0), a1, a2, a3, a4, a5, a6);
+            real::GetResourceTiling(
+                self.real(),
+                crate::d3d12::unwrap(a0),
+                a1,
+                a2,
+                a3,
+                a4,
+                a5,
+                a6,
+            );
         }
     }
     unsafe fn GetAdapterLuid(&self, a0: *mut windows::Win32::Foundation::LUID) {
@@ -3938,7 +4062,8 @@ unsafe impl Device12Methods for crate::d3d12::Object {
     ) -> windows::core::HRESULT {
         unsafe {
             let mapped0 = crate::d3d12::inputs::objects(a0, a2);
-            let result = real::SetEventOnMultipleFenceCompletion(self.real(), mapped0.ptr(), a1, a2, a3, a4);
+            let result =
+                real::SetEventOnMultipleFenceCompletion(self.real(), mapped0.ptr(), a1, a2, a3, a4);
             result
         }
     }
@@ -3966,7 +4091,9 @@ unsafe impl Device12Methods for crate::d3d12::Object {
             crate::d3d12::wrap_output(result, a1, a2);
             if result.is_ok() {
                 crate::d3d12::shaders::stream(a0);
-                crate::d3d12::pipelines::created(self.data.id, a2, || crate::d3d12::pipelines::stream(a0));
+                crate::d3d12::pipelines::created(self.data.id, a2, || {
+                    crate::d3d12::pipelines::stream(a0)
+                });
             }
             result
         }
@@ -4005,8 +4132,14 @@ unsafe impl Device12Methods for crate::d3d12::Object {
     ) -> windows::core::HRESULT {
         unsafe {
             let mapped2 = crate::d3d12::inputs::objects(a2, a1);
-            let result =
-                real::EnqueueMakeResident(self.real(), a0, a1, mapped2.ptr(), crate::d3d12::unwrap(a3), a4);
+            let result = real::EnqueueMakeResident(
+                self.real(),
+                a0,
+                a1,
+                mapped2.ptr(),
+                crate::d3d12::unwrap(a3),
+                a4,
+            );
             result
         }
     }
@@ -4107,8 +4240,15 @@ unsafe impl Device12Methods for crate::d3d12::Object {
         a5: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            let result =
-                real::CreateReservedResource1(self.real(), a0, a1, a2, crate::d3d12::unwrap(a3), a4, a5);
+            let result = real::CreateReservedResource1(
+                self.real(),
+                a0,
+                a1,
+                a2,
+                crate::d3d12::unwrap(a3),
+                a4,
+                a5,
+            );
             crate::d3d12::wrap_output(result, a4, a5);
             if result.is_ok() {
                 crate::d3d12::values::created_resource(
@@ -4210,8 +4350,8 @@ unsafe impl Device12Methods for crate::d3d12::Object {
     }
     unsafe fn GetRaytracingAccelerationStructurePrebuildInfo(
         &self,
-        a0: *const windows::Win32::Graphics::Direct3D12::D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS,
-        a1: *mut windows::Win32::Graphics::Direct3D12::D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO,
+        a0: * const windows :: Win32 :: Graphics :: Direct3D12 :: D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS,
+        a1: * mut windows :: Win32 :: Graphics :: Direct3D12 :: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO,
     ) {
         unsafe {
             real::GetRaytracingAccelerationStructurePrebuildInfo(self.real(), a0, a1);
@@ -4220,7 +4360,7 @@ unsafe impl Device12Methods for crate::d3d12::Object {
     unsafe fn CheckDriverMatchingIdentifier(
         &self,
         a0: windows::Win32::Graphics::Direct3D12::D3D12_SERIALIZED_DATA_TYPE,
-        a1: *const windows::Win32::Graphics::Direct3D12::D3D12_SERIALIZED_DATA_DRIVER_MATCHING_IDENTIFIER,
+        a1: * const windows :: Win32 :: Graphics :: Direct3D12 :: D3D12_SERIALIZED_DATA_DRIVER_MATCHING_IDENTIFIER,
     ) -> windows::Win32::Graphics::Direct3D12::D3D12_DRIVER_MATCHING_IDENTIFIER_STATUS {
         unsafe {
             let result = real::CheckDriverMatchingIdentifier(self.real(), a0, a1);
@@ -4249,7 +4389,13 @@ unsafe impl Device12Methods for crate::d3d12::Object {
         unsafe {
             let mapped0 = crate::d3d12::inputs::state_object(a0);
             self.called("AddToStateObject");
-            let result = real::AddToStateObject(self.real(), mapped0.ptr(), crate::d3d12::unwrap(a1), a2, a3);
+            let result = real::AddToStateObject(
+                self.real(),
+                mapped0.ptr(),
+                crate::d3d12::unwrap(a1),
+                a2,
+                a3,
+            );
             crate::d3d12::wrap_output(result, a2, a3);
             if result.is_ok() {
                 crate::d3d12::shaders::state_object(a0);
@@ -4330,8 +4476,16 @@ unsafe impl Device12Methods for crate::d3d12::Object {
         a6: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            let result =
-                real::CreatePlacedResource1(self.real(), crate::d3d12::unwrap(a0), a1, a2, a3, a4, a5, a6);
+            let result = real::CreatePlacedResource1(
+                self.real(),
+                crate::d3d12::unwrap(a0),
+                a1,
+                a2,
+                a3,
+                a4,
+                a5,
+                a6,
+            );
             crate::d3d12::wrap_output(result, a5, a6);
             if result.is_ok() {
                 crate::d3d12::values::created_resource(
@@ -4571,7 +4725,15 @@ unsafe impl Device12Methods for crate::d3d12::Object {
         a5: *mut *mut core::ffi::c_void,
     ) -> windows::core::HRESULT {
         unsafe {
-            let result = real::CreateRootSignatureFromSubobjectInLibrary(self.real(), a0, a1, a2, a3, a4, a5);
+            let result = real::CreateRootSignatureFromSubobjectInLibrary(
+                self.real(),
+                a0,
+                a1,
+                a2,
+                a3,
+                a4,
+                a5,
+            );
             crate::d3d12::wrap_output(result, a4, a5);
             result
         }
@@ -4579,6 +4741,7 @@ unsafe impl Device12Methods for crate::d3d12::Object {
 }
 
 /// The `ID3D12Device14` vtable whose entries call `T`'s methods.
-pub const fn vtable<T: Device12Methods>() -> windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl {
+pub const fn vtable<T: Device12Methods>()
+-> windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl {
     windows::Win32::Graphics::Direct3D12::ID3D12Device14_Vtbl { base__: windows::Win32::Graphics::Direct3D12::ID3D12Device13_Vtbl { base__: windows::Win32::Graphics::Direct3D12::ID3D12Device12_Vtbl { base__: windows::Win32::Graphics::Direct3D12::ID3D12Device11_Vtbl { base__: windows::Win32::Graphics::Direct3D12::ID3D12Device10_Vtbl { base__: windows::Win32::Graphics::Direct3D12::ID3D12Device9_Vtbl { base__: windows::Win32::Graphics::Direct3D12::ID3D12Device8_Vtbl { base__: windows::Win32::Graphics::Direct3D12::ID3D12Device7_Vtbl { base__: windows::Win32::Graphics::Direct3D12::ID3D12Device6_Vtbl { base__: windows::Win32::Graphics::Direct3D12::ID3D12Device5_Vtbl { base__: windows::Win32::Graphics::Direct3D12::ID3D12Device4_Vtbl { base__: windows::Win32::Graphics::Direct3D12::ID3D12Device3_Vtbl { base__: windows::Win32::Graphics::Direct3D12::ID3D12Device2_Vtbl { base__: windows::Win32::Graphics::Direct3D12::ID3D12Device1_Vtbl { base__: windows::Win32::Graphics::Direct3D12::ID3D12Device_Vtbl { base__: windows::Win32::Graphics::Direct3D12::ID3D12Object_Vtbl { base__: windows::core::IUnknown_Vtbl { QueryInterface: QueryInterface::<T>, AddRef: AddRef::<T>, Release: Release::<T> }, GetPrivateData: GetPrivateData::<T>, SetPrivateData: SetPrivateData::<T>, SetPrivateDataInterface: SetPrivateDataInterface::<T>, SetName: SetName::<T> }, GetNodeCount: GetNodeCount::<T>, CreateCommandQueue: CreateCommandQueue::<T>, CreateCommandAllocator: CreateCommandAllocator::<T>, CreateGraphicsPipelineState: CreateGraphicsPipelineState::<T>, CreateComputePipelineState: CreateComputePipelineState::<T>, CreateCommandList: CreateCommandList::<T>, CheckFeatureSupport: CheckFeatureSupport::<T>, CreateDescriptorHeap: CreateDescriptorHeap::<T>, GetDescriptorHandleIncrementSize: GetDescriptorHandleIncrementSize::<T>, CreateRootSignature: CreateRootSignature::<T>, CreateConstantBufferView: CreateConstantBufferView::<T>, CreateShaderResourceView: CreateShaderResourceView::<T>, CreateUnorderedAccessView: CreateUnorderedAccessView::<T>, CreateRenderTargetView: CreateRenderTargetView::<T>, CreateDepthStencilView: CreateDepthStencilView::<T>, CreateSampler: CreateSampler::<T>, CopyDescriptors: CopyDescriptors::<T>, CopyDescriptorsSimple: CopyDescriptorsSimple::<T>, GetResourceAllocationInfo: GetResourceAllocationInfo::<T>, GetCustomHeapProperties: GetCustomHeapProperties::<T>, CreateCommittedResource: CreateCommittedResource::<T>, CreateHeap: CreateHeap::<T>, CreatePlacedResource: CreatePlacedResource::<T>, CreateReservedResource: CreateReservedResource::<T>, CreateSharedHandle: CreateSharedHandle::<T>, OpenSharedHandle: OpenSharedHandle::<T>, OpenSharedHandleByName: OpenSharedHandleByName::<T>, MakeResident: MakeResident::<T>, Evict: Evict::<T>, CreateFence: CreateFence::<T>, GetDeviceRemovedReason: GetDeviceRemovedReason::<T>, GetCopyableFootprints: GetCopyableFootprints::<T>, CreateQueryHeap: CreateQueryHeap::<T>, SetStablePowerState: SetStablePowerState::<T>, CreateCommandSignature: CreateCommandSignature::<T>, GetResourceTiling: GetResourceTiling::<T>, GetAdapterLuid: GetAdapterLuid::<T> }, CreatePipelineLibrary: CreatePipelineLibrary::<T>, SetEventOnMultipleFenceCompletion: SetEventOnMultipleFenceCompletion::<T>, SetResidencyPriority: SetResidencyPriority::<T> }, CreatePipelineState: CreatePipelineState::<T> }, OpenExistingHeapFromAddress: OpenExistingHeapFromAddress::<T>, OpenExistingHeapFromFileMapping: OpenExistingHeapFromFileMapping::<T>, EnqueueMakeResident: EnqueueMakeResident::<T> }, CreateCommandList1: CreateCommandList1::<T>, CreateProtectedResourceSession: CreateProtectedResourceSession::<T>, CreateCommittedResource1: CreateCommittedResource1::<T>, CreateHeap1: CreateHeap1::<T>, CreateReservedResource1: CreateReservedResource1::<T>, GetResourceAllocationInfo1: GetResourceAllocationInfo1::<T> }, CreateLifetimeTracker: CreateLifetimeTracker::<T>, RemoveDevice: RemoveDevice::<T>, EnumerateMetaCommands: EnumerateMetaCommands::<T>, EnumerateMetaCommandParameters: EnumerateMetaCommandParameters::<T>, CreateMetaCommand: CreateMetaCommand::<T>, CreateStateObject: CreateStateObject::<T>, GetRaytracingAccelerationStructurePrebuildInfo: GetRaytracingAccelerationStructurePrebuildInfo::<T>, CheckDriverMatchingIdentifier: CheckDriverMatchingIdentifier::<T> }, SetBackgroundProcessingMode: SetBackgroundProcessingMode::<T> }, AddToStateObject: AddToStateObject::<T>, CreateProtectedResourceSession1: CreateProtectedResourceSession1::<T> }, GetResourceAllocationInfo2: GetResourceAllocationInfo2::<T>, CreateCommittedResource2: CreateCommittedResource2::<T>, CreatePlacedResource1: CreatePlacedResource1::<T>, CreateSamplerFeedbackUnorderedAccessView: CreateSamplerFeedbackUnorderedAccessView::<T>, GetCopyableFootprints1: GetCopyableFootprints1::<T> }, CreateShaderCacheSession: CreateShaderCacheSession::<T>, ShaderCacheControl: ShaderCacheControl::<T>, CreateCommandQueue1: CreateCommandQueue1::<T> }, CreateCommittedResource3: CreateCommittedResource3::<T>, CreatePlacedResource2: CreatePlacedResource2::<T>, CreateReservedResource2: CreateReservedResource2::<T> }, CreateSampler2: CreateSampler2::<T> }, GetResourceAllocationInfo3: GetResourceAllocationInfo3::<T> }, OpenExistingHeapFromAddress1: OpenExistingHeapFromAddress1::<T> }, CreateRootSignatureFromSubobjectInLibrary: CreateRootSignatureFromSubobjectInLibrary::<T> }
 }

@@ -61,7 +61,8 @@ pub mod real {
         a2: u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugDevice1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugDevice1_Vtbl)))
                 .SetDebugParameter)(inner, a0, a1, a2)
         }
     }
@@ -73,7 +74,8 @@ pub mod real {
         a2: u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugDevice1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugDevice1_Vtbl)))
                 .GetDebugParameter)(inner, a0, a1, a2)
         }
     }
@@ -83,7 +85,8 @@ pub mod real {
         a0: windows::Win32::Graphics::Direct3D12::D3D12_RLDO_FLAGS,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugDevice1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12DebugDevice1_Vtbl)))
                 .ReportLiveDeviceObjects)(inner, a0)
         }
     }

@@ -207,7 +207,8 @@ pub mod real {
     /// `SetMessageCountLimit` on the real object.
     pub unsafe fn SetMessageCountLimit(inner: *mut c_void, a0: u64) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .SetMessageCountLimit)(inner, a0)
         }
@@ -215,7 +216,8 @@ pub mod real {
     /// `ClearStoredMessages` on the real object.
     pub unsafe fn ClearStoredMessages(inner: *mut c_void) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .ClearStoredMessages)(inner)
         }
@@ -228,7 +230,8 @@ pub mod real {
         a2: *mut usize,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .GetMessage)(inner, a0, a1, a2)
         }
@@ -236,7 +239,8 @@ pub mod real {
     /// `GetNumMessagesAllowedByStorageFilter` on the real object.
     pub unsafe fn GetNumMessagesAllowedByStorageFilter(inner: *mut c_void) -> u64 {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .GetNumMessagesAllowedByStorageFilter)(inner)
         }
@@ -244,7 +248,8 @@ pub mod real {
     /// `GetNumMessagesDeniedByStorageFilter` on the real object.
     pub unsafe fn GetNumMessagesDeniedByStorageFilter(inner: *mut c_void) -> u64 {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .GetNumMessagesDeniedByStorageFilter)(inner)
         }
@@ -252,7 +257,8 @@ pub mod real {
     /// `GetNumStoredMessages` on the real object.
     pub unsafe fn GetNumStoredMessages(inner: *mut c_void) -> u64 {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .GetNumStoredMessages)(inner)
         }
@@ -260,7 +266,8 @@ pub mod real {
     /// `GetNumStoredMessagesAllowedByRetrievalFilter` on the real object.
     pub unsafe fn GetNumStoredMessagesAllowedByRetrievalFilter(inner: *mut c_void) -> u64 {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .GetNumStoredMessagesAllowedByRetrievalFilter)(inner)
         }
@@ -268,7 +275,8 @@ pub mod real {
     /// `GetNumMessagesDiscardedByMessageCountLimit` on the real object.
     pub unsafe fn GetNumMessagesDiscardedByMessageCountLimit(inner: *mut c_void) -> u64 {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .GetNumMessagesDiscardedByMessageCountLimit)(inner)
         }
@@ -276,7 +284,8 @@ pub mod real {
     /// `GetMessageCountLimit` on the real object.
     pub unsafe fn GetMessageCountLimit(inner: *mut c_void) -> u64 {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .GetMessageCountLimit)(inner)
         }
@@ -287,7 +296,8 @@ pub mod real {
         a0: *const windows::Win32::Graphics::Direct3D12::D3D12_INFO_QUEUE_FILTER,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .AddStorageFilterEntries)(inner, a0)
         }
@@ -299,7 +309,8 @@ pub mod real {
         a1: *mut usize,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .GetStorageFilter)(inner, a0, a1)
         }
@@ -307,7 +318,8 @@ pub mod real {
     /// `ClearStorageFilter` on the real object.
     pub unsafe fn ClearStorageFilter(inner: *mut c_void) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .ClearStorageFilter)(inner)
         }
@@ -315,7 +327,8 @@ pub mod real {
     /// `PushEmptyStorageFilter` on the real object.
     pub unsafe fn PushEmptyStorageFilter(inner: *mut c_void) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .PushEmptyStorageFilter)(inner)
         }
@@ -323,7 +336,8 @@ pub mod real {
     /// `PushCopyOfStorageFilter` on the real object.
     pub unsafe fn PushCopyOfStorageFilter(inner: *mut c_void) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .PushCopyOfStorageFilter)(inner)
         }
@@ -334,7 +348,8 @@ pub mod real {
         a0: *const windows::Win32::Graphics::Direct3D12::D3D12_INFO_QUEUE_FILTER,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .PushStorageFilter)(inner, a0)
         }
@@ -342,7 +357,8 @@ pub mod real {
     /// `PopStorageFilter` on the real object.
     pub unsafe fn PopStorageFilter(inner: *mut c_void) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .PopStorageFilter)(inner)
         }
@@ -350,7 +366,8 @@ pub mod real {
     /// `GetStorageFilterStackSize` on the real object.
     pub unsafe fn GetStorageFilterStackSize(inner: *mut c_void) -> u32 {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .GetStorageFilterStackSize)(inner)
         }
@@ -361,7 +378,8 @@ pub mod real {
         a0: *const windows::Win32::Graphics::Direct3D12::D3D12_INFO_QUEUE_FILTER,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .AddRetrievalFilterEntries)(inner, a0)
         }
@@ -373,7 +391,8 @@ pub mod real {
         a1: *mut usize,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .GetRetrievalFilter)(inner, a0, a1)
         }
@@ -381,7 +400,8 @@ pub mod real {
     /// `ClearRetrievalFilter` on the real object.
     pub unsafe fn ClearRetrievalFilter(inner: *mut c_void) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .ClearRetrievalFilter)(inner)
         }
@@ -389,7 +409,8 @@ pub mod real {
     /// `PushEmptyRetrievalFilter` on the real object.
     pub unsafe fn PushEmptyRetrievalFilter(inner: *mut c_void) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .PushEmptyRetrievalFilter)(inner)
         }
@@ -397,7 +418,8 @@ pub mod real {
     /// `PushCopyOfRetrievalFilter` on the real object.
     pub unsafe fn PushCopyOfRetrievalFilter(inner: *mut c_void) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .PushCopyOfRetrievalFilter)(inner)
         }
@@ -408,7 +430,8 @@ pub mod real {
         a0: *const windows::Win32::Graphics::Direct3D12::D3D12_INFO_QUEUE_FILTER,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .PushRetrievalFilter)(inner, a0)
         }
@@ -416,7 +439,8 @@ pub mod real {
     /// `PopRetrievalFilter` on the real object.
     pub unsafe fn PopRetrievalFilter(inner: *mut c_void) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .PopRetrievalFilter)(inner)
         }
@@ -424,7 +448,8 @@ pub mod real {
     /// `GetRetrievalFilterStackSize` on the real object.
     pub unsafe fn GetRetrievalFilterStackSize(inner: *mut c_void) -> u32 {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .GetRetrievalFilterStackSize)(inner)
         }
@@ -438,7 +463,8 @@ pub mod real {
         a3: windows::core::PCSTR,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .AddMessage)(inner, a0, a1, a2, a3)
         }
@@ -450,7 +476,8 @@ pub mod real {
         a1: windows::core::PCSTR,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .AddApplicationMessage)(inner, a0, a1)
         }
@@ -462,7 +489,8 @@ pub mod real {
         a1: windows::core::BOOL,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .SetBreakOnCategory)(inner, a0, a1)
         }
@@ -474,7 +502,8 @@ pub mod real {
         a1: windows::core::BOOL,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .SetBreakOnSeverity)(inner, a0, a1)
         }
@@ -486,7 +515,8 @@ pub mod real {
         a1: windows::core::BOOL,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .SetBreakOnID)(inner, a0, a1)
         }
@@ -497,7 +527,8 @@ pub mod real {
         a0: windows::Win32::Graphics::Direct3D12::D3D12_MESSAGE_CATEGORY,
     ) -> windows::core::BOOL {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .GetBreakOnCategory)(inner, a0)
         }
@@ -508,7 +539,8 @@ pub mod real {
         a0: windows::Win32::Graphics::Direct3D12::D3D12_MESSAGE_SEVERITY,
     ) -> windows::core::BOOL {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .GetBreakOnSeverity)(inner, a0)
         }
@@ -519,7 +551,8 @@ pub mod real {
         a0: windows::Win32::Graphics::Direct3D12::D3D12_MESSAGE_ID,
     ) -> windows::core::BOOL {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .GetBreakOnID)(inner, a0)
         }
@@ -527,7 +560,8 @@ pub mod real {
     /// `SetMuteDebugOutput` on the real object.
     pub unsafe fn SetMuteDebugOutput(inner: *mut c_void, a0: windows::core::BOOL) {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .SetMuteDebugOutput)(inner, a0)
         }
@@ -535,7 +569,8 @@ pub mod real {
     /// `GetMuteDebugOutput` on the real object.
     pub unsafe fn GetMuteDebugOutput(inner: *mut c_void) -> windows::core::BOOL {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .base__
                 .GetMuteDebugOutput)(inner)
         }
@@ -549,14 +584,16 @@ pub mod real {
         a3: *mut u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .RegisterMessageCallback)(inner, a0, a1, a2, a3)
         }
     }
     /// `UnregisterMessageCallback` on the real object.
     pub unsafe fn UnregisterMessageCallback(inner: *mut c_void, a0: u32) -> windows::core::HRESULT {
         unsafe {
-            ((*(*(inner as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
+            ((*(*(inner
+                as *const *const windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl)))
                 .UnregisterMessageCallback)(inner, a0)
         }
     }
@@ -596,10 +633,14 @@ unsafe extern "system" fn GetMessage<T: Info12Methods>(
 ) -> windows::core::HRESULT {
     unsafe { (*(this as *const T)).GetMessage(a0, a1, a2) }
 }
-unsafe extern "system" fn GetNumMessagesAllowedByStorageFilter<T: Info12Methods>(this: *mut c_void) -> u64 {
+unsafe extern "system" fn GetNumMessagesAllowedByStorageFilter<T: Info12Methods>(
+    this: *mut c_void,
+) -> u64 {
     unsafe { (*(this as *const T)).GetNumMessagesAllowedByStorageFilter() }
 }
-unsafe extern "system" fn GetNumMessagesDeniedByStorageFilter<T: Info12Methods>(this: *mut c_void) -> u64 {
+unsafe extern "system" fn GetNumMessagesDeniedByStorageFilter<T: Info12Methods>(
+    this: *mut c_void,
+) -> u64 {
     unsafe { (*(this as *const T)).GetNumMessagesDeniedByStorageFilter() }
 }
 unsafe extern "system" fn GetNumStoredMessages<T: Info12Methods>(this: *mut c_void) -> u64 {
@@ -749,10 +790,15 @@ unsafe extern "system" fn GetBreakOnID<T: Info12Methods>(
 ) -> windows::core::BOOL {
     unsafe { (*(this as *const T)).GetBreakOnID(a0) }
 }
-unsafe extern "system" fn SetMuteDebugOutput<T: Info12Methods>(this: *mut c_void, a0: windows::core::BOOL) {
+unsafe extern "system" fn SetMuteDebugOutput<T: Info12Methods>(
+    this: *mut c_void,
+    a0: windows::core::BOOL,
+) {
     unsafe { (*(this as *const T)).SetMuteDebugOutput(a0) }
 }
-unsafe extern "system" fn GetMuteDebugOutput<T: Info12Methods>(this: *mut c_void) -> windows::core::BOOL {
+unsafe extern "system" fn GetMuteDebugOutput<T: Info12Methods>(
+    this: *mut c_void,
+) -> windows::core::BOOL {
     unsafe { (*(this as *const T)).GetMuteDebugOutput() }
 }
 unsafe extern "system" fn RegisterMessageCallback<T: Info12Methods>(
@@ -1057,7 +1103,8 @@ unsafe impl Info12Methods for crate::d3d12::Object {
         a3: *mut u32,
     ) -> windows::core::HRESULT {
         unsafe {
-            let result = real::RegisterMessageCallback(self.real(), a0, a1, crate::d3d12::unwrap(a2), a3);
+            let result =
+                real::RegisterMessageCallback(self.real(), a0, a1, crate::d3d12::unwrap(a2), a3);
             result
         }
     }
@@ -1070,7 +1117,8 @@ unsafe impl Info12Methods for crate::d3d12::Object {
 }
 
 /// The `ID3D12InfoQueue1` vtable whose entries call `T`'s methods.
-pub const fn vtable<T: Info12Methods>() -> windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl {
+pub const fn vtable<T: Info12Methods>()
+-> windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl {
     windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue1_Vtbl {
         base__: windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue_Vtbl {
             base__: windows::core::IUnknown_Vtbl {
@@ -1084,8 +1132,11 @@ pub const fn vtable<T: Info12Methods>() -> windows::Win32::Graphics::Direct3D12:
             GetNumMessagesAllowedByStorageFilter: GetNumMessagesAllowedByStorageFilter::<T>,
             GetNumMessagesDeniedByStorageFilter: GetNumMessagesDeniedByStorageFilter::<T>,
             GetNumStoredMessages: GetNumStoredMessages::<T>,
-            GetNumStoredMessagesAllowedByRetrievalFilter: GetNumStoredMessagesAllowedByRetrievalFilter::<T>,
-            GetNumMessagesDiscardedByMessageCountLimit: GetNumMessagesDiscardedByMessageCountLimit::<T>,
+            GetNumStoredMessagesAllowedByRetrievalFilter:
+                GetNumStoredMessagesAllowedByRetrievalFilter::<T>,
+            GetNumMessagesDiscardedByMessageCountLimit: GetNumMessagesDiscardedByMessageCountLimit::<
+                T,
+            >,
             GetMessageCountLimit: GetMessageCountLimit::<T>,
             AddStorageFilterEntries: AddStorageFilterEntries::<T>,
             GetStorageFilter: GetStorageFilter::<T>,

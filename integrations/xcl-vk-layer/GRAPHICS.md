@@ -1,15 +1,15 @@
 # Native graphics capture and replay
 
-The explicit Signum layer captures pointer-free image/view creation, graphics
+The explicit Occam layer captures pointer-free image/view creation, graphics
 pipeline state, shader objects, dynamic rendering scopes, push constants and draws.
-`SIGNUM_GRAPHICS=1` opts into native staging copies. LOAD inputs are copied before
+`OCCAM_GRAPHICS=1` opts into native staging copies. LOAD inputs are copied before
 rendering; color/depth checkpoints are copied after rendering, with layouts
 restored. The common fence scheduler reads retained staging only on completion.
 Repeated overlapping submissions are rejected by that scheduler, not silently
 treated as independent snapshots. Journal reset/free/device teardown releases
 recording-owned staging while its device is still alive.
 
-`signum_graphics::replay(path, event_id)` rebuilds a captured scope. The ID is the
+`occam_vk_graphics::replay(path, event_id)` rebuilds a captured scope. The ID is the
 SQLite `events.id` of `graphicsCheckpoint`, not its journal sequence or a dispatch
 ID. It recreates image storage, shaders, pipeline/layout state and recorded draws;
 LOAD uses the original input snapshot matched by command, scope and submission.
@@ -20,18 +20,18 @@ not a whole-frame verdict. The frame backend reuses `replay::Gpu` and
 
 ## Reproduction
 
-Build with `cargo build -p signum-graphics --example verify_graphics`. Capture the unchanged
+Build with `cargo build -p occam-vk-graphics --example verify_graphics`. Capture the unchanged
 xcl-vk-runtime test `tests::pipelines_dynamic_rendering_shader_object_and_cache`
 from pinned xcl-vk commit `016ce285e440540adc9b34b9190cc3853e28d50a`, using the normal
-Signum capture launcher and `SIGNUM_GRAPHICS=1`. The test executes both a graphics
+Occam capture launcher and `OCCAM_GRAPHICS=1`. The test executes both a graphics
 pipeline and a shader object, with different push colors.
 
-Enable `SIGNUM_VALIDATE=1` for replay. This explicitly loads
+Enable `OCCAM_VALIDATE=1` for replay. This explicitly loads
 `VK_LAYER_KHRONOS_validation`, installs a debug callback and fails on validation
 errors. On this desktop its manifest is in
-`C:/Users/kalmarv/VulkanSDK/1.4.363.0/Bin`; set `VK_LAYER_PATH` there for replay.
+`$VULKAN_SDK/Bin`; set `VK_LAYER_PATH` there for replay.
 Replay prints `validation=on|off` alongside the number of bytes distinguished by
-the no-draw control. It does not load Signum's capture layer for replay.
+the no-draw control. It does not load Occam's capture layer for replay.
 
 ```powershell
 target/debug/examples/verify_graphics.exe CAPTURE.sqlite CHECKPOINT_EVENT_ID
@@ -47,7 +47,7 @@ part of the native product or tracked repository.
 The original pristine runtime test passed under the native explicit layer.
 Capture: `sg-graphics/.local/features.sqlite`, SHA256
 `205F9285560DBD4178B9AFF27C18C0D69644DA4ED503500D9CCD52472AF7C093`.
-Recorder: `signum/.local/release-device-features/signum_layer.dll`, SHA256
+Recorder: `occam/.local/release-device-features/occam_vk_layer.dll`, SHA256
 `A2106F29407AF5FDA3E66087B540A032466F0F412D0A2687724476F113339C87`.
 
 | Checkpoint | Workload | Result with validation | Bytes differing from no-draw control |
