@@ -25,7 +25,7 @@ use windows::core::{GUID, Interface};
 use crate::log::log;
 use crate::settings::{Uploads, settings};
 
-/// The private-data key of the number locum gives each object, with the number of the capture that last described
+/// The private-data key of the number occam gives each object, with the number of the capture that last described
 /// it: `[id, capture]`.
 pub const ID_KEY: GUID = GUID::from_u128(0x6c6f_6375_6d00_4a5e_9d1b_7a2f_8c3e_0002);
 
@@ -357,7 +357,7 @@ pub unsafe fn created(
     }
 }
 
-/// The number of a resource locum did not see created (a swap chain's buffers, a shared resource), registering it.
+/// The number of a resource occam did not see created (a swap chain's buffers, a shared resource), registering it.
 pub fn id_of(resource: &ID3D11Resource) -> u64 {
     let child: ID3D11DeviceChild = resource.cast().expect("a resource is a device child");
     if let Some((id, _)) = id_on(&child) {

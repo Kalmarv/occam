@@ -17,13 +17,13 @@ const REVIEWED: &str = include_str!("../../copy-xor.json");
 fn manifest() -> Option<&'static Value> {
     static M: OnceLock<Option<Value>> = OnceLock::new();
     M.get_or_init(|| {
-        let path = std::env::var_os("SIGNUM_COMPUTE_MANIFEST")?;
+        let path = std::env::var_os("OCCAM_COMPUTE_MANIFEST")?;
         let value = std::fs::read(path)
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
         let reviewed: Value = serde_json::from_str(REVIEWED).unwrap();
         if value.as_ref() != Some(&reviewed) {
-            eprintln!("Signum compute: manifest must exactly match the reviewed copy_xor contract");
+            eprintln!("Occam compute: manifest must exactly match the reviewed copy_xor contract");
             return None;
         }
         value
@@ -97,7 +97,7 @@ fn gap(object: u64, reason: impl std::fmt::Display) {
         object,
         &json!({"reason":reason.to_string()}),
     );
-    eprintln!("Signum compute capture gap: {reason}");
+    eprintln!("Occam compute capture gap: {reason}");
 }
 fn blob(key: &str) -> Result<Vec<u8>> {
     let db = super::store().lock().unwrap_or_else(|p| p.into_inner());
@@ -843,7 +843,7 @@ pub(super) fn submitted(queue: vk::Queue, commands: &[vk::CommandBuffer]) {
                 let id = db.record_dispatch_with_contract(&dispatch, manifest().unwrap())?;
                 db.event("compute_capture",capture.command,&json!({"dispatch":id,"command_buffer":capture.command,"generation":capture.generation,"command_sequence":dispatch.command,"queue":queue_id,"submit_sequence":dispatch.submission,"completion":"private-fence"}))?;
                 eprintln!(
-                    "Signum layer captured dispatch {id} from command {} submit {}",
+                    "Occam layer captured dispatch {id} from command {} submit {}",
                     dispatch.command, dispatch.submission
                 );
                 Ok(())

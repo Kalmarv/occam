@@ -1,15 +1,15 @@
 //! What a device makes (buffers, textures, views, shaders, states, queries, command lists) is the runtime's own
-//! object, not wrapped: locum sees each one made, and what is done with it passes through the context. The one way
+//! object, not wrapped: occam sees each one made, and what is done with it passes through the context. The one way
 //! out is back to the device. `GetDevice` on a texture would hand out the real device, and what the game then made
-//! with that, locum would not see, nor would the device be the one the game holds.
+//! with that, occam would not see, nor would the device be the one the game holds.
 //!
-//! So in each table the runtime's children use, the slots that hand out a parent are pointed at locum's functions,
-//! which call the runtime's and give locum's wrapper of what it returned ([`crate::dxgi::give`]): `GetDevice` of
+//! So in each table the runtime's children use, the slots that hand out a parent are pointed at occam's functions,
+//! which call the runtime's and give occam's wrapper of what it returned ([`crate::dxgi::give`]): `GetDevice` of
 //! `ID3D11DeviceChild`; `GetParent` and `GetDevice` of the DXGI faces of a resource; and a class linkage's two ways to
 //! a class instance, a child it makes itself. A table belongs to a class of the runtime and serves every object of it,
 //! so each is changed once, the first time an object of the class comes past, and what is handed out is only changed
-//! for a device locum wrapped: these slots give an object locum already wrapped as its face and leave the rest
-//! alone ([`crate::dxgi::give_known`]), save an output locum handed out, whose adapter it wraps if it must.
+//! for a device occam wrapped: these slots give an object occam already wrapped as its face and leave the rest
+//! alone ([`crate::dxgi::give_known`]), save an output occam handed out, whose adapter it wraps if it must.
 
 use core::ffi::c_void;
 use std::collections::HashMap;
@@ -39,7 +39,7 @@ const LINKAGE_CREATE_INSTANCE: usize =
 /// The runtime's function each changed slot held, by the slot's address.
 static ORIGINALS: RwLock<Option<HashMap<usize, usize>>> = RwLock::new(None);
 
-/// Points slot `slot` of `object`'s table at `hook`, unless it already is (or the table is locum's own).
+/// Points slot `slot` of `object`'s table at `hook`, unless it already is (or the table is occam's own).
 unsafe fn patch(object: *mut c_void, slot: usize, hook: usize) {
     let table = unsafe { *(object as *const *mut usize) };
     let at = unsafe { table.add(slot) };
@@ -68,7 +68,7 @@ unsafe fn patch(object: *mut c_void, slot: usize, hook: usize) {
     let _ = unsafe { VirtualProtect(at.cast(), SLOT, old, &mut changed) };
 }
 
-/// The runtime's function in slot `slot` of `this`'s table, before locum changed it.
+/// The runtime's function in slot `slot` of `this`'s table, before occam changed it.
 unsafe fn original(this: *mut c_void, slot: usize) -> Option<usize> {
     let at = unsafe { (*(this as *const *const usize)).add(slot) } as usize;
     ORIGINALS
@@ -79,15 +79,15 @@ unsafe fn original(this: *mut c_void, slot: usize) -> Option<usize> {
         .copied()
 }
 
-/// Whether `table` is one of locum's (a wrapper of its own, not a runtime object).
+/// Whether `table` is one of occam's (a wrapper of its own, not a runtime object).
 fn ours(table: *const c_void) -> bool {
-    static LOCUM: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    let locum =
-        *LOCUM.get_or_init(|| crate::system::module_of(ours as *const c_void).map_or(0, |m| m.0 as usize));
-    crate::system::module_of(table).is_some_and(|m| m.0 as usize == locum)
+    static HOOK_MOD: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let occam =
+        *HOOK_MOD.get_or_init(|| crate::system::module_of(ours as *const c_void).map_or(0, |m| m.0 as usize));
+    crate::system::module_of(table).is_some_and(|m| m.0 as usize == occam)
 }
 
-/// Sees an object the device made: from now on its class's way back to the device gives locum's device.
+/// Sees an object the device made: from now on its class's way back to the device gives occam's device.
 ///
 /// # Safety
 /// `object` must be null or a live COM object.
@@ -127,11 +127,11 @@ pub unsafe fn adopt(object: *mut c_void) {
     }
 }
 
-/// The private-data key that marks an output locum handed out.
+/// The private-data key that marks an output occam handed out.
 const HANDED_OUT: GUID = GUID::from_u128(0x6c6f_6375_6d00_4a5e_9d1b_7a2f_8c3e_0004);
 
-/// Sees a DXGI output (the runtime's, not wrapped) locum hands out: from now on its way back to the adapter gives
-/// locum's, wrapped then if it was not yet. An output of the runtime's own (of a device it made without locum) shares
+/// Sees a DXGI output (the runtime's, not wrapped) occam hands out: from now on its way back to the adapter gives
+/// occam's, wrapped then if it was not yet. An output of the runtime's own (of a device it made without occam) shares
 /// the table, and its way back stays the runtime's: the mark tells the two apart.
 ///
 /// # Safety
@@ -146,7 +146,7 @@ pub unsafe fn adopt_output(output: *mut c_void) {
     unsafe { patch(output, DXGI_GET_PARENT, dxgi_get_parent as *const () as usize) };
 }
 
-/// Whether `object` is an output locum handed out ([`adopt_output`]).
+/// Whether `object` is an output occam handed out ([`adopt_output`]).
 unsafe fn handed_out(object: *mut c_void) -> bool {
     let Some(object) = (unsafe { IDXGIObject::from_raw_borrowed(&object) }) else {
         return false;

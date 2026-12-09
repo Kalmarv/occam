@@ -1,18 +1,18 @@
-//! Buffers locum's copies read by implicit promotion. A copy inside an application's list (an acceleration
+//! Buffers occam's copies read by implicit promotion. A copy inside an application's list (an acceleration
 //! structure build's inputs, an ExecuteIndirect's argument records, a DispatchRays' shader tables) reads a buffer
 //! the list's own barriers have not moved as it is: a buffer begins each ExecuteCommandLists in COMMON, and the
 //! list's uses of it promote it to read states, which the copy's COPY_SOURCE joins. The application does not know
 //! of that COPY_SOURCE, so where it next moves the buffer it names the before-state without it, which the runtime
-//! rejects. Locum moves it back first:
+//! rejects. Occam moves it back first:
 //!
 //! - inside the list, right before the application's next transition of it: from that transition's before-state
 //!   with COPY_SOURCE to the before-state;
-//! - where the list leaves it so (no transition of its own after the copy), in a list of locum's submitted before
+//! - where the list leaves it so (no transition of its own after the copy), in a list of occam's submitted before
 //!   the next list of the same ExecuteCommandLists that moves it, likewise: buffers do not decay to COMMON between
 //!   the lists of one call.
 //!
 //! A buffer an earlier list of the same call left in a state of its own (by a transition) is not promoted: the copy
-//! needs COPY_SOURCE joined to that state, which a list of locum's submitted before the copying list does (and the
+//! needs COPY_SOURCE joined to that state, which a list of occam's submitted before the copying list does (and the
 //! copying list's later transition from that state, or the next list's, is settled as above).
 //!
 //! An upload buffer is always in GENERIC_READ, which holds COPY_SOURCE: it needs none of this.
@@ -32,7 +32,7 @@ const END_ONLY: u64 = 2;
 /// D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY.
 const BEGIN_ONLY: u64 = 1;
 
-/// A transition of a buffer locum makes: `resource`, `subresource`, from `before` to `after`.
+/// A transition of a buffer occam makes: `resource`, `subresource`, from `before` to `after`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Move {
     pub resource: u64,
@@ -59,7 +59,7 @@ fn transitions(a: &Value) -> impl Iterator<Item = (u64, u32, i32, i32, bool)> + 
     })
 }
 
-/// What locum moves right before ResourceBarrier `a` is recorded into a list recorded as `recording`: each promoted
+/// What occam moves right before ResourceBarrier `a` is recorded into a list recorded as `recording`: each promoted
 /// buffer the barrier first moves, from its before-state with COPY_SOURCE to it. Each is settled.
 pub fn settling(recording: &mut model::Recording, a: &Value) -> Vec<Move> {
     let mut out = Vec::new();
@@ -121,7 +121,7 @@ pub unsafe fn settle(recording: &mut model::Recording, real: *mut c_void, a: &Va
     }
 }
 
-/// What locum moves between the lists of one ExecuteCommandLists (`lists`, each with its place in the
+/// What occam moves between the lists of one ExecuteCommandLists (`lists`, each with its place in the
 /// application's array, in order), by the place of the list it is moved before: see the module's documentation.
 pub fn between(lists: &[(usize, &model::List)]) -> Vec<(usize, Vec<Move>)> {
     // The state the call's lists so far left each buffer in by a transition of their own, and the buffers they left

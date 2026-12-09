@@ -1,5 +1,5 @@
 {
-  "kind": "signum.copy_xor_u32.v1",
+  "kind": "occam.copy_xor_u32.v1",
   "shader_blake3": "65b16b5c1be6313f05276a4ec5f08c826a3e8009d400826b30cb48fe8e7a56fc",
   "entry": "main",
   "push_size": 24,

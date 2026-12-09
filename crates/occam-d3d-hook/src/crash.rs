@@ -61,9 +61,9 @@ fn prepare(rvas: &[usize]) -> Result<(), String> {
         .as_millis();
     let name = format!("crash-{pid}-{stamp}");
     let path = dir.join(format!("{name}.dmp"));
-    let request_name = format!("Local\\locum-{name}-request");
-    let ready_name = format!("Local\\locum-{name}-ready");
-    let listening_name = format!("Local\\locum-{name}-listening");
+    let request_name = format!("Local\\occam-{name}-request");
+    let ready_name = format!("Local\\occam-{name}-ready");
+    let listening_name = format!("Local\\occam-{name}-listening");
     let module = unsafe { GetModuleHandleW(None) }.map_err(|e| e.to_string())?;
     let mut info = MODULEINFO::default();
     unsafe {
@@ -105,8 +105,15 @@ fn prepare(rvas: &[usize]) -> Result<(), String> {
     // Keep diagnostics outside the fault path. All files and the helper are prepared now.
     let started = (|| {
         let log = std::fs::File::create(dir.join(format!("{name}-helper.log")))?;
-        Command::new(dumper)
-            .creation_flags(CREATE_NO_WINDOW.0)
+        let mut cmd = Command::new(dumper);
+        if dumper
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("occam"))
+        {
+            cmd.arg("d3d");
+        }
+        cmd.creation_flags(CREATE_NO_WINDOW.0)
             .arg("dump")
             .arg("--pid")
             .arg(pid.to_string())
@@ -205,11 +212,11 @@ mod tests {
         }
     }
 
-    /// Run in a child process only, with LOCUM_DIR/settings.txt naming the newly built CLI.
+    /// Run in a child process only, with OCCAM_DIR/settings.txt naming the newly built CLI.
     #[test]
-    #[ignore = "CPU subprocess fixture controlled by LOCUM_CRASH_TEST_MODE; may terminate process"]
+    #[ignore = "CPU subprocess fixture controlled by OCCAM_CRASH_TEST_MODE; may terminate process"]
     fn probe() {
-        let mode = std::env::var("LOCUM_CRASH_TEST_MODE").expect("subprocess fixture only");
+        let mode = std::env::var("OCCAM_CRASH_TEST_MODE").expect("subprocess fixture only");
         let base = unsafe { GetModuleHandleW(None) }.unwrap().0 as usize;
         unsafe { SetUnhandledExceptionFilter(Some(prior)) };
         // A separately allocated marker proves the dump includes ordinary heap contents.
@@ -237,7 +244,7 @@ mod tests {
             return;
         }
         if mode.starts_with("handled") {
-            // Run after locum's first-chance observer, then recover by skipping the fault instruction.
+            // Run after occam's first-chance observer, then recover by skipping the fault instruction.
             assert!(!unsafe { AddVectoredExceptionHandler(0, Some(handled)) }.is_null());
         }
         if mode == "replaced" {

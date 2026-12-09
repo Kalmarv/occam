@@ -1,7 +1,7 @@
-//! The slim shader set (`oracles.corpus.general/slim`) through what locum reads of the programs it captures and
+//! The slim shader set (`oracles.corpus.general/slim`) through what occam reads of the programs it captures and
 //! replays: every DXBC and DXIL program's container parses and its reflection reads, as the replay and the in-game
 //! output tracking read them, and a root signature a container holds reads. The set's Direct3D 9 programs are counted
-//! and not read: locum wraps Direct3D 11 and 12, whose programs are DXBC and DXIL. Skips where the set is not
+//! and not read: occam wraps Direct3D 11 and 12, whose programs are DXBC and DXIL. Skips where the set is not
 //! configured.
 mod inputs;
 
@@ -16,7 +16,7 @@ use occam_d3d_capture::{dxbc, rdef};
 /// The set's programs by family, as primase-testdata records it (0.2.2 on).
 const PROGRAMS: [(&str, usize); 3] = [("d3d9", 557), ("dxbc", 3_671), ("dxil", 4_059)];
 
-/// What locum read of a program: where its reflection came from (`RDEF`, its declarations when it has none, the
+/// What occam read of a program: where its reflection came from (`RDEF`, its declarations when it has none, the
 /// `STAT` or `DXIL` module), or `root signature alone` for a container holding nothing else; an error names the
 /// part it could not read.
 fn read(family: &str, code: &[u8]) -> Result<&'static str, String> {
@@ -89,7 +89,7 @@ fn slim_programs_parse_and_reflect() {
             file.strip_suffix(&format!(".{family}")).map(|_| (family, name))
         })
         .collect();
-    // The programs Microsoft's own tools refuse: the only ones locum may refuse too.
+    // The programs Microsoft's own tools refuse: the only ones occam may refuse too.
     let refused =
         String::from_utf8(tree.read("microsoft-refused.tsv").expect("microsoft-refused.tsv")).unwrap();
     let refused: BTreeSet<&str> = refused
@@ -145,7 +145,7 @@ fn slim_programs_parse_and_reflect() {
         .collect();
     assert!(
         unexpected.is_empty(),
-        "{} programs Microsoft's tools read and locum does not: {unexpected:#?}",
+        "{} programs Microsoft's tools read and occam does not: {unexpected:#?}",
         unexpected.len()
     );
 }

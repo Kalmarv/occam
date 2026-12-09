@@ -199,9 +199,9 @@ fn system_create() -> CreateDevice {
         .unwrap()
 }
 
-/// What locum's `D3D12CreateDevice` does: the system's, its device wrapped. (The export itself, linked into the test
+/// What occam's `D3D12CreateDevice` does: the system's, its device wrapped. (The export itself, linked into the test
 /// executable, would bring the stand-ins' export names with it.)
-unsafe extern "system" fn locum_create(
+unsafe extern "system" fn occam_create(
     adapter: *mut c_void,
     level: windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL,
     iid: *const GUID,
@@ -212,12 +212,12 @@ unsafe extern "system" fn locum_create(
     hr
 }
 
-/// Through locum, the counts and lifetimes a game sees are the runtime's own.
+/// Through occam, the counts and lifetimes a game sees are the runtime's own.
 #[test]
 fn counts_and_lifetimes_are_the_runtimes() {
     let native = unsafe { lifetimes(system_create()) };
-    let ours = unsafe { lifetimes(locum_create) };
-    assert_eq!(ours, native, "through locum, against the runtime alone");
+    let ours = unsafe { lifetimes(occam_create) };
+    assert_eq!(ours, native, "through occam, against the runtime alone");
     crate::faces::bury();
 }
 
@@ -256,7 +256,7 @@ fn removal_probe() {
             .unwrap();
         let factory = IDXGIFactory4::from_raw(raw);
         let adapter: IDXGIAdapter = factory.EnumWarpAdapter().unwrap();
-        locum_create(
+        occam_create(
             adapter.as_raw(),
             D3D_FEATURE_LEVEL_11_0,
             &ID3D12Device::IID,
@@ -335,7 +335,7 @@ fn armed_list_probe() {
             .unwrap();
         let factory = IDXGIFactory4::from_raw(raw);
         let adapter: IDXGIAdapter = factory.EnumWarpAdapter().unwrap();
-        locum_create(
+        occam_create(
             adapter.as_raw(),
             D3D_FEATURE_LEVEL_11_0,
             &ID3D12Device::IID,
@@ -495,7 +495,7 @@ fn taken_over_device_probe() {
     use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
     use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC};
     use windows::Win32::Graphics::Dxgi::*;
-    let root = std::env::temp_dir().join(format!("locum-taken-over-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("occam-taken-over-{}", std::process::id()));
     unsafe {
         let mut raw = core::ptr::null_mut();
         crate::CreateDXGIFactory2(0, &IDXGIFactory4::IID, &mut raw)
@@ -503,7 +503,7 @@ fn taken_over_device_probe() {
             .unwrap();
         let factory = IDXGIFactory4::from_raw(raw);
         let adapter: IDXGIAdapter = factory.EnumWarpAdapter().unwrap();
-        locum_create(
+        occam_create(
             adapter.as_raw(),
             D3D_FEATURE_LEVEL_11_0,
             &ID3D12Device::IID,
@@ -612,7 +612,7 @@ fn taken_over_device_probe() {
 /// its own: arming changes what every other test's lists do.
 #[test]
 fn lists_reset_between_two_frames_of_a_series_are_instrumented() {
-    let root = std::env::temp_dir().join(format!("locum-series-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("occam-series-{}", std::process::id()));
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -620,7 +620,7 @@ fn lists_reset_between_two_frames_of_a_series_are_instrumented() {
             "--ignored",
             "--nocapture",
         ])
-        .env("LOCUM_DIR", &root)
+        .env("OCCAM_DIR", &root)
         .output()
         .unwrap();
     let _ = std::fs::remove_dir_all(&root);
@@ -651,7 +651,7 @@ unsafe extern "system" fn taken_luid(this: *mut c_void, out: *mut windows::Win32
 fn series_probe() {
     use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
     use windows::Win32::Graphics::Dxgi::*;
-    let root = crate::log::folder().expect("LOCUM_DIR");
+    let root = crate::log::folder().expect("OCCAM_DIR");
     unsafe {
         let mut raw = core::ptr::null_mut();
         crate::CreateDXGIFactory2(0, &IDXGIFactory4::IID, &mut raw)
@@ -659,7 +659,7 @@ fn series_probe() {
             .unwrap();
         let factory = IDXGIFactory4::from_raw(raw);
         let adapter: IDXGIAdapter = factory.EnumWarpAdapter().unwrap();
-        locum_create(
+        occam_create(
             adapter.as_raw(),
             D3D_FEATURE_LEVEL_11_0,
             &ID3D12Device::IID,

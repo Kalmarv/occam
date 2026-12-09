@@ -5,7 +5,7 @@
 //! its subresources. Buffers (vertices, indices) are keyed as their bytes, and so are programs (shader containers):
 //! a capture keeps each program's bytecode whole.
 //!
-//! The index knows nothing of games: an extractor adds what it reads under names of its choosing (`locum-cli index`
+//! The index knows nothing of games: an extractor adds what it reads under names of its choosing (`occam d3d index`
 //! adds loose DDS files; a game's own reader adds what is inside its archives).
 
 use std::path::Path;
@@ -437,7 +437,7 @@ mod tests {
 
     #[test]
     fn a_texture_is_found_whole_and_by_mip() {
-        let path = std::env::temp_dir().join(format!("locum-index-test-{}.db", std::process::id()));
+        let path = std::env::temp_dir().join(format!("occam-index-test-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let t = dds::Texture {
             format: 87,
@@ -512,7 +512,7 @@ mod tests {
 
     #[test]
     fn a_listed_key_names_a_buffer() {
-        let path = std::env::temp_dir().join(format!("locum-index-keys-{}.db", std::process::id()));
+        let path = std::env::temp_dir().join(format!("occam-index-keys-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let bytes = b"a mesh's vertices";
         {
@@ -555,7 +555,7 @@ mod tests {
 
     #[test]
     fn a_reflection_kept_outside_the_bytecode_is_read_back_by_key() {
-        let path = std::env::temp_dir().join(format!("locum-index-programs-{}.db", std::process::id()));
+        let path = std::env::temp_dir().join(format!("occam-index-programs-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let code = b"DXBC a program stripped of RDEF";
         // a line as unity-formats' program_keys writes it, `space` left out

@@ -16,7 +16,7 @@ use windows::core::PCWSTR;
 
 use crate::db::Module;
 
-/// The address range of the module this code is in (locum's own), whose frames stacks leave out.
+/// The address range of the module this code is in (occam's own), whose frames stacks leave out.
 fn own_range() -> (u64, u64) {
     static RANGE: OnceLock<(u64, u64)> = OnceLock::new();
     *RANGE.get_or_init(|| {
@@ -43,8 +43,8 @@ fn own_range() -> (u64, u64) {
     })
 }
 
-/// The return addresses of the calling thread's stack, innermost first, without locum's own frames: the first
-/// address is in the code that called into locum.
+/// The return addresses of the calling thread's stack, innermost first, without occam's own frames: the first
+/// address is in the code that called into occam.
 pub fn capture() -> Vec<u64> {
     let mut frames = [core::ptr::null_mut::<c_void>(); 48];
     let n = unsafe { RtlCaptureStackBackTrace(1, &mut frames, None) } as usize;

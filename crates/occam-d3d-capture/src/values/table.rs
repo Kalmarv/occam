@@ -1,7 +1,7 @@
 //! `table.txt`: what a game's values and actions are, written by you for one executable. One definition per line,
 //! `#` starts a comment:
 //!
-//! - `exe sha256 HEX`: the table is for that executable only; locum refuses it for any other;
+//! - `exe sha256 HEX`: the table is for that executable only; occam refuses it for any other;
 //! - `code NAME = PATTERN [+N | -N]`: the address of the one match of a byte pattern (hex bytes, `??` any byte) in
 //!   the executable's code sections, plus or minus N;
 //! - `global NAME = PATTERN @ AT END`: the address a RIP-relative operand in the match refers to: its 32-bit

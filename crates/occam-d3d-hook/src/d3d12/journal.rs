@@ -26,7 +26,7 @@ pub static RESET_COST: Counter = Counter::new(6);
 
 pub fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("LOCUM_D3D12_JOURNAL").as_deref() != Ok("off"))
+    *ENABLED.get_or_init(|| std::env::var("OCCAM_D3D12_JOURNAL").as_deref() != Ok("off"))
 }
 
 pub struct Data {
@@ -693,7 +693,7 @@ pub unsafe fn submit(
         .get(&queue.id)
         .and_then(|o| o.description["type"].as_i64())
         .unwrap_or(0) as i32;
-    // The armed frame this submission belongs to. The state is let go while locum asks the real device for something
+    // The armed frame this submission belongs to. The state is let go while occam asks the real device for something
     // (see below) and taken again after: it is still this submission's frame if the number is the same.
     let number = s.capture.as_ref().map(|live| live.number);
     // The first-use and upload copies to make before these lists, and where their results go.
@@ -968,7 +968,7 @@ pub unsafe fn submit(
         });
     }
     let results = capture.as_ref().map(|live| live.results.clone());
-    // Everything from here on records locum's own lists on the real device, or runs them on the real queue: without
+    // Everything from here on records occam's own lists on the real device, or runs them on the real queue: without
     // the state, as above. The Present that closes the capture waits for this submission (see [`present`]).
     drop(s);
     if let Some((range_copies, copies, snapshots, results)) = before {
@@ -978,14 +978,14 @@ pub unsafe fn submit(
         UPLOAD_COST.add(upload_start, 0);
     }
     let continued = unsafe { super::passes::ends(&mut submitted, &executed) };
-    // Buffers locum's copies promoted, moved between the lists (see [`super::promoted`]).
+    // Buffers occam's copies promoted, moved between the lists (see [`super::promoted`]).
     let placed: Vec<(usize, &model::List)> = ordinals_of
         .iter()
         .copied()
         .zip(lists.iter().map(|l| &**l))
         .collect();
     // Instances given as arrays of pointers, gathered right after their lists (see [`super::gather`]), before
-    // anything locum moves before the next list.
+    // anything occam moves before the next list.
     let gathers = super::rays::gathers(&placed);
     let moves = super::promoted::between(&placed);
     if !gathers.is_empty() || !moves.is_empty() {
@@ -1013,7 +1013,7 @@ pub unsafe fn submit(
                 .and_then(|d| unsafe { submitted.moves_before(d, at, &m) })
             {
                 crate::log::log!(
-                    "D3D12: submission {id}: the buffers locum's copies promoted are not moved back before list {at}: {why}"
+                    "D3D12: submission {id}: the buffers occam's copies promoted are not moved back before list {at}: {why}"
                 );
             }
         }
@@ -1293,7 +1293,7 @@ fn first_uses(
                     // that read it would be reading freed memory, so this is most likely a slot it never reads.
                     "destroyed before the submission that names it (a stale descriptor)"
                 } else {
-                    "no description: locum did not see its creation"
+                    "no description: occam did not see its creation"
                 };
                 failed.push((
                     resource,
@@ -1339,7 +1339,7 @@ fn first_uses(
         } else if layout.is_none() {
             Some(format!("format {format} has no canonical layout"))
         } else if texture && !simultaneous && !states.tracked(resource) {
-            Some("its state is unknown: no creation locum saw".to_string())
+            Some("its state is unknown: no creation occam saw".to_string())
         } else {
             None
         };
@@ -1941,7 +1941,7 @@ pub fn present(frame_number: u64, presented: Option<u64>) {
             );
         }
         capture.meta("name", path.file_name().unwrap_or_default().to_string_lossy());
-        capture.meta("locum", env!("CARGO_PKG_VERSION"));
+        capture.meta("occam", env!("CARGO_PKG_VERSION"));
         capture.meta("frame", frame_number);
         capture.meta("pid", std::process::id());
         if let Some(id) = presented {

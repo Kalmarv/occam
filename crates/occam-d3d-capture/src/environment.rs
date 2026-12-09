@@ -45,9 +45,9 @@ pub struct Environment {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub d3d12: Option<Runtime>,
     /// The Direct3D and DXGI DLLs a replay loaded from outside the system folder, by name: a translation layer
-    /// (DXVK's `d3d11.dll` and `dxgi.dll`, vkd3d-proton's `d3d12.dll`) that `locum-cli conform` put beside it, and
-    /// the modules they forward exports to (locum's stand-ins forward to `locum.dll`), wherever those came from. Not
-    /// probed at capture, where locum's own stand-ins have these names.
+    /// (DXVK's `d3d11.dll` and `dxgi.dll`, vkd3d-proton's `d3d12.dll`) that `occam d3d conform` put beside it, and
+    /// the modules they forward exports to (occam's stand-ins forward to `occam_d3d_hook.dll`), wherever those came from. Not
+    /// probed at capture, where occam's own stand-ins have these names.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub layers: BTreeMap<String, Layer>,
 }
@@ -362,7 +362,7 @@ fn module(path: String) -> Found {
 }
 
 /// The user-mode driver the kernel names for the adapter with `luid` and `api`, or why it names none. The thunks are
-/// looked up in gdi32 when called: locum's `d3d11.dll` exports the same names (the system's does), so linking them
+/// looked up in gdi32 when called: occam's `d3d11.dll` exports the same names (the system's does), so linking them
 /// would define them twice.
 fn umd(luid: LUID, api: Api) -> Result<Found, String> {
     type Open = unsafe extern "system" fn(*mut D3DKMT_OPENADAPTERFROMLUID) -> NTSTATUS;
@@ -438,7 +438,7 @@ fn loaded(name: &str) -> Result<Found, String> {
 /// A file's version (its fixed file version) as `a.b.c.d`, from its version resource with the file mapped as data.
 /// Not through `GetFileVersionInfoW`: in a process whose manifest does not declare Windows 10, it gives Windows' own
 /// files the Windows version that process is shown, and capture and replay are different processes. D3D12Core.dll
-/// 10.0.26100.9549 read 6.2.26100.9549 in locum-cli and the smoke fixture, and 10.0.26100.9549 in Motor Town
+/// 10.0.26100.9549 read 6.2.26100.9549 in occam d3d and the smoke fixture, and 10.0.26100.9549 in Motor Town
 /// (2026-11-05). None when the file has no version resource (the smoke fixtures have none); why not, when it cannot
 /// be read.
 pub fn version(path: &Path) -> Result<Option<String>, String> {
@@ -676,7 +676,7 @@ fn layer(name: &str, system: &str) -> Option<Layer> {
     Some(layer)
 }
 
-/// The modules `module` forwards exports to, by file name (`locum.dll` for `locum.CreateDXGIFactory2`), from its
+/// The modules `module` forwards exports to, by file name (`occam_d3d_hook.dll` for `occam.CreateDXGIFactory2`), from its
 /// export directory as mapped.
 ///
 /// # Safety

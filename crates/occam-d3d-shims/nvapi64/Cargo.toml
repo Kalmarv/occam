@@ -1,6 +1,6 @@
 [package]
 name = "occam-d3d-shim-nvapi64"
-description = "nvapi64.dll for locum's Direct3D 12 games: exports nothing, so the game finds no NVAPI."
+description = "nvapi64.dll for occam's Direct3D 12 games: exports nothing, so the game finds no NVAPI."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -16,7 +16,7 @@ fn config() -> Option<&'static Config> {
     static CONFIG: OnceLock<Option<Config>> = OnceLock::new();
     CONFIG
         .get_or_init(|| {
-            let path = std::env::var_os("SIGNUM_DESCRIPTOR_MANIFEST")?;
+            let path = std::env::var_os("OCCAM_DESCRIPTOR_MANIFEST")?;
             let result = (|| -> Result<Config> {
                 let bytes = std::fs::read(path)?;
                 let manifest: LayerManifest = serde_json::from_slice(&bytes)?;
@@ -32,8 +32,8 @@ fn config() -> Option<&'static Config> {
                     manifest.writer.input_size > 0 && manifest.writer.input_size <= 1024 * 1024,
                     "invalid writer input size"
                 );
-                let identity = std::env::var("SIGNUM_CAPTURE_ID")
-                    .context("descriptor capture requires SIGNUM_CAPTURE_ID")?;
+                let identity = std::env::var("OCCAM_CAPTURE_ID")
+                    .context("descriptor capture requires OCCAM_CAPTURE_ID")?;
                 ensure!(!identity.is_empty(), "empty capture identity");
                 Ok(Config {
                     manifest,
@@ -44,7 +44,7 @@ fn config() -> Option<&'static Config> {
             match result {
                 Ok(c) => Some(c),
                 Err(e) => {
-                    eprintln!("Signum descriptor manifest: {e:#}");
+                    eprintln!("Occam descriptor manifest: {e:#}");
                     None
                 }
             }
@@ -124,7 +124,7 @@ fn stored(hash: &str) -> Result<Vec<u8>> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
-        .context("no Signum store")?
+        .context("no Occam store")?
         .get_blob(hash)
 }
 fn object(s: &State, kind: &str, id: u64) -> Result<Value> {
@@ -968,6 +968,6 @@ fn finish(p: &Pending, submission: u64) -> Result<()> {
     });
     let id = sg::record(store, &capture)?;
     store.event("descriptor-capture-identity",id as u64,&json!({"capture":id,"capture_id":p.config.identity,"manifest":p.config.hash,"through_sequence":submission,"entrypoint":"Vulkan loader layer","executable":std::env::current_exe().ok().map(|p|p.to_string_lossy().into_owned())}))?;
-    eprintln!("Signum normal-layer descriptor event {id}: checkpoint and consumed GPU descriptors captured");
+    eprintln!("Occam normal-layer descriptor event {id}: checkpoint and consumed GPU descriptors captured");
     Ok(())
 }

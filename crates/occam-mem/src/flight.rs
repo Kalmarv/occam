@@ -159,7 +159,7 @@ where
     F: FnMut(usize, TimelineReport) -> Result<(), String>,
 {
     let freq = qpc_frequency();
-    let name = format!("locum_flight_{}_{}", std::process::id(), qpc_now() & 0xFFFF_FFFF);
+    let name = format!("occam_flight_{}_{}", std::process::id(), qpc_now() & 0xFFFF_FFFF);
     let mut warnings = Vec::new();
 
     // Pre-snapshot modules while target is live so we can still symbolize if target crashes/exits!

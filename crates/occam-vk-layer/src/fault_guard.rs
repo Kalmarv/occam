@@ -1,4 +1,4 @@
-//! Zero-bloat Vulkan flight-recorder & GPU fault guard (`SIGNUM_FAULT_GUARD=1`).
+//! Zero-bloat Vulkan flight-recorder & GPU fault guard (`OCCAM_FAULT_GUARD=1`).
 //!
 //! Auto-enables `VK_NV_device_diagnostic_checkpoints` and `VK_EXT_device_fault`,
 //! stamps enter/leave 64-bit hardware breadcrumbs around GPU operations, tracks live
@@ -11,7 +11,7 @@
 use crate::{command_dispatch, device_dispatch, next_device_proc, next_instance_proc, queue_dispatch};
 use ash::vk::{self, Handle};
 use occam_fault::{
-    decode_checkpoint_marker, encode_checkpoint_marker, format::format_summary,
+    encode_checkpoint_marker, format::format_summary,
     report::{
         RawDeviceFault, RawFaultAddress, RawFaultVendorInfo, RawQueueCheckpoint,
         RawQueueCheckpoints,
@@ -23,14 +23,26 @@ use std::{
     ffi::{c_char, c_void, CStr},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex, OnceLock,
+        Arc, Mutex, OnceLock, RwLock,
     },
 };
+
+/// When false (`OCCAM_FAULT_CHECKPOINTS=submits`), skip per-draw/dispatch `vkCmdSetCheckpointNV`
+/// calls to reduce CPU/command-buffer overhead on draw-heavy frames while keeping op recording
+/// and `VK_EXT_device_fault` VA reverse-lookup active.
+fn per_op_checkpoints() -> bool {
+    static PER_OP: OnceLock<bool> = OnceLock::new();
+    *PER_OP.get_or_init(|| {
+        !std::env::var("OCCAM_FAULT_CHECKPOINTS")
+            .ok()
+            .is_some_and(|v| v.eq_ignore_ascii_case("submits") || v.eq_ignore_ascii_case("off"))
+    })
+}
 
 pub fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        std::env::var_os("OCCAM_FAULT_GUARD").or_else(|| std::env::var_os("SIGNUM_FAULT_GUARD"))
+        std::env::var_os("OCCAM_FAULT_GUARD")
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
     })
 }
@@ -39,7 +51,7 @@ pub fn enabled() -> bool {
 /// (bypassing full SQLite journaling and unsupported-command JSON recording).
 pub fn exclusive_mode() -> bool {
     static EXCLUSIVE: OnceLock<bool> = OnceLock::new();
-    *EXCLUSIVE.get_or_init(|| enabled() && std::env::var_os("OCCAM_DB").or_else(|| std::env::var_os("SIGNUM_DB")).is_none())
+    *EXCLUSIVE.get_or_init(|| enabled() && std::env::var_os("OCCAM_DB").is_none())
 }
 
 fn recorder() -> std::sync::MutexGuard<'static, FlightRecorder> {
@@ -49,6 +61,28 @@ fn recorder() -> std::sync::MutexGuard<'static, FlightRecorder> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
+pub struct CachedHotFns {
+    pub cmd_bind_shaders_ext: Option<vk::PFN_vkCmdBindShadersEXT>,
+    pub cmd_push_constants2: Option<vk::PFN_vkCmdPushConstants2KHR>,
+    pub cmd_bind_descriptor_buffers_ext: Option<vk::PFN_vkCmdBindDescriptorBuffersEXT>,
+    pub cmd_dispatch_base: Option<vk::PFN_vkCmdDispatchBase>,
+    pub cmd_draw_indirect_count: Option<vk::PFN_vkCmdDrawIndirectCount>,
+    pub cmd_draw_mesh_tasks_ext: Option<vk::PFN_vkCmdDrawMeshTasksEXT>,
+    pub cmd_draw_mesh_tasks_indirect_ext: Option<vk::PFN_vkCmdDrawMeshTasksIndirectEXT>,
+    pub cmd_draw_mesh_tasks_indirect_count_ext: Option<vk::PFN_vkCmdDrawMeshTasksIndirectCountEXT>,
+    pub cmd_copy_buffer2: Option<vk::PFN_vkCmdCopyBuffer2>,
+    pub cmd_copy_image2: Option<vk::PFN_vkCmdCopyImage2>,
+    pub cmd_copy_buffer_to_image2: Option<vk::PFN_vkCmdCopyBufferToImage2>,
+    pub cmd_copy_image_to_buffer2: Option<vk::PFN_vkCmdCopyImageToBuffer2>,
+    pub cmd_blit_image2: Option<vk::PFN_vkCmdBlitImage2>,
+    pub cmd_pipeline_barrier2: Option<vk::PFN_vkCmdPipelineBarrier2>,
+    pub queue_submit2: Option<vk::PFN_vkQueueSubmit2>,
+    pub queue_present_khr: Option<vk::PFN_vkQueuePresentKHR>,
+    pub wait_semaphores: Option<vk::PFN_vkWaitSemaphores>,
+    pub acquire_next_image_khr: Option<vk::PFN_vkAcquireNextImageKHR>,
+    pub acquire_next_image2_khr: Option<vk::PFN_vkAcquireNextImage2KHR>,
+}
+
 pub struct DeviceFaultCtx {
     pub checkpoints_enabled: bool,
     pub device_fault_enabled: bool,
@@ -56,21 +90,30 @@ pub struct DeviceFaultCtx {
     pub get_queue_checkpoint_data2_nv: Option<vk::PFN_vkGetQueueCheckpointData2NV>,
     pub get_queue_checkpoint_data_nv: Option<vk::PFN_vkGetQueueCheckpointDataNV>,
     pub get_device_fault_info_ext: Option<vk::PFN_vkGetDeviceFaultInfoEXT>,
+    pub fns: CachedHotFns,
     pub queue_family_checkpoint_masks: Vec<u64>,
-    pub cmd_checkpoint_allowed: Mutex<HashMap<u64, bool>>,
+    pub cmd_checkpoint_allowed: RwLock<HashMap<u64, bool>>,
     pub pool_families: Mutex<HashMap<u64, u32>>,
     pub fault_captured: AtomicBool,
 }
 
-fn device_ctxs() -> std::sync::MutexGuard<'static, HashMap<u64, Arc<DeviceFaultCtx>>> {
-    static CTXS: OnceLock<Mutex<HashMap<u64, Arc<DeviceFaultCtx>>>> = OnceLock::new();
+fn device_ctxs_lock() -> &'static RwLock<HashMap<u64, Arc<DeviceFaultCtx>>> {
+    static CTXS: OnceLock<RwLock<HashMap<u64, Arc<DeviceFaultCtx>>>> = OnceLock::new();
     CTXS.get_or_init(Default::default)
-        .lock()
+}
+
+fn device_ctxs_write() -> std::sync::RwLockWriteGuard<'static, HashMap<u64, Arc<DeviceFaultCtx>>> {
+    device_ctxs_lock()
+        .write()
         .unwrap_or_else(|e| e.into_inner())
 }
 
 fn get_device_ctx(device: vk::Device) -> Option<Arc<DeviceFaultCtx>> {
-    device_ctxs().get(&device.as_raw()).cloned()
+    device_ctxs_lock()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&device.as_raw())
+        .cloned()
 }
 
 pub struct PreparedDeviceCreate {
@@ -280,6 +323,55 @@ pub unsafe fn on_device_created(
             None
         };
 
+    let load_either = |a: &CStr, b: &CStr| load(a).or_else(|| load(b));
+    let fns = CachedHotFns {
+        cmd_bind_shaders_ext: load(c"vkCmdBindShadersEXT").map(|f| std::mem::transmute(f)),
+        cmd_push_constants2: load_either(c"vkCmdPushConstants2", c"vkCmdPushConstants2KHR")
+            .map(|f| std::mem::transmute(f)),
+        cmd_bind_descriptor_buffers_ext: load(c"vkCmdBindDescriptorBuffersEXT")
+            .map(|f| std::mem::transmute(f)),
+        cmd_dispatch_base: load_either(c"vkCmdDispatchBase", c"vkCmdDispatchBaseKHR")
+            .map(|f| std::mem::transmute(f)),
+        cmd_draw_indirect_count: load_either(
+            c"vkCmdDrawIndirectCount",
+            c"vkCmdDrawIndirectCountKHR",
+        )
+        .map(|f| std::mem::transmute(f)),
+        cmd_draw_mesh_tasks_ext: load(c"vkCmdDrawMeshTasksEXT").map(|f| std::mem::transmute(f)),
+        cmd_draw_mesh_tasks_indirect_ext: load(c"vkCmdDrawMeshTasksIndirectEXT")
+            .map(|f| std::mem::transmute(f)),
+        cmd_draw_mesh_tasks_indirect_count_ext: load(c"vkCmdDrawMeshTasksIndirectCountEXT")
+            .map(|f| std::mem::transmute(f)),
+        cmd_copy_buffer2: load_either(c"vkCmdCopyBuffer2", c"vkCmdCopyBuffer2KHR")
+            .map(|f| std::mem::transmute(f)),
+        cmd_copy_image2: load_either(c"vkCmdCopyImage2", c"vkCmdCopyImage2KHR")
+            .map(|f| std::mem::transmute(f)),
+        cmd_copy_buffer_to_image2: load_either(
+            c"vkCmdCopyBufferToImage2",
+            c"vkCmdCopyBufferToImage2KHR",
+        )
+        .map(|f| std::mem::transmute(f)),
+        cmd_copy_image_to_buffer2: load_either(
+            c"vkCmdCopyImageToBuffer2",
+            c"vkCmdCopyImageToBuffer2KHR",
+        )
+        .map(|f| std::mem::transmute(f)),
+        cmd_blit_image2: load_either(c"vkCmdBlitImage2", c"vkCmdBlitImage2KHR")
+            .map(|f| std::mem::transmute(f)),
+        cmd_pipeline_barrier2: load_either(
+            c"vkCmdPipelineBarrier2",
+            c"vkCmdPipelineBarrier2KHR",
+        )
+        .map(|f| std::mem::transmute(f)),
+        queue_submit2: load_either(c"vkQueueSubmit2", c"vkQueueSubmit2KHR")
+            .map(|f| std::mem::transmute(f)),
+        queue_present_khr: load(c"vkQueuePresentKHR").map(|f| std::mem::transmute(f)),
+        wait_semaphores: load_either(c"vkWaitSemaphores", c"vkWaitSemaphoresKHR")
+            .map(|f| std::mem::transmute(f)),
+        acquire_next_image_khr: load(c"vkAcquireNextImageKHR").map(|f| std::mem::transmute(f)),
+        acquire_next_image2_khr: load(c"vkAcquireNextImage2KHR").map(|f| std::mem::transmute(f)),
+    };
+
     let ctx = Arc::new(DeviceFaultCtx {
         checkpoints_enabled: prepared.checkpoints_enabled && cmd_set_checkpoint_nv.is_some(),
         device_fault_enabled: prepared.device_fault_enabled && get_device_fault_info_ext.is_some(),
@@ -287,8 +379,9 @@ pub unsafe fn on_device_created(
         get_queue_checkpoint_data2_nv,
         get_queue_checkpoint_data_nv,
         get_device_fault_info_ext,
+        fns,
         queue_family_checkpoint_masks: prepared.queue_family_checkpoint_masks.clone(),
-        cmd_checkpoint_allowed: Mutex::new(HashMap::new()),
+        cmd_checkpoint_allowed: RwLock::new(HashMap::new()),
         pool_families: Mutex::new(HashMap::new()),
         fault_captured: AtomicBool::new(false),
     });
@@ -304,11 +397,11 @@ pub unsafe fn on_device_created(
         checkpoints_enabled: ctx.checkpoints_enabled,
         device_fault_enabled: ctx.device_fault_enabled,
     });
-    device_ctxs().insert(device.as_raw(), ctx);
+    device_ctxs_write().insert(device.as_raw(), ctx);
 }
 
 pub fn on_device_destroyed(device: vk::Device) {
-    device_ctxs().remove(&device.as_raw());
+    device_ctxs_write().remove(&device.as_raw());
     recorder().unregister_device(device.as_raw());
 }
 
@@ -346,7 +439,7 @@ pub fn on_command_buffers_allocated(
             };
             let mut map = ctx
                 .cmd_checkpoint_allowed
-                .lock()
+                .write()
                 .unwrap_or_else(|e| e.into_inner());
             for c in cmds {
                 map.insert(c.as_raw(), ok);
@@ -363,7 +456,7 @@ pub fn on_command_buffers_freed(device: vk::Device, cmds: &[vk::CommandBuffer]) 
     if let Some(ctx) = get_device_ctx(device) {
         let mut map = ctx
             .cmd_checkpoint_allowed
-            .lock()
+            .write()
             .unwrap_or_else(|e| e.into_inner());
         for c in cmds {
             map.remove(&c.as_raw());
@@ -498,8 +591,6 @@ pub unsafe fn on_device_lost(device: vk::Device, trigger_api: &str, trigger_queu
             }
         }
 
-        // Keep decoded marker check sanity-logged if needed; pass raw entries to report builder.
-        let _ = decode_checkpoint_marker(0);
         raw_queues.push(RawQueueCheckpoints {
             queue: qm.handle,
             family: Some(qm.family),
@@ -555,11 +646,14 @@ unsafe fn next_fn<T: Copy>(device: vk::Device, name: &CStr) -> Option<T> {
 
 #[inline]
 fn checkpoint_fn_for_cmd(device: vk::Device, cmd: vk::CommandBuffer) -> Option<vk::PFN_vkCmdSetCheckpointNV> {
+    if !per_op_checkpoints() {
+        return None;
+    }
     let ctx = get_device_ctx(device)?;
     let set_cp = ctx.cmd_set_checkpoint_nv?;
     let allowed = ctx
         .cmd_checkpoint_allowed
-        .lock()
+        .read()
         .unwrap_or_else(|e| e.into_inner())
         .get(&cmd.as_raw())
         .copied()
@@ -1143,7 +1237,7 @@ unsafe extern "system" fn fg_vkCmdBindShadersEXT(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = next_fn::<vk::PFN_vkCmdBindShadersEXT>(d.table.handle(), c"vkCmdBindShadersEXT")
+    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_bind_shaders_ext)
     else {
         return;
     };
@@ -1189,7 +1283,7 @@ unsafe fn push_constants2_impl(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = next_fn::<vk::PFN_vkCmdPushConstants2KHR>(d.table.handle(), name) else {
+    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_push_constants2).or_else(|| next_fn::<vk::PFN_vkCmdPushConstants2KHR>(d.table.handle(), name)) else {
         return;
     };
     if !info.is_null() {
@@ -1224,10 +1318,7 @@ unsafe extern "system" fn fg_vkCmdBindDescriptorBuffersEXT(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = next_fn::<vk::PFN_vkCmdBindDescriptorBuffersEXT>(
-        d.table.handle(),
-        c"vkCmdBindDescriptorBuffersEXT",
-    ) else {
+    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_bind_descriptor_buffers_ext) else {
         return;
     };
     let addrs: Vec<u64> = slice(infos, count).iter().map(|i| i.address).collect();
@@ -1293,7 +1384,7 @@ unsafe fn dispatch_base_impl(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = next_fn::<vk::PFN_vkCmdDispatchBase>(d.table.handle(), name) else {
+    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_dispatch_base) else {
         return;
     };
     stamp_and_run(
@@ -1448,7 +1539,7 @@ unsafe fn draw_indirect_count_impl(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = next_fn::<vk::PFN_vkCmdDrawIndirectCount>(d.table.handle(), name) else {
+    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_draw_indirect_count) else {
         return;
     };
     let kind = if indexed {
@@ -1573,7 +1664,7 @@ unsafe extern "system" fn fg_vkCmdDrawMeshTasksEXT(
         return;
     };
     let Some(f) =
-        next_fn::<vk::PFN_vkCmdDrawMeshTasksEXT>(d.table.handle(), c"vkCmdDrawMeshTasksEXT")
+        get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_draw_mesh_tasks_ext)
     else {
         return;
     };
@@ -1595,10 +1686,7 @@ unsafe extern "system" fn fg_vkCmdDrawMeshTasksIndirectEXT(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = next_fn::<vk::PFN_vkCmdDrawMeshTasksIndirectEXT>(
-        d.table.handle(),
-        c"vkCmdDrawMeshTasksIndirectEXT",
-    ) else {
+    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_draw_mesh_tasks_indirect_ext) else {
         return;
     };
     stamp_and_run(
@@ -1626,10 +1714,7 @@ unsafe extern "system" fn fg_vkCmdDrawMeshTasksIndirectCountEXT(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = next_fn::<vk::PFN_vkCmdDrawMeshTasksIndirectCountEXT>(
-        d.table.handle(),
-        c"vkCmdDrawMeshTasksIndirectCountEXT",
-    ) else {
+    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_draw_mesh_tasks_indirect_count_ext) else {
         return;
     };
     stamp_and_run(
@@ -1681,7 +1766,7 @@ unsafe fn copy_buffer2_impl(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = next_fn::<vk::PFN_vkCmdCopyBuffer2>(d.table.handle(), name) else {
+    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_copy_buffer2) else {
         return;
     };
     let i = &*info;
@@ -1747,7 +1832,7 @@ unsafe fn copy_image2_impl(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = next_fn::<vk::PFN_vkCmdCopyImage2>(d.table.handle(), name) else {
+    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_copy_image2) else {
         return;
     };
     let i = &*info;
@@ -1810,7 +1895,7 @@ unsafe fn copy_buf_to_img2_impl(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = next_fn::<vk::PFN_vkCmdCopyBufferToImage2>(d.table.handle(), name) else {
+    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_copy_buffer_to_image2) else {
         return;
     };
     let i = &*info;
@@ -1873,7 +1958,7 @@ unsafe fn copy_img_to_buf2_impl(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = next_fn::<vk::PFN_vkCmdCopyImageToBuffer2>(d.table.handle(), name) else {
+    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_copy_image_to_buffer2) else {
         return;
     };
     let i = &*info;
@@ -1940,7 +2025,7 @@ unsafe fn blit_image2_impl(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = next_fn::<vk::PFN_vkCmdBlitImage2>(d.table.handle(), name) else {
+    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_blit_image2) else {
         return;
     };
     let i = &*info;
@@ -2138,7 +2223,7 @@ unsafe fn pipeline_barrier2_impl(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = next_fn::<vk::PFN_vkCmdPipelineBarrier2>(d.table.handle(), name) else {
+    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_pipeline_barrier2) else {
         return;
     };
     let i = &*info;
@@ -2228,7 +2313,7 @@ unsafe fn queue_submit2_impl(
     let Some(d) = queue_dispatch(queue) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let Some(f) = next_fn::<vk::PFN_vkQueueSubmit2>(d.table.handle(), name) else {
+    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.queue_submit2) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let cmds: Vec<u64> = slice(infos, count)
@@ -2339,7 +2424,7 @@ unsafe extern "system" fn fg_vkQueuePresentKHR(
     let Some(d) = queue_dispatch(queue) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let Some(f) = next_fn::<vk::PFN_vkQueuePresentKHR>(d.table.handle(), c"vkQueuePresentKHR")
+    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.queue_present_khr)
     else {
         return vk::Result::ERROR_EXTENSION_NOT_PRESENT;
     };
@@ -2407,7 +2492,7 @@ unsafe fn wait_semaphores_impl(
     name: &CStr,
     label: &str,
 ) -> vk::Result {
-    let Some(f) = next_fn::<vk::PFN_vkWaitSemaphores>(device, name) else {
+    let Some(f) = get_device_ctx(device).and_then(|c| c.fns.wait_semaphores) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let r = f(device, info, timeout);
@@ -2447,7 +2532,7 @@ unsafe extern "system" fn fg_vkAcquireNextImageKHR(
     fence: vk::Fence,
     index: *mut u32,
 ) -> vk::Result {
-    let Some(f) = next_fn::<vk::PFN_vkAcquireNextImageKHR>(device, c"vkAcquireNextImageKHR") else {
+    let Some(f) = get_device_ctx(device).and_then(|c| c.fns.acquire_next_image_khr) else {
         return vk::Result::ERROR_EXTENSION_NOT_PRESENT;
     };
     let r = f(device, swapchain, timeout, semaphore, fence, index);
@@ -2462,7 +2547,7 @@ unsafe extern "system" fn fg_vkAcquireNextImage2KHR(
     info: *const vk::AcquireNextImageInfoKHR<'_>,
     index: *mut u32,
 ) -> vk::Result {
-    let Some(f) = next_fn::<vk::PFN_vkAcquireNextImage2KHR>(device, c"vkAcquireNextImage2KHR")
+    let Some(f) = get_device_ctx(device).and_then(|c| c.fns.acquire_next_image2_khr)
     else {
         return vk::Result::ERROR_EXTENSION_NOT_PRESENT;
     };

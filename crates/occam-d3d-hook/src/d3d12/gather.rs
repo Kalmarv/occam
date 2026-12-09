@@ -3,11 +3,11 @@
 //! GPU memory: where the instances are is not known when the build is recorded, so nothing can be copied from them
 //! in the application's list.
 //!
-//! Right after the build, in the application's list, the pointers are copied into a buffer of locum's (as other
+//! Right after the build, in the application's list, the pointers are copied into a buffer of occam's (as other
 //! inputs are copied, see [`super::passes::record_ranges`]): the application cannot change them before its next
-//! barrier, so the copy holds the pointers the build read. Where the list is submitted, a list of locum's follows
+//! barrier, so the copy holds the pointers the build read. Where the list is submitted, a list of occam's follows
 //! it in the same ExecuteCommandLists: a dispatch turns each pointer into a record of a command signature of
-//! locum's (the pointer as a root SRV, its place as a root constant, one group, or none for a null pointer), and
+//! occam's (the pointer as a root SRV, its place as a root constant, one group, or none for a null pointer), and
 //! ExecuteIndirect copies each instance it points at into place, with a stamp saying the record ran. Those, and the
 //! pointers as read, are copied into readback memory.
 //!
@@ -17,10 +17,10 @@
 //! NON_PIXEL_SHADER_RESOURCE, a read state, so the list writes them only after a transition of their buffer to a
 //! state it can write (an aliasing barrier, after which other memory may be the instances', gathers nothing); with
 //! enhanced barriers, only after a barrier whose sync waits for the build, after which every command that writes
-//! what locum cannot name makes the instances unknown. Placed buffers that share memory share GPU addresses, so
+//! what occam cannot name makes the instances unknown. Placed buffers that share memory share GPU addresses, so
 //! writes are compared by address. Anything else is a `d3d12-acceleration-structures` gap, with the reason.
 //!
-//! The list of locum's reads the instances' buffers in NON_PIXEL_SHADER_RESOURCE: a buffer the building list left
+//! The list of occam's reads the instances' buffers in NON_PIXEL_SHADER_RESOURCE: a buffer the building list left
 //! (after the build) in a state without it is moved there and back around the gather, so the next list finds it as
 //! the application left it.
 use std::collections::{HashMap, HashSet};
@@ -44,7 +44,7 @@ const ROOT: &[u8] = program!("gather_root");
 const RECORDS: &[u8] = program!("gather_records");
 const COPY: &[u8] = program!("gather_copy");
 
-/// The bytes of an instance description, of a pointer to one, of a stamp, and of a record of locum's command
+/// The bytes of an instance description, of a pointer to one, of a stamp, and of a record of occam's command
 /// signature (the root SRV's address, the constant, a dispatch).
 const INSTANCE: u64 = 64;
 const POINTER: u64 = 8;
@@ -88,7 +88,7 @@ pub fn bytes(count: u64) -> u64 {
     count * (INSTANCE + POINTER + STAMP)
 }
 
-/// Where the pointers and the stamps are in a gather's readback (and in its buffer of locum's) of `count`.
+/// Where the pointers and the stamps are in a gather's readback (and in its buffer of occam's) of `count`.
 fn pointers_at(count: u64) -> u64 {
     count * INSTANCE
 }
@@ -182,7 +182,7 @@ unsafe fn pipelines(device: &ID3D12Device) -> Result<Arc<Pipelines>, String> {
     Ok(p)
 }
 
-/// A buffer of locum's in a default heap that shaders can write, in COMMON (as buffers are made).
+/// A buffer of occam's in a default heap that shaders can write, in COMMON (as buffers are made).
 unsafe fn buffer(device: &ID3D12Device, bytes: u64) -> Result<ID3D12Resource, String> {
     let mut made: Option<ID3D12Resource> = None;
     unsafe {
@@ -230,7 +230,7 @@ pub struct Gather {
 }
 
 /// Right after a top-level build of `count` instances given as an array of pointers (`source`, read in the
-/// application's real list `list` at the build's place `at`): the pointers copied into a buffer of locum's (see the
+/// application's real list `list` at the build's place `at`): the pointers copied into a buffer of occam's (see the
 /// module's documentation). Returns the gather and the buffers the copy read by promotion.
 ///
 /// # Safety
@@ -287,7 +287,7 @@ pub struct Analysis {
 }
 
 /// The resources whole command `c` writes, of those that write only what they name; None for one that writes
-/// nothing, an error for one whose writes locum does not name.
+/// nothing, an error for one whose writes occam does not name.
 fn written(c: &model::Command) -> Result<Vec<Option<u64>>, ()> {
     const NONE: &[&str] = &[
         "ResourceBarrier",
@@ -340,7 +340,7 @@ pub fn analyse(
         .get(at)
         .is_none_or(|c| c.call != "BuildRaytracingAccelerationStructure")
     {
-        return Err("locum lost the build's place in its list".into());
+        return Err("occam lost the build's place in its list".into());
     }
     let mut out = Analysis::default();
     let mut left: HashMap<u64, i32> = HashMap::new();
@@ -409,7 +409,7 @@ pub fn analyse(
                             )),
                             None => {
                                 out.unknown = Some(format!(
-                                    "its list's {} after the build writes what is in no buffer locum knows",
+                                    "its list's {} after the build writes what is in no buffer occam knows",
                                     c.call
                                 ));
                             }
@@ -418,7 +418,7 @@ pub fn analyse(
                 }
                 Err(()) => {
                     out.unknown = Some(format!(
-                        "its list runs {} after an enhanced barrier waits for the build, and locum does not follow \
+                        "its list runs {} after an enhanced barrier waits for the build, and occam does not follow \
                          what that writes",
                         c.call
                     ));
@@ -429,7 +429,7 @@ pub fn analyse(
     }
     if let Some(r) = open.iter().min() {
         return Err(format!(
-            "a split barrier of buffer #{r} begun after the build is still open at the end of its list, so locum \
+            "a split barrier of buffer #{r} begun after the build is still open at the end of its list, so occam \
              cannot read the buffer after it"
         ));
     }
@@ -459,7 +459,7 @@ pub fn verdict(all: &[u8], count: u32, analysis: &Analysis) -> Result<(), String
     let stamps = field(stamps_at(n), STAMP).as_chunks::<4>().0;
     if let Some(i) = (0..n as usize).find(|&i| u32::from_le_bytes(stamps[i]) != i as u32 + 1) {
         return Err(format!(
-            "locum's gather copied no instance for pointer {i} of {n}"
+            "occam's gather copied no instance for pointer {i} of {n}"
         ));
     }
     if let Some(why) = &analysis.unknown {
@@ -514,11 +514,11 @@ fn wraps(analyses: &[&Analysis]) -> Vec<(u64, i32, i32)> {
     wraps.into_iter().map(|(r, s)| (r, s, wrapped(s))).collect()
 }
 
-/// Records into locum's list `list` the gathers of `gathers` (each with what its list does after the build and the
+/// Records into occam's list `list` the gathers of `gathers` (each with what its list does after the build and the
 /// readback it is copied into), all of builds in one application list, submitted right before `list`.
 ///
 /// # Safety
-/// `list` is a real list of locum's, open for recording, on the device the gathers were made on; the application's
+/// `list` is a real list of occam's, open for recording, on the device the gathers were made on; the application's
 /// buffers the analyses name are live.
 pub unsafe fn record(list: &ID3D12GraphicsCommandList, gathers: &[(&Gather, &Analysis, &ID3D12Resource)]) {
     let analyses: Vec<&Analysis> = gathers.iter().map(|(_, a, _)| *a).collect();
@@ -1080,7 +1080,7 @@ mod tests {
             Sync(i32),
             Copy(u64),
             Immediate(Vec<u64>),
-            /// A call whose writes locum does not name.
+            /// A call whose writes occam does not name.
             Other(&'static str),
             /// A call that writes nothing.
             Harmless(&'static str),

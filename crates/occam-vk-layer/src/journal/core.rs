@@ -20,7 +20,7 @@ unsafe extern "system" fn vkCreateBuffer(
 
     let original = &*info;
     let mut effective = *original;
-    if std::env::var_os("SIGNUM_DESCRIPTOR_MANIFEST").is_some() {
+    if std::env::var_os("OCCAM_DESCRIPTOR_MANIFEST").is_some() {
         effective.usage |= vk::BufferUsageFlags::TRANSFER_SRC;
     }
     let result = call(device, &effective, allocator, output);

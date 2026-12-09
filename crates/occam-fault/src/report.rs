@@ -467,7 +467,7 @@ pub fn load_report(path: &Path) -> Result<FaultReport> {
                 [],
                 |r| r.get(0),
             )
-            .context("sqlite file does not contain a signum fault_report_json record")?;
+            .context("sqlite file does not contain a occam fault_report_json record")?;
         return serde_json::from_str(&raw).context("parse fault_report_json from sqlite");
     }
 

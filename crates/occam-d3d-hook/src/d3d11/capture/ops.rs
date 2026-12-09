@@ -1,10 +1,10 @@
 //! The calls besides draws that change what is on the GPU, recorded as events while a capture runs: maps, updates,
 //! copies, clears, resolves, mip generation, discards.
 //!
-//! **Maps.** While a capture runs, a write map hands the game a shadow in locum's memory instead of the driver's
+//! **Maps.** While a capture runs, a write map hands the game a shadow in occam's memory instead of the driver's
 //! (write-combined, slow to read) memory; at `Unmap` the whole shadow is copied to the driver's memory and the bytes
 //! the game wrote are recorded. A discard map's shadow starts as a known pattern, so what differs from it is what was
-//! written; any other write map's shadow starts as the resource's contents (from locum's own copy when it has one,
+//! written; any other write map's shadow starts as the resource's contents (from occam's own copy when it has one,
 //! else read from the mapping) and what changed is what was written. The game's data reaches the driver in full
 //! either way. Read maps are passed through.
 
@@ -48,7 +48,7 @@ static SHADOWS: Mutex<Option<Shadows>> = Mutex::new(None);
 /// Maps given a shadow (bytes) and unmaps of one recorded, on the game's threads.
 pub static SHADOWED: Cost = Cost::new();
 static OUTSTANDING: AtomicUsize = AtomicUsize::new(0);
-/// The last bytes locum wrote through each (context, resource, subresource) during this capture: the contents a
+/// The last bytes occam wrote through each (context, resource, subresource) during this capture: the contents a
 /// following no-overwrite map starts from.
 type Mirrors = HashMap<(u32, u64, u32), Vec<u8>>;
 static MIRRORS: Mutex<Option<Mirrors>> = Mutex::new(None);
@@ -128,7 +128,7 @@ pub unsafe fn map(
         maps::fill(&mut data);
         None
     } else {
-        // A dynamic resource changes only through maps, so what locum last wrote through this context is what its
+        // A dynamic resource changes only through maps, so what occam last wrote through this context is what its
         // memory holds; anything else (a staging resource the GPU copies into) is read from the map itself.
         let mirror = dynamic(r)
             .then(|| {

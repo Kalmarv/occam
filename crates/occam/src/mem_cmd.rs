@@ -11,6 +11,9 @@ use occam_mem::etw::{
 };
 use occam_mem::flight::{FlightRecorderOptions, FlightTriggers, run_flight_recorder_with_callback};
 use occam_mem::labels::LabelMap;
+use occam_mem::map_peek::{
+    MapOptions, build_memory_map, format_hex_dump, format_memory_map_text, peek_process_memory,
+};
 use occam_mem::reconcile::{
     AllocSort, FormatOptions, PlacementFilter, format_text_with_options, parse_byte_size, reconcile,
 };
@@ -70,7 +73,7 @@ pub struct InspectArgs {
     /// Optional DxgKrnl/kernel .etl trace to reconcile against Win32 and QueryVideoMemoryInfo.
     #[arg(long)]
     etl: Option<PathBuf>,
-    /// Optional locum capture.db (or capture folder) to join `d12_draw_descriptors`.
+    /// Optional occam capture.db (or capture folder) to join `d12_draw_descriptors`.
     #[arg(long)]
     capture: Option<PathBuf>,
     /// Page stride for QueryWorkingSetEx (1 = exact every 4 KiB page).
@@ -102,7 +105,7 @@ pub struct TraceArgs {
     /// Optional TSV mapping address ranges to owners: `start<TAB>end<TAB>owner` (or `start..end<TAB>owner`, `[start..end] -> owner`, or header `start<TAB>size<TAB>owner`); nested ranges allowed (innermost wins).
     #[arg(long)]
     labels: Option<PathBuf>,
-    /// Optional locum capture.db (or capture folder) to join `d12_draw_descriptors`.
+    /// Optional occam capture.db (or capture folder) to join `d12_draw_descriptors`.
     #[arg(long)]
     capture: Option<PathBuf>,
     /// Page stride for QueryWorkingSetEx (1 = exact every 4 KiB page).
@@ -122,7 +125,7 @@ pub struct EtlArgs {
     /// Optional TSV mapping address ranges to owners: `start<TAB>end<TAB>owner` (or `start..end<TAB>owner`, `[start..end] -> owner`, or header `start<TAB>size<TAB>owner`); nested ranges allowed (innermost wins).
     #[arg(long)]
     labels: Option<PathBuf>,
-    /// Optional locum capture.db (or capture folder) to join `d12_draw_descriptors`.
+    /// Optional occam capture.db (or capture folder) to join `d12_draw_descriptors`.
     #[arg(long)]
     capture: Option<PathBuf>,
     #[command(flatten)]
@@ -260,6 +263,48 @@ pub enum MemCommand {
     Flight(Box<FlightArgs>),
     /// Probe which ETW kernel/system providers and StackWalk flags succeed non-admin on this machine.
     EtwCaps {
+        /// Emit structured JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Passive per-region VA/commit/resident/mapped-file map (`VirtualQueryEx` + `QueryWorkingSetEx`, zero suspends).
+    Map {
+        /// Target process ID.
+        pid: u32,
+        /// Minimum region size filter (e.g. `64K`, `1M`).
+        #[arg(long)]
+        min: Option<String>,
+        /// Show committed regions only (hide `MEM_RESERVE`).
+        #[arg(long)]
+        committed: bool,
+        /// Filter by memory type (`private`, `mapped`, `image`).
+        #[arg(long, rename_all = "kebab-case")]
+        mem_type: Option<String>,
+        /// Sort order (`va`, `size`, `resident`, `private`).
+        #[arg(long, default_value = "va")]
+        sort: String,
+        /// Maximum rows to display (0 = all).
+        #[arg(long, default_value_t = 200)]
+        limit: usize,
+        /// Page stride for `QueryWorkingSetEx` (default 1 = exact every 4 KiB page).
+        #[arg(long, default_value_t = 1)]
+        sample_step: u64,
+        /// Emit full structured JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Passive out-of-process `ReadProcessMemory` hex/struct peek (zero suspends).
+    Peek {
+        /// Target process ID.
+        pid: u32,
+        /// Virtual address to read (hex like `0x7ff6...` or decimal).
+        address: String,
+        /// Number of bytes to read (default 64).
+        #[arg(default_value_t = 64)]
+        len: usize,
+        /// Output decode format (`hex`, `u32`, `u64`, `ptr`, `f32`, `f64`, `utf8`, `utf16`).
+        #[arg(long, default_value = "hex")]
+        format: String,
         /// Emit structured JSON.
         #[arg(long)]
         json: bool,
@@ -578,6 +623,65 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                 println!("{s}");
             } else {
                 println!("{}", format_capabilities_text(&rep));
+            }
+            Ok(())
+        }
+        MemCommand::Map {
+            pid,
+            min,
+            committed,
+            mem_type,
+            sort,
+            limit,
+            sample_step,
+            json,
+        } => {
+            let min_bytes = min.as_deref().map(parse_byte_size).transpose()?.unwrap_or(0);
+            let rep = build_memory_map(
+                pid,
+                &MapOptions {
+                    sample_step,
+                    min_bytes,
+                    committed_only: committed,
+                    type_filter: mem_type,
+                    sort_by: sort,
+                    limit,
+                },
+            )?;
+            if json {
+                let s = serde_json::to_string_pretty(&rep).map_err(|e| format!("serialize map: {e}"))?;
+                println!("{s}");
+            } else {
+                print!("{}", format_memory_map_text(&rep));
+            }
+            Ok(())
+        }
+        MemCommand::Peek {
+            pid,
+            address,
+            len,
+            format,
+            json,
+        } => {
+            let va = occam_bin::parse_hex_or_dec_u64(&address).map_err(|e| e.to_string())?;
+            let res = peek_process_memory(pid, va, len, &format)?;
+            if json {
+                let s = serde_json::to_string_pretty(&res).map_err(|e| format!("serialize peek: {e}"))?;
+                println!("{s}");
+            } else {
+                println!(
+                    "PEEK pid={} addr={} read={}/{}B format={} suspends={}",
+                    res.pid, res.address_hex, res.bytes_read, res.requested_len, res.format, res.thread_suspends
+                );
+                if res.format == "hex" {
+                    let bytes: Vec<u8> = (0..res.hex.len())
+                        .step_by(2)
+                        .filter_map(|i| u8::from_str_radix(&res.hex[i..i + 2], 16).ok())
+                        .collect();
+                    print!("{}", format_hex_dump(res.address, &bytes));
+                } else {
+                    println!("{}", serde_json::to_string_pretty(&res.decoded).unwrap_or_default());
+                }
             }
             Ok(())
         }

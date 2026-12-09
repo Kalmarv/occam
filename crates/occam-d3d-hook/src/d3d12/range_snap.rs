@@ -377,8 +377,8 @@ pub struct ParsedTraced {
 }
 
 /// Parses the contents of a `snapshot-traced <file>` file. Accepts:
-/// 1. `locum-cli bindless --trace ... --raw-loads` text lines (`raw-load\tdraw N\t...\t#RES\t0xA..0xB\t...\tSTATUS`);
-/// 2. `locum-cli bindless --trace ... --raw-loads --json` JSONL lines (`{"kind":"raw_load",...}`);
+/// 1. `occam d3d bindless --trace ... --raw-loads` text lines (`raw-load\tdraw N\t...\t#RES\t0xA..0xB\t...\tSTATUS`);
+/// 2. `occam d3d bindless --trace ... --raw-loads --json` JSONL lines (`{"kind":"raw_load",...}`);
 /// 3. Plain `<res>:<start>..<end>` range lines (and inline `draw=...` / `shader=...` / `pso=...` / `marker=...`).
 pub fn parse_traced_text(text: &str) -> ParsedTraced {
     let mut out = ParsedTraced {
@@ -391,7 +391,7 @@ pub fn parse_traced_text(text: &str) -> ParsedTraced {
         if line.is_empty() || line.starts_with('#') || line.starts_with("warning:") {
             continue;
         }
-        // 1. JSONL line (from `locum-cli bindless --trace ... --raw-loads --json`).
+        // 1. JSONL line (from `occam d3d bindless --trace ... --raw-loads --json`).
         if line.starts_with('{') {
             let Ok(v) = serde_json::from_str::<Value>(line) else {
                 out.errors
@@ -421,7 +421,7 @@ pub fn parse_traced_text(text: &str) -> ParsedTraced {
             out.entries.push((res, start, end, uncaptured, draw));
             continue;
         }
-        // 2. Text `raw-load` line (from `locum-cli bindless --trace ... --raw-loads`).
+        // 2. Text `raw-load` line (from `occam d3d bindless --trace ... --raw-loads`).
         if line.starts_with("raw-load") {
             if let Some(entry) = parse_raw_load_text_line(line) {
                 out.entries.push(entry);
@@ -445,7 +445,7 @@ pub fn parse_traced_text(text: &str) -> ParsedTraced {
     out
 }
 
-/// Parses one text line emitted by `locum-cli bindless --trace ... --raw-loads`:
+/// Parses one text line emitted by `occam d3d bindless --trace ... --raw-loads`:
 /// `raw-load\tdraw 1238\tevent 10659\theap #72[4]\t#24\t0x21d6e000..0x21d70000\ttiles 8662..8663\tcaptured-nonzero`
 fn parse_raw_load_text_line(line: &str) -> Option<(u64, u64, u64, bool, Option<u64>)> {
     let cols: Vec<&str> = line.split('\t').map(str::trim).collect();
@@ -636,7 +636,7 @@ raw-load\tdraw 4306\tevent 31200\theap #72[7]\t#32\t0x71188000..0x71189000\ttile
 
     #[test]
     fn loads_traced_file_and_infers_auto_targets() {
-        let dir = std::env::temp_dir().join(format!("locum_traced_cfg_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("occam_traced_cfg_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let trace_path = dir.join("trace.txt");

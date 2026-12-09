@@ -1,4 +1,4 @@
-//! What a map wrote. While a capture records, a map hands the game memory locum owns (a shadow), copied whole to the
+//! What a map wrote. While a capture records, a map hands the game memory occam owns (a shadow), copied whole to the
 //! driver's at the unmap, and only the bytes the game wrote are recorded: those that differ from what the shadow
 //! started as. A discarding map's shadow starts as [`fill`]'s pattern, so the GPU sees that pattern wherever the game
 //! wrote nothing, and a replay of the map writes the same pattern before the bytes recorded.

@@ -3,8 +3,8 @@
 //! Each wrapper is a face of its real object ([`crate::faces`]): its count is the object's, it is made once per
 //! object, and it is freed when the object is destroyed. A swap chain is created from a device: the factory gives the
 //! real DXGI the real device under our wrapper, and wraps the swap chain it gets back so that every `Present` passes
-//! through locum (the frame boundary). Whatever hands out a parent (an adapter's factory, a swap chain's device, a
-//! device's adapter, an output's adapter) asks the real object and gives locum's face of the answer ([`give`]), so
+//! through occam (the frame boundary). Whatever hands out a parent (an adapter's factory, a swap chain's device, a
+//! device's adapter, an output's adapter) asks the real object and gives occam's face of the answer ([`give`]), so
 //! the way from a device to its factory (`IDXGIDevice::GetAdapter`, then `IDXGIAdapter::GetParent`) ends at one of
 //! our factories, and a game that makes its swap chain from that factory gets one of our swap chains.
 
@@ -32,7 +32,7 @@ use crate::vtables::swapchain::{SwapChainMethods, real as real_swapchain};
 #[repr(C)]
 pub struct Factory {
     vtbl: *const IDXGIFactory7_Vtbl,
-    /// The real factory, without a reference of locum's.
+    /// The real factory, without a reference of occam's.
     inner: ManuallyDrop<IDXGIFactory7>,
 }
 
@@ -40,7 +40,7 @@ pub struct Factory {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Api {
     D3d11,
-    /// With locum's number of the queue it presents on.
+    /// With occam's number of the queue it presents on.
     D3d12 {
         queue: u64,
     },
@@ -49,7 +49,7 @@ pub enum Api {
 #[repr(C)]
 pub struct SwapChain {
     vtbl: *const IDXGISwapChain4_Vtbl,
-    /// The real swap chain, without a reference of locum's.
+    /// The real swap chain, without a reference of occam's.
     inner: ManuallyDrop<IDXGISwapChain4>,
     api: Api,
 }
@@ -57,7 +57,7 @@ pub struct SwapChain {
 #[repr(C)]
 pub struct Adapter {
     vtbl: *const IDXGIAdapter4_Vtbl,
-    /// The real adapter, without a reference of locum's.
+    /// The real adapter, without a reference of occam's.
     inner: ManuallyDrop<IDXGIAdapter4>,
 }
 
@@ -99,7 +99,7 @@ const SWAPCHAIN_IIDS: [GUID; 8] = [
     IDXGISwapChain4::IID,
 ];
 
-/// The wrapper of `real`'s object: the one locum has, or one `make` makes (with the pointers of the object to find
+/// The wrapper of `real`'s object: the one occam has, or one `make` makes (with the pointers of the object to find
 /// it by) the first time. Takes over the caller's reference to `real`, which counts on the object for the wrapper from
 /// then on; gives `real` back if `make` cannot wrap it.
 fn wrap<T: 'static>(
@@ -142,10 +142,10 @@ unsafe fn face(kind: Kind, address: usize, iid: *const GUID, out: *mut *mut c_vo
     }
 }
 
-/// Replaces the real object a successful call wrote to `out` (as interface `iid`) with locum's face of it: of a
-/// device, factory, adapter or swap chain locum wrapped, or of an adapter or factory it had not seen, wrapped now.
+/// Replaces the real object a successful call wrote to `out` (as interface `iid`) with occam's face of it: of a
+/// device, factory, adapter or swap chain occam wrapped, or of an adapter or factory it had not seen, wrapped now.
 /// Anything else, or an interface the wrapper does not take, stays the real object. Returns `hr`. For a call on
-/// one of locum's wrappers: what it hands out is of the family locum wraps.
+/// one of occam's wrappers: what it hands out is of the family occam wraps.
 ///
 /// # Safety
 /// `iid` and `out` must be what the call was given.
@@ -153,9 +153,9 @@ pub unsafe fn give(hr: HRESULT, iid: *const GUID, out: *mut *mut c_void) -> HRES
     unsafe { hand(hr, iid, out, true) }
 }
 
-/// As [`give`], but only an object locum already wrapped becomes its face; one it had not seen stays the real
-/// object. For a call on the runtime's own object through a slot locum changed ([`crate::d3d11::children`]): the
-/// table serves every object of its class, the runtime's own devices' too, and theirs are not locum's to wrap.
+/// As [`give`], but only an object occam already wrapped becomes its face; one it had not seen stays the real
+/// object. For a call on the runtime's own object through a slot occam changed ([`crate::d3d11::children`]): the
+/// table serves every object of its class, the runtime's own devices' too, and theirs are not occam's to wrap.
 ///
 /// # Safety
 /// `iid` and `out` must be what the call was given.
@@ -627,7 +627,7 @@ unsafe impl SwapChainMethods for SwapChain {
 }
 
 impl SwapChain {
-    /// The locum number of the back buffer a Direct3D 11 Present shows: buffer 0, which the runtime rotates.
+    /// The occam number of the back buffer a Direct3D 11 Present shows: buffer 0, which the runtime rotates.
     fn d3d11_back_buffer(&self) -> Option<u64> {
         use windows::Win32::Graphics::Direct3D11::ID3D11Resource;
         let mut out = core::ptr::null_mut();
@@ -650,7 +650,7 @@ impl SwapChain {
         unsafe { device.GetImmediateContext() }.ok()?.cast().ok()
     }
 
-    /// The locum number of the back buffer a Direct3D 12 Present shows: the one at the swap chain's current index,
+    /// The occam number of the back buffer a Direct3D 12 Present shows: the one at the swap chain's current index,
     /// through the proxy the game holds for it.
     fn d3d12_back_buffer(&self) -> Option<u64> {
         use windows::Win32::Graphics::Direct3D12::ID3D12Resource;

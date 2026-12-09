@@ -24,7 +24,7 @@ pub const SCHEMA: &str = r#"
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 -- The modules loaded in the process at the capture, for reading the stacks.
 CREATE TABLE modules(id INTEGER PRIMARY KEY, path TEXT NOT NULL, base INTEGER NOT NULL, size INTEGER NOT NULL);
--- Call stacks: return addresses (u64, little-endian), innermost first, locum's own frames removed.
+-- Call stacks: return addresses (u64, little-endian), innermost first, occam's own frames removed.
 CREATE TABLE stacks(id INTEGER PRIMARY KEY, frames BLOB NOT NULL);
 -- Every resource alive at the capture. Those the frame used have their contents before the frame (content).
 CREATE TABLE resources(
@@ -65,7 +65,7 @@ CREATE TABLE uav_counters(view INTEGER PRIMARY KEY, count INTEGER NOT NULL);
 -- was created against).
 CREATE TABLE states(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, desc BLOB, json TEXT, signature TEXT);
 -- name: the program's debug name, the stem of the file name its bytecode records (DXIL's ILDN part), for SQL;
--- captures from before it lack the column, and locum-cli reads the name from the bytecode.
+-- captures from before it lack the column, and occam d3d reads the name from the bytecode.
 CREATE TABLE shaders(hash TEXT PRIMARY KEY, stage TEXT NOT NULL, blob TEXT, size INTEGER, name TEXT);
 -- Everything the frame did on the GPU's timeline, in order: draws and dispatches, and every call that changes a
 -- resource (clears, copies, updates, maps, resolves, mips). data: key of the bytes an update or map wrote.
@@ -96,7 +96,7 @@ CREATE TABLE targets(draw INTEGER NOT NULL, target TEXT NOT NULL, view INTEGER, 
 -- Pass ends whose targets were not read back, on the pass's last draw that had the target bound, and why. Captures
 -- from before it have only the counts in `gaps`.
 CREATE TABLE missing_targets(draw INTEGER NOT NULL, target TEXT NOT NULL, resource INTEGER, why TEXT NOT NULL);
--- What the capture could not record, for `locum-cli info`.
+-- What the capture could not record, for `occam d3d info`.
 CREATE TABLE gaps(what TEXT NOT NULL, detail TEXT, count INTEGER NOT NULL);
 -- What a draw or dispatch wrote through UAVs, as the game's GPU wrote it (key of the resource's contents right after
 -- the event): replay checks its own output against it and goes on from it. order_dependent: one of its shaders
@@ -120,12 +120,12 @@ CREATE INDEX resources_content ON resources(content);
 CREATE INDEX subresources_hash ON subresources(hash);
 "#;
 
-/// What `locum-cli verify` found each time it ran on the capture, in order: when (Unix seconds), the locum-cli that
+/// What `occam d3d verify` found each time it ran on the capture, in order: when (Unix seconds), the occam d3d that
 /// ran it, its flags (JSON: `warp`, `debug`, `limit`), the machine it replayed on (JSON, as `meta.environment`; NULL
 /// when it stopped before it made a device), whether it verified, and its last line. Made with the capture; verify
 /// makes it in captures from before it.
 pub const VERIFICATIONS: &str = r#"
-CREATE TABLE IF NOT EXISTS verifications(time INTEGER NOT NULL, locum TEXT NOT NULL, flags TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS verifications(time INTEGER NOT NULL, occam TEXT NOT NULL, flags TEXT NOT NULL,
   environment TEXT, ok INTEGER NOT NULL, result TEXT NOT NULL);
 "#;
 
@@ -133,7 +133,7 @@ CREATE TABLE IF NOT EXISTS verifications(time INTEGER NOT NULL, locum TEXT NOT N
 #[derive(Clone, Debug)]
 pub struct Verification {
     pub time: u64,
-    pub locum: String,
+    pub occam: String,
     pub flags: serde_json::Value,
     pub environment: Option<crate::environment::Environment>,
     pub ok: bool,
@@ -149,7 +149,7 @@ pub fn verification(path: &Path, v: &Verification) -> rusqlite::Result<()> {
         "INSERT INTO verifications VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             v.time as i64,
-            v.locum,
+            v.occam,
             v.flags.to_string(),
             v.environment.as_ref().map(|e| e.json()),
             v.ok,

@@ -1,5 +1,5 @@
-//! What locum's own work costs: calls, time and bytes, counted where the work is done and reported (and reset) in
-//! locum's log.
+//! What occam's own work costs: calls, time and bytes, counted where the work is done and reported (and reset) in
+//! occam's log.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;

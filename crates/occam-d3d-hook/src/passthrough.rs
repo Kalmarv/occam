@@ -1,4 +1,4 @@
-//! The exports of the system's `d3d11.dll` and `dxgi.dll` that locum does not intercept, passed through untouched.
+//! The exports of the system's `d3d11.dll` and `dxgi.dll` that occam does not intercept, passed through untouched.
 //! Our `d3d11.dll` and `dxgi.dll` are loaded under those names, so the process finds ours for whatever it asks of them
 //! later. The Direct3D 11 debug layer (`d3d11_3SDKLayers.dll`) imports `D3D11CoreRegisterLayers`,
 //! `D3D11CoreGetLayeredDeviceSize` and `D3D11CoreCreateLayeredDevice` from `d3d11.dll`; without them it does not load,
@@ -98,7 +98,7 @@ macro_rules! pass {
     )*};
 }
 
-// d3d11.dll: all but D3D11CreateDevice and D3D11CreateDeviceAndSwapChain, whose devices locum wraps.
+// d3d11.dll: all but D3D11CreateDevice and D3D11CreateDeviceAndSwapChain, whose devices occam wraps.
 pass! {
     d3d11 D3D11CoreCreateDevice c"D3D11CoreCreateDevice" note "passed through, device not wrapped";
     d3d11 D3D11On12CreateDevice c"D3D11On12CreateDevice" note "passed through, device not wrapped";

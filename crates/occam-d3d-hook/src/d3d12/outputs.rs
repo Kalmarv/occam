@@ -477,7 +477,7 @@ fn merged(written: Vec<Written>) -> Vec<Written> {
 }
 
 /// The bytes (offset, length) of a buffer `width` bytes long that buffer view `view` of format `format` covers; None
-/// where that is all of it, or the view's elements have no size locum knows.
+/// where that is all of it, or the view's elements have no size occam knows.
 pub fn view_bytes(view: &D3D12_BUFFER_UAV, format: u32, width: u64) -> Option<(u64, u64)> {
     let element = if view.StructureByteStride > 0 {
         u64::from(view.StructureByteStride)
@@ -658,7 +658,7 @@ mod tests {
             Some((240, 16)),
             "cut at its end"
         );
-        // A typed view of a format without a size locum knows: all of it.
+        // A typed view of a format without a size occam knows: all of it.
         assert_eq!(view_bytes(&view(1, 1, 0, none), 0, 256), None);
     }
 

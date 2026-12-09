@@ -178,7 +178,7 @@ impl Gpu {
     }
     pub unsafe fn new() -> Result<Self> {
         let entry = ash::Entry::load()?;
-        let validate = std::env::var_os("SIGNUM_VALIDATE").is_some_and(|v| v == "1");
+        let validate = std::env::var_os("OCCAM_VALIDATE").is_some_and(|v| v == "1");
         let layers = if validate {
             vec![c"VK_LAYER_KHRONOS_validation".as_ptr()]
         } else {
@@ -563,7 +563,7 @@ pub fn replay(path: &Path, id: i64) -> Result<()> {
         );
         println!(
             "graphics checkpoint discriminating_bytes={discriminating} validation={}",
-            if std::env::var_os("SIGNUM_VALIDATE").is_some_and(|v| v == "1") {
+            if std::env::var_os("OCCAM_VALIDATE").is_some_and(|v| v == "1") {
                 "on"
             } else {
                 "off"

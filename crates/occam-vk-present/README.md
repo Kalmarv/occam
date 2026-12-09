@@ -1,16 +1,16 @@
 # Present capture and native replay
 
-`signum_present::verify(path, event_id)` verifies a captured complete **blit-only**
+`occam_vk_present::verify(path, event_id)` verifies a captured complete **blit-only**
 presentation frame from the xcl runtime. `verify_blit` checks only the blit operation.
 `record_blit` lowers the recorded operation into an existing replay device/command
 buffer for mixed-frame replay; it never uploads expected output or source snapshots.
 
-Enable the Signum Vulkan layer and set `SIGNUM_DB` to a new database path.
-Set **both** `SIGNUM_PRESENT_START` (one-based successful acquisition ordinal) and
-`SIGNUM_PRESENT_COUNT` (positive finite count). The capture preserves original
+Enable the Occam Vulkan layer (`VK_LAYER_OCCAM_capture`) and set `OCCAM_DB` to a new database path.
+Set **both** `OCCAM_PRESENT_START` (one-based successful acquisition ordinal) and
+`OCCAM_PRESENT_COUNT` (positive finite count). The capture preserves original
 ordinals and records `present.skipped` for acquisitions outside that interval.
-For `swapchain_present_and_resize`, start 2/count 18 captures frames 2–19 and spans
-its 320×240 to 480×360 resize; frame 1 includes separate initialization and is not
+For `swapchain_present_and_resize`, start 2/count 18 captures frames 2â€“19 and spans
+its 320Ã—240 to 480Ã—360 resize; frame 1 includes separate initialization and is not
 claimed as a complete blit-only frame.
 
 The layer adds `TRANSFER_SRC` swapchain usage only when surface capabilities permit
@@ -43,7 +43,7 @@ it byte-for-byte with the acquired target checkpoint.
 Run against a real layer-produced capture:
 
 ```
-cargo run -p signum-present --example verify_capture -- CAPTURE.sqlite
+cargo run -p occam-vk-present --example verify_capture -- CAPTURE.sqlite
 ```
 
 GPU executions on the shared Windows machine must use `tools/gpu-queue.py`.

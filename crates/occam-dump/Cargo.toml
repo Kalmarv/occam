@@ -1,0 +1,34 @@
+[package]
+name = "occam-dump"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Minidump (.dmp) inspection, out-of-process hung-PID diagnostic minidump/live-stack snapshots, and second-chance exception catcher."
+keywords = ["minidump", "crash", "debugging", "windows", "stackwalk"]
+categories = ["development-tools::debugging"]
+
+[dependencies]
+anyhow.workspace = true
+minidump.workspace = true
+occam-bin.workspace = true
+rustc-demangle.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "std",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Kernel",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }

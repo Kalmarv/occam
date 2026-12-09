@@ -1,10 +1,9 @@
-//! Zero-bloat Vulkan flight-recorder & GPU fault triage engine (`occam-fault`).
+//! Memory-bounded Vulkan flight-recorder & GPU fault triage engine (`occam-fault`).
 //!
-//! Designed as a lightweight, agent-first replacement for Nsight Aftermath:
-//! - Strictly bounded host RAM (`< 40 MiB` steady-state even across thousands of shaders and millions of commands).
-//! - Live BDA / buffer / image / sparse-binding tracker + 4,096-entry recent unbind/destroy ring.
-//! - Hardware breadcrumb correlation (`VK_NV_device_diagnostic_checkpoints`) + `VK_EXT_device_fault` VA reverse-lookup.
-//! - Atomic `fault_report.json` output + active-only faulting shader SPIR-V dump.
+//! Combines NVIDIA `VK_NV_device_diagnostic_checkpoints` breadcrumbs (NVIDIA-only) with
+//! vendor-neutral `VK_EXT_device_fault` VA reverse-lookup, a live BDA/buffer/image/sparse-binding
+//! tracker + 4,096-entry recent unbind/destroy ring, atomic `fault_report.json` output, and
+//! active-only faulting shader SPIR-V dumps in bounded host RAM.
 
 pub mod address;
 pub mod format;
@@ -21,7 +20,7 @@ use std::{
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
-pub const OP_RING_CAPACITY: usize = 32_768;
+pub const OP_RING_CAPACITY: usize = 262_144;
 pub const MAX_RECENT_SUBMITS: usize = 256;
 pub const DEFAULT_SPIRV_CACHE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_TRACKED_SHADERS: usize = 65_536;
@@ -67,17 +66,17 @@ impl Default for RecorderConfig {
 
 impl RecorderConfig {
     pub fn from_env() -> Self {
-        let out_dir = std::env::var_os("OCCAM_FAULT_OUT").or_else(|| std::env::var_os("SIGNUM_FAULT_OUT"))
+        let out_dir = std::env::var_os("OCCAM_FAULT_OUT")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("occam-fault"));
-        let spirv_cache_bytes = std::env::var("OCCAM_FAULT_SPIRV_MEM_MB").or_else(|_| std::env::var("SIGNUM_FAULT_SPIRV_MEM_MB"))
+        let spirv_cache_bytes = std::env::var("OCCAM_FAULT_SPIRV_MEM_MB")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
             .map(|mb| mb.saturating_mul(1024 * 1024))
             .unwrap_or(DEFAULT_SPIRV_CACHE_BYTES);
-        let spirv_disk_cache_dir = std::env::var_os("OCCAM_FAULT_SPIRV_CACHE_DIR").or_else(|| std::env::var_os("SIGNUM_FAULT_SPIRV_CACHE_DIR"))
+        let spirv_disk_cache_dir = std::env::var_os("OCCAM_FAULT_SPIRV_CACHE_DIR")
             .map(PathBuf::from);
-        let write_sqlite = std::env::var_os("OCCAM_FAULT_SQLITE").or_else(|| std::env::var_os("SIGNUM_FAULT_SQLITE"))
+        let write_sqlite = std::env::var_os("OCCAM_FAULT_SQLITE")
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
         Self {
             out_dir,

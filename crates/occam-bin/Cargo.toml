@@ -1,0 +1,20 @@
+[package]
+name = "occam-bin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Pure-Rust PE/PDB symbolization, .pdata-bounded x64 disassembly with string/import annotations, PE inspection, and AOB pattern scanning."
+keywords = ["pe", "pdb", "disassembler", "symbols", "aob"]
+categories = ["development-tools::debugging"]
+
+[dependencies]
+anyhow.workspace = true
+goblin.workspace = true
+iced-x86.workspace = true
+pdb.workspace = true
+rustc-demangle.workspace = true
+serde.workspace = true
+serde_json.workspace = true

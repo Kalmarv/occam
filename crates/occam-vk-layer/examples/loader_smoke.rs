@@ -7,7 +7,7 @@ fn main() {
             layers
                 .iter()
                 .any(|p| std::ffi::CStr::from_ptr(p.layer_name.as_ptr())
-                    == c"VK_LAYER_SIGNUM_capture")
+                    == c"VK_LAYER_OCCAM_capture")
         );
         // No layer API calls: activation is exclusively VK_INSTANCE_LAYERS.
         let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_1);

@@ -91,7 +91,7 @@ pub fn report(path: &Path, scope: &str, id: i64) -> Result<Value> {
         }
     };
     let validation = matches!(scope, "graphics checkpoint" | "frame")
-        && std::env::var("SIGNUM_VALIDATE").as_deref() == Ok("1");
+        && std::env::var("OCCAM_VALIDATE").as_deref() == Ok("1");
     let mut stmt = store
         .db
         .prepare("SELECT payload FROM events WHERE kind='vkCreateDevice'")?;

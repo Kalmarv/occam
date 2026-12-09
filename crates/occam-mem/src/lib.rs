@@ -8,7 +8,7 @@
 //!    with rundown `EVENT_CONTROL_CODE_CAPTURE_STATE`, or offline `.etl` decoding via cached TDH schemas)
 //!    for true `VidMm` segment placement (`Local` VRAM vs `NonLocal` host vs demoted), `UpdateTileMappings`
 //!    (`UpdateGpuVirtualAddress`), paging/eviction, and kernel `HardFaults`.
-//! 3. Generic `--labels <ranges.tsv>` owner attribution and optional read-only join against a `locum`
+//! 3. Generic `--labels <ranges.tsv>` owner attribution and optional read-only join against a `occam`
 //!    `capture.db`'s `d12_draw_descriptors` table.
 
 pub mod capture_join;
@@ -16,10 +16,12 @@ pub mod diff;
 pub mod etw;
 pub mod flight;
 pub mod labels;
+pub mod map_peek;
 pub mod reconcile;
 pub mod symbols;
 pub mod timeline;
 pub mod win32;
 
-/// Number of target process thread suspends performed by `occam-mem` (guaranteed zero).
+/// Design counter reported in `occam-mem` snapshots: `occam-mem` opens targets strictly with
+/// `PROCESS_QUERY_INFORMATION | PROCESS_VM_READ` and never calls `SuspendThread` or `NtSuspendProcess`.
 pub const THREAD_SUSPENDS: u64 = 0;

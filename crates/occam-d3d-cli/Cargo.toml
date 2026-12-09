@@ -1,0 +1,50 @@
+[package]
+name = "occam-d3d-cli"
+description = "Direct3D 11/12 capture inspector, exporter, pixel diff, shader/binding reflection, PSS process dumper, and hardware/WARP frame replayer for occam."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords = ["direct3d", "d3d11", "d3d12", "capture", "replay"]
+categories = ["development-tools::debugging", "graphics"]
+
+[lib]
+name = "occam_d3d_cli"
+path = "src/lib.rs"
+
+[dependencies]
+clap = { workspace = true }
+dxcontainer.workspace = true
+dxil-reader.workspace = true
+memchr = "2.8"
+memmap2 = "0.9"
+occam-d3d-capture.workspace = true
+occam-d3d11.workspace = true
+occam-mem.workspace = true
+png = "0.18"
+rusqlite.workspace = true
+serde.workspace = true
+serde_json = { version = "1", features = ["preserve_order"] }
+tar = { version = "=0.4.46", default-features = false }
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Direct3D_Dxc",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ProcessSnapshotting",
+    "Win32_System_Kernel",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }

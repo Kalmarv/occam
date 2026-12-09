@@ -27,7 +27,7 @@ impl KeyHasher {
 }
 
 /// FNV-1a 64 of shader bytecode, from the offset basis `1469598103934665603` (the standard basis with its last digit
-/// dropped). Earlier captures of these games used this seed, so their hashes and locum's match.
+/// dropped). Earlier captures of these games used this seed, so their hashes and occam's match.
 pub fn shader(code: &[u8]) -> u64 {
     let mut h: u64 = 1_469_598_103_934_665_603;
     for &b in code {

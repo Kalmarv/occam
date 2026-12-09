@@ -21,7 +21,7 @@ unsafe extern "system" fn callback(
         if let Some(data) = data.as_ref() {
             if !data.p_message.is_null() {
                 eprintln!(
-                    "Signum Vulkan validation: {}",
+                    "Occam Vulkan validation: {}",
                     CStr::from_ptr(data.p_message).to_string_lossy()
                 );
             }

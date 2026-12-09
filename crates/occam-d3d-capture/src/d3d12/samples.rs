@@ -1,5 +1,5 @@
 //! A multisampled texture's samples, bit for bit, on Direct3D 12: the passes of [`crate::samples`], recorded on a
-//! direct command list of the caller's (locum's own in a game, replay's). A [`Reader`] or [`Writer`] holds what its
+//! direct command list of the caller's (occam's own in a game, replay's). A [`Reader`] or [`Writer`] holds what its
 //! passes use, so it must live until the GPU has run them.
 
 use core::mem::ManuallyDrop;
@@ -35,7 +35,7 @@ impl Passes {
     ) -> Result<Passes, String> {
         let name = format::name(desc.Format.0 as u32);
         let samples = format::samples(desc.Format.0 as u32)
-            .ok_or_else(|| format!("format {name} has no samples locum can read"))?;
+            .ok_or_else(|| format!("format {name} has no samples occam can read"))?;
         if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D {
             return Err("not a 2D texture".into());
         }
@@ -319,7 +319,7 @@ impl Passes {
 }
 
 /// The description of the one-sample images every slice's samples of a texture of `desc` are read into and written
-/// from, made with no flags, or None for a format whose samples locum cannot read: their copyable footprints are the
+/// from, made with no flags, or None for a format whose samples occam cannot read: their copyable footprints are the
 /// canonical layout's ([`crate::layout::multisampled`]).
 pub fn images_desc(desc: &D3D12_RESOURCE_DESC) -> Option<D3D12_RESOURCE_DESC> {
     let samples = format::samples(desc.Format.0 as u32)?;

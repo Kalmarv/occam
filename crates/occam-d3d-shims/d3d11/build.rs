@@ -1,8 +1,8 @@
 //! Forward d3d11.dll's exports to occam_d3d_hook.dll: every name the system DLL exports, with the ordinals of Windows 11's
 //! (build 26200). Ordinals differ between Windows builds, so callers find these by name. The process finds ours for
 //! whatever it asks of d3d11.dll, as ours is loaded under that name: an export left out is one nothing can find (the
-//! Direct3D 11 debug layer imports D3D11CoreRegisterLayers and its kin). Those locum does not intercept pass through
-//! (`locum/src/passthrough.rs`).
+//! Direct3D 11 debug layer imports D3D11CoreRegisterLayers and its kin). Those occam does not intercept pass through
+//! (`occam/src/passthrough.rs`).
 
 include!("../forward.rs");
 

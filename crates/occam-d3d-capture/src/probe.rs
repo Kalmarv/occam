@@ -170,7 +170,7 @@ impl AliasMap {
 
     /// Parses an alias map file. Accepted line formats (comments `#` and blank lines ignored):
     /// - `gpu_start<TAB>cpu_start<TAB>bytes[<TAB>label]` (or whitespace-separated; optional header)
-    /// - `visible <cpu_start> <bytes> <gpu_start>` (compatible with `locum` `sidecar.txt`!)
+    /// - `visible <cpu_start> <bytes> <gpu_start>` (compatible with `occam` `sidecar.txt`!)
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut ranges = Vec::new();
         let mut saw_data = false;
@@ -3118,7 +3118,7 @@ mod tests {
 
     #[test]
     fn planted_truth_compute_dispatch_probe_follows_row_0x120_descriptor_and_detects_cpu_gpu_mismatch() {
-        let dir = std::env::temp_dir().join(format!("locum_probe_planted_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("occam_probe_planted_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let blobs = Blobs::new(dir.join("blobs"));
@@ -3294,7 +3294,7 @@ mod tests {
 
     #[test]
     fn distinguishes_missing_binding_unmapped_sparse_tile_and_legitimate_zero_from_copy_upload() {
-        let dir = std::env::temp_dir().join(format!("locum_probe_batman_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("occam_probe_batman_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let blobs = Blobs::new(dir.join("blobs"));
@@ -3583,7 +3583,7 @@ mod tests {
         let expanded = smap.expand("7700e4c3");
         assert!(expanded.contains(&"1e38f9dfec9d1cea3b296a55bd7e8610".to_string()));
 
-        let dir = std::env::temp_dir().join(format!("locum_probe_2lvl_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("occam_probe_2lvl_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let blobs = Blobs::new(dir.join("blobs"));
@@ -3720,7 +3720,7 @@ mod tests {
     #[test]
     fn unrecorded_overlapping_dispatch_returns_bytes_unavailable_with_earlier_snapshot_while_disjoint_cites_actual_writer()
      {
-        let dir = std::env::temp_dir().join(format!("locum_probe_taint_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("occam_probe_taint_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let blobs = Blobs::new(dir.join("blobs"));

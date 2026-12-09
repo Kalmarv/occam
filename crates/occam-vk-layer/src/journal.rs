@@ -169,7 +169,7 @@ fn execution_refs(buffers: &[vk::CommandBuffer]) -> Value {
 fn store() -> &'static Mutex<Option<occam_vk_store::Store>> {
     static DB: OnceLock<Mutex<Option<occam_vk_store::Store>>> = OnceLock::new();
     DB.get_or_init(|| {
-        Mutex::new(std::env::var_os("OCCAM_DB").or_else(|| std::env::var_os("SIGNUM_DB")).and_then(|path| {
+        Mutex::new(std::env::var_os("OCCAM_DB").and_then(|path| {
             let path = std::path::PathBuf::from(path);
             let result = if path.exists() {
                 occam_vk_store::Store::open(&path)
@@ -179,7 +179,7 @@ fn store() -> &'static Mutex<Option<occam_vk_store::Store>> {
             match result {
                 Ok(db) => Some(db),
                 Err(e) => {
-                    eprintln!("Signum journal database: {e:#}");
+                    eprintln!("Occam journal database: {e:#}");
                     None
                 }
             }
@@ -195,7 +195,7 @@ fn write_event(kind: &str, object: u64, payload: &Value) {
     if let Some(db) = store().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         if let Err(e) = db.event(kind, object, &payload) {
             DEGRADED.store(true, std::sync::atomic::Ordering::SeqCst);
-            eprintln!("Signum journal event {kind}: {e:#}");
+            eprintln!("Occam journal event {kind}: {e:#}");
         }
     }
 }
@@ -205,7 +205,7 @@ fn write_blob(bytes: &[u8]) -> String {
             Ok(key) => return key,
             Err(e) => {
                 DEGRADED.store(true, std::sync::atomic::Ordering::SeqCst);
-                eprintln!("Signum journal blob: {e:#}");
+                eprintln!("Occam journal blob: {e:#}");
             }
         }
     }
@@ -358,7 +358,7 @@ mod tests {
     #[test]
     fn failed_event_persistence_permanently_marks_following_events() {
         let path = std::env::temp_dir().join(format!(
-            "signum-journal-failure-{}.sqlite",
+            "occam-journal-failure-{}.sqlite",
             std::process::id()
         ));
         // Unique path per process, with no reliance on the user's capture settings.

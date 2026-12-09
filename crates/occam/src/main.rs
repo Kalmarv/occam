@@ -1,5 +1,9 @@
-mod d3d_cmd;
+mod bin_cmd;
+mod dump_cmd;
+mod gpu_cmd;
 mod mem_cmd;
+mod nsys_cmd;
+mod profile_cmd;
 mod spv_cmd;
 mod verdict;
 mod vk_cmd;
@@ -16,7 +20,7 @@ use std::{
 #[command(
     name = "occam",
     version,
-    about = "Unified GPU, shader, and memory debugging toolkit (Vulkan fault-guard, SPIR-V profiler, Windows VidMm/ETW memory, Vulkan + Direct3D capture/replay)"
+    about = "Unified GPU, shader, binary, crash, CPU profiler, and memory debugging toolkit."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -53,20 +57,37 @@ enum Action {
         #[command(subcommand)]
         command: spv_cmd::SpvCommand,
     },
-    /// Out-of-process, zero-suspend Windows virtual memory, D3DKMT, and DxgKrnl ETW diagnostics.
+    /// Pure-Rust PE/PDB symbolization, `.pdata`-bounded x64 disassembly, PE inspection, and AOB pattern scanning.
+    Bin {
+        #[command(subcommand)]
+        command: bin_cmd::BinCommand,
+    },
+    /// Minidump inspection, out-of-process hung-PID diagnostic snapshots/live stacks, and second-chance crash catching.
+    #[command(alias = "crash")]
+    Dump {
+        #[command(subcommand)]
+        command: dump_cmd::DumpCommand,
+    },
+    /// Non-admin Windows CPU sampling profiler (folded stacks, self/inclusive top-N, `--module` charging, `--raw-rva`).
+    Profile(profile_cmd::ProfileArgs),
+    /// Out-of-process, zero-suspend Windows virtual memory (`map`, `peek`, `inspect`), D3DKMT, and DxgKrnl ETW diagnostics.
     Mem {
         #[command(subcommand)]
         command: mem_cmd::MemCommand,
     },
+    /// Nsight Systems (`nsys export --type sqlite`) summary: GPU/DRAM/PCIe %, VRAM histogram, top dispatches/API calls.
+    Nsys(nsys_cmd::NsysArgs),
+    /// Read-only NVML + DXGI GPU telemetry: device/driver, VRAM used/budget/total, clocks, utilization, per-PID GPU memory.
+    Gpu(gpu_cmd::GpuArgs),
     /// Native Vulkan capture, inspection, address lookup, replay, and verification.
     Vk {
         #[command(subcommand)]
         command: vk_cmd::VkCommand,
     },
-    /// Direct3D 11 / 12 capture database inspection.
+    /// Full Direct3D 11 / 12 capture CLI: info, draws, draw, bindings, constants, descriptors, shaders, export, pixels, diff, verify, replay, conform, dump, and more.
     D3d {
-        #[command(subcommand)]
-        command: d3d_cmd::D3dCommand,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<std::ffi::OsString>,
     },
 }
 
@@ -99,11 +120,24 @@ fn run() -> Result<()> {
             }
         }
         Action::Spv { command } => spv_cmd::run(command, &mut out)?,
+        Action::Bin { command } => bin_cmd::run(command, &mut out)?,
+        Action::Dump { command } => dump_cmd::run(command, &mut out)?,
+        Action::Profile(args) => profile_cmd::run(args, &mut out)?,
         Action::Mem { command } => {
             mem_cmd::run(command).map_err(|e| anyhow::anyhow!("{e}"))?;
         }
+        Action::Nsys(args) => nsys_cmd::run(args, &mut out)?,
+        Action::Gpu(args) => gpu_cmd::run(args, &mut out)?,
         Action::Vk { command } => vk_cmd::run(command, &mut out)?,
-        Action::D3d { command } => d3d_cmd::run(command, &mut out)?,
+        Action::D3d { args } => {
+            let mut full = Vec::with_capacity(args.len() + 1);
+            full.push(std::ffi::OsString::from("occam d3d"));
+            full.extend(args);
+            let code = occam_d3d_cli::run_from_os_args(full);
+            if code != ExitCode::SUCCESS {
+                std::process::exit(1);
+            }
+        }
     }
     Ok(())
 }

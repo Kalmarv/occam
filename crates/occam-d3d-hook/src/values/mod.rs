@@ -1,7 +1,7 @@
 //! Game values: reading, setting and calling into the game by names a table defines, to put the game in the state a
-//! capture needs (move the player, start an effect). locum knows no game: `table.txt` in its folder says where a
+//! capture needs (move the player, start an effect). occam knows no game: `table.txt` in its folder says where a
 //! game's values and functions are (see [`table`]), the way a Cheat Engine table does, and a file named `do` asks for
-//! something to be done, the way `capture` asks for a capture. locum takes `do` (removes it), runs its lines in order
+//! something to be done, the way `capture` asks for a capture. occam takes `do` (removes it), runs its lines in order
 //! on a thread of its own, stops at the first that fails, and writes what each did to `do.out` and the log:
 //!
 //! - `get NAME` / `set NAME VALUE`: a table value (set writes, then reads back);
@@ -32,7 +32,7 @@ pub fn start() {
     ONCE.call_once(|| {
         let Some(dir) = folder() else { return };
         let spawned = std::thread::Builder::new()
-            .name("locum-values".into())
+            .name("occam-values".into())
             .spawn(move || watch(&dir));
         if let Err(e) = spawned {
             log!("values: no thread to watch for do: {e}");

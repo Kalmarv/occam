@@ -350,7 +350,7 @@ unsafe extern "system" fn vkCmdBeginRendering(
     let i = &*info;
     static SERIAL: AtomicU64 = AtomicU64::new(1);
     let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
-    if std::env::var_os("SIGNUM_GRAPHICS").is_some_and(|v| v == "1") {
+    if std::env::var_os("OCCAM_GRAPHICS").is_some_and(|v| v == "1") {
         let mut slices = Vec::new();
         for (a, aspect) in slice(i.p_color_attachments, i.color_attachment_count)
             .iter()
@@ -468,7 +468,7 @@ unsafe extern "system" fn vkCreateImage(
         return vk::Result::ERROR_DEVICE_LOST;
     };
     let mut effective = *info;
-    if std::env::var_os("SIGNUM_DESCRIPTOR_MANIFEST").is_some() {
+    if std::env::var_os("OCCAM_DESCRIPTOR_MANIFEST").is_some() {
         let usage = effective.usage | vk::ImageUsageFlags::TRANSFER_SRC;
         if d.instance
             .get_physical_device_image_format_properties(

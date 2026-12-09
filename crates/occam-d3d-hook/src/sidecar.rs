@@ -135,7 +135,7 @@ mod tests {
     #[test]
     fn regions_copy_as_pieces_with_unreadable_pages_as_zeros() {
         use windows::Win32::System::Memory::*;
-        let dir = std::env::temp_dir().join(format!("locum-sidecar-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("occam-sidecar-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let blobs = Blobs::new(&dir);
         // Five pages reserved: 0 and 1 with data, 2 zeros, 3 not committed, 4 with data.

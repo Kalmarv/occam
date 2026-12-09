@@ -11,13 +11,13 @@
 //! is in RENDER_TARGET or DEPTH_WRITE (the layouts of those names for resources made in a layout), or what this
 //! list's own barriers left it in. Predication is suspended around the copies.
 //!
-//! A multisampled target's copy there is into a twin of locum's (see [`occam_d3d_capture::d3d12::samples`]): every
+//! A multisampled target's copy there is into a twin of occam's (see [`occam_d3d_capture::d3d12::samples`]): every
 //! sample is then drawn out of the twin into one-sample images, bit for bit, and those copied into the readback
-//! memory, on a list of locum's submitted right after the application's list, where its first execution while armed
+//! memory, on a list of occam's submitted right after the application's list, where its first execution while armed
 //! (the one the capture reads) is.
 //!
 //! The readback memory lives as long as the GPU may run the list: until the list is reset or destroyed and a fence
-//! locum signals after its last execution has completed.
+//! occam signals after its last execution has completed.
 //!
 //! A pass's copy waits for the next command that names its target (binds, clears, moves, copies or resolves it):
 //! until one does, nothing in the list can change what the target holds, and the copy, made then from the state
@@ -29,7 +29,7 @@
 //! back): if the next list of the same submission that draws to the target or writes it otherwise draws to it, with
 //! the same views bound, before writing it any other way, the pass continues there and nothing is copied. With other
 //! views bound it is another pass by the capture's own reckoning (runs of draws with the same targets).
-//! Otherwise locum records a list of its own that copies the target, and submits it right after the closed list in
+//! Otherwise occam records a list of its own that copies the target, and submits it right after the closed list in
 //! the same ExecuteCommandLists call. Its memory is freed once the copy is read, not held for the list's life.
 //!
 //! What a draw, dispatch or UAV clear writes through UAVs (see [`super::outputs`]) is copied the same way right after
@@ -137,7 +137,7 @@ struct Readback {
     joined: Option<u32>,
     bytes: u64,
     /// A multisampled target's passes: the copy into its twin is made where the pass ends, the draws of its samples
-    /// and their copy into the readback memory on a list of locum's after ([`Readback::finish`]).
+    /// and their copy into the readback memory on a list of occam's after ([`Readback::finish`]).
     samples: Option<Reader>,
 }
 // Free-threaded D3D12 objects.
@@ -151,7 +151,7 @@ impl Drop for Readback {
 }
 
 impl Readback {
-    /// Records on `list` (a direct list of locum's, run after the one that copied a multisampled target into its
+    /// Records on `list` (a direct list of occam's, run after the one that copied a multisampled target into its
     /// twin) the draws of its samples and their copy into the readback memory. Nothing for a target of one sample.
     ///
     /// # Safety
@@ -202,7 +202,7 @@ impl Readback {
 struct Copy {
     data: Arc<Readback>,
     list: u64,
-    /// The fence value locum signalled after the list's latest execution.
+    /// The fence value occam signalled after the list's latest execution.
     last: Option<(ID3D12Fence, u64)>,
     /// The list was reset or destroyed: no later execution can come.
     retired: bool,
@@ -252,7 +252,7 @@ pub fn created_in_layout(resource: u64) {
     layouts().insert(resource);
 }
 
-/// Each command signature's record layout, or why locum cannot read its records.
+/// Each command signature's record layout, or why occam cannot read its records.
 fn signatures() -> MutexGuard<'static, HashMap<u64, Result<model::indirect::Layout, String>>> {
     static SIGNATURES: OnceLock<Mutex<HashMap<u64, Result<model::indirect::Layout, String>>>> =
         OnceLock::new();
@@ -278,7 +278,7 @@ pub fn destroyed(id: u64) {
     pso_shaders().remove(&id);
 }
 
-/// An armed frame's copy of argument records, and the fence value locum signalled after the latest execution of its
+/// An armed frame's copy of argument records, and the fence value occam signalled after the latest execution of its
 /// list.
 struct Records {
     data: Arc<Readback>,
@@ -346,7 +346,7 @@ pub unsafe fn read_now(
         let list: ID3D12GraphicsCommandList = device
             .CreateCommandList(0, kind, &allocator, None)
             .map_err(|e| format!("CreateCommandList: {e}"))?;
-        // Between submissions every buffer is in COMMON, which the copy promotes in a list of locum's own.
+        // Between submissions every buffer is in COMMON, which the copy promotes in a list of occam's own.
         let ranges: Vec<_> = ranges
             .into_iter()
             .map(|(real, offset, bytes)| Source {
@@ -401,7 +401,7 @@ pub fn sweep() {
 pub type SubmittedRangeSnapshot = (u64, Vec<(u64, u64, u64)>);
 
 /// A submission's executions of instrumented lists: every checkpoint they copy into, those whose bytes the armed
-/// capture reads, and the lists locum adds after closed lists to copy the passes they left open.
+/// capture reads, and the lists occam adds after closed lists to copy the passes they left open.
 #[derive(Default)]
 pub struct Submitted {
     pub all: Vec<u64>,
@@ -412,19 +412,19 @@ pub struct Submitted {
     pub range_snapshots: Vec<SubmittedRangeSnapshot>,
     pub results: Option<super::readback::Results>,
     pub submission: u64,
-    /// Locum's copy lists, each with the position in the application's array of the list it follows.
+    /// Occam's copy lists, each with the position in the application's array of the list it follows.
     inserted: Vec<(usize, ID3D12GraphicsCommandList)>,
     allocator: Option<ID3D12CommandAllocator>,
     /// The copies those lists make, and the pending ends they could not copy, by checkpoint.
     reads: Vec<(u64, Arc<Readback>)>,
     gaps: Vec<(u64, String)>,
-    /// The array submitted when locum's lists are added to the application's.
+    /// The array submitted when occam's lists are added to the application's.
     array: Vec<*mut c_void>,
     /// The acceleration structure builds the lists hold (see [`super::rays`]).
     pub rays: Vec<Arc<super::rays::Build>>,
     /// Whether the armed frame counts the submission as still making its copies until it is forwarded.
     pub in_flight: bool,
-    /// The type of the queue's lists, which locum's own are.
+    /// The type of the queue's lists, which occam's own are.
     kind: D3D12_COMMAND_LIST_TYPE,
 }
 
@@ -437,7 +437,7 @@ impl Submitted {
         }
     }
 
-    /// Records a list of locum's that makes `moves` (see [`super::promoted`]), submitted right before the
+    /// Records a list of occam's that makes `moves` (see [`super::promoted`]), submitted right before the
     /// application's list at `at` (not the first).
     ///
     /// # Safety
@@ -456,7 +456,7 @@ impl Submitted {
         Ok(())
     }
 
-    /// Records a list of locum's that gathers the instances of `builds` (see [`super::gather`]), submitted right after
+    /// Records a list of occam's that gathers the instances of `builds` (see [`super::gather`]), submitted right after
     /// the application's list at `at`, which holds them.
     ///
     /// # Safety
@@ -475,7 +475,7 @@ impl Submitted {
         Ok(())
     }
 
-    /// The lists to submit for the application's `count` lists at `lists`: its own, with locum's copy lists after
+    /// The lists to submit for the application's `count` lists at `lists`: its own, with occam's copy lists after
     /// the lists they follow. The array lives as long as this submission.
     ///
     /// # Safety
@@ -517,7 +517,7 @@ pub struct Executed<'a> {
     pub first: bool,
 }
 
-/// Decides the pending ends of a submission's lists (see the module's documentation), recording locum's copy lists
+/// Decides the pending ends of a submission's lists (see the module's documentation), recording occam's copy lists
 /// into `s`. Returns the checkpoints whose pass the next list continues. Ends of a list executed while no capture is
 /// armed (a list recorded in a request's lead, or with `arm-early on`) are kept for its first execution while one is,
 /// until the list is reset; those of a list executed again while armed are dropped: their copies would not be read.
@@ -625,7 +625,7 @@ impl Submitted {
         self.gaps.push((id, why));
     }
 
-    /// A new list of locum's (of the queue's type) after one application list, on the submission's own allocator.
+    /// A new list of occam's (of the queue's type) after one application list, on the submission's own allocator.
     unsafe fn recorder<'a>(
         &mut self,
         device: &ID3D12Device,
@@ -648,7 +648,7 @@ impl Submitted {
     }
 }
 
-/// Locum's fence of each application queue that submitted checkpoints, and the value it last signalled, by the queue's
+/// Occam's fence of each application queue that submitted checkpoints, and the value it last signalled, by the queue's
 /// number.
 fn fences() -> MutexGuard<'static, HashMap<u64, (ID3D12Fence, u64)>> {
     static FENCES: OnceLock<Mutex<HashMap<u64, (ID3D12Fence, u64)>>> = OnceLock::new();
@@ -658,7 +658,7 @@ fn fences() -> MutexGuard<'static, HashMap<u64, (ID3D12Fence, u64)>> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
-/// Signals locum's fence of queue `queue_id` (the real queue `queue`) after the work submitted to it so far: the
+/// Signals occam's fence of queue `queue_id` (the real queue `queue`) after the work submitted to it so far: the
 /// fence and the value it reaches once that work is done.
 ///
 /// # Safety
@@ -684,7 +684,7 @@ pub unsafe fn mark(queue_id: u64, queue: *mut c_void) -> Result<(ID3D12Fence, u6
     Ok((fence, value))
 }
 
-/// After the application's lists were submitted to the real queue `queue`: locum's fence marks their completion,
+/// After the application's lists were submitted to the real queue `queue`: occam's fence marks their completion,
 /// and the copies the capture reads are read once it does.
 ///
 /// # Safety
@@ -697,7 +697,7 @@ pub unsafe fn submitted(queue_id: u64, queue: *mut c_void, s: Submitted) {
         Ok(marked) => marked,
         Err(why) => {
             crate::log::log!("D3D12 checkpoints: {why} on queue {queue_id}; their copies are kept");
-            // The GPU may still run locum's copy lists.
+            // The GPU may still run occam's copy lists.
             std::mem::forget(s);
             return;
         }
@@ -751,7 +751,7 @@ pub unsafe fn submitted(queue_id: u64, queue: *mut c_void, s: Submitted) {
     }
     read.extend(reads);
     let idle = inserted.is_empty();
-    // Locum's lists and allocator live until the GPU has run them.
+    // Occam's lists and allocator live until the GPU has run them.
     let lists = Lists {
         _lists: inserted,
         _allocator: allocator,
@@ -840,7 +840,7 @@ pub unsafe fn submitted(queue_id: u64, queue: *mut c_void, s: Submitted) {
     }));
 }
 
-/// Locum's copy lists of a submission and their allocator, moved to the collector.
+/// Occam's copy lists of a submission and their allocator, moved to the collector.
 struct Lists {
     _lists: Vec<(usize, ID3D12GraphicsCommandList)>,
     _allocator: Option<ID3D12CommandAllocator>,
@@ -1573,7 +1573,7 @@ impl Pass {
             Some(Ok(l)) if l.addresses.is_empty() && !capture_all => return,
             Some(Ok(l)) => Ok(l.clone()),
             Some(Err(why)) => Err(format!("its command signature has {why}")),
-            None => Err("locum did not see its command signature made".to_string()),
+            None => Err("occam did not see its command signature made".to_string()),
         };
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let mut arguments = model::Arguments {
@@ -2411,7 +2411,7 @@ unsafe fn ranges_into(
     Ok((made, promoted))
 }
 
-/// A byte range of a buffer (`resource`, its real one `real`) a copy of locum's reads, and how.
+/// A byte range of a buffer (`resource`, its real one `real`) a copy of occam's reads, and how.
 pub(super) struct Source {
     pub resource: u64,
     pub real: super::Real<ID3D12Resource>,

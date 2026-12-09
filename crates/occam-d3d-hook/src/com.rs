@@ -20,7 +20,7 @@ pub unsafe fn query(object: *mut c_void, iid: *const GUID, out: *mut *mut c_void
 
 /// Answers `QueryInterface` for a wrapper: `iids` are the interfaces the wrapper itself implements, and it hands out
 /// itself for those the wrapped object answers too (a factory from `CreateDXGIFactory` is no `IDXGIFactory1`, though
-/// the object behind it is one); anything else goes to the wrapped object, and the game then holds a real object locum
+/// the object behind it is one); anything else goes to the wrapped object, and the game then holds a real object occam
 /// does not see. Those side doors are logged, once per wrapper kind and interface.
 ///
 /// # Safety

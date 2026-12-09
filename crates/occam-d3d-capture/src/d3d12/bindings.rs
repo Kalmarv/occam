@@ -223,10 +223,10 @@ pub(super) fn project(
         }
     }
 }
-/// The shader-stage bindings this locum projects for every draw of the D3D12 capture at `conn`, from what the capture
+/// The shader-stage bindings this occam projects for every draw of the D3D12 capture at `conn`, from what the capture
 /// holds authoritatively: each draw's pipeline and root arguments (`d12_draw_state`), the objects as described
 /// (`d12_objects`: root signatures, pipelines, resources), and the descriptor definitions as of the draw's submission
-/// (`d12_submission_descriptors`, applied in the order the frame submitted). A capture projected by an older locum
+/// (`d12_submission_descriptors`, applied in the order the frame submitted). A capture projected by an older occam
 /// keeps its own rows; these say which of them the current projection makes. Constant-buffer contents are not
 /// composed here (they come from the capture's upload and first-use copies), and sampler rows' `state` numbers the
 /// returned capture's `states`.

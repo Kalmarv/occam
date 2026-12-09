@@ -183,9 +183,9 @@ fn reviewed_contract_rejects_omitted_slots_and_unknown_pointer_shaders() -> anyh
 }
 
 #[test]
-#[ignore = "requires real capture at SIGNUM_REPLAY_DB and a reserved Vulkan GPU slot"]
+#[ignore = "requires real capture at OCCAM_REPLAY_DB and a reserved Vulkan GPU slot"]
 fn real_capture_and_deliberate_output_mismatch() -> anyhow::Result<()> {
-    let path = std::env::var("SIGNUM_REPLAY_DB")?;
+    let path = std::env::var("OCCAM_REPLAY_DB")?;
     let store = occam_vk_store::Store::read(&path)?;
     let ids = store
         .db

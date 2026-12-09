@@ -23,7 +23,7 @@ impl Texture {
         unsafe { texture.GetDesc(&mut desc) };
         let name = format::name(desc.Format.0 as u32);
         let samples = format::samples(desc.Format.0 as u32)
-            .ok_or_else(|| format!("format {name} has no samples locum can read"))?;
+            .ok_or_else(|| format!("format {name} has no samples occam can read"))?;
         if desc.SampleDesc.Count > programs::MOST {
             return Err(format!(
                 "{} samples, more than {}",

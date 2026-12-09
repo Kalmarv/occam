@@ -103,14 +103,14 @@ pub struct List {
     /// that discard or allow unordered-access writes).
     #[serde(skip)]
     pub written: Vec<u64>,
-    /// The buffers copies of locum's inside it read where its own barriers had not moved them, each once.
+    /// The buffers copies of occam's inside it read where its own barriers had not moved them, each once.
     #[serde(skip)]
     pub promoted: Vec<Promoted>,
 }
 
-/// A buffer a copy of locum's inside a list read by implicit promotion to COPY_SOURCE: the list's own barriers had
+/// A buffer a copy of occam's inside a list read by implicit promotion to COPY_SOURCE: the list's own barriers had
 /// not moved it, so the copy joined COPY_SOURCE to the state it was in. `settled`: a later transition of the list's
-/// own moved it, and locum first moved it from that transition's before-state with COPY_SOURCE back to that state.
+/// own moved it, and occam first moved it from that transition's before-state with COPY_SOURCE back to that state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Promoted {
     pub resource: u64,
@@ -295,7 +295,7 @@ impl Recording {
         Arc::make_mut(&mut self.current).range_snapshots.push(snapshot);
     }
 
-    /// A copy of locum's read buffer `resource` by implicit promotion (see [`Promoted`]).
+    /// A copy of occam's read buffer `resource` by implicit promotion (see [`Promoted`]).
     pub fn promote(&mut self, resource: u64) {
         let promoted = &mut Arc::make_mut(&mut self.current).promoted;
         if !promoted.iter().any(|p| p.resource == resource && !p.settled) {
@@ -306,7 +306,7 @@ impl Recording {
         }
     }
 
-    /// The buffers copies of locum's read by implicit promotion so far.
+    /// The buffers copies of occam's read by implicit promotion so far.
     pub fn promoted(&self) -> &[Promoted] {
         &self.current.promoted
     }
@@ -961,7 +961,7 @@ impl Prepared {
             } else if all.iter().any(|w| queues.get(w) != queue.as_ref()) {
                 "the frame also writes it on another queue"
             } else if descriptions.get(&resource).is_none_or(|d| d["dimension"] != 1) {
-                "it is not a buffer locum knows"
+                "it is not a buffer occam knows"
             } else if let (Some(queue), Some(&submission)) = (queue, submissions.get(&event)) {
                 planned.insert(resource, (AfterFrame::Output(event), submission, queue));
                 continue;
@@ -1541,13 +1541,13 @@ impl Composer<'_> {
                 "CopyResource" => (Some(0), address(&a[1]), Some(0), Some(u64::MAX)),
                 call => {
                     return Err(format!(
-                        "written in the frame by {call}, which locum does not follow"
+                        "written in the frame by {call}, which occam does not follow"
                     ));
                 }
             };
             let (Some(to), Some(from), Some(from_offset), Some(n)) = (to, from, from_offset, n) else {
                 return Err(format!(
-                    "a {} into it whose arguments locum cannot read",
+                    "a {} into it whose arguments occam cannot read",
                     write.call
                 ));
             };
@@ -3152,7 +3152,7 @@ CREATE TABLE d12_annotations(id INTEGER PRIMARY KEY,seq INTEGER,list INTEGER,sub
  category TEXT NOT NULL,payload_json TEXT NOT NULL);
 "#;
 
-/// Decodes a PIX/D3D12 SetMarker/BeginEvent payload if it carries structured JSON (`{...}`) or an `xcl:`/`locum:`
+/// Decodes a PIX/D3D12 SetMarker/BeginEvent payload if it carries structured JSON (`{...}`) or an `xcl:`/`occam:`
 /// annotation prefix.
 fn marker_annotation(args: &Value, seq: u64, list: u64, submission: u64) -> Option<Annotation> {
     let bytes: Vec<u8> = args
@@ -3196,7 +3196,7 @@ fn marker_annotation(args: &Value, seq: u64, list: u64, submission: u64) -> Opti
     }
     if let Some(rest) = trimmed
         .strip_prefix("xcl:")
-        .or_else(|| trimmed.strip_prefix("locum:"))
+        .or_else(|| trimmed.strip_prefix("occam:"))
     {
         let rest = rest.trim();
         let (category, payload) = match rest.split_once(char::is_whitespace) {
@@ -3847,7 +3847,7 @@ mod tests {
                 ..ok("k12-before")
             },
         );
-        let dir = std::env::temp_dir().join(format!("locum-indirect-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("occam-indirect-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         prepared.contents(&mut c, &crate::blobs::Blobs::new(&dir));
         let r = |id: u64| c.resources.iter().find(|r| r.id == id).unwrap();
@@ -3897,7 +3897,7 @@ mod tests {
 
     #[test]
     fn complete_pass_tables_round_trip() {
-        let dir = std::env::temp_dir().join(format!("locum-d12-tables-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("occam-d12-tables-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db_path = dir.join("capture.db");
@@ -4020,7 +4020,7 @@ mod tests {
 
     #[test]
     fn bindless_usage_and_annotations_project_and_round_trip() {
-        let dir = std::env::temp_dir().join(format!("locum-d12-bindless-ann-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("occam-d12-bindless-ann-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db_path = dir.join("capture.db");
@@ -4163,7 +4163,7 @@ mod tests {
 
     #[test]
     fn range_snapshots_synthesize_pieced_content_and_persist_draw_ranges() {
-        let dir = std::env::temp_dir().join(format!("locum_range_snap_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("occam_range_snap_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let blobs = crate::blobs::Blobs::new(dir.join("blobs"));

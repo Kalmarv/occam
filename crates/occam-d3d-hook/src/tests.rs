@@ -1,4 +1,4 @@
-//! The exports against the system's own: whatever a call hands back through locum, the same call to the real runtime
+//! The exports against the system's own: whatever a call hands back through occam, the same call to the real runtime
 //! hands back too (a result, which out pointers hold something, which interfaces answer).
 use super::*;
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP};
@@ -302,18 +302,18 @@ fn family(create: CreateDeviceFn) -> (Vec<u32>, *const c_void) {
     (seen, table)
 }
 
-/// Through locum, a device's family counts and answers as the runtime's does, and its way to the factory ends at
-/// locum's factory.
+/// Through occam, a device's family counts and answers as the runtime's does, and its way to the factory ends at
+/// occam's factory.
 #[test]
 fn a_device_family_is_the_runtimes() {
     let system_create = unsafe { export::<CreateDeviceFn>(system().d3d11, c"D3D11CreateDevice") }.unwrap();
     let (native, _) = family(system_create);
     let (ours, table) = family(D3D11CreateDevice);
-    assert_eq!(ours, native, "through locum, against the runtime alone");
+    assert_eq!(ours, native, "through occam, against the runtime alone");
     assert_eq!(
         crate::system::module_of(table),
         crate::system::module_of(family as *const c_void),
-        "the factory found from the device is locum's"
+        "the factory found from the device is occam's"
     );
 }
 
@@ -334,7 +334,7 @@ fn first_output(
     Some((adapter, output))
 }
 
-/// An output locum hands out gives locum's adapter back; one of the runtime's own, whose table locum changed for
+/// An output occam hands out gives occam's adapter back; one of the runtime's own, whose table occam changed for
 /// it, still gives the runtime's adapter.
 #[test]
 fn an_output_gives_back_its_own_adapter() {
@@ -344,7 +344,7 @@ fn an_output_gives_back_its_own_adapter() {
         return;
     };
     let parent: IDXGIAdapter = unsafe { output.GetParent() }.unwrap();
-    assert_eq!(parent.as_raw(), ours.as_raw(), "locum's output, locum's adapter");
+    assert_eq!(parent.as_raw(), ours.as_raw(), "occam's output, occam's adapter");
     let system_create = unsafe { export::<CreateFactoryFn>(system().dxgi, c"CreateDXGIFactory1") }.unwrap();
     let (theirs, output) = first_output(system_create).unwrap();
     assert_eq!(
@@ -432,7 +432,7 @@ fn deferred_counts(create: CreateDeviceFn) -> Vec<u32> {
     seen
 }
 
-/// Through locum, deferred contexts and their command lists leave the device the counts the runtime's do.
+/// Through occam, deferred contexts and their command lists leave the device the counts the runtime's do.
 #[test]
 fn deferred_contexts_count_as_the_runtimes() {
     let system_create = unsafe { export::<CreateDeviceFn>(system().d3d11, c"D3D11CreateDevice") }.unwrap();

@@ -4,7 +4,7 @@ use ash::vk::{self, Handle};
 use std::{
     collections::HashMap,
     ffi::{c_char, c_void, CStr},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock, RwLock},
 };
 pub mod completion;
 pub mod fault_guard;
@@ -75,25 +75,29 @@ struct Registry {
     queues: HashMap<u64, u64>,
     commands: HashMap<u64, (u64, u64)>,
 }
-fn registry() -> std::sync::MutexGuard<'static, Registry> {
-    static R: OnceLock<Mutex<Registry>> = OnceLock::new();
+fn registry_lock() -> &'static RwLock<Registry> {
+    static R: OnceLock<RwLock<Registry>> = OnceLock::new();
     R.get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
+}
+fn registry_read() -> std::sync::RwLockReadGuard<'static, Registry> {
+    registry_lock().read().unwrap_or_else(|p| p.into_inner())
+}
+fn registry() -> std::sync::RwLockWriteGuard<'static, Registry> {
+    registry_lock().write().unwrap_or_else(|p| p.into_inner())
 }
 pub fn device_dispatch(device: vk::Device) -> Option<Arc<DeviceDispatch>> {
-    registry().devices.get(&device.as_raw()).cloned()
+    registry_read().devices.get(&device.as_raw()).cloned()
 }
 pub fn queue_dispatch(queue: vk::Queue) -> Option<Arc<DeviceDispatch>> {
-    let r = registry();
+    let r = registry_read();
     r.devices.get(r.queues.get(&queue.as_raw())?).cloned()
 }
 pub fn command_dispatch(cmd: vk::CommandBuffer) -> Option<Arc<DeviceDispatch>> {
-    let r = registry();
+    let r = registry_read();
     r.devices.get(&r.commands.get(&cmd.as_raw())?.0).cloned()
 }
 pub fn pool_commands(device: vk::Device, pool: vk::CommandPool) -> Vec<vk::CommandBuffer> {
-    registry()
+    registry_read()
         .commands
         .iter()
         .filter(|(_, value)| **value == (device.as_raw(), pool.as_raw()))
@@ -104,7 +108,7 @@ pub unsafe fn next_device_proc(device: vk::Device, name: &CStr) -> vk::PFN_vkVoi
     device_dispatch(device).and_then(|d| (d.gdpa)(device, name.as_ptr()))
 }
 pub unsafe fn next_instance_proc(instance: vk::Instance, name: &CStr) -> vk::PFN_vkVoidFunction {
-    let dispatch = registry().instances.get(&instance.as_raw()).cloned()?;
+    let dispatch = registry_read().instances.get(&instance.as_raw()).cloned()?;
     (dispatch.gipa)(instance, name.as_ptr())
 }
 // ABI from Khronos Vulkan-Headers vk_layer.h. The link is the first union member.

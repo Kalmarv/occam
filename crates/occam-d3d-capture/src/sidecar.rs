@@ -1,5 +1,5 @@
-//! A sidecar: what a tool beside the application (a translation layer's diagnostic, say) tells locum about the
-//! application's memory outside the graphics API, read when a capture is written. locum decodes none of it: it copies
+//! A sidecar: what a tool beside the application (a translation layer's diagnostic, say) tells occam about the
+//! application's memory outside the graphics API, read when a capture is written. occam decodes none of it: it copies
 //! the regions named, keeps the rest as rows, and the CLI checks each descriptor against the frame's resources.
 //!
 //! The file, a line each; numbers in hex (`0x` optional), `#` starts a comment:

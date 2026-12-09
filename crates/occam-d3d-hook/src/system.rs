@@ -35,7 +35,7 @@ pub fn system() -> &'static System {
         let folder = PathBuf::from(String::from_utf16_lossy(&buf[..n]));
         // Windows gives a DLL asked for by name the module already loaded under that name. A game that loads one of
         // ours only later, by name (Unreal Engine 5 delay-loads d3d11.dll), would be given the real one loaded below,
-        // and its device would never reach locum: so ours beside locum.dll go in first.
+        // and its device would never reach occam: so ours beside occam_d3d_hook.dll go in first.
         if let Some(own) = module_of(system as *const c_void).map(module_path)
             && let Some(own) = own.parent()
         {
@@ -61,8 +61,8 @@ pub fn system_d3d12() -> HMODULE {
     }) as *mut c_void)
 }
 
-/// Puts in locum's `nvapi64.dll`, which exports nothing, before the game loads NVAPI by name, so the game and NVIDIA
-/// Aftermath find no NVAPI: its Direct3D 12 functions take the driver's own objects, and given locum's wrappers the
+/// Puts in occam's `nvapi64.dll`, which exports nothing, before the game loads NVAPI by name, so the game and NVIDIA
+/// Aftermath find no NVAPI: its Direct3D 12 functions take the driver's own objects, and given occam's wrappers the
 /// driver crashes reading their internals.
 fn hide_nvapi() {
     let own = module_of(system as *const c_void)
@@ -75,7 +75,7 @@ fn hide_nvapi() {
             .is_none_or(|own| path.parent().is_none_or(|p| !same_folder(p, own)))
         {
             log!(
-                "NVAPI was loaded before Direct3D 12 ({}): its D3D12 functions get locum's wrappers",
+                "NVAPI was loaded before Direct3D 12 ({}): its D3D12 functions get occam's wrappers",
                 path.display()
             );
         }
@@ -84,11 +84,11 @@ fn hide_nvapi() {
     match own {
         Some(own) if own.join("nvapi64.dll").is_file() => {
             if load(&own, "nvapi64.dll").is_some() {
-                log!("NVAPI hidden: locum's nvapi64.dll stands in for it");
+                log!("NVAPI hidden: occam's nvapi64.dll stands in for it");
             }
         }
         _ => log!(
-            "no nvapi64.dll beside locum.dll: a game using NVAPI's Direct3D 12 functions gets locum's wrappers"
+            "no nvapi64.dll beside occam_d3d_hook.dll: a game using NVAPI's Direct3D 12 functions gets occam's wrappers"
         ),
     }
 }

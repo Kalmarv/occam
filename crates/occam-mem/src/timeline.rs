@@ -5891,7 +5891,7 @@ pub fn capture_live_timeline(opts: LiveTimelineOptions) -> Result<TimelineReport
 
     let is_temp = opts.etl_out.is_none();
     let etl_path = opts.etl_out.unwrap_or_else(|| {
-        std::env::temp_dir().join(format!("locum_timeline_{}_{}.etl", opts.pid, std::process::id()))
+        std::env::temp_dir().join(format!("occam_timeline_{}_{}.etl", opts.pid, std::process::id()))
     });
     let _ = std::fs::remove_file(&etl_path);
     if let Some(parent) = etl_path.parent()
@@ -5901,7 +5901,7 @@ pub fn capture_live_timeline(opts: LiveTimelineOptions) -> Result<TimelineReport
             .map_err(|e| format!("create ETL directory {}: {e}", parent.display()))?;
     }
 
-    let name = format!("locum_tl_{}_{}", std::process::id(), qpc_now() & 0xFFFF_FFFF);
+    let name = format!("occam_tl_{}_{}", std::process::id(), qpc_now() & 0xFFFF_FFFF);
     let mut warnings = Vec::new();
     let (handle, _sys_logger) = start_timeline_session(
         &name,

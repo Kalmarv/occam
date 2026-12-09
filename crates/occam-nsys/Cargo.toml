@@ -1,0 +1,17 @@
+[package]
+name = "occam-nsys"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Nsight Systems exported SQLite summary tool: GPU/DRAM/PCIe metrics, VRAM allocation histogram, and top dispatches/API calls as JSON."
+keywords = ["nsys", "nsight", "sqlite", "gpu", "profiling"]
+categories = ["development-tools::profiling"]
+
+[dependencies]
+anyhow.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true

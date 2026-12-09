@@ -49,11 +49,11 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 fn interval() -> Option<(u64, u64)> {
     static I: OnceLock<Option<(u64, u64)>> = OnceLock::new();
     *I.get_or_init(|| {
-        let start = std::env::var("SIGNUM_PRESENT_START")
+        let start = std::env::var("OCCAM_PRESENT_START")
             .ok()?
             .parse::<u64>()
             .ok()?;
-        let count = std::env::var("SIGNUM_PRESENT_COUNT")
+        let count = std::env::var("OCCAM_PRESENT_COUNT")
             .ok()?
             .parse::<u64>()
             .ok()?;

@@ -1,4 +1,4 @@
-//! Changing what the game draws, by rules in `overrides.txt` in locum's folder (the language is in
+//! Changing what the game draws, by rules in `overrides.txt` in occam's folder (the language is in
 //! [`occam_d3d_capture::rules`], shared with replay). The file is read again when it changes (checked every 30 frames);
 //! removing it removes the rules.
 //!
@@ -337,7 +337,7 @@ fn solid_ps(colour: &[f32; 4]) -> Option<Vec<u8>> {
         compile(
             source.as_ptr().cast(),
             source.len(),
-            PCSTR(c"locum-solid".as_ptr().cast()),
+            PCSTR(c"occam-solid".as_ptr().cast()),
             core::ptr::null(),
             core::ptr::null_mut(),
             PCSTR(c"main".as_ptr().cast()),

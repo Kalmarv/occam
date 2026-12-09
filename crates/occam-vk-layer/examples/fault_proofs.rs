@@ -1,6 +1,6 @@
-//! Real GPU proof workloads for Signum's zero-bloat fault-guard layer (`SIGNUM_FAULT_GUARD=1`).
+//! Real GPU proof workloads for Occam's zero-bloat fault-guard layer (`OCCAM_FAULT_GUARD=1`).
 //!
-//! Run under `signum fault-watch --out <dir> -- <path-to-fault_proofs> <mode>`:
+//! Run under `occam fault-watch --out <dir> -- <path-to-fault_proofs> <mode>`:
 //!   - `oob-bda`:       Intentional OOB BDA write via VK_EXT_shader_object + vkQueueSubmit2
 //!   - `sparse-unbind`: Intentional sparse-unbind race via vkQueueBindSparse + compute write
 //!   - `tdr-loop`:      Intentional infinite-loop TDR via VK_EXT_shader_object + vkQueueSubmit2
@@ -190,7 +190,7 @@ impl VkCtx {
             .queue_priorities(&priorities)];
 
         // Intentionally do NOT request VK_NV_device_diagnostic_checkpoints or VK_EXT_device_fault:
-        // Signum's fault-guard layer must auto-enable BOTH transparently!
+        // Occam's fault-guard layer must auto-enable BOTH transparently!
         let dev_exts = [c"VK_EXT_shader_object".as_ptr()];
         let core_features = vk::PhysicalDeviceFeatures::default()
             .shader_int64(true)

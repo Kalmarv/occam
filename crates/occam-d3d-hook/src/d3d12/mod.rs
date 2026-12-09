@@ -2,9 +2,9 @@
 //!
 //! An object that takes private data (every `ID3D12Object`: devices, queues, lists, resources, heaps) is watched: its
 //! facets are faces of it ([`crate::faces`]), counting on its own count, and they are freed when it is destroyed. So
-//! the game sees the counts it would see without locum: a child holds its device, and a heap a placed resource lives
+//! the game sees the counts it would see without occam: a child holds its device, and a heap a placed resource lives
 //! in stays usable after the game released it. Each release of such an object goes through the registry's lock (the
-//! game's through a facet, locum's own through [`Real`]), so a lookup by number ([`real`]) never takes a reference to
+//! game's through a facet, occam's own through [`Real`]), so a lookup by number ([`real`]) never takes a reference to
 //! an object being destroyed. The runtime's other interfaces (debug, configuration) are counted here instead: each
 //! facet holds a reference, and the application's last release frees them.
 #![allow(clippy::missing_safety_doc)]
@@ -83,12 +83,12 @@ fn registry() -> &'static Mutex<Registry> {
 
 thread_local! {
     /// The registry, while this thread holds its lock in a release ([`release_real`]). What that release runs (the
-    /// destructor of an application's private data may call locum) uses it so, not the lock.
+    /// destructor of an application's private data may call occam) uses it so, not the lock.
     static HELD: Cell<*mut Registry> = const { Cell::new(core::ptr::null_mut()) };
 }
 
 /// The watched objects destroyed since the registry last forgot them, by identity. A destruction says so here, not in
-/// the registry: it runs inside the runtime, maybe on a thread that holds none of locum's locks.
+/// the registry: it runs inside the runtime, maybe on a thread that holds none of occam's locks.
 static DYING: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 static ANY_DYING: AtomicBool = AtomicBool::new(false);
 
@@ -160,7 +160,7 @@ fn free(gone: Vec<Identity>, now: bool) {
 
 /// Releases a reference to a D3D12 object under the registry's lock, so no lookup takes a reference to it while this
 /// destroys it. What it destroys is forgotten before the lock goes and freed after; its journal entries are dropped
-/// then if `now` (the application released it, holding none of locum's locks), else at the next bury.
+/// then if `now` (the application released it, holding none of occam's locks), else at the next bury.
 unsafe fn release_real(real: *mut c_void, now: bool) -> u32 {
     if !HELD.with(Cell::get).is_null() {
         // Inside another release on this thread, which forgets what this destroys.
@@ -182,10 +182,10 @@ pub fn releasing() -> bool {
     !HELD.with(Cell::get).is_null()
 }
 
-/// A reference locum takes itself to a D3D12 object, released like the application's ([`release_real`]).
+/// A reference occam takes itself to a D3D12 object, released like the application's ([`release_real`]).
 pub struct Real<T: Interface>(ManuallyDrop<T>);
 impl<T: Interface> Real<T> {
-    /// Takes over a reference the runtime gave locum (from `GetDevice`, say).
+    /// Takes over a reference the runtime gave occam (from `GetDevice`, say).
     pub fn new(real: T) -> Real<T> {
         Real(ManuallyDrop::new(real))
     }

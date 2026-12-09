@@ -63,7 +63,7 @@ fn writer() -> &'static Writer {
     WRITER.get_or_init(|| {
         let (tx, rx) = channel::<Job>();
         std::thread::Builder::new()
-            .name("locum writer".into())
+            .name("occam writer".into())
             .spawn(move || {
                 // Blobs are appended to the store's pack and indexed in batches: when nothing more is queued, when
                 // much is waiting, and before a job runs (a capture's database must not name a blob that other
@@ -185,7 +185,7 @@ mod tests {
 
     #[test]
     fn a_key_is_taken_once() {
-        let dir = std::env::temp_dir().join(format!("locum-writer-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("occam-writer-test-{}", std::process::id()));
         let blobs = Blobs::new(&dir);
         let key = crate::hash::key(b"once");
         assert!(blob(&blobs, key.clone(), b"once".to_vec(), true));

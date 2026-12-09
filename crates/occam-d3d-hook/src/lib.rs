@@ -1,5 +1,5 @@
-//! locum: captures everything a Direct3D 11 game draws in a frame, to look at, query, change and replay. The game loads
-//! locum's d3d11.dll and dxgi.dll from its own folder; they forward to this DLL, which hands every call on to the
+//! occam: captures everything a Direct3D 11 game draws in a frame, to look at, query, change and replay. The game loads
+//! occam's d3d11.dll and dxgi.dll from its own folder; they forward to this DLL, which hands every call on to the
 //! real runtime and watches it go by.
 //!
 //! The exports below are what `d3d11.dll` and `dxgi.dll` beside the game forward to. Each calls the same function
@@ -41,7 +41,7 @@ use crate::log::log;
 use crate::system::{caller_of_caller, export, is_system_caller, module_of, module_path, system};
 use crate::vtables::device::DeviceMethods;
 
-/// The first call into locum logs who loaded it.
+/// `occam-d3d-hook` (`occam_d3d_hook.dll`): logs who loaded it on first entry.
 fn hello() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
@@ -49,7 +49,7 @@ fn hello() {
             .map(|p| p.display().to_string())
             .unwrap_or_default();
         log!(
-            "locum {} in {exe} (pid {})",
+            "occam-d3d-hook {} in {exe} (pid {})",
             env!("CARGO_PKG_VERSION"),
             std::process::id()
         );
@@ -231,7 +231,7 @@ pub unsafe extern "system" fn D3D11CreateDeviceAndSwapChain(
     let adapter = Adapter::unwrap_raw(adapter);
     unsafe { clear(&[swapchain_out, device_out, context_out]) };
     // Asked for nothing it can make (a swap chain needs a description), the runtime makes nothing and says S_FALSE;
-    // locum needs the device only to hand it out.
+    // occam needs the device only to hand it out.
     let wants = (!swapchain_out.is_null() && !swapchain_desc.is_null())
         || !device_out.is_null()
         || !context_out.is_null();

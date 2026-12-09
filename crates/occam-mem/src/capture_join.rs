@@ -1,4 +1,4 @@
-//! Optional read-only join against a `locum` `capture.db`'s `d12_draw_descriptors` table.
+//! Optional read-only join against a `occam` `capture.db`'s `d12_draw_descriptors` table.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -64,7 +64,7 @@ pub fn join_capture(
         .unwrap_or(false);
     if !has_table {
         return Err(format!(
-            "{}: no `d12_draw_descriptors` table (run `locum-cli upgrade` on older D3D12 captures)",
+            "{}: no `d12_draw_descriptors` table (run `occam d3d upgrade` on older D3D12 captures)",
             db_path.display()
         ));
     }

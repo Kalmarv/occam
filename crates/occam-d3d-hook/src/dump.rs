@@ -1,5 +1,5 @@
 //! A memory dump of the process at a captured frame. A process writing a dump of itself can deadlock on locks its
-//! other threads hold, so another process writes it: `locum-cli dump` (settings.txt `dumper`). The game waits in
+//! other threads hold, so another process writes it: `occam d3d dump` (settings.txt `dumper`). The game waits in
 //! Present only while that process takes a snapshot of this one (a copy-on-write clone); the dump is written from the
 //! snapshot afterwards, while the game runs on.
 
@@ -27,16 +27,24 @@ pub fn dump(name: &str, dir: &Path) -> Result<Dumped, String> {
     let dumper = settings()
         .dumper
         .clone()
-        .ok_or("no dumper set (settings.txt: dumper PATH-TO-locum-cli.exe)")?;
+        .ok_or("no dumper set (settings.txt: dumper PATH-TO-occam.exe)")?;
     let dir = settings().dumps.clone().unwrap_or_else(|| dir.to_path_buf());
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let path = dir.join(format!("{name}.dmp"));
     let pid = std::process::id();
-    let event_name = format!("Local\\locum-dump-{pid}-{name}");
+    let event_name = format!("Local\\occam-dump-{pid}-{name}");
     let event = unsafe { CreateEventW(None, true, false, &HSTRING::from(event_name.as_str())) }
         .map_err(|e| format!("CreateEventW: {e}"))?;
     let started = Instant::now();
-    let child = Command::new(&dumper)
+    let mut cmd = Command::new(&dumper);
+    if dumper
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("occam"))
+    {
+        cmd.arg("d3d");
+    }
+    let child = cmd
         .arg("dump")
         .arg("--pid")
         .arg(pid.to_string())

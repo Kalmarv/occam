@@ -1,11 +1,11 @@
-//! Settings for the whole session, read once from `settings.txt` in locum's folder (one per line, `#` starts a
+//! Settings for the whole session, read once from `settings.txt` in occam's folder (one per line, `#` starts a
 //! comment):
 //!
 //! - `uploads store` (default): every resource's initial data, and every update covering a whole subresource, is
 //!   hashed and written to the blob store as it is created, so the game's own textures and meshes are there without a
 //!   readback; `uploads hash` keeps the hashes only; `uploads off` neither.
-//! - `blobs DIR`: the blob store (default `<locum's folder>/blobs`; the `LOCUM_BLOBS` variable overrides both).
-//! - `dumper EXE`: `locum-cli.exe`, started to write a memory dump of the process when a capture asks for one.
+//! - `blobs DIR`: the blob store (default `<occam's folder>/blobs`; the `OCCAM_BLOBS` variable overrides both).
+//! - `dumper EXE`: `occam.exe`, started to write a memory dump of the process when a capture asks for one.
 //! - `dumps DIR`: where memory dumps go (default the capture's folder).
 //! - `crash-av-rva HEX[,HEX...]`: dump the first AV at a listed executable RVA, even if later handled;
 //!   an unhandled-filter fallback also observes fatal AVs at any address.
@@ -41,7 +41,7 @@ pub struct Settings {
     /// (`readback-budget-mb`, 1024 by default, 64 to 65536). Copies behind a wait the application signals later hold
     /// theirs until it does: a frame that first uses more than this behind one gives up the rest after a while.
     pub readback_budget: u64,
-    /// The sidecar a tool beside the game may write (`sidecar`, `sidecar.txt` in locum's folder by default; see
+    /// The sidecar a tool beside the game may write (`sidecar`, `sidecar.txt` in occam's folder by default; see
     /// `occam_d3d_capture::sidecar`), and the bytes of memory its regions may copy into one capture (`sidecar-region-mb`,
     /// 4096 by default).
     pub sidecar: PathBuf,
@@ -75,12 +75,12 @@ pub struct Settings {
     /// (`frames`, 1 by default, 1 to 64).
     pub capture_frames: u32,
     /// Optional external JSONL annotation sidecar ingested into `d12_annotations` at capture close
-    /// (`annotations PATH`, default `<locum_dir>/annotations.jsonl`).
+    /// (`annotations PATH`, default `<occam_dir>/annotations.jsonl`).
     pub annotations: PathBuf,
     /// Explicit buffer byte ranges to snapshot at capture start and at target draws
     /// (`snapshot-ranges <res>:<start>..<end>[,...] [draw=...]`).
     pub snapshot_ranges: Vec<String>,
-    /// Trace output files (`locum-cli bindless --trace ... --raw-loads`) whose traced buffer ranges are
+    /// Trace output files (`occam d3d bindless --trace ... --raw-loads`) whose traced buffer ranges are
     /// snapshotted at capture start and at the target draw (`snapshot-traced PATH`).
     pub snapshot_traced: Vec<String>,
     /// Target draw/shader/PSO/marker selectors for draw-time range snapshots
@@ -239,7 +239,7 @@ pub fn settings() -> &'static Settings {
         if s.arm_early {
             log!("settings: arm-early on: Direct3D 12 direct lists are instrumented from the start");
         }
-        if let Some(dir) = std::env::var_os("LOCUM_BLOBS").filter(|d| !d.is_empty()) {
+        if let Some(dir) = std::env::var_os("OCCAM_BLOBS").filter(|d| !d.is_empty()) {
             s.blobs = Blobs::new(PathBuf::from(dir));
         }
         log!(

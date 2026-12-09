@@ -91,7 +91,7 @@ pub(super) fn finish(immediate: &ID3D11DeviceContext4) {
         s.take_on(c);
     }
     drop(s);
-    // The bytes locum last wrote through each mapping stay what a following map starts from while a series goes on.
+    // The bytes occam last wrote through each mapping stay what a following map starts from while a series goes on.
     if !continuing {
         super::ops::reset();
     }
@@ -568,7 +568,7 @@ pub(super) fn finish(immediate: &ID3D11DeviceContext4) {
     if !memory.is_null() {
         capture.meta("memory", memory.to_string());
     }
-    capture.meta("locum", env!("CARGO_PKG_VERSION"));
+    capture.meta("occam", env!("CARGO_PKG_VERSION"));
     // The adapter the frame was drawn on; the executable is hashed on the writer thread, below.
     let adapter = unsafe { immediate.GetDevice() }
         .map_err(|e| format!("ID3D11DeviceContext::GetDevice: {e}"))

@@ -51,5 +51,5 @@ default-target = "x86_64-pc-windows-msvc"
 # docs.rs has no MSVC tools to build the bundled SQLite; documentation needs no linking, so take the linked path there
 cargo-args = ["--config", "env.LIBSQLITE3_SYS_USE_PKG_CONFIG=\"1\""]
 
-# the release download locum-x86_64-pc-windows-msvc.zip: locum.dll and the shims that go beside it, which the
+# the release download occam-x86_64-pc-windows-msvc.zip: occam_d3d_hook.dll and the shims that go beside it, which the
 # workspace build dist runs makes too

@@ -1,0 +1,26 @@
+[package]
+name = "occam-gpu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Read-only NVML and DXGI GPU query: device/driver, VRAM used/budget/total, clocks, utilization, and per-PID GPU memory as JSON."
+keywords = ["gpu", "nvml", "dxgi", "vram", "nvidia"]
+categories = ["hardware-support", "development-tools::debugging"]
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Wdk_Graphics_Direct3D",
+    "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+] }

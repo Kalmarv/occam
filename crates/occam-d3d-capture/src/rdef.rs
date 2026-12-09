@@ -117,7 +117,7 @@ pub struct Binding {
 }
 
 impl Binding {
-    /// The register class it takes: `cb` (b), `srv` (t), `sampler` (s) or `uav` (u), as locum names bindings.
+    /// The register class it takes: `cb` (b), `srv` (t), `sampler` (s) or `uav` (u), as occam names bindings.
     pub fn class(&self) -> &'static str {
         match self.kind {
             0 => "cb",
@@ -140,7 +140,7 @@ impl Binding {
 }
 
 /// A program's reflection kept outside its bytecode: what a game's own files say of a program built without it
-/// (Unity strips `RDEF` from player programs and keeps their names in its Shader objects). `locum-cli index
+/// (Unity strips `RDEF` from player programs and keeps their names in its Shader objects). `occam d3d index
 /// --programs` adds one per line of JSON, with the program's key; the CLI reads it for programs whose bytecode
 /// reflects nothing.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -641,7 +641,7 @@ mod tests {
     }
 
     /// `testdata/dxbc-stripped.cso`: FXC's cs_5_0 with `/Qstrip_reflect` (no RDEF) of a program declaring b2, t3, s1,
-    /// a structured u0 and a raw u4 (`scratch/locum-dx12/dxbc-stripped/stripped.hlsl`).
+    /// a structured u0 and a raw u4 (`scratch/occam-dx12/dxbc-stripped/stripped.hlsl`).
     #[test]
     fn a_stripped_program_is_read_from_its_declarations() {
         let code = include_bytes!("testdata/dxbc-stripped.cso");

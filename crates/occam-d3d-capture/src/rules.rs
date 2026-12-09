@@ -1,4 +1,4 @@
-//! The rules that change what is drawn, shared by locum in the game (`overrides.txt`) and by replay. One rule per
+//! The rules that change what is drawn, shared by occam in the game (`overrides.txt`) and by replay. One rule per
 //! line, `#` starts a comment:
 //!
 //! - `skip vs=<hash>`: draws with that shader bound are not drawn (`skip cs=<hash>`: dispatches are not run);

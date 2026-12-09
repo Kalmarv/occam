@@ -1,4 +1,4 @@
-//! Direct3D 11 pieces shared by locum in the game and by replay.
+//! Direct3D 11 pieces shared by occam in the game and by replay.
 
 pub mod predication;
 pub mod readback;

@@ -109,7 +109,7 @@ fn chunk() -> u64 {
     crate::settings::settings().readback_chunk.clamp(ALIGN, budget())
 }
 /// How long a submission waits for the budget before giving up its remaining copies: a queue can wait on a fence the
-/// application signals later, and the application cannot signal it while locum holds its submitting thread.
+/// application signals later, and the application cannot signal it while occam holds its submitting thread.
 const PATIENCE: Duration = Duration::from_secs(10);
 static IN_FLIGHT: AtomicU64 = AtomicU64::new(0);
 
@@ -416,7 +416,7 @@ unsafe fn place(
     chunks
 }
 
-/// A direct queue of locum's beside an application queue of another type, and the fences that order the two: the
+/// A direct queue of occam's beside an application queue of another type, and the fences that order the two: the
 /// application's queue signals `ready` where its next work begins and waits for `done`, which the helper signals once
 /// its copies are made.
 struct Helper {
@@ -429,7 +429,7 @@ struct Helper {
 // Free-threaded D3D12 objects; the map's lock serializes their use.
 unsafe impl Send for Helper {}
 
-/// Makes `chunks` on a direct queue of locum's, between the application queue's work submitted so far and the
+/// Makes `chunks` on a direct queue of occam's, between the application queue's work submitted so far and the
 /// submission about to follow: the copies see what that submission will, and it waits for them. The helper queue and
 /// its fences live as long as the application's queue (number `queue_id`), so no wait can outlive a fence.
 #[allow(clippy::too_many_arguments)]
@@ -607,7 +607,7 @@ pub(super) fn collector(job: Job) {
         .get_or_init(|| {
             let (tx, rx) = mpsc::channel::<Job>();
             std::thread::Builder::new()
-                .name("locum-readback".into())
+                .name("occam-readback".into())
                 .spawn(move || {
                     for job in rx {
                         job();

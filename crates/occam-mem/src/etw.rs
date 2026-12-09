@@ -395,7 +395,7 @@ impl EtwReport {
                 .map(|p| p.to_string())
                 .unwrap_or_else(|| "<PID>".into());
             Some(format!(
-                "For per-allocation placement, segment types, heap demotion attribution, and hard faults, capture with `locum-cli mem trace --pid {pid_arg}` (enables Microsoft-Windows-DxgKrnl keywords {DXGKRNL_KEYWORDS_DEFAULT:#010x} [Base 0x1 | References 0x4 | Resource 0x40 | Memory 0x80 | GPUVA 0x100000] + EVENT_CONTROL_CODE_CAPTURE_STATE rundown, and SystemMemoryProvider {{82958CA9-9C6D-490D-8364-592E28955110}} keyword {SYSTEM_MEMORY_KW_HARD_FAULTS:#x})."
+                "For per-allocation placement, segment types, heap demotion attribution, and hard faults, capture with `occam d3d mem trace --pid {pid_arg}` (enables Microsoft-Windows-DxgKrnl keywords {DXGKRNL_KEYWORDS_DEFAULT:#010x} [Base 0x1 | References 0x4 | Resource 0x40 | Memory 0x80 | GPUVA 0x100000] + EVENT_CONTROL_CODE_CAPTURE_STATE rundown, and SystemMemoryProvider {{82958CA9-9C6D-490D-8364-592E28955110}} keyword {SYSTEM_MEMORY_KW_HARD_FAULTS:#x})."
             ))
         } else {
             None

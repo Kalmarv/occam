@@ -94,7 +94,7 @@ fn real_journal_hooks() {
     assert!(journal::enabled());
     let resource = wrapped_resource();
     let resource_pointer = resource.as_raw() as usize;
-    let iterations = std::env::var("LOCUM_D3D12_BENCH_ITERS")
+    let iterations = std::env::var("OCCAM_D3D12_BENCH_ITERS")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(100_000);

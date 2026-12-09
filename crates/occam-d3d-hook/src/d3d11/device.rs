@@ -5,7 +5,7 @@
 //!
 //! The device is also its own DXGI device (`IDXGIDevice` to `IDXGIDevice4`), as in DXVK: the usual way to a swap chain
 //! is device -> IDXGIDevice -> GetAdapter -> GetParent (the factory) -> CreateSwapChain, and every object on that path
-//! has to be locum's for the swap chain to be. The DXGI device lives inside the device like the immediate context.
+//! has to be occam's for the swap chain to be. The DXGI device lives inside the device like the immediate context.
 
 use core::ffi::c_void;
 use core::mem::ManuallyDrop;
@@ -32,7 +32,7 @@ use crate::vtables::dxgi_device::{DxgiDeviceMethods, real as real_dxgi_device};
 #[repr(C)]
 pub struct Device {
     vtbl: *const ID3D11Device5_Vtbl,
-    /// The real device, without a reference of locum's.
+    /// The real device, without a reference of occam's.
     inner: ManuallyDrop<ID3D11Device5>,
     immediate: Context,
     dxgi: DxgiDevice,
@@ -49,12 +49,12 @@ pub struct DxgiDevice {
 #[repr(C)]
 pub struct Context {
     vtbl: *const ID3D11DeviceContext4_Vtbl,
-    /// The real context, without a reference of locum's.
+    /// The real context, without a reference of occam's.
     inner: ManuallyDrop<ID3D11DeviceContext4>,
     /// Its device's wrapper, alive while the context is: a context holds its device.
     device: *const Device,
     deferred: bool,
-    /// locum's number for the context, in captures.
+    /// occam's number for the context, in captures.
     id: u32,
     coverage: capture::coverage::Coverage,
     recorder: Option<recorder::Recorder>,
@@ -269,7 +269,7 @@ impl Device {
                 return Err(device);
             }
         };
-        // The caller's reference is the game's, through the wrapper; these are locum's, and given back.
+        // The caller's reference is the game's, through the wrapper; these are occam's, and given back.
         let (inner, immediate, dxgi) = (unowned(inner), unowned(immediate), unowned(dxgi));
         let wrapper = Box::into_raw(Box::new(Device {
             vtbl: &DEVICE_VTBL,

@@ -123,7 +123,7 @@ impl Store {
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         ensure!(
             app == APPLICATION_ID && version == 1,
-            "unrecognized Signum database or schema version"
+            "unrecognized Occam database or schema version"
         );
         db.execute_batch("PRAGMA foreign_keys=ON")?;
         Ok(Self { db })

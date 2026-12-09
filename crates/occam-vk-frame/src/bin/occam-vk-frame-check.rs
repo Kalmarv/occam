@@ -103,7 +103,7 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     ensure!(
         args.len() == 4 || args.len() == 5,
-        "usage: signum-frame-check DB EVENT FRAME-EXE NEW-OUTPUT-DIR [GPU-QUEUE.py]"
+        "usage: occam-frame-check DB EVENT FRAME-EXE NEW-OUTPUT-DIR [GPU-QUEUE.py]"
     );
     let h = Harness {
         source: std::fs::canonicalize(&args[0])?,
@@ -113,7 +113,7 @@ fn main() -> Result<()> {
         queue: args
             .get(4)
             .map(PathBuf::from)
-            .unwrap_or_else(|| "C:/Users/kalmarv/modding/tools/gpu-queue.py".into()),
+            .unwrap_or_else(|| "tools/gpu-queue.py".into()),
     };
     std::fs::create_dir(&h.output)?;
     let h = Harness {

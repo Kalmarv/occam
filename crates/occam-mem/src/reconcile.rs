@@ -1474,7 +1474,7 @@ pub fn format_text_with_options(rep: &MemReport, labels: Option<&LabelMap>, opts
             if rep.etw.is_none() && has_win32 {
                 let _ = writeln!(
                     out,
-                    "  (vram_M/host_M/demot_M/hfault = n/a: needs a live trace or --etl; run `locum-cli mem trace`)"
+                    "  (vram_M/host_M/demot_M/hfault = n/a: needs a live trace or --etl; run `occam d3d mem trace`)"
                 );
             } else {
                 let mut missing = Vec::new();
@@ -1668,7 +1668,7 @@ mod tests {
             etw.coverage
                 .capture_guidance
                 .as_deref()
-                .is_some_and(|g| g.contains("0x001000c5") && g.contains("locum-cli mem trace --pid 22328"))
+                .is_some_and(|g| g.contains("0x001000c5") && g.contains("occam d3d mem trace --pid 22328"))
         );
 
         let rep = reconcile(None, Some(etw), &LabelMap::default(), None);

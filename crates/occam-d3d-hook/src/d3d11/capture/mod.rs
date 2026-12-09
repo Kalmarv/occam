@@ -1,7 +1,7 @@
 //! One-frame capture: everything a frame did on the GPU, with the state of every draw and the contents of every
 //! resource it used, written to `captures/<name>/capture.db` with the contents in the blob store.
 //!
-//! Requested by creating the file `capture` in locum's folder; it is removed when seen. Everything is captured by
+//! Requested by creating the file `capture` in occam's folder; it is removed when seen. Everything is captured by
 //! default; its lines can change that:
 //! - `label NAME`: the capture's folder name (default `frame-<n>`);
 //! - `skip targets`: no target readback at pass ends or clear-output checkpoints; `skip contents`: no resource contents;
@@ -140,7 +140,7 @@ impl Request {
     }
 }
 
-/// The context a call is made on: the real context, locum's number for it, and whether it is deferred.
+/// The context a call is made on: the real context, occam's number for it, and whether it is deferred.
 #[derive(Clone, Copy)]
 pub struct Ctx<'a> {
     pub c: &'a ID3D11DeviceContext4,

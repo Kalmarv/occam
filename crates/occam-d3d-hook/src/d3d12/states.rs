@@ -32,12 +32,12 @@ impl Access {
     }
 }
 
-/// How a copy of locum's inside a list reads a buffer.
+/// How a copy of occam's inside a list reads a buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Read {
     /// Moved from the state or layout it is in to COPY_SOURCE, and back after.
     Moved(Access),
-    /// As it is: an upload buffer, always in GENERIC_READ, or one in COMMON a list of locum's own copies from.
+    /// As it is: an upload buffer, always in GENERIC_READ, or one in COMMON a list of occam's own copies from.
     AsIs,
     /// As it is, which promotes it to COPY_SOURCE: the list's own barriers have not moved it (see
     /// [`super::promoted`]).
@@ -46,7 +46,7 @@ pub enum Read {
 
 impl Read {
     /// How buffer `real` is read where the list's own barriers last left it `known` (None: they have not moved
-    /// it); `enhanced`: the list has recorded enhanced barriers, by which locum moves its buffers too.
+    /// it); `enhanced`: the list has recorded enhanced barriers, by which occam moves its buffers too.
     pub fn of(known: Option<Access>, enhanced: bool, real: &ID3D12Resource) -> Read {
         if let Some(k) = known {
             return Read::Moved(k);
@@ -123,7 +123,7 @@ impl Tracker {
         self.textures.len()
     }
 
-    /// Whether a resource's states are tracked (a non-simultaneous texture made by a creator locum saw).
+    /// Whether a resource's states are tracked (a non-simultaneous texture made by a creator occam saw).
     pub fn tracked(&self, id: u64) -> bool {
         self.textures.contains_key(&id)
     }

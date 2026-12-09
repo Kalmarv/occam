@@ -3,7 +3,7 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     anyhow::ensure!(
         args.len() == 2 || args.len() == 3,
-        "usage: signum-frame <capture.sqlite> <present.capture event id> [export.raw]"
+        "usage: occam-frame <capture.sqlite> <present.capture event id> [export.raw]"
     );
     if args[0] == "--list" {
         let db = occam_vk_store::Store::read(std::path::Path::new(&args[1]))?;

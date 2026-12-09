@@ -1,8 +1,8 @@
 //! A wrapper is another face of the real object under it. Its `AddRef` and `Release` are the object's, so the game
-//! sees the counts it would see without locum (a child holds its device, a back buffer its swap chain), and locum
+//! sees the counts it would see without occam (a child holds its device, a back buffer its swap chain), and occam
 //! holds no reference of its own. A wrapper lives exactly as long as its object: it is made once per object, the first
-//! time the object comes past locum; it is found again by any pointer of the object; and it is freed when the object
-//! is destroyed. The object says when that is by releasing the private-data interface locum set on it.
+//! time the object comes past occam; it is found again by any pointer of the object; and it is freed when the object
+//! is destroyed. The object says when that is by releasing the private-data interface occam set on it.
 
 use core::ffi::c_void;
 use core::mem::ManuallyDrop;
@@ -38,7 +38,7 @@ impl core::fmt::Display for Kind {
 
 #[derive(Default)]
 struct Faces {
-    /// Each pointer of a wrapped object locum knows (its IUnknown and the interfaces its wrapper keeps): the wrapper.
+    /// Each pointer of a wrapped object occam knows (its IUnknown and the interfaces its wrapper keeps): the wrapper.
     by_pointer: HashMap<usize, (Kind, usize)>,
     /// Each wrapper's pointers, to forget them when its object is destroyed.
     pointers: HashMap<usize, Vec<usize>>,
@@ -93,7 +93,7 @@ pub unsafe fn identity(object: *mut c_void) -> Option<usize> {
     Some(unknown as usize)
 }
 
-/// The wrapper of the object `real` points into, if locum made one: by the pointer itself, else by the object's
+/// The wrapper of the object `real` points into, if occam made one: by the pointer itself, else by the object's
 /// IUnknown.
 ///
 /// # Safety
@@ -141,7 +141,7 @@ pub fn forget(wrapper: usize) {
     });
 }
 
-/// The wrapper of `real`'s object: the one locum has, or the one `make` makes (and registers and watches), with no
+/// The wrapper of `real`'s object: the one occam has, or the one `make` makes (and registers and watches), with no
 /// other thread making one for the same object meanwhile.
 ///
 /// # Safety
@@ -205,7 +205,7 @@ pub fn bury() {
     }
 }
 
-/// The private-data key of locum's sentinel on each object it wraps.
+/// The private-data key of occam's sentinel on each object it wraps.
 const SENTINEL_KEY: GUID = GUID::from_u128(0x6c6f_6375_6d00_4a5e_9d1b_7a2f_8c3e_0003);
 
 /// An IUnknown whose last release runs a function once.
@@ -258,7 +258,7 @@ unsafe extern "system" fn sentinel_release(this: *mut c_void) -> u32 {
     left
 }
 
-/// Runs `gone` when the object `real` points into is destroyed: it releases its private data then, locum's sentinel
+/// Runs `gone` when the object `real` points into is destroyed: it releases its private data then, occam's sentinel
 /// with it. `gone` runs inside the object's destruction, so it must not call the object. False (and `gone` dropped
 /// unrun) if the object takes no private-data interface.
 ///
@@ -285,7 +285,7 @@ pub unsafe fn watch(real: *mut c_void, gone: impl FnOnce() + Send + 'static) -> 
     };
     if let Err(e) = &set {
         crate::log::log!(
-            "object {real:p} takes no private-data interface ({e}): locum cannot see it destroyed"
+            "object {real:p} takes no private-data interface ({e}): occam cannot see it destroyed"
         );
         unsafe { (*sentinel).gone.lock().unwrap_or_else(|e| e.into_inner()).take() };
     }
@@ -303,7 +303,7 @@ mod tests {
     use windows::Win32::Graphics::Direct3D11::*;
 
     /// A WARP device from the system's `D3D11CreateDevice` (the `windows` crate's import of it would clash with
-    /// locum's export of the name in the test executable).
+    /// occam's export of the name in the test executable).
     fn warp() -> ID3D11Device {
         type Create = unsafe extern "system" fn(
             *mut c_void,

@@ -4,7 +4,7 @@
 //!
 //! A build's inputs (vertices, indices and transforms, or AABBs; a top-level build's instance descriptions) are
 //! copied right after `BuildRaytracingAccelerationStructure`, in the application's list, into readback memory of
-//! locum's: the application cannot change them before its next barrier, so the copy reads what the build read. Each
+//! occam's: the application cannot change them before its next barrier, so the copy reads what the build read. Each
 //! buffer is copied from the state or layout this list's barriers left it in (see [`super::passes::record_ranges`]).
 //! The copies belong to the list until it is reset or destroyed; then those that are still some acceleration
 //! structure's latest build are kept, the rest freed once the GPU is done with them. A top-level build's instances
@@ -57,7 +57,7 @@ pub struct Build {
     copy: Option<Copy>,
     /// Its instances' gather, where they are given as an array of pointers (`copy` is its readback).
     gather: Option<super::gather::Gather>,
-    /// The fence value locum signalled after the latest execution of the list it is in.
+    /// The fence value occam signalled after the latest execution of the list it is in.
     last: Mutex<Option<(ID3D12Fence, u64)>>,
 }
 
@@ -204,7 +204,7 @@ unsafe fn ranges(i: &D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS) -> Re
             let t = unsafe { &g.Anonymous.Triangles };
             let vertex = occam_d3d_capture::format::layout(t.VertexFormat.0 as u32)
                 .map(|f| u64::from(f.block_bytes))
-                .ok_or_else(|| format!("vertex format {} has no size locum knows", t.VertexFormat.0))?;
+                .ok_or_else(|| format!("vertex format {} has no size occam knows", t.VertexFormat.0))?;
             out.push((
                 "vertices",
                 Some(k),
@@ -361,7 +361,7 @@ unsafe fn copy_inputs(
     let mut at = 0;
     for (part, geometry, address, bytes) in ranges {
         let (resource, offset) =
-            key(address).ok_or_else(|| format!("its {part} are in no live buffer locum knows"))?;
+            key(address).ok_or_else(|| format!("its {part} are in no live buffer occam knows"))?;
         let real = super::real::<ID3D12Resource>(resource).ok_or("an input buffer was destroyed")?;
         copies.push(super::passes::Source {
             resource,
@@ -399,7 +399,7 @@ unsafe fn copy_inputs(
     Ok((inputs, Some(copy), None))
 }
 
-/// The buffers a copy of locum's in the list of `data` read by promotion (see [`super::promoted`]).
+/// The buffers a copy of occam's in the list of `data` read by promotion (see [`super::promoted`]).
 fn promote(data: &super::journal::Data, promoted: Vec<u64>) {
     if let Some(r) = data.recording.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         for resource in promoted {
@@ -423,13 +423,13 @@ unsafe fn gathered(
     }
     if predication(commands).is_some() {
         return Err(
-            "its build is predicated (SetPredication), so locum does not know whether it ran, nor gathers its \
+            "its build is predicated (SetPredication), so occam does not know whether it ran, nor gathers its \
              instances, which are given as an array of pointers"
                 .into(),
         );
     }
     let address = unsafe { i.Anonymous.InstanceDescs };
-    let (resource, offset) = key(address).ok_or("its instance pointers are in no live buffer locum knows")?;
+    let (resource, offset) = key(address).ok_or("its instance pointers are in no live buffer occam knows")?;
     let real =
         super::real::<ID3D12Resource>(resource).ok_or("its instance pointers' buffer was destroyed")?;
     let source = super::passes::Source {
@@ -516,7 +516,7 @@ pub fn destroyed(id: u64) {
 }
 
 /// Lists `lists` are being executed, in this order: their builds and copies take effect. The builds they hold,
-/// which [`submitted`] marks with locum's fence.
+/// which [`submitted`] marks with occam's fence.
 pub fn executing(lists: &[u64]) -> Vec<Arc<Build>> {
     let mut guard = state();
     let State {
@@ -582,10 +582,10 @@ pub fn gathers(lists: &[(usize, &occam_d3d_capture::d3d12::List)]) -> Vec<(usize
     out
 }
 
-/// Records into locum's list `list` the gathers of `builds` (of one application list, from [`gathers`]).
+/// Records into occam's list `list` the gathers of `builds` (of one application list, from [`gathers`]).
 ///
 /// # Safety
-/// `list` is a real list of locum's open for recording, on the builds' device, submitted right after their list.
+/// `list` is a real list of occam's open for recording, on the builds' device, submitted right after their list.
 pub unsafe fn record_gathers(list: &ID3D12GraphicsCommandList, builds: &[Arc<Build>]) {
     let gathers: Vec<_> = builds
         .iter()
@@ -607,7 +607,7 @@ pub fn gathered_at_submission(builds: &[Arc<Build>], why: Option<&str>) {
     }
 }
 
-/// After the lists holding `builds` were submitted to the real queue `queue` (number `queue_id`): locum's fence
+/// After the lists holding `builds` were submitted to the real queue `queue` (number `queue_id`): occam's fence
 /// marks when their copies are made.
 ///
 /// # Safety

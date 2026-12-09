@@ -304,9 +304,9 @@ fn hooks_with_and_without_journal() {
                 "--ignored",
                 "--nocapture",
             ])
-            .env("LOCUM_DIR", &dir)
-            .env("LOCUM_D3D12_JOURNAL", mode)
-            .env("LOCUM_ARCHIVE_PROBE", "1")
+            .env("OCCAM_DIR", &dir)
+            .env("OCCAM_D3D12_JOURNAL", mode)
+            .env("OCCAM_ARCHIVE_PROBE", "1")
             .output()
             .unwrap();
         assert!(
@@ -315,7 +315,7 @@ fn hooks_with_and_without_journal() {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
-        let log = std::fs::read_to_string(dir.join("locum.log")).unwrap();
+        let log = std::fs::read_to_string(dir.join("occam.log")).unwrap();
         assert_eq!(log.matches("D3D12 first-seen pipeline-library.bin:").count(), 1);
         assert_eq!(log.matches("D3D12 first-seen cached-pso.bin:").count(), 2);
         assert_eq!(log.matches("D3D12 Serialize: library=17 capacity=31").count(), 1);
@@ -334,10 +334,10 @@ fn hooks_with_and_without_journal() {
 #[test]
 #[ignore = "CPU subprocess fixture, run by hooks_with_and_without_journal"]
 fn hook_probe() {
-    assert_eq!(std::env::var("LOCUM_ARCHIVE_PROBE").as_deref(), Ok("1"));
+    assert_eq!(std::env::var("OCCAM_ARCHIVE_PROBE").as_deref(), Ok("1"));
     assert_eq!(
         super::super::journal::enabled(),
-        std::env::var("LOCUM_D3D12_JOURNAL").unwrap() == "on"
+        std::env::var("OCCAM_D3D12_JOURNAL").unwrap() == "on"
     );
     let dir = directory().unwrap();
     assert!(crate::vtables::d12_registry::table(&ID3D12Device7::IID).is_some());

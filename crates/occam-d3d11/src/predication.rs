@@ -1,4 +1,4 @@
-//! locum's own copies on a game's context (contents, constants, targets) must run whatever predicate the game set:
+//! occam's own copies on a game's context (contents, constants, targets) must run whatever predicate the game set:
 //! copies and resolves are predicated, and one skipped by the game's predicate would leave a capture's copy empty.
 
 use windows::Win32::Graphics::Direct3D11::*;

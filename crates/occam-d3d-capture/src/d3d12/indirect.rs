@@ -79,7 +79,7 @@ fn argument(a: &Value) -> Result<(usize, Vec<Address>), String> {
         // INCREMENTING_CONSTANT: the runtime sets the root constant to each command's index; it has no bytes in a
         // record.
         11 => (0, none()),
-        t => return Err(format!("argument type {t}, which locum does not know")),
+        t => return Err(format!("argument type {t}, which occam does not know")),
     })
 }
 

@@ -76,7 +76,7 @@ impl Codec {
             "pieces" => Ok(Codec::Pieces),
             other => Err(rusqlite::Error::InvalidColumnType(
                 0,
-                format!("codec {other:?}, which this locum does not read"),
+                format!("codec {other:?}, which this occam does not read"),
                 rusqlite::types::Type::Text,
             )),
         }
@@ -544,7 +544,7 @@ impl Blobs {
     }
 
     /// Keeps the blobs `keep` says yes to and drops the rest. Packs holding dropped blobs, or blobs stored raw by an
-    /// older locum, have their kept blobs copied to new packs (compressed where that pays) and are deleted; one-file
+    /// older occam, have their kept blobs copied to new packs (compressed where that pays) and are deleted; one-file
     /// blobs are packed (or deleted); packs no entry names are deleted. With `count_only`, says what it would do and
     /// changes nothing. Refused while another process uses the store.
     pub fn collect(&self, keep: &dyn Fn(&str) -> bool, count_only: bool) -> io::Result<Collected> {
@@ -563,7 +563,7 @@ impl Blobs {
             Ok(()) => {}
             Err(std::fs::TryLockError::WouldBlock) => {
                 return Err(io::Error::other(format!(
-                    "{} is in use by another process (a game or locum-cli): collect it when none is",
+                    "{} is in use by another process (a game or occam d3d): collect it when none is",
                     self.root.display()
                 )));
             }
@@ -766,7 +766,7 @@ fn collect(root: &Path, keep: &dyn Fn(&str) -> bool, count_only: bool) -> io::Re
             .map_err(sql)?;
         for row in rows {
             let (pack, row) = row.map_err(sql)?;
-            // A key in both tables (an older locum wrote it again): the current table's is the one read.
+            // A key in both tables (an older occam wrote it again): the current table's is the one read.
             if indexed.insert(row.key.clone()) {
                 packs.entry(pack).or_default().push(row);
             } else if legacy {
@@ -1239,7 +1239,7 @@ mod tests {
 
     /// A fresh folder for a test: process ids are reused, so one an earlier run left behind is removed first.
     fn fresh(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("locum-blobs-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("occam-blobs-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
@@ -1340,7 +1340,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A store an older locum wrote (raw blobs in the table `blobs`) is read as it is, and collecting moves what it
+    /// A store an older occam wrote (raw blobs in the table `blobs`) is read as it is, and collecting moves what it
     /// keeps into compressed packs and the current table, reading back the same.
     #[test]
     fn older_table_read_and_converted() {

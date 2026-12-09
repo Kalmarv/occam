@@ -1,7 +1,7 @@
 //! Shader identity. Every shader the game creates is hashed from its bytecode; the hash is stored on the real shader
 //! object (`SetPrivateData`), so a draw can read it back from whatever shader is bound, and nothing goes stale when
 //! the game frees a shader and its address is reused. Each distinct bytecode is written once to
-//! `<LOCUM_DIR>/shaders/<hash>.<stage>.dxbc`.
+//! `<OCCAM_DIR>/shaders/<hash>.<stage>.dxbc`.
 
 use core::ffi::c_void;
 use std::collections::HashSet;
@@ -13,12 +13,12 @@ use windows::core::{GUID, HRESULT, Interface};
 
 use crate::log::{folder, log};
 
-/// The private-data key under which locum stores a shader's hash on the real object.
+/// The private-data key under which occam stores a shader's hash on the real object.
 const HASH_KEY: GUID = GUID::from_u128(0x6c6f_6375_6d00_4a5e_9d1b_7a2f_8c3e_0001);
 
 /// FNV-1a 64 of the bytecode, from the offset basis `1469598103934665603`: the standard basis
 /// `14695981039346656037` with its last digit dropped. Earlier captures of these games used this seed, so their
-/// hashes and locum's match.
+/// hashes and occam's match.
 pub fn hash(code: &[u8]) -> u64 {
     let mut h: u64 = 1_469_598_103_934_665_603;
     for &b in code {
@@ -131,7 +131,7 @@ pub fn order_dependent(h: u64) -> bool {
         .is_some_and(|s| s.contains(&h))
 }
 
-/// The hash locum stored on a shader, if it is one locum saw created.
+/// The hash occam stored on a shader, if it is one occam saw created.
 ///
 /// # Safety
 /// `shader` must be null or a live device child.

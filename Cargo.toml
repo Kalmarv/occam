@@ -5,6 +5,11 @@ members = [
     "crates/occam-fault",
     "crates/occam-spv",
     "crates/occam-mem",
+    "crates/occam-bin",
+    "crates/occam-dump",
+    "crates/occam-profile",
+    "crates/occam-nsys",
+    "crates/occam-gpu",
     "crates/occam-vk-store",
     "crates/occam-vk-layer",
     "crates/occam-vk-replay",
@@ -14,12 +19,14 @@ members = [
     "crates/occam-vk-frame",
     "crates/occam-vk-probe",
     "crates/occam-d3d-capture",
+    "crates/occam-d3d-cli",
     "crates/occam-d3d11",
     "crates/occam-d3d-hook",
     "crates/occam-d3d-shims/d3d11",
     "crates/occam-d3d-shims/dxgi",
     "crates/occam-d3d-shims/d3d12",
     "crates/occam-d3d-shims/nvapi64",
+    "xtask",
 ]
 
 [workspace.package]
@@ -35,7 +42,12 @@ anyhow = "1"
 ash = "0.38"
 blake3 = "1"
 clap = { version = "4", features = ["derive"] }
+goblin = "0.10"
+iced-x86 = "1.22"
+minidump = "0.28"
+pdb = "0.8"
 rusqlite = { version = "0.41", features = ["bundled"] }
+rustc-demangle = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 windows = { version = "=0.62.2", default-features = false }
@@ -48,6 +60,11 @@ primase-testdata = "0.2.6"
 occam-fault = { version = "0.1.0", path = "crates/occam-fault" }
 occam-spv = { version = "0.1.0", path = "crates/occam-spv" }
 occam-mem = { version = "0.1.0", path = "crates/occam-mem" }
+occam-bin = { version = "0.1.0", path = "crates/occam-bin" }
+occam-dump = { version = "0.1.0", path = "crates/occam-dump" }
+occam-profile = { version = "0.1.0", path = "crates/occam-profile" }
+occam-nsys = { version = "0.1.0", path = "crates/occam-nsys" }
+occam-gpu = { version = "0.1.0", path = "crates/occam-gpu" }
 occam-vk-store = { version = "0.1.0", path = "crates/occam-vk-store" }
 occam-vk-layer = { version = "0.1.0", path = "crates/occam-vk-layer" }
 occam-vk-replay = { version = "0.1.0", path = "crates/occam-vk-replay" }
@@ -57,6 +74,7 @@ occam-vk-present = { version = "0.1.0", path = "crates/occam-vk-present" }
 occam-vk-frame = { version = "0.1.0", path = "crates/occam-vk-frame" }
 occam-vk-probe = { version = "0.1.0", path = "crates/occam-vk-probe" }
 occam-d3d-capture = { version = "0.1.0", path = "crates/occam-d3d-capture" }
+occam-d3d-cli = { version = "0.1.0", path = "crates/occam-d3d-cli" }
 occam-d3d11 = { version = "0.1.0", path = "crates/occam-d3d11" }
 
 [profile.release]
