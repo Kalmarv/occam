@@ -55,6 +55,13 @@ pub fn exclusive_mode() -> bool {
     *EXCLUSIVE.get_or_init(|| enabled() && std::env::var_os("OCCAM_DB").is_none())
 }
 
+/// Fast-path armed check (`~0.5 ns` relaxed atomic load from shared-memory control block).
+/// Always `true` unless `OCCAM_TIMELINE_CTL` or `OCCAM_TIMELINE_START_QPC` was configured.
+#[inline(always)]
+pub fn recording_active() -> bool {
+    occam_fault::control::global_reader().is_armed()
+}
+
 fn recorder() -> std::sync::MutexGuard<'static, FlightRecorder> {
     static REC: OnceLock<Mutex<FlightRecorder>> = OnceLock::new();
     REC.get_or_init(|| Mutex::new(FlightRecorder::new(RecorderConfig::from_env())))
@@ -611,8 +618,8 @@ pub fn on_command_buffers_allocated(
     pool: vk::CommandPool,
     cmds: &[vk::CommandBuffer],
 ) {
-    let allowed = get_device_ctx(device)
-        .map(|ctx| {
+    if per_op_checkpoints() {
+        let _ = get_device_ctx(device).map(|ctx| {
             let fam = ctx
                 .pool_families
                 .lock()
@@ -633,15 +640,19 @@ pub fn on_command_buffers_allocated(
                 map.insert(c.as_raw(), ok);
             }
             ok
-        })
-        .unwrap_or(false);
-    let _ = allowed;
+        });
+    }
+    if !recording_active() {
+        return;
+    }
     let raw: Vec<u64> = cmds.iter().map(|c| c.as_raw()).collect();
     recorder().on_allocate_command_buffers(device.as_raw(), &raw);
 }
 
 pub fn on_command_buffers_freed(device: vk::Device, cmds: &[vk::CommandBuffer]) {
-    if let Some(ctx) = get_device_ctx(device) {
+    if per_op_checkpoints()
+        && let Some(ctx) = get_device_ctx(device)
+    {
         let mut map = ctx
             .cmd_checkpoint_allowed
             .write()
@@ -649,6 +660,9 @@ pub fn on_command_buffers_freed(device: vk::Device, cmds: &[vk::CommandBuffer]) 
         for c in cmds {
             map.remove(&c.as_raw());
         }
+    }
+    if !recording_active() {
+        return;
     }
     let raw: Vec<u64> = cmds.iter().map(|c| c.as_raw()).collect();
     recorder().on_free_command_buffers(&raw);
@@ -851,6 +865,10 @@ fn checkpoint_fn_for_cmd(device: vk::Device, cmd: vk::CommandBuffer) -> Option<v
 
 #[inline]
 unsafe fn stamp_and_run<F: FnOnce()>(device: vk::Device, cmd: vk::CommandBuffer, kind: OpKind, run: F) {
+    if !recording_active() {
+        run();
+        return;
+    }
     let op_id = recorder().record_op(device.as_raw(), cmd.as_raw(), kind);
     let set_cp = checkpoint_fn_for_cmd(device, cmd);
     if let Some(f) = set_cp {
@@ -1009,14 +1027,16 @@ unsafe extern "system" fn fg_vkAllocateMemory(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let r = f(device, info, alloc, out);
-    if r == vk::Result::SUCCESS && !info.is_null() && !out.is_null() {
-        let i = &*info;
-        recorder().on_allocate_memory(
-            device.as_raw(),
-            (*out).as_raw(),
-            i.allocation_size,
-            i.memory_type_index,
-        );
+    if r == vk::Result::SUCCESS {
+        if recording_active() && !info.is_null() && !out.is_null() {
+            let i = &*info;
+            recorder().on_allocate_memory(
+                device.as_raw(),
+                (*out).as_raw(),
+                i.allocation_size,
+                i.memory_type_index,
+            );
+        }
     } else if r == vk::Result::ERROR_OUT_OF_DEVICE_MEMORY
         || r == vk::Result::ERROR_OUT_OF_HOST_MEMORY
     {
@@ -1035,7 +1055,7 @@ unsafe extern "system" fn fg_vkFreeMemory(
     if let Some(f) = next_fn::<vk::PFN_vkFreeMemory>(device, c"vkFreeMemory") {
         f(device, memory, alloc);
     }
-    if memory != vk::DeviceMemory::null() {
+    if recording_active() && memory != vk::DeviceMemory::null() {
         recorder().on_free_memory(memory.as_raw());
     }
 }
@@ -1050,7 +1070,7 @@ unsafe extern "system" fn fg_vkCreateBuffer(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let r = f(device, info, alloc, out);
-    if r == vk::Result::SUCCESS && !info.is_null() && !out.is_null() {
+    if r == vk::Result::SUCCESS && recording_active() && !info.is_null() && !out.is_null() {
         let i = &*info;
         let sparse = i.flags.contains(vk::BufferCreateFlags::SPARSE_BINDING)
             || i.flags.contains(vk::BufferCreateFlags::SPARSE_RESIDENCY);
@@ -1074,7 +1094,7 @@ unsafe extern "system" fn fg_vkDestroyBuffer(
     if let Some(f) = next_fn::<vk::PFN_vkDestroyBuffer>(device, c"vkDestroyBuffer") {
         f(device, buffer, alloc);
     }
-    if buffer != vk::Buffer::null() {
+    if recording_active() && buffer != vk::Buffer::null() {
         recorder().on_destroy_buffer(buffer.as_raw());
     }
 }
@@ -1089,7 +1109,7 @@ unsafe extern "system" fn fg_vkBindBufferMemory(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let r = f(device, buffer, memory, offset);
-    if r == vk::Result::SUCCESS {
+    if r == vk::Result::SUCCESS && recording_active() {
         recorder().on_bind_buffer_memory(buffer.as_raw(), memory.as_raw(), offset);
     }
     r
@@ -1105,7 +1125,7 @@ unsafe fn bind_buffer_memory2_impl(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let r = f(device, count, infos);
-    if r == vk::Result::SUCCESS {
+    if r == vk::Result::SUCCESS && recording_active() {
         let mut rec = recorder();
         for i in slice(infos, count) {
             rec.on_bind_buffer_memory(i.buffer.as_raw(), i.memory.as_raw(), i.memory_offset);
@@ -1139,7 +1159,7 @@ unsafe fn get_bda_impl(
         return 0;
     };
     let addr = f(device, info);
-    if addr != 0 && !info.is_null() {
+    if addr != 0 && recording_active() && !info.is_null() {
         recorder().on_buffer_device_address((*info).buffer.as_raw(), addr);
     }
     addr
@@ -1176,7 +1196,7 @@ unsafe extern "system" fn fg_vkCreateImage(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let r = f(device, info, alloc, out);
-    if r == vk::Result::SUCCESS && !info.is_null() && !out.is_null() {
+    if r == vk::Result::SUCCESS && recording_active() && !info.is_null() && !out.is_null() {
         let i = &*info;
         recorder().on_create_image(
             device.as_raw(),
@@ -1198,7 +1218,7 @@ unsafe extern "system" fn fg_vkDestroyImage(
     if let Some(f) = next_fn::<vk::PFN_vkDestroyImage>(device, c"vkDestroyImage") {
         f(device, image, alloc);
     }
-    if image != vk::Image::null() {
+    if recording_active() && image != vk::Image::null() {
         recorder().on_destroy_image(image.as_raw());
     }
 }
@@ -1213,7 +1233,7 @@ unsafe extern "system" fn fg_vkBindImageMemory(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let r = f(device, image, memory, offset);
-    if r == vk::Result::SUCCESS {
+    if r == vk::Result::SUCCESS && recording_active() {
         recorder().on_bind_image_memory(image.as_raw(), memory.as_raw(), offset);
     }
     r
@@ -1229,7 +1249,7 @@ unsafe fn bind_image_memory2_impl(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let r = f(device, count, infos);
-    if r == vk::Result::SUCCESS {
+    if r == vk::Result::SUCCESS && recording_active() {
         let mut rec = recorder();
         for i in slice(infos, count) {
             rec.on_bind_image_memory(i.image.as_raw(), i.memory.as_raw(), i.memory_offset);
@@ -1273,7 +1293,7 @@ unsafe extern "system" fn fg_vkSetDebugUtilsObjectNameEXT(
         Some(f) => f(device, info),
         None => vk::Result::SUCCESS,
     };
-    if r == vk::Result::SUCCESS && !info.is_null() {
+    if r == vk::Result::SUCCESS && recording_active() && !info.is_null() {
         let i = &*info;
         if !i.p_object_name.is_null() && i.object_handle != 0 {
             let name = CStr::from_ptr(i.p_object_name).to_string_lossy().into_owned();
@@ -1295,7 +1315,7 @@ unsafe extern "system" fn fg_vkCreateShaderModule(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let r = f(device, info, alloc, out);
-    if r == vk::Result::SUCCESS && !info.is_null() && !out.is_null() {
+    if r == vk::Result::SUCCESS && recording_active() && !info.is_null() && !out.is_null() {
         let i = &*info;
         let code = if i.code_size > 0 && !i.p_code.is_null() {
             std::slice::from_raw_parts(i.p_code.cast::<u8>(), i.code_size)
@@ -1323,7 +1343,7 @@ unsafe extern "system" fn fg_vkDestroyShaderModule(
     if let Some(f) = next_fn::<vk::PFN_vkDestroyShaderModule>(device, c"vkDestroyShaderModule") {
         f(device, shader, alloc);
     }
-    if shader != vk::ShaderModule::null() {
+    if recording_active() && shader != vk::ShaderModule::null() {
         recorder().on_destroy_shader(shader.as_raw());
     }
 }
@@ -1339,7 +1359,7 @@ unsafe extern "system" fn fg_vkCreateShadersEXT(
         return vk::Result::ERROR_EXTENSION_NOT_PRESENT;
     };
     let r = f(device, count, infos, alloc, out);
-    if !infos.is_null() && !out.is_null() {
+    if recording_active() && !infos.is_null() && !out.is_null() {
         let mut rec = recorder();
         for (i, &sh) in slice(infos, count).iter().zip(slice(out, count)) {
             if sh == vk::ShaderEXT::null() {
@@ -1377,7 +1397,7 @@ unsafe extern "system" fn fg_vkDestroyShaderEXT(
     if let Some(f) = next_fn::<vk::PFN_vkDestroyShaderEXT>(device, c"vkDestroyShaderEXT") {
         f(device, shader, alloc);
     }
-    if shader != vk::ShaderEXT::null() {
+    if recording_active() && shader != vk::ShaderEXT::null() {
         recorder().on_destroy_shader(shader.as_raw());
     }
 }
@@ -1395,7 +1415,7 @@ unsafe extern "system" fn fg_vkCreateComputePipelines(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let r = f(device, cache, count, infos, alloc, out);
-    if !infos.is_null() && !out.is_null() {
+    if recording_active() && !infos.is_null() && !out.is_null() {
         let mut rec = recorder();
         for (i, &pipe) in slice(infos, count).iter().zip(slice(out, count)) {
             if pipe == vk::Pipeline::null() {
@@ -1431,7 +1451,7 @@ unsafe extern "system" fn fg_vkCreateGraphicsPipelines(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let r = f(device, cache, count, infos, alloc, out);
-    if !infos.is_null() && !out.is_null() {
+    if recording_active() && !infos.is_null() && !out.is_null() {
         let mut rec = recorder();
         for (i, &pipe) in slice(infos, count).iter().zip(slice(out, count)) {
             if pipe == vk::Pipeline::null() {
@@ -1467,7 +1487,7 @@ unsafe extern "system" fn fg_vkDestroyPipeline(
     if let Some(f) = next_fn::<vk::PFN_vkDestroyPipeline>(device, c"vkDestroyPipeline") {
         f(device, pipeline, alloc);
     }
-    if pipeline != vk::Pipeline::null() {
+    if recording_active() && pipeline != vk::Pipeline::null() {
         recorder().on_destroy_pipeline(pipeline.as_raw());
     }
 }
@@ -1482,7 +1502,7 @@ unsafe extern "system" fn fg_vkBeginCommandBuffer(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let r = (d.table.fp_v1_0().begin_command_buffer)(cmd, info);
-    if r == vk::Result::SUCCESS {
+    if r == vk::Result::SUCCESS && recording_active() {
         recorder().on_begin_command_buffer(d.table.handle().as_raw(), cmd.as_raw());
     }
     r
@@ -1493,7 +1513,7 @@ unsafe extern "system" fn fg_vkEndCommandBuffer(cmd: vk::CommandBuffer) -> vk::R
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let r = (d.table.fp_v1_0().end_command_buffer)(cmd);
-    if r == vk::Result::SUCCESS {
+    if r == vk::Result::SUCCESS && recording_active() {
         recorder().on_end_command_buffer(cmd.as_raw());
     }
     r
@@ -1507,7 +1527,7 @@ unsafe extern "system" fn fg_vkResetCommandBuffer(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let r = (d.table.fp_v1_0().reset_command_buffer)(cmd, flags);
-    if r == vk::Result::SUCCESS {
+    if r == vk::Result::SUCCESS && recording_active() {
         recorder().on_reset_command_buffer(cmd.as_raw());
     }
     r
@@ -1522,7 +1542,7 @@ unsafe extern "system" fn fg_vkResetCommandPool(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let r = (d.table.fp_v1_0().reset_command_pool)(device, pool, flags);
-    if r == vk::Result::SUCCESS {
+    if r == vk::Result::SUCCESS && recording_active() {
         let mut rec = recorder();
         for cmd in crate::pool_commands(device, pool) {
             rec.on_reset_command_buffer(cmd.as_raw());
@@ -1539,7 +1559,9 @@ unsafe extern "system" fn fg_vkCmdBindPipeline(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    recorder().on_bind_pipeline(cmd.as_raw(), bind_point.as_raw() as u32, pipeline.as_raw());
+    if recording_active() {
+        recorder().on_bind_pipeline(cmd.as_raw(), bind_point.as_raw() as u32, pipeline.as_raw());
+    }
     (d.table.fp_v1_0().cmd_bind_pipeline)(cmd, bind_point, pipeline);
 }
 
@@ -1556,19 +1578,21 @@ unsafe extern "system" fn fg_vkCmdBindShadersEXT(
     else {
         return;
     };
-    let stages: Vec<u32> = slice(p_stages, stage_count)
-        .iter()
-        .map(|s| s.as_raw())
-        .collect();
-    let shaders: Vec<u64> = if p_shaders.is_null() {
-        vec![0u64; stage_count as usize]
-    } else {
-        slice(p_shaders, stage_count)
+    if recording_active() {
+        let stages: Vec<u32> = slice(p_stages, stage_count)
             .iter()
             .map(|s| s.as_raw())
-            .collect()
-    };
-    recorder().on_bind_shaders(cmd.as_raw(), &stages, &shaders);
+            .collect();
+        let shaders: Vec<u64> = if p_shaders.is_null() {
+            vec![0u64; stage_count as usize]
+        } else {
+            slice(p_shaders, stage_count)
+                .iter()
+                .map(|s| s.as_raw())
+                .collect()
+        };
+        recorder().on_bind_shaders(cmd.as_raw(), &stages, &shaders);
+    }
     f(cmd, stage_count, p_stages, p_shaders);
 }
 
@@ -1583,7 +1607,7 @@ unsafe extern "system" fn fg_vkCmdPushConstants(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    if size > 0 && !values.is_null() {
+    if recording_active() && size > 0 && !values.is_null() {
         let data = std::slice::from_raw_parts(values.cast::<u8>(), size as usize);
         recorder().on_push_constants(cmd.as_raw(), stages.as_raw(), offset, data);
     }
@@ -1601,7 +1625,7 @@ unsafe fn push_constants2_impl(
     let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_push_constants2).or_else(|| next_fn::<vk::PFN_vkCmdPushConstants2KHR>(d.table.handle(), name)) else {
         return;
     };
-    if !info.is_null() {
+    if recording_active() && !info.is_null() {
         let i = &*info;
         if i.size > 0 && !i.p_values.is_null() {
             let data = std::slice::from_raw_parts(i.p_values.cast::<u8>(), i.size as usize);
@@ -1636,8 +1660,10 @@ unsafe extern "system" fn fg_vkCmdBindDescriptorBuffersEXT(
     let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_bind_descriptor_buffers_ext) else {
         return;
     };
-    let addrs: Vec<u64> = slice(infos, count).iter().map(|i| i.address).collect();
-    recorder().on_bind_descriptor_buffers(cmd.as_raw(), &addrs);
+    if recording_active() {
+        let addrs: Vec<u64> = slice(infos, count).iter().map(|i| i.address).collect();
+        recorder().on_bind_descriptor_buffers(cmd.as_raw(), &addrs);
+    }
     f(cmd, count, infos);
 }
 
@@ -1649,8 +1675,10 @@ unsafe extern "system" fn fg_vkCmdExecuteCommands(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let raw: Vec<u64> = slice(buffers, count).iter().map(|b| b.as_raw()).collect();
-    recorder().on_execute_commands(cmd.as_raw(), &raw);
+    if recording_active() {
+        let raw: Vec<u64> = slice(buffers, count).iter().map(|b| b.as_raw()).collect();
+        recorder().on_execute_commands(cmd.as_raw(), &raw);
+    }
     (d.table.fp_v1_0().cmd_execute_commands)(cmd, count, buffers);
 }
 
@@ -2541,6 +2569,11 @@ unsafe fn pipeline_barrier2_impl(
     let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_pipeline_barrier2) else {
         return;
     };
+    if !recording_active() {
+        f(cmd, info);
+        return;
+    }
+    let _ = name;
     let i = &*info;
     let mut src_stage = 0u64;
     let mut dst_stage = 0u64;
@@ -2595,6 +2628,13 @@ unsafe extern "system" fn fg_vkQueueSubmit(
     let Some(d) = queue_dispatch(queue) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
+    if !recording_active() {
+        let r = (d.table.fp_v1_0().queue_submit)(queue, count, infos, fence);
+        if r == vk::Result::ERROR_DEVICE_LOST {
+            on_device_lost(d.table.handle(), "vkQueueSubmit", Some(queue));
+        }
+        return r;
+    }
     let cmds: Vec<u64> = slice(infos, count)
         .iter()
         .flat_map(|i| {
@@ -2635,6 +2675,14 @@ unsafe fn queue_submit2_impl(
     let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.queue_submit2) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
+    let _ = name;
+    if !recording_active() {
+        let r = f(queue, count, infos, fence);
+        if r == vk::Result::ERROR_DEVICE_LOST {
+            on_device_lost(d.table.handle(), api_label, Some(queue));
+        }
+        return r;
+    }
     let cmds: Vec<u64> = slice(infos, count)
         .iter()
         .flat_map(|i| {
@@ -2695,6 +2743,13 @@ unsafe extern "system" fn fg_vkQueueBindSparse(
     let Some(d) = queue_dispatch(queue) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
+    if !recording_active() {
+        let r = (d.table.fp_v1_0().queue_bind_sparse)(queue, count, infos, fence);
+        if r == vk::Result::ERROR_DEVICE_LOST {
+            on_device_lost(d.table.handle(), "vkQueueBindSparse", Some(queue));
+        }
+        return r;
+    }
     let enter_qpc = occam_fault::qpc_now();
     let r = (d.table.fp_v1_0().queue_bind_sparse)(queue, count, infos, fence);
     let exit_qpc = occam_fault::qpc_now();
@@ -2945,6 +3000,13 @@ unsafe extern "system" fn fg_vkQueuePresentKHR(
     else {
         return vk::Result::ERROR_EXTENSION_NOT_PRESENT;
     };
+    if !recording_active() {
+        let r = f(queue, info);
+        if r == vk::Result::ERROR_DEVICE_LOST {
+            on_device_lost(d.table.handle(), "vkQueuePresentKHR", Some(queue));
+        }
+        return r;
+    }
     let swapchain_count = if info.is_null() {
         0
     } else {

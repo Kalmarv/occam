@@ -941,11 +941,11 @@ impl CuptiApi {
 
 /// Standard named PMU presets supported by `occam pmu --metrics <preset>`.
 pub const NAMED_PRESETS: &[&str] = &[
-    "overview", "memory", "pcie", "aperture", "lmem", "stalls", "rt", "all",
+    "overview", "memory", "pcie", "aperture", "lmem", "stalls", "rt", "frontend", "all",
 ];
 
 /// Verified Blackwell `GB20x` (and Ada/Ampere/Turing compatible) PMU pass plans.
-/// Multi-pass presets (`aperture`, `stalls`, `lmem`, `all`) automatically time-multiplex their 1-pass windows.
+/// Multi-pass presets (`aperture`, `lmem`, `stalls`, `all`) automatically time-multiplex their 1-pass windows.
 pub fn resolve_metric_passes(spec: &str) -> Vec<Vec<String>> {
     let s = |list: &[&str]| -> Vec<String> { list.iter().map(|x| (*x).to_string()).collect() };
     match spec.trim().to_ascii_lowercase().as_str() {
@@ -954,41 +954,26 @@ pub fn resolve_metric_passes(spec: &str) -> Vec<Vec<String>> {
             "sm__cycles_active.avg.pct_of_peak_sustained_elapsed",
             "sm__inst_executed_realtime.avg.pct_of_peak_sustained_elapsed",
             "sm__warps_active_realtime.avg.pct_of_peak_sustained_active",
-            "sm__inst_executed_pipe_fma_realtime.avg.pct_of_peak_sustained_elapsed",
             "dram__read_throughput.avg.pct_of_peak_sustained_elapsed",
             "dram__write_throughput.avg.pct_of_peak_sustained_elapsed",
-            "dram__sectors_op_read.sum.per_second",
-            "dram__sectors_op_write.sum.per_second",
+            "dram__throughput.avg.pct_of_peak_sustained_elapsed",
             "pcie__read_bytes.sum.per_second",
             "pcie__write_bytes.sum.per_second",
-            "pcie__read_bytes.avg.pct_of_peak_sustained_elapsed",
-            "l1tex__data_pipe_lsu_wavefronts_mem_lgds.avg.pct_of_peak_sustained_elapsed",
-            "lts__average_t_sector_hit_rate_realtime.pct",
-            "syslts__t_sectors_aperture_sysmem_realtime.sum.per_second",
-            "syslts__t_sectors_aperture_sysmem_lookup_miss_realtime.sum.per_second",
-            "syslts__t_sectors_op_read_lookup_miss_realtime.sum.per_second",
-            "syslts__t_sectors_op_write_realtime.sum.per_second",
+            "pcie__throughput.avg.pct_of_peak_sustained_elapsed",
+            "lts__t_sector_throughput.avg.pct_of_peak_sustained_elapsed",
+            "lts__average_t_sector_hit_rate_realtime.ratio",
         ])],
         "memory" => vec![s(&[
             "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
             "dram__read_throughput.avg.pct_of_peak_sustained_elapsed",
             "dram__write_throughput.avg.pct_of_peak_sustained_elapsed",
-            "dram__sectors_op_read.sum.per_second",
-            "dram__sectors_op_write.sum.per_second",
-            "lts__average_t_sector_hit_rate_realtime.pct",
-            "lts__t_sectors_realtime.sum.per_second",
-            "lts__t_sectors_lookup_miss_realtime.sum.per_second",
-            "lts__t_sectors_op_read_realtime.sum.per_second",
-            "lts__t_sectors_op_write_realtime.sum.per_second",
-            "syslts__t_sectors_aperture_sysmem_realtime.sum.per_second",
-            "syslts__t_sectors_aperture_sysmem_lookup_miss_realtime.sum.per_second",
-            "syslts__t_sectors_op_read_realtime.sum.per_second",
-            "syslts__t_sectors_op_read_lookup_miss_realtime.sum.per_second",
-            "syslts__t_sectors_op_write_realtime.sum.per_second",
-            "syslts__t_sectors_op_write_lookup_miss_realtime.sum.per_second",
+            "dram__throughput.avg.pct_of_peak_sustained_elapsed",
+            "lts__t_sector_throughput.avg.pct_of_peak_sustained_elapsed",
+            "lts__average_t_sector_hit_rate_realtime.ratio",
+            "lts__t_sector_throughput_srcnode_gpc.avg.pct_of_peak_sustained_elapsed",
+            "lts__t_sector_throughput_srcnode_hub.avg.pct_of_peak_sustained_elapsed",
+            "lts__t_sector_throughput_srcnode_fbp.avg.pct_of_peak_sustained_elapsed",
             "l1tex__t_sector_hit_rate.pct",
-            "l1tex__t_sectors.sum.per_second",
-            "l1tex__data_pipe_lsu_wavefronts_mem_lgds.avg.pct_of_peak_sustained_elapsed",
             "pcie__read_bytes.sum.per_second",
             "pcie__write_bytes.sum.per_second",
         ])],
@@ -1001,16 +986,11 @@ pub fn resolve_metric_passes(spec: &str) -> Vec<Vec<String>> {
             "pcie__write_bytes.sum.per_second",
             "pcie__rx_requests_aperture_bar1_op_read.sum.per_second",
             "pcie__rx_requests_aperture_bar1_op_write.sum.per_second",
-            "syslts__t_sectors_aperture_sysmem_realtime.sum.per_second",
-            "syslts__t_sectors_aperture_sysmem_lookup_miss_realtime.sum.per_second",
-            "syslts__t_sectors_op_read_realtime.sum.per_second",
-            "syslts__t_sectors_op_read_lookup_miss_realtime.sum.per_second",
-            "syslts__t_sectors_op_write_realtime.sum.per_second",
-            "syslts__t_sectors_op_write_lookup_miss_realtime.sum.per_second",
+            "pcie__rx_requests_op_read.sum.per_second",
+            "pcie__rx_requests_op_write.sum.per_second",
             "dram__read_throughput.avg.pct_of_peak_sustained_elapsed",
             "dram__write_throughput.avg.pct_of_peak_sustained_elapsed",
-            "dram__sectors_op_read.sum.per_second",
-            "dram__sectors_op_write.sum.per_second",
+            "dram__throughput.avg.pct_of_peak_sustained_elapsed",
         ])],
         "aperture" => vec![
             s(&[
@@ -1019,43 +999,44 @@ pub fn resolve_metric_passes(spec: &str) -> Vec<Vec<String>> {
                 "pcie__write_bytes.sum.per_second",
                 "pcie__read_bytes.avg.pct_of_peak_sustained_elapsed",
                 "pcie__write_bytes.avg.pct_of_peak_sustained_elapsed",
+                "pcie__throughput.avg.pct_of_peak_sustained_elapsed",
                 "pcie__rx_requests_aperture_bar1_op_read.sum.per_second",
                 "pcie__rx_requests_aperture_bar1_op_write.sum.per_second",
-                "lts__t_sectors_realtime.sum.per_second",
-                "lts__average_t_sector_aperture_sysmem_op_read.ratio",
-                "lts__average_t_sector_aperture_sysmem_op_write.ratio",
-                "syslts__t_sectors_aperture_sysmem_realtime.sum.per_second",
-                "syslts__t_sectors_aperture_sysmem_lookup_miss_realtime.sum.per_second",
-                "syslts__t_sectors_op_read_lookup_miss_realtime.sum.per_second",
-                "syslts__t_sectors_op_write_realtime.sum.per_second",
-                "dram__sectors_op_read.sum.per_second",
-                "dram__sectors_op_write.sum.per_second",
+                "pcie__rx_requests_op_read.sum.per_second",
+                "pcie__rx_requests_op_write.sum.per_second",
                 "dram__read_throughput.avg.pct_of_peak_sustained_elapsed",
                 "dram__write_throughput.avg.pct_of_peak_sustained_elapsed",
+                "dram__throughput.avg.pct_of_peak_sustained_elapsed",
             ]),
             s(&[
                 "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
-                "lts__t_sectors_realtime.sum.per_second",
-                "lts__average_t_sector_aperture_device_op_read.ratio",
-                "lts__average_t_sector_aperture_device_op_write.ratio",
-                "dram__sectors_op_read.sum.per_second",
-                "dram__sectors_op_write.sum.per_second",
+                "lts__t_sector_throughput.avg.pct_of_peak_sustained_elapsed",
+                "lts__t_sector_throughput_srcnode_hub.avg.pct_of_peak_sustained_elapsed",
+                "lts__t_sector_throughput_srcnode_gpc.avg.pct_of_peak_sustained_elapsed",
+                "lts__t_sector_throughput_srcnode_fbp.avg.pct_of_peak_sustained_elapsed",
+                "lts__average_t_sector_hit_rate_realtime.ratio",
             ]),
         ],
         "lmem" => vec![
             s(&[
                 "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
                 "sm__cycles_active.avg.pct_of_peak_sustained_elapsed",
-                "l1tex__average_t_sector_pipe_lsu_mem_local_op_ld.ratio",
-                "l1tex__data_pipe_lsu_wavefronts_mem_lgds.avg.pct_of_peak_sustained_elapsed",
-                "l1tex__t_sector_hit_rate.pct",
-                "lts__average_t_sector_hit_rate_realtime.pct",
+                "l1tex__lsu_writeback_active_mem_lgds.avg.pct_of_peak_sustained_elapsed",
+                "lts__average_t_sector_hit_rate_realtime.ratio",
                 "dram__read_throughput.avg.pct_of_peak_sustained_elapsed",
                 "dram__write_throughput.avg.pct_of_peak_sustained_elapsed",
             ]),
             s(&[
                 "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "l1tex__average_t_sector_pipe_lsu_mem_local_op_ld.ratio",
+            ]),
+            s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
                 "l1tex__average_t_sector_pipe_lsu_mem_local_op_st.ratio",
+            ]),
+            s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "l1tex__t_sector_hit_rate.pct",
             ]),
             s(&[
                 "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
@@ -1118,62 +1099,52 @@ pub fn resolve_metric_passes(spec: &str) -> Vec<Vec<String>> {
             "rtcore__cycles_executed.avg.pct_of_peak_sustained_elapsed",
             "rtcore__rays.sum",
         ])],
+        "frontend" | "wfi" => vec![
+            s(&[
+                "fe__cycles_cmd_wfi.avg.pct_of_peak_sustained_elapsed",
+                "fe__cycles_stalled_cmd_wfi_queue_sync.avg.pct_of_peak_sustained_elapsed",
+                "fe__cycles_stalled_cmd_wfi_queue_async.avg.pct_of_peak_sustained_elapsed",
+                "gpu__scheduler_engine_gr_cycles_stalled_cmd_wfi.avg.pct_of_peak_sustained_elapsed",
+                "gpu__scheduler_engine_gr_cycles_stalled_cmd_semacquire.avg.pct_of_peak_sustained_elapsed",
+                "gr__cycles_active.avg.pct_of_peak_sustained_elapsed",
+                "gr__ctas_launched_queue_sync_realtime.sum.per_second",
+                "gr__ctas_launched_queue_async_realtime.sum.per_second",
+                "sm__warps_active_realtime.avg.pct_of_peak_sustained_active",
+            ]),
+            s(&[
+                "gr__cycles_idle.avg.pct_of_peak_sustained_elapsed",
+                "fe__cycles_active.avg.pct_of_peak_sustained_elapsed",
+                "sm__cycles_active.avg.pct_of_peak_sustained_elapsed",
+            ]),
+        ],
         "all" => {
             let mut passes = resolve_metric_passes("overview");
+            passes.extend(resolve_metric_passes("frontend"));
             passes.push(s(&[
                 "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
-                "lts__t_sectors_realtime.sum.per_second",
-                "lts__average_t_sector_aperture_sysmem_op_read.ratio",
-                "lts__average_t_sector_aperture_sysmem_op_write.ratio",
                 "pcie__rx_requests_aperture_bar1_op_read.sum.per_second",
                 "pcie__rx_requests_aperture_bar1_op_write.sum.per_second",
-                "l1tex__average_t_sector_pipe_lsu_mem_local_op_ld.ratio",
-                "l1tex__t_sector_hit_rate.pct",
+                "pcie__rx_requests_op_read.sum.per_second",
+                "pcie__rx_requests_op_write.sum.per_second",
+                "lts__t_sector_throughput_srcnode_hub.avg.pct_of_peak_sustained_elapsed",
+                "lts__t_sector_throughput_srcnode_gpc.avg.pct_of_peak_sustained_elapsed",
+                "lts__t_sector_throughput_srcnode_fbp.avg.pct_of_peak_sustained_elapsed",
+                "l1tex__lsu_writeback_active_mem_lgds.avg.pct_of_peak_sustained_elapsed",
                 "rtcore__cycles_executed.avg.pct_of_peak_sustained_elapsed",
             ]));
             passes.push(s(&[
                 "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
-                "lts__t_sectors_realtime.sum.per_second",
-                "lts__average_t_sector_aperture_device_op_read.ratio",
-                "lts__average_t_sector_aperture_device_op_write.ratio",
+                "l1tex__t_sector_hit_rate.pct",
+            ]));
+            passes.push(s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "l1tex__average_t_sector_pipe_lsu_mem_local_op_ld.ratio",
+            ]));
+            passes.push(s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
                 "l1tex__average_t_sector_pipe_lsu_mem_local_op_st.ratio",
             ]));
-            passes.push(s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
-                "smsp__warps_issue_stalled_long_scoreboard_pipe_l1tex.avg.pct_of_peak_sustained_elapsed",
-            ]));
-            passes.push(s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
-                "smsp__warps_issue_stalled_short_scoreboard.avg.pct_of_peak_sustained_elapsed",
-            ]));
-            passes.push(s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
-                "smsp__warps_issue_stalled_barrier.avg.pct_of_peak_sustained_elapsed",
-            ]));
-            passes.push(s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
-                "smsp__warps_issue_stalled_drain.avg.pct_of_peak_sustained_elapsed",
-            ]));
-            passes.push(s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
-                "smsp__warps_issue_stalled_membar.avg.pct_of_peak_sustained_elapsed",
-            ]));
-            passes.push(s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
-                "smsp__warps_issue_stalled_wait.avg.pct_of_peak_sustained_elapsed",
-            ]));
-            passes.push(s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
-                "smsp__warps_issue_stalled_not_selected.avg.pct_of_peak_sustained_elapsed",
-            ]));
-            passes.push(s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
-                "smsp__warps_issue_stalled_math_pipe_throttle.avg.pct_of_peak_sustained_elapsed",
-            ]));
-            passes.push(s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
-                "smsp__warps_issue_stalled_lg_throttle.avg.pct_of_peak_sustained_elapsed",
-            ]));
+            passes.extend(resolve_metric_passes("stalls"));
             passes
         }
         custom => {
@@ -1203,19 +1174,40 @@ fn validate_presets_on_api(
         let mut preset_ok = true;
         for (idx, plan) in plans.iter().enumerate() {
             match api.try_build_config(chip, avail, plan) {
-                Ok((host, _cfg, passes)) => {
+                Ok((host, _cfg, passes)) if passes == 1 => {
                     api.destroy_host(host);
-                    let ok = passes == 1;
-                    if !ok {
-                        preset_ok = false;
-                    }
                     pass_results.push(PresetPassValidation {
                         pass_index: idx,
                         requested: plan.len(),
                         accepted: plan.len(),
-                        passes,
+                        passes: 1,
                         dropped: Vec::new(),
                     });
+                }
+                Ok((host, _cfg, _passes)) => {
+                    api.destroy_host(host);
+                    preset_ok = false;
+                    match api.build_single_pass_config(chip, avail, plan) {
+                        Ok((h2, _cfg2, accepted, dropped)) => {
+                            api.destroy_host(h2);
+                            pass_results.push(PresetPassValidation {
+                                pass_index: idx,
+                                requested: plan.len(),
+                                accepted: accepted.len(),
+                                passes: 1,
+                                dropped,
+                            });
+                        }
+                        Err(e) => {
+                            pass_results.push(PresetPassValidation {
+                                pass_index: idx,
+                                requested: plan.len(),
+                                accepted: 0,
+                                passes: 0,
+                                dropped: vec![format!("{e:#}")],
+                            });
+                        }
+                    }
                 }
                 Err(_) => {
                     preset_ok = false;
@@ -2220,9 +2212,14 @@ mod tests {
         assert_eq!(resolve_metric_passes("pcie").len(), 1);
         assert_eq!(resolve_metric_passes("aperture").len(), 2);
         assert_eq!(resolve_metric_passes("rt").len(), 1);
+        assert_eq!(resolve_metric_passes("frontend"), resolve_metric_passes("wfi"));
+        assert!(!resolve_metric_passes("frontend").is_empty());
+        let fe_flat: Vec<String> = resolve_metric_passes("frontend").into_iter().flatten().collect();
+        assert!(fe_flat.iter().any(|m| m.contains("fe__cycles_cmd_wfi")));
+        assert!(fe_flat.iter().any(|m| m.contains("gpu__scheduler_engine_gr_cycles_stalled_cmd_semacquire")));
         assert!(resolve_metric_passes("stalls").len() >= 10);
-        assert!(resolve_metric_passes("lmem").len() >= 2);
-        assert!(resolve_metric_passes("all").len() >= 10);
+        assert!(resolve_metric_passes("lmem").len() >= 4);
+        assert!(resolve_metric_passes("all").len() >= 14);
         // Verify drain and membar stalls are in stalls and all presets
         let stalls_flat: Vec<String> = resolve_metric_passes("stalls").into_iter().flatten().collect();
         assert!(stalls_flat.iter().any(|m| m.contains("stalled_barrier")));

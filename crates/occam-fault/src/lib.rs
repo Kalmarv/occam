@@ -6,6 +6,7 @@
 //! active-only faulting shader SPIR-V dumps in bounded host RAM.
 
 pub mod address;
+pub mod control;
 pub mod format;
 pub mod report;
 pub mod timeline;
@@ -17,7 +18,7 @@ use serde_json::json;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs,
-    io::{BufWriter, Write},
+    io::Write,
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -58,6 +59,7 @@ pub struct RecorderConfig {
     pub spirv_disk_cache_dir: Option<PathBuf>,
     pub write_sqlite: bool,
     pub timeline_events_path: Option<PathBuf>,
+    pub respect_layer_control: bool,
 }
 
 impl Default for RecorderConfig {
@@ -68,6 +70,7 @@ impl Default for RecorderConfig {
             spirv_disk_cache_dir: None,
             write_sqlite: false,
             timeline_events_path: None,
+            respect_layer_control: false,
         }
     }
 }
@@ -93,6 +96,7 @@ impl RecorderConfig {
             spirv_disk_cache_dir,
             write_sqlite,
             timeline_events_path,
+            respect_layer_control: true,
         }
     }
 }
@@ -693,7 +697,8 @@ pub struct FlightRecorder {
     pub config: RecorderConfig,
     start_qpc: i64,
     qpc_freq_hz: u64,
-    timeline_sink: Option<BufWriter<fs::File>>,
+    timeline_sink: Option<fs::File>,
+    timeline_line_buf: Vec<u8>,
     next_seq: u64,
     next_op_id: u64,
     next_submit_id: u64,
@@ -731,24 +736,12 @@ impl FlightRecorder {
             config.spirv_cache_bytes,
             config.spirv_disk_cache_dir.clone(),
         );
-        let timeline_sink = config.timeline_events_path.as_ref().and_then(|path| {
-            if let Some(parent) = path.parent()
-                && !parent.as_os_str().is_empty()
-            {
-                let _ = fs::create_dir_all(parent);
-            }
-            fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)
-                .ok()
-                .map(BufWriter::new)
-        });
         Self {
             config,
             start_qpc: occam_timeline::qpc_now(),
             qpc_freq_hz: occam_timeline::qpc_freq(),
-            timeline_sink,
+            timeline_sink: None,
+            timeline_line_buf: Vec::with_capacity(256),
             next_seq: 0,
             next_op_id: 1,
             next_submit_id: 0,
@@ -779,19 +772,36 @@ impl FlightRecorder {
         occam_timeline::qpc_delta_to_ns(delta, self.qpc_freq_hz).max(0) as u64
     }
 
-    fn emit_timeline_event(&mut self, ev: timeline::LayerTimelineEvent, flush: bool) {
-        if let Some(ref mut w) = self.timeline_sink
-            && serde_json::to_writer(&mut *w, &ev).is_ok()
-            && w.write_all(b"\n").is_ok()
-            && flush
-        {
-            let _ = w.flush();
+    fn emit_timeline_event(&mut self, ev: timeline::LayerTimelineEvent, _flush: bool) {
+        if self.config.respect_layer_control && !control::global_reader().is_armed() {
+            return;
+        }
+        if self.timeline_sink.is_none() {
+            let Some(path) = self.config.timeline_events_path.as_ref() else {
+                return;
+            };
+            if let Some(parent) = path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                let _ = fs::create_dir_all(parent);
+            }
+            let Ok(file) = fs::OpenOptions::new().create(true).append(true).open(path) else {
+                return;
+            };
+            self.timeline_sink = Some(file);
+        }
+        if let Some(ref mut file) = self.timeline_sink {
+            self.timeline_line_buf.clear();
+            if serde_json::to_writer(&mut self.timeline_line_buf, &ev).is_ok() {
+                self.timeline_line_buf.push(b'\n');
+                let _ = file.write_all(&self.timeline_line_buf);
+            }
         }
     }
 
     pub fn flush_timeline(&mut self) {
-        if let Some(ref mut w) = self.timeline_sink {
-            let _ = w.flush();
+        if let Some(ref mut file) = self.timeline_sink {
+            let _ = file.flush();
         }
     }
 

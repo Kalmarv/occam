@@ -1323,15 +1323,7 @@ pub struct ChildProcessGuard {
 }
 
 impl ChildProcessGuard {
-    pub fn spawn(application: &[std::ffi::OsString], kill_on_drop: bool) -> Result<Self, String> {
-        if application.is_empty() {
-            return Err("empty application command".into());
-        }
-        let child = std::process::Command::new(&application[0])
-            .args(&application[1..])
-            .spawn()
-            .map_err(|e| format!("failed to spawn {:?}: {e}", application[0]))?;
-
+    pub fn from_child(child: std::process::Child, kill_on_drop: bool) -> Self {
         let job = unsafe {
             use std::os::windows::io::AsRawHandle;
             if let Ok(j) = CreateJobObjectW(None, None) {
@@ -1361,11 +1353,22 @@ impl ChildProcessGuard {
             }
         };
 
-        Ok(Self {
+        Self {
             child,
             job,
             kill_on_drop,
-        })
+        }
+    }
+
+    pub fn spawn(application: &[std::ffi::OsString], kill_on_drop: bool) -> Result<Self, String> {
+        if application.is_empty() {
+            return Err("empty application command".into());
+        }
+        let child = std::process::Command::new(&application[0])
+            .args(&application[1..])
+            .spawn()
+            .map_err(|e| format!("failed to spawn {:?}: {e}", application[0]))?;
+        Ok(Self::from_child(child, kill_on_drop))
     }
 
     pub fn pid(&self) -> u32 {

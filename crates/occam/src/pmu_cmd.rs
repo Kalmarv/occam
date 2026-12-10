@@ -41,7 +41,7 @@ pub struct PmuArgs {
     #[arg(long, default_value_t = 20)]
     pub interval_ms: u64,
 
-    /// Metric preset (overview|memory|stalls|pcie|aperture|lmem|rt|all) or comma-separated CUPTI metric names.
+    /// Metric preset (overview|memory|stalls|pcie|aperture|lmem|rt|frontend|wfi|all) or comma-separated CUPTI metric names.
     #[arg(long, default_value = "overview")]
     pub metrics: String,
 
@@ -120,7 +120,7 @@ pub enum PmuSubcommand {
         /// Hardware PMU periodic sampling rate in Hz.
         #[arg(long, default_value_t = 500)]
         sample_hz: u32,
-        /// Metric preset (overview|memory|stalls|pcie|aperture|lmem|rt|all) or comma-separated CUPTI metric names.
+        /// Metric preset (overview|memory|stalls|pcie|aperture|lmem|rt|frontend|wfi|all) or comma-separated CUPTI metric names.
         #[arg(long, default_value = "overview")]
         metrics: String,
         /// Backend: auto, cupti, nvperf, or nvml.

@@ -106,7 +106,7 @@ pub fn qpc_now() -> i64 {
 /// Checks whether `pid` is still running (zero target suspends).
 /// Returns `(alive, exit_code)` where `exit_code` is populated when the process has terminated
 /// and its handle is still queryable. Treats `ERROR_ACCESS_DENIED` (5) on protected processes as alive.
-pub(crate) fn probe_process_alive(pid: u32) -> (bool, Option<u32>) {
+pub fn probe_process_alive(pid: u32) -> (bool, Option<u32>) {
     const STILL_ACTIVE: u32 = 259;
     let h = match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
         Ok(h) => h,

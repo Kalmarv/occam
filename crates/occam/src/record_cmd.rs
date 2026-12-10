@@ -5,13 +5,16 @@
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Child, Command};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
+use occam_fault::control::{
+    LAYER_CTL_ENV, LAYER_START_QPC_ENV, LAYER_STATE_ARMED, LAYER_STATE_DORMANT, LayerControlWriter,
+};
 use occam_pmu::cupti_pm::{
     CuptiPmReport, PmuCaptureOptions, PmuSampleRow, PmuStatusKind,
     sample_cupti_pmu_around_streaming,
@@ -19,7 +22,7 @@ use occam_pmu::cupti_pm::{
 use occam_pmu::diagnose::classify_bottleneck_with_context;
 use occam_pmu::nvml_watch::{NvmlSample, WatchOptions, watch_nvml_streaming};
 use occam_timeline::{
-    ProducerRow, ProducerStatus, SliceEvent, TimelineStore, link_vk_submits_to_etw_gpu,
+    ProducerRow, ProducerStatus, SliceEvent, TimelineStore, link_vk_submits_to_etw_gpu, ms_to_qpc,
     qpc_delta_to_ms, qpc_freq, qpc_now,
 };
 use serde_json::json;
@@ -84,10 +87,19 @@ pub struct RecordArgs {
     /// Attach to an already-running process ID instead of launching an application.
     #[arg(long, conflicts_with = "application")]
     pub pid: Option<u32>,
-    /// Maximum recording duration in milliseconds (default: full process lifetime when launching, 5000 ms for --pid).
+    /// Delay in milliseconds before arming Vulkan logging and starting CUPTI/ETW/NVML/CPU sampling.
+    #[arg(long, default_value_t = 0)]
+    pub delay_ms: u64,
+    /// Maximum recording duration in milliseconds after delay_ms (default: full process lifetime when launching, 5000 ms for --pid).
     #[arg(long)]
     pub duration_ms: Option<u64>,
-    /// CUPTI PMU metric preset or comma-separated metric list (default: overview).
+    /// Follow the GPU-active/heaviest descendant process (default ON for `-- <cmd>`, also works with `--pid`).
+    #[arg(long, conflicts_with = "no_follow_child")]
+    pub follow_child: bool,
+    /// Disable automatic child-process following (track the outer launcher / specified PID directly).
+    #[arg(long)]
+    pub no_follow_child: bool,
+    /// CUPTI PMU metric preset (overview|memory|pcie|aperture|lmem|stalls|rt|frontend|wfi|all) or comma-separated metric list (default: overview).
     #[arg(long, default_value = "overview")]
     pub metrics: String,
     /// NVML + Windows OS process polling interval in milliseconds.
@@ -348,16 +360,178 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
 
     // Duration policy: --pid defaults to 5000ms; launched app runs until exit unless --duration-ms is set.
     let duration_cap_ms = args.duration_ms.or_else(|| args.pid.map(|_| 5000));
+    let launched = args.pid.is_none();
+    let follow_child_enabled = !args.no_follow_child;
+    let prefer_child = launched || args.follow_child;
     let stop_flag = Arc::new(AtomicBool::new(false));
-    let mut child_opt: Option<Child> = None;
+
+    let mut vk_note = initial_vk_note.clone();
+    let mut vk_ctl: Option<LayerControlWriter> = None;
+    let mut child_guard: Option<occam_mem::win32::ChildProcessGuard> = None;
+
+    // Launch target command immediately (before delay_ms) with the Vulkan layer dormant when delay_ms > 0.
+    let launch_qpc: i64;
+    let root_pid: u32 = if let Some(pid) = args.pid {
+        launch_qpc = qpc_now();
+        pid
+    } else {
+        let mut cmd = Command::new(&args.application[0]);
+        cmd.args(&args.application[1..]);
+
+        if !args.no_vk {
+            match vk_cmd::resolve_layer_directory(args.layer.as_deref()) {
+                Ok((dir, layer_name)) => {
+                    std::fs::create_dir_all(&vk_scratch)?;
+                    let (layer_path, layers) = vk_cmd::layer_env(&dir, &layer_name)?;
+                    let initial_state = if args.delay_ms > 0 {
+                        LAYER_STATE_DORMANT
+                    } else {
+                        LAYER_STATE_ARMED
+                    };
+                    let planned_arm_qpc = if args.delay_ms > 0 {
+                        qpc_now().saturating_add(ms_to_qpc(args.delay_ms as f64, freq))
+                    } else {
+                        qpc_now()
+                    };
+                    cmd.env("VK_LAYER_PATH", layer_path)
+                        .env("VK_INSTANCE_LAYERS", layers)
+                        .env("OCCAM_FAULT_GUARD", "1")
+                        .env("OCCAM_FAULT_OUT", &vk_scratch)
+                        .env("OCCAM_TIMELINE_EVENTS", &vk_events_path);
+                    if std::env::var_os("OCCAM_FAULT_CHECKPOINTS").is_none() {
+                        // Avoid per-draw vkCmdSetCheckpointNV overhead during steady-state profiling
+                        // while preserving op counts, submit QPC slices, and VK_EXT_device_fault VA lookup.
+                        cmd.env("OCCAM_FAULT_CHECKPOINTS", "submits");
+                    }
+                    if let Ok(ctl) = LayerControlWriter::create_unique(
+                        start_qpc as u64,
+                        initial_state,
+                        planned_arm_qpc,
+                    ) {
+                        cmd.env(LAYER_CTL_ENV, ctl.name());
+                        vk_ctl = Some(ctl);
+                    }
+                    if args.delay_ms > 0 {
+                        cmd.env(LAYER_START_QPC_ENV, planned_arm_qpc.to_string());
+                    }
+                    vk_note = (
+                        ProducerStatus::Active,
+                        format!("Vulkan layer active ({})", dir.display()),
+                    );
+                }
+                Err(e) => {
+                    vk_note = (
+                        ProducerStatus::Skipped,
+                        format!("Vulkan layer unavailable: {e}"),
+                    );
+                }
+            }
+        }
+
+        launch_qpc = qpc_now();
+        let child = cmd.spawn().with_context(|| {
+            format!(
+                "failed to launch target command '{}'",
+                args.application[0].to_string_lossy()
+            )
+        })?;
+        let guard = occam_mem::win32::ChildProcessGuard::from_child(child, false);
+        let pid = guard.pid();
+        child_guard = Some(guard);
+        pid
+    };
+
+    // Phase 1: Dormant delay window — do NOT start CUPTI, ETW, NVML, or CPU profile sampling yet,
+    // and keep the Vulkan layer dormant until delay_ms elapses.
+    let mut exit_code: Option<i32> = None;
+    let mut interrupted = false;
+    let mut exited_during_delay = false;
+    let mut active_pid = root_pid;
+    let mut followed_from_pid: Option<u32> = None;
+
+    if args.delay_ms > 0 {
+        let delay_deadline = Instant::now() + Duration::from_millis(args.delay_ms);
+        while Instant::now() < delay_deadline {
+            if CTRL_C_REQUESTED.load(Ordering::SeqCst) {
+                interrupted = true;
+                exited_during_delay = true;
+                break;
+            }
+            if let Some(ref mut guard) = child_guard {
+                if exit_code.is_none()
+                    && let Ok(Some(status)) = guard.try_wait()
+                {
+                    exit_code = status.code();
+                    // A launcher wrapper may exit after spawning the real child process.
+                    if follow_child_enabled {
+                        let res = occam_mem::win32::resolve_best_descendant(
+                            root_pid,
+                            None,
+                            prefer_child,
+                        );
+                        if res.followed {
+                            active_pid = res.pid;
+                            followed_from_pid = Some(root_pid);
+                        } else {
+                            exited_during_delay = true;
+                            break;
+                        }
+                    } else {
+                        exited_during_delay = true;
+                        break;
+                    }
+                } else if exit_code.is_some()
+                    && !occam_mem::timeline::probe_process_alive(active_pid).0
+                {
+                    exited_during_delay = true;
+                    break;
+                }
+            } else {
+                let (alive, _) = occam_mem::timeline::probe_process_alive(active_pid);
+                if !alive {
+                    if follow_child_enabled {
+                        let res = occam_mem::win32::resolve_best_descendant(
+                            root_pid,
+                            None,
+                            prefer_child,
+                        );
+                        if res.followed {
+                            active_pid = res.pid;
+                            followed_from_pid = Some(root_pid);
+                        } else {
+                            exited_during_delay = true;
+                            break;
+                        }
+                    } else {
+                        exited_during_delay = true;
+                        break;
+                    }
+                }
+            }
+            let rem = delay_deadline.saturating_duration_since(Instant::now());
+            std::thread::sleep(rem.min(Duration::from_millis(20)));
+        }
+    }
+
+    // Phase 2: Resolve heaviest / GPU-owning child PID right as the steady-state window opens.
+    if !exited_during_delay && follow_child_enabled {
+        let res = occam_mem::win32::resolve_best_descendant(root_pid, None, prefer_child);
+        if res.followed {
+            active_pid = res.pid;
+            followed_from_pid = Some(root_pid);
+        }
+    }
 
     struct WindowOutcome {
         target_pid: u32,
+        followed_from_pid: Option<u32>,
         launch_qpc: i64,
+        window_start_qpc: i64,
         exit_qpc: i64,
         exit_code: Option<i32>,
         interrupted: bool,
-        nvml_res: Result<occam_pmu::nvml_watch::NvmlWatchReport>,
+        duration_expired: bool,
+        nvml_res: Option<Result<occam_pmu::nvml_watch::NvmlWatchReport>>,
         etw_res: Option<std::result::Result<occam_mem::timeline::TimelineReport, String>>,
         profile_res: Option<Result<(occam_profile::ProfileReport, Vec<occam_profile::SampleRecord>)>>,
         vk_producer_note: (ProducerStatus, String),
@@ -365,56 +539,52 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
 
     let mut outcome: Option<WindowOutcome> = None;
     let tx_window = tx.clone();
-    let mut run_target_window = |ext_stop: &Option<Arc<AtomicBool>>| -> Result<()> {
-        let mut vk_note = initial_vk_note.clone();
-        let launch_qpc: i64;
-        let target_pid = if let Some(pid) = args.pid {
-            launch_qpc = qpc_now();
-            pid
+
+    if exited_during_delay {
+        if let Some(ref ctl) = vk_ctl {
+            ctl.disarm();
+        }
+        let reason = if interrupted {
+            format!("interrupted by Ctrl+C before --delay-ms {} elapsed", args.delay_ms)
         } else {
-            let mut cmd = Command::new(&args.application[0]);
-            cmd.args(&args.application[1..]);
-
-            if !args.no_vk {
-                match vk_cmd::resolve_layer_directory(args.layer.as_deref()) {
-                    Ok((dir, layer_name)) => {
-                        std::fs::create_dir_all(&vk_scratch)?;
-                        let (layer_path, layers) = vk_cmd::layer_env(&dir, &layer_name)?;
-                        cmd.env("VK_LAYER_PATH", layer_path)
-                            .env("VK_INSTANCE_LAYERS", layers)
-                            .env("OCCAM_FAULT_GUARD", "1")
-                            .env("OCCAM_FAULT_OUT", &vk_scratch)
-                            .env("OCCAM_TIMELINE_EVENTS", &vk_events_path);
-                        vk_note = (
-                            ProducerStatus::Active,
-                            format!("Vulkan layer active ({})", dir.display()),
-                        );
-                    }
-                    Err(e) => {
-                        vk_note = (
-                            ProducerStatus::Skipped,
-                            format!("Vulkan layer unavailable: {e}"),
-                        );
-                    }
-                }
-            }
-
-            launch_qpc = qpc_now();
-            let child = cmd.spawn().with_context(|| {
-                format!(
-                    "failed to launch target command '{}'",
-                    args.application[0].to_string_lossy()
-                )
-            })?;
-            let pid = child.id();
-            child_opt = Some(child);
-            pid
+            format!("target exited before --delay-ms {} elapsed", args.delay_ms)
         };
-
+        if vk_note.0 == ProducerStatus::Active {
+            vk_note = (ProducerStatus::Skipped, reason.clone());
+        }
+        let now_q = qpc_now();
         let _ = tx_window.send(StreamMsg::SetTarget {
-            pid: target_pid,
+            pid: active_pid,
             launch_qpc,
         });
+        outcome = Some(WindowOutcome {
+            target_pid: active_pid,
+            followed_from_pid,
+            launch_qpc,
+            window_start_qpc: now_q,
+            exit_qpc: now_q,
+            exit_code,
+            interrupted,
+            duration_expired: false,
+            nvml_res: None,
+            etw_res: None,
+            profile_res: None,
+            vk_producer_note: vk_note.clone(),
+        });
+    }
+
+    let mut run_target_window = |ext_stop: &Option<Arc<AtomicBool>>| -> Result<()> {
+        let target_pid = active_pid;
+        let window_start_qpc = qpc_now();
+        let _ = tx_window.send(StreamMsg::SetTarget {
+            pid: target_pid,
+            launch_qpc: window_start_qpc,
+        });
+
+        // Arm the Vulkan layer right as the steady-state measurement window opens.
+        if let Some(ref ctl) = vk_ctl {
+            ctl.arm();
+        }
 
         let local_stop = Arc::new(AtomicBool::new(false));
 
@@ -428,7 +598,7 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                 delay_ms: 0,
                 duration_ms: duration_cap_ms.unwrap_or(0),
                 pid: Some(target_pid),
-                follow_child: true,
+                follow_child: follow_child_enabled,
                 exe_name: None,
                 include_samples: false,
             };
@@ -489,16 +659,25 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
             }))
         };
 
-        // Wait for child exit, duration cap, or Ctrl+C.
+        // Wait for child/target exit, duration cap, or Ctrl+C.
         let wait_start = Instant::now();
         let deadline = duration_cap_ms.map(|ms| wait_start + Duration::from_millis(ms));
-        let mut exit_code: Option<i32> = None;
-        let mut interrupted = false;
+        let mut duration_expired = false;
 
-        if let Some(ref mut child) = child_opt {
+        if child_guard.is_some() {
             loop {
-                if let Ok(Some(status)) = child.try_wait() {
+                if exit_code.is_none()
+                    && let Some(ref mut guard) = child_guard
+                    && let Ok(Some(status)) = guard.try_wait()
+                {
                     exit_code = status.code();
+                    if followed_from_pid.is_none() {
+                        break;
+                    }
+                }
+                if followed_from_pid.is_some()
+                    && !occam_mem::timeline::probe_process_alive(target_pid).0
+                {
                     break;
                 }
                 if CTRL_C_REQUESTED.load(Ordering::SeqCst) {
@@ -508,10 +687,7 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                 if let Some(dl) = deadline
                     && Instant::now() >= dl
                 {
-                    let _ = child.kill();
-                    if let Ok(status) = child.wait() {
-                        exit_code = status.code();
-                    }
+                    duration_expired = true;
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(20));
@@ -522,11 +698,21 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                     interrupted = true;
                     break;
                 }
+                if !occam_mem::timeline::probe_process_alive(target_pid).0 {
+                    break;
+                }
                 let rem = dl.saturating_duration_since(Instant::now());
                 std::thread::sleep(rem.min(Duration::from_millis(25)));
             }
+            if !interrupted && Instant::now() >= dl {
+                duration_expired = true;
+            }
         }
 
+        // Disarm Vulkan layer logging immediately as the measurement window closes.
+        if let Some(ref ctl) = vk_ctl {
+            ctl.disarm();
+        }
         let exit_qpc = qpc_now();
         local_stop.store(true, Ordering::Relaxed);
         if let Some(flag) = ext_stop {
@@ -539,25 +725,42 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
         let etw_res = etw_handle.and_then(|h| h.join().ok());
         let profile_res = profile_handle.and_then(|h| h.join().ok());
 
+        // If NVML discovered a newly spawned child during a delay_ms==0 window, surface that PID.
+        let mut final_pid = target_pid;
+        let mut final_followed_from = followed_from_pid;
+        if let Ok(ref rep) = nvml_res
+            && let Some(npid) = rep.pid
+            && npid != target_pid
+        {
+            final_pid = npid;
+            if final_followed_from.is_none() {
+                final_followed_from = rep.followed_from_pid.or(Some(root_pid));
+            }
+        }
+
         outcome = Some(WindowOutcome {
-            target_pid,
+            target_pid: final_pid,
+            followed_from_pid: final_followed_from,
             launch_qpc,
+            window_start_qpc,
             exit_qpc,
             exit_code,
             interrupted,
-            nvml_res,
+            duration_expired,
+            nvml_res: Some(nvml_res),
             etw_res,
             profile_res,
-            vk_producer_note: vk_note,
+            vk_producer_note: vk_note.clone(),
         });
         Ok(())
     };
 
-    // Bracket target execution inside CUPTI init/start..stop/teardown so CUPTI never
-    // initializes or tears down CUDA/NvPerf while Vulkan submits are in flight, while
+    // Bracket target measurement window inside CUPTI init/start..stop/teardown (strictly AFTER delay_ms),
     // streaming hardware-calibrated (`cuptiGetTimestamp`) rows live into the WAL flusher.
-    let cupti_res: Option<CuptiPmReport> = if args.no_cupti {
-        run_target_window(&None)?;
+    let cupti_res: Option<CuptiPmReport> = if exited_during_delay || args.no_cupti {
+        if !exited_during_delay {
+            run_target_window(&None)?;
+        }
         None
     } else {
         let cupti_opts = PmuCaptureOptions {
@@ -586,6 +789,16 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
         Some(rep)
     };
 
+    // Terminate the launched process tree cleanly after all producers + CUPTI have stopped
+    // when --duration-ms expired or Ctrl+C interrupted (never touch --pid external processes).
+    if let Some(ref mut guard) = child_guard
+        && let Some(ref out_win) = outcome
+        && (out_win.duration_expired || out_win.interrupted)
+    {
+        guard.terminate_tree();
+    }
+    drop(vk_ctl);
+
     let _ = tx.send(StreamMsg::Finish);
     drop(tx);
     drop(tx_window);
@@ -596,10 +809,13 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
 
     let WindowOutcome {
         target_pid,
+        followed_from_pid,
         launch_qpc,
+        window_start_qpc,
         exit_qpc,
         exit_code,
         interrupted,
+        duration_expired,
         nvml_res,
         etw_res,
         profile_res,
@@ -612,9 +828,14 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
 
     {
         let mut w = store.writer()?;
-        w.set_meta("start_qpc", launch_qpc)?;
+        w.set_meta("launch_qpc", launch_qpc)?;
+        w.set_meta("start_qpc", window_start_qpc)?;
         w.set_meta("end_qpc", end_qpc)?;
+        w.set_meta("delay_ms", args.delay_ms)?;
         w.set_meta("target_pid", target_pid)?;
+        if let Some(parent_pid) = followed_from_pid {
+            w.set_meta("followed_from_pid", parent_pid)?;
+        }
         if let Some(code) = exit_code {
             w.set_meta("exit_code", code)?;
         }
@@ -622,11 +843,14 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
             w.set_meta("interrupted", "ctrl_c")?;
         }
 
-        // Process lifetime slice
+        // Process / recording window slice
         let proc_args = json!({
             "command": command_str,
+            "delay_ms": args.delay_ms,
+            "followed_from_pid": followed_from_pid,
             "exit_code": exit_code,
             "interrupted": interrupted,
+            "duration_expired": duration_expired,
         });
         w.insert_slice(&SliceEvent {
             producer: "record",
@@ -635,15 +859,15 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
             pid: Some(target_pid),
             tid: None,
             track: Some("process"),
-            ts_qpc: launch_qpc,
-            dur_qpc: exit_qpc.saturating_sub(launch_qpc).max(0),
+            ts_qpc: window_start_qpc,
+            dur_qpc: exit_qpc.saturating_sub(window_start_qpc).max(0),
             args: Some(&proc_args),
         })?;
 
         // NVML + Windows OS process telemetry (already streamed live into WAL!)
         let mut nvml_report_opt = None;
         match nvml_res {
-            Ok(rep) => {
+            Some(Ok(rep)) => {
                 gpu_name = Some(rep.device_name.clone());
                 w.set_meta("gpu_name", &rep.device_name)?;
                 let nvml_status = if live_stats.nvml_events > 0 {
@@ -680,7 +904,7 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                 });
                 nvml_report_opt = Some(rep);
             }
-            Err(e) => {
+            Some(Err(e)) => {
                 let msg = format!("{e:#}");
                 w.record_producer("pmu_nvml", ProducerStatus::Error, &msg, live_stats.nvml_events)?;
                 producer_rows.push(ProducerRow {
@@ -700,6 +924,23 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                     status: "skipped".into(),
                     detail: "nvml watcher failed".into(),
                     event_count: live_stats.proc_events as i64,
+                });
+            }
+            None => {
+                let reason = format!("skipped (target exited before --delay-ms {} elapsed)", args.delay_ms);
+                w.record_producer("pmu_nvml", ProducerStatus::Skipped, &reason, 0)?;
+                producer_rows.push(ProducerRow {
+                    name: "pmu_nvml".into(),
+                    status: "skipped".into(),
+                    detail: reason.clone(),
+                    event_count: 0,
+                });
+                w.record_producer("proc_os", ProducerStatus::Skipped, &reason, 0)?;
+                producer_rows.push(ProducerRow {
+                    name: "proc_os".into(),
+                    status: "skipped".into(),
+                    detail: reason,
+                    event_count: 0,
                 });
             }
         }
@@ -773,6 +1014,18 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                     });
                 }
             }
+        } else if exited_during_delay {
+            let reason = format!(
+                "skipped (target exited before --delay-ms {} elapsed)",
+                args.delay_ms
+            );
+            w.record_producer("pmu_cupti", ProducerStatus::Skipped, &reason, 0)?;
+            producer_rows.push(ProducerRow {
+                name: "pmu_cupti".into(),
+                status: "skipped".into(),
+                detail: reason,
+                event_count: 0,
+            });
         }
 
         // Bottleneck verdict instant
@@ -843,6 +1096,18 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                     });
                 }
             }
+        } else if exited_during_delay {
+            let reason = format!(
+                "skipped (target exited before --delay-ms {} elapsed)",
+                args.delay_ms
+            );
+            w.record_producer("etw_mem", ProducerStatus::Skipped, &reason, 0)?;
+            producer_rows.push(ProducerRow {
+                name: "etw_mem".into(),
+                status: "skipped".into(),
+                detail: reason,
+                event_count: 0,
+            });
         }
 
         // CPU stack profiler (already streamed live into WAL!)
@@ -885,6 +1150,18 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                     });
                 }
             }
+        } else if exited_during_delay {
+            let reason = format!(
+                "skipped (target exited before --delay-ms {} elapsed)",
+                args.delay_ms
+            );
+            w.record_producer("cpu_profile", ProducerStatus::Skipped, &reason, 0)?;
+            producer_rows.push(ProducerRow {
+                name: "cpu_profile".into(),
+                status: "skipped".into(),
+                detail: reason,
+                event_count: 0,
+            });
         }
 
         // Final tail of Vulkan layer events + fault_report.json
@@ -965,17 +1242,20 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
     let _ = std::fs::remove_dir_all(&vk_scratch);
 
     let schema = store.inspect_schema(&args.out)?;
-    let duration_ms = qpc_delta_to_ms(end_qpc - launch_qpc, freq);
+    let duration_ms = qpc_delta_to_ms(end_qpc - window_start_qpc, freq);
 
     if args.json {
         let summary = json!({
             "store": args.out.display().to_string(),
             "pid": target_pid,
+            "followed_from_pid": followed_from_pid,
+            "delay_ms": args.delay_ms,
             "exit_code": exit_code,
             "interrupted": interrupted,
             "gpu": gpu_name,
             "qpc_freq_hz": freq,
-            "start_qpc": launch_qpc,
+            "launch_qpc": launch_qpc,
+            "start_qpc": window_start_qpc,
             "end_qpc": end_qpc,
             "duration_ms": (duration_ms * 100.0).round() / 100.0,
             "fault_report": live_stats.fault_copied_to.as_ref().map(|p| p.display().to_string()),
@@ -986,13 +1266,23 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
         return Ok(());
     }
 
+    let follow_suffix = followed_from_pid
+        .map(|p| format!(" (followed from {p})"))
+        .unwrap_or_default();
+    let delay_suffix = if args.delay_ms > 0 {
+        format!(" | delay={}ms", args.delay_ms)
+    } else {
+        String::new()
+    };
     writeln!(
         out,
-        "OCCAM RECORD | store={} | pid={} | exit={:?}{} | duration={:.1}ms | qpc_freq={}Hz",
+        "OCCAM RECORD | store={} | pid={}{} | exit={:?}{}{} | duration={:.1}ms | qpc_freq={}Hz",
         args.out.display(),
         target_pid,
+        follow_suffix,
         exit_code,
         if interrupted { " (Ctrl+C)" } else { "" },
+        delay_suffix,
         duration_ms,
         freq
     )?;

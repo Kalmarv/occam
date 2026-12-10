@@ -285,7 +285,10 @@ pub fn classify_bottleneck_with_context(
     );
     let l1_lg_throughput = pick_metric(
         pmu_metrics,
-        &["l1tex__data_pipe_lsu_wavefronts_mem_lgds.avg.pct_of_peak_sustained_elapsed"],
+        &[
+            "l1tex__lsu_writeback_active_mem_lgds.avg.pct_of_peak_sustained_elapsed",
+            "l1tex__data_pipe_lsu_wavefronts_mem_lgds.avg.pct_of_peak_sustained_elapsed",
+        ],
     );
 
     // Stall reasons
@@ -355,7 +358,11 @@ pub fn classify_bottleneck_with_context(
             "lts__t_sector_hit_rate.pct",
             "lts__average_t_sector_hit_rate_realtime.pct",
         ],
-    );
+    )
+    .or_else(|| {
+        pick_metric(pmu_metrics, &["lts__average_t_sector_hit_rate_realtime.ratio"])
+            .map(|r| if r <= 1.0 { r * 100.0 } else { r })
+    });
 
     let idle_gaps = pmu_idle_gaps.or_else(|| nvml.and_then(|n| n.summary.idle_gaps.as_ref()));
     let proc_sum = nvml.and_then(|n| n.summary.proc.as_ref());
