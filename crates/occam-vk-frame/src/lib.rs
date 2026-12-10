@@ -1,5 +1,6 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 //! Persistent native mixed-frame replay. Expected pixels are only read after execution.
+pub mod dump;
 mod execute;
 mod plan;
 use anyhow::{ensure, Result};

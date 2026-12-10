@@ -28,6 +28,8 @@ occam profile --pid 12345 --duration 5           # Non-admin Windows CPU samplin
 occam mem inspect --pid 12345                    # Zero-suspend Win32 VA + D3DKMT VRAM inspection
 occam nsys trace.sqlite --json                   # Summarize nsys export --type sqlite
 occam vk inspect capture.sqlite                  # Query native Vulkan SQLite/BLAKE3 captures
+occam vk frame-dump --frame 1800 --pixel 1200,400 --dump-pngs -- myapp.exe  # Zero-bloat single-frame visual debugger
+occam vk frame-summary .\frame1800 --only-nan    # Filter passes by NaN/Inf, shader name, or pixel transitions
 occam d3d info last                              # Inspect/replay/diff Direct3D 11/12 captures
 ```
 

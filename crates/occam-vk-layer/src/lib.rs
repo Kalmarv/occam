@@ -8,6 +8,7 @@ use std::{
 };
 pub mod completion;
 pub mod fault_guard;
+pub mod frame_dump;
 #[cfg(feature = "journal")]
 mod journal;
 mod unsupported;
@@ -185,6 +186,10 @@ unsafe fn hook(name: &CStr) -> vk::PFN_vkVoidFunction {
             vkEnumeratePhysicalDeviceGroups,
             vk::PFN_vkEnumeratePhysicalDeviceGroups
         ),
+        b"vkEnumerateDeviceExtensionProperties" if frame_dump::hide_unified_layouts() => erased!(
+            vkEnumerateDeviceExtensionProperties,
+            vk::PFN_vkEnumerateDeviceExtensionProperties
+        ),
         b"vkCreateDevice" => erased!(vkCreateDevice, vk::PFN_vkCreateDevice),
         b"vkDestroyDevice" => erased!(vkDestroyDevice, vk::PFN_vkDestroyDevice),
         b"vkGetDeviceQueue" => erased!(vkGetDeviceQueue, vk::PFN_vkGetDeviceQueue),
@@ -197,6 +202,9 @@ unsafe fn hook(name: &CStr) -> vk::PFN_vkVoidFunction {
         _ => {
             if fault_guard::exclusive_mode() {
                 return fault_guard::resolve(name);
+            }
+            if frame_dump::exclusive_mode() {
+                return frame_dump::resolve(name);
             }
             #[cfg(feature = "journal")]
             if let Some(hook) = journal::resolve(name) {
@@ -213,7 +221,7 @@ unsafe fn intercept(name: &CStr, next: vk::PFN_vkVoidFunction) -> vk::PFN_vkVoid
     if let Some(hook) = hook(name) {
         return Some(hook);
     }
-    if fault_guard::exclusive_mode() {
+    if fault_guard::exclusive_mode() || frame_dump::exclusive_mode() {
         return next;
     }
     if !unsupported::registry_known(name)
@@ -266,7 +274,17 @@ pub unsafe extern "system" fn vk_layerGetPhysicalDeviceProcAddr(
     }
     let d = registry().instances.get(&instance.as_raw()).cloned()?;
     let next = d.gpdpa.and_then(|f| f(instance, name));
+    if next.is_some()
+        && frame_dump::hide_unified_layouts()
+        && CStr::from_ptr(name) == c"vkEnumerateDeviceExtensionProperties"
+    {
+        return erased!(
+            vkEnumerateDeviceExtensionProperties,
+            vk::PFN_vkEnumerateDeviceExtensionProperties
+        );
+    }
     if !fault_guard::exclusive_mode()
+        && !frame_dump::exclusive_mode()
         && next.is_some()
         && !unsupported::registry_known(CStr::from_ptr(name))
     {
@@ -386,6 +404,26 @@ pub unsafe extern "system" fn vkEnumeratePhysicalDeviceGroups(
     result
 }
 #[unsafe(no_mangle)]
+pub unsafe extern "system" fn vkEnumerateDeviceExtensionProperties(
+    physical: vk::PhysicalDevice,
+    layer_name: *const c_char,
+    count: *mut u32,
+    props: *mut vk::ExtensionProperties,
+) -> vk::Result {
+    let d = {
+        let r = registry_read();
+        r.physical
+            .get(&physical.as_raw())
+            .and_then(|i| r.instances.get(i))
+            .cloned()
+    };
+    let Some(d) = d else {
+        return vk::Result::ERROR_INITIALIZATION_FAILED;
+    };
+    let next = d.table.fp_v1_0().enumerate_device_extension_properties;
+    frame_dump::filter_device_extensions(next, physical, layer_name, count, props)
+}
+#[unsafe(no_mangle)]
 pub unsafe extern "system" fn vkCreateDevice(
     physical: vk::PhysicalDevice,
     info: *const vk::DeviceCreateInfo,
@@ -464,8 +502,11 @@ pub unsafe extern "system" fn vkCreateDevice(
         if let Some(ref prep) = prepared {
             fault_guard::on_device_created(*out, gdpa, prep);
         }
+        if frame_dump::exclusive_mode() {
+            frame_dump::on_device_created(*out, physical, &d.table, gdpa);
+        }
         #[cfg(feature = "journal")]
-        if !fault_guard::exclusive_mode() {
+        if !fault_guard::exclusive_mode() && !frame_dump::exclusive_mode() {
             journal::device_created_with_info(*out, &*info);
         }
     }
@@ -479,7 +520,10 @@ pub unsafe extern "system" fn vkDestroyDevice(
     if fault_guard::enabled() {
         fault_guard::on_device_destroyed(device);
     }
-    if !fault_guard::exclusive_mode() {
+    if frame_dump::exclusive_mode() {
+        frame_dump::on_device_destroyed(device);
+    }
+    if !fault_guard::exclusive_mode() && !frame_dump::exclusive_mode() {
         completion::device_destroyed(device);
         #[cfg(feature = "journal")]
         {
@@ -519,6 +563,9 @@ pub unsafe extern "system" fn vkGetDeviceQueue(
             if fault_guard::enabled() {
                 fault_guard::on_queue_retrieved(device, *out, family, index);
             }
+            if frame_dump::exclusive_mode() {
+                frame_dump::on_queue_retrieved(device, *out, family);
+            }
         }
     }
 }
@@ -539,6 +586,9 @@ pub unsafe extern "system" fn vkGetDeviceQueue2(
                     (*info).queue_family_index,
                     (*info).queue_index,
                 );
+            }
+            if frame_dump::exclusive_mode() && !info.is_null() {
+                frame_dump::on_queue_retrieved(device, *out, (*info).queue_family_index);
             }
         }
     }
@@ -565,8 +615,11 @@ pub unsafe extern "system" fn vkAllocateCommandBuffers(
         if fault_guard::enabled() {
             fault_guard::on_command_buffers_allocated(device, (*info).command_pool, cmds);
         }
+        if frame_dump::exclusive_mode() {
+            frame_dump::on_command_buffers_allocated(device, (*info).command_pool, cmds);
+        }
         #[cfg(feature = "journal")]
-        if !fault_guard::exclusive_mode() {
+        if !fault_guard::exclusive_mode() && !frame_dump::exclusive_mode() {
             journal::command_buffers_allocated(device, cmds);
         }
     }
@@ -587,7 +640,10 @@ pub unsafe extern "system" fn vkFreeCommandBuffers(
         if fault_guard::enabled() {
             fault_guard::on_command_buffers_freed(device, cmds);
         }
-        if !fault_guard::exclusive_mode() {
+        if frame_dump::exclusive_mode() {
+            frame_dump::on_command_buffers_freed(device, cmds);
+        }
+        if !fault_guard::exclusive_mode() && !frame_dump::exclusive_mode() {
             for &cmd in cmds {
                 completion::recording_reset(cmd);
             }
@@ -622,7 +678,11 @@ pub unsafe extern "system" fn vkDestroyCommandPool(
         fault_guard::on_command_buffers_freed(device, &cmds);
         fault_guard::on_command_pool_destroyed(device, pool);
     }
-    if !fault_guard::exclusive_mode() {
+    if frame_dump::exclusive_mode() {
+        frame_dump::on_command_buffers_freed(device, &cmds);
+        frame_dump::on_command_pool_destroyed(device, pool);
+    }
+    if !fault_guard::exclusive_mode() && !frame_dump::exclusive_mode() {
         for &cmd in &cmds {
             completion::recording_reset(cmd);
         }

@@ -85,6 +85,72 @@ pub enum VkCommand {
     },
     /// Run a read-only SQL statement against a Vulkan capture database and stream JSONL rows.
     Sql { db: PathBuf, query: String },
+    /// Zero-bloat single-frame Vulkan visual debugger: zero overhead on frames 1..N-1,
+    /// then dumps per-pass stats, NaN/Inf detection, pixel history, and optional PNGs on frame N.
+    FrameDump {
+        /// 1-based present frame(s) or range (e.g. 1800, 1201,1326, 1500-1502).
+        #[arg(long, visible_alias = "frames", value_name = "FRAMES")]
+        frame: String,
+        /// Swapchain pixel coordinate(s) X,Y to track across every pass (repeatable; scales proportionally for half/quarter-res targets).
+        #[arg(long = "pixel", value_name = "X,Y")]
+        pixels: Vec<String>,
+        /// Output directory for frame_dump.json, summary.txt, and optional pngs/.
+        #[arg(long, default_value = "occam_frame_dump")]
+        out: PathBuf,
+        /// Write tonemapped PNGs (sRGB/UNORM direct, Reinhard+gamma for HDR, NaN=magenta / Inf=cyan overlay).
+        #[arg(long)]
+        dump_pngs: bool,
+        /// Disable bright magenta NaN / cyan Inf highlight pixels on dumped PNGs.
+        #[arg(long)]
+        no_nan_overlay: bool,
+        /// Skip images whose max(width, height) is smaller than this threshold (0 = capture all sizes).
+        #[arg(long, default_value_t = 256)]
+        min_extent: u32,
+        /// Capture granularity: `passes` (default, coalesces duplicate compute barrier snapshots) or `all-writes`.
+        #[arg(long, default_value = "passes")]
+        mode: String,
+        /// Maximum target image captures per dumped frame (0 = unlimited).
+        #[arg(long, default_value_t = 512)]
+        max_captures: usize,
+        /// Skip depth attachments during rendering pass readback.
+        #[arg(long)]
+        no_depth: bool,
+        /// Exit the target process cleanly right after the last requested frame is dumped.
+        #[arg(long)]
+        auto_exit: bool,
+        /// Keep VK_KHR_unified_image_layouts exposed instead of hiding it (by default hidden so engines emit per-image VkImageMemoryBarrier2 for compute writes).
+        #[arg(long)]
+        allow_unified_layouts: bool,
+        /// Explicit path to VkLayer_occam.json or its containing directory.
+        #[arg(long)]
+        layer: Option<PathBuf>,
+        /// Target Vulkan application and arguments after `--`.
+        #[arg(last = true, required = true)]
+        application: Vec<std::ffi::OsString>,
+    },
+    /// Query and filter a `frame-dump` directory or `frame_dump.json` (NaN/Inf, pixel history, shader filter).
+    FrameSummary {
+        /// Frame dump directory or direct `frame_dump.json` file.
+        dir: PathBuf,
+        /// Filter to a specific 1-based frame index in multi-frame dumps.
+        #[arg(long)]
+        frame: Option<u64>,
+        /// Filter pixel history to a single tracked coordinate X,Y.
+        #[arg(long, value_name = "X,Y")]
+        pixel: Option<String>,
+        /// Show only passes/captures with NaN or Inf values.
+        #[arg(long)]
+        only_nan: bool,
+        /// Show only passes/captures where a tracked pixel value changed.
+        #[arg(long)]
+        only_changes: bool,
+        /// Case-insensitive substring filter on shader or pipeline debug name.
+        #[arg(long)]
+        shader: Option<String>,
+        /// Emit full report(s) as JSON.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(clap::Args)]
@@ -650,6 +716,138 @@ pub fn run(cmd: VkCommand, out: &mut impl Write) -> Result<()> {
                 .write_all(&bytes)?;
         }
         VkCommand::Sql { db, query: sql } => query(&Store::read(db)?, &sql, [], out)?,
+        VkCommand::FrameDump {
+            frame,
+            pixels,
+            out: out_dir,
+            dump_pngs,
+            no_nan_overlay,
+            min_extent,
+            mode,
+            max_captures,
+            no_depth,
+            auto_exit,
+            allow_unified_layouts,
+            layer,
+            application,
+        } => {
+            let frames = occam_vk_frame::dump::parse_frame_spec(&frame)?;
+            let parsed_pixels: Vec<occam_vk_frame::dump::PixelCoord> = pixels
+                .iter()
+                .map(|p| occam_vk_frame::dump::PixelCoord::parse(p))
+                .collect::<Result<_>>()?;
+            let parsed_mode = occam_vk_frame::dump::FrameDumpMode::parse(&mode)?;
+            let (directory, layer_name) = resolve_layer_directory(layer.as_deref())?;
+            let out_dir = std::path::absolute(&out_dir)?;
+            fs::create_dir_all(&out_dir)?;
+            let multi_frame = frames.len() > 1;
+            if multi_frame {
+                for &f in &frames {
+                    let _ = fs::remove_file(out_dir.join(format!("frame_{f}_dump.json")));
+                    let _ = fs::remove_file(out_dir.join(format!("frame_{f}_summary.txt")));
+                }
+            } else {
+                let _ = fs::remove_file(out_dir.join("frame_dump.json"));
+                let _ = fs::remove_file(out_dir.join("summary.txt"));
+            }
+            let (layer_path, instance_layers) = layer_env(&directory, &layer_name)?;
+            let mut cmd = Command::new(&application[0]);
+            cmd.args(&application[1..])
+                .env_remove("OCCAM_DB")
+                .env_remove("OCCAM_FAULT_GUARD")
+                .env("OCCAM_FRAME_DUMP", "1")
+                .env("OCCAM_FRAME_DUMP_OUT", &out_dir)
+                .env(
+                    "OCCAM_FRAME_DUMP_FRAMES",
+                    occam_vk_frame::dump::format_frames_env(&frames),
+                )
+                .env(
+                    "OCCAM_FRAME_DUMP_PIXELS",
+                    occam_vk_frame::dump::format_pixels_env(&parsed_pixels),
+                )
+                .env("OCCAM_FRAME_DUMP_PNGS", if dump_pngs { "1" } else { "0" })
+                .env(
+                    "OCCAM_FRAME_DUMP_NAN_OVERLAY",
+                    if no_nan_overlay { "0" } else { "1" },
+                )
+                .env("OCCAM_FRAME_DUMP_MIN_EXTENT", min_extent.to_string())
+                .env("OCCAM_FRAME_DUMP_MODE", parsed_mode.as_str())
+                .env("OCCAM_FRAME_DUMP_MAX_CAPTURES", max_captures.to_string())
+                .env("OCCAM_FRAME_DUMP_DEPTH", if no_depth { "0" } else { "1" })
+                .env("OCCAM_FRAME_DUMP_AUTO_EXIT", if auto_exit { "1" } else { "0" })
+                .env(
+                    "OCCAM_FRAME_DUMP_HIDE_UNIFIED_LAYOUTS",
+                    if allow_unified_layouts { "0" } else { "1" },
+                )
+                .env("VK_LAYER_PATH", layer_path)
+                .env("VK_INSTANCE_LAYERS", instance_layers);
+
+            let status = cmd
+                .status()
+                .with_context(|| format!("launch {:?}", application[0]))?;
+
+            match occam_vk_frame::dump::load_frame_dumps(&out_dir, None) {
+                Ok(reports) => {
+                    for rep in &reports {
+                        write!(
+                            out,
+                            "{}",
+                            occam_vk_frame::dump::format_frame_summary(
+                                rep,
+                                &occam_vk_frame::dump::SummaryFilter::default()
+                            )
+                        )?;
+                    }
+                    ensure!(
+                        status.success() || auto_exit,
+                        "application exited with {status} (frame dump written to {})",
+                        out_dir.display()
+                    );
+                }
+                Err(e) => {
+                    bail!(
+                        "application exited with {status} without producing frame_dump.json in {} (requested frame(s) {frame}): {e}",
+                        out_dir.display()
+                    );
+                }
+            }
+        }
+        VkCommand::FrameSummary {
+            dir,
+            frame,
+            pixel,
+            only_nan,
+            only_changes,
+            shader,
+            json: as_json,
+        } => {
+            let reports = occam_vk_frame::dump::load_frame_dumps(&dir, frame)?;
+            if as_json {
+                if reports.len() == 1 {
+                    writeln!(out, "{}", serde_json::to_string_pretty(&reports[0])?)?;
+                } else {
+                    writeln!(out, "{}", serde_json::to_string_pretty(&reports)?)?;
+                }
+            } else {
+                let parsed_px = pixel
+                    .as_deref()
+                    .map(occam_vk_frame::dump::PixelCoord::parse)
+                    .transpose()?;
+                let filter = occam_vk_frame::dump::SummaryFilter {
+                    pixel: parsed_px,
+                    only_nan,
+                    only_changes,
+                    shader_substr: shader,
+                };
+                for rep in &reports {
+                    write!(
+                        out,
+                        "{}",
+                        occam_vk_frame::dump::format_frame_summary(rep, &filter)
+                    )?;
+                }
+            }
+        }
     }
     Ok(())
 }
