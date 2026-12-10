@@ -7,7 +7,7 @@ Opens target processes strictly with `PROCESS_QUERY_INFORMATION | PROCESS_VM_REA
 ## Capabilities
 
 - **Zero-admin**: `map` (`VirtualQueryEx` + `QueryWorkingSetEx`), `peek` (`ReadProcessMemory` hex dump), `inspect` (Win32 VA + `D3DKMTQueryVideoMemoryInfo` reconciliation, with `[-- <APPLICATION>...]` launch, `--delay-ms`, `--at-s T1,T2`, and automatic GPU-active child-process following), `etl` / `diff` / `timeline` (offline `.etl` analysis).
-- **Elevated (ETW)**: `trace` (live DxgKrnl + HardFaults with `[-- <APPLICATION>...]` launch and `--at-s T1,T2` multi-snapshot support), `flight` (zero-layer, zero-disk-write 10s real-time ETW flight ring that launches `[-- <APPLICATION>...]`, auto-follows child processes, and flushes ring + final Win32/D3DKMT snapshot + Windows System Event Log `nvlddmkm`/`Display` entries on TDR, `0x887a0006`, stall, or `--dump-on-nonzero-exit`), and `etw-caps`.
+- **Elevated (ETW)**: `trace` (live DxgKrnl + HardFaults with `[-- <APPLICATION>...]` launch and `--at-s T1,T2` multi-snapshot support), `flight` (zero-layer, zero-disk-write 10s real-time ETW flight ring that launches `[-- <APPLICATION>...]`, auto-follows child processes, keeps running until child exit without killing on transient stalls unless `--stop-on-trigger` / `--max-dumps N` is set, and defaults `--on` to `tdr,device-removed,nvlddmkm,nonzero-exit` while flushing ring + final Win32/D3DKMT snapshot + Windows System Event Log `nvlddmkm`/`Display` entries on triggers), and `etw-caps`.
 
 ## Quickstart
 

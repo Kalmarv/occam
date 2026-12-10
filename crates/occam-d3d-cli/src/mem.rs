@@ -520,6 +520,8 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                     stall_secs: args.stall_secs,
                     triggers,
                     rearm,
+                    keep_running_until_exit: false,
+                    max_dumps: None,
                     max_wait_secs: args.max_wait,
                     dump_on_exit: !args.no_dump_on_exit,
                     dump_on_nonzero_exit: !args.no_dump_on_exit,

@@ -11,7 +11,9 @@ use occam_mem::diff::{diff_reports, format_diff_text, load_report_or_etl};
 use occam_mem::etw::{
     DXGKRNL_KEYWORDS_ALLOCS_ONLY, DXGKRNL_KEYWORDS_DEFAULT, LiveTraceOptions, TraceSession, parse_etl,
 };
-use occam_mem::flight::{FlightRecorderOptions, FlightTriggers, run_flight_recorder_with_callback};
+use occam_mem::flight::{
+    DEFAULT_LAUNCH_ON, FlightRecorderOptions, FlightTriggers, run_flight_recorder_with_callback,
+};
 use occam_mem::labels::LabelMap;
 use occam_mem::map_peek::{
     MapOptions, build_memory_map, format_hex_dump, format_memory_map_text, peek_process_memory,
@@ -258,15 +260,21 @@ pub struct FlightArgs {
     /// In-memory QPC ring duration in seconds (default 10.0; zero disk writes while armed).
     #[arg(long, default_value_t = 10.0)]
     ring_secs: f64,
-    /// Submit stall threshold in seconds (default 2.0): dumps ring on in-flight GPU stall or submit silence while process is alive.
+    /// Submit stall threshold in seconds (default 2.0): dumps ring on in-flight GPU stall or submit silence while process is alive (only active when `stall` is enabled in `--on`).
     #[arg(long, default_value_t = 2.0)]
     stall_secs: f64,
-    /// Comma-separated trigger set (`all`, or subset of `removal,tdr,stall,exit,nonzero_exit`, e.g. `--on removal,tdr,nonzero_exit`).
-    #[arg(long, default_value = "all")]
-    on: String,
-    /// Keep watching after a non-fatal dump (e.g. stall) until `--max-wait`, fatal removal/TDR, or exit (writes numbered files when `--out` is set).
+    /// Comma-separated trigger set (`all`, or subset of `tdr,device-removed,removal,nvlddmkm,stall,exit,nonzero-exit`; defaults to `tdr,device-removed,nvlddmkm,nonzero-exit` when launching `-- <APPLICATION>...`, or `all` when attaching to a PID).
     #[arg(long)]
+    on: Option<String>,
+    /// Keep watching after a non-fatal dump (e.g. stall) until `--max-wait`, fatal removal/TDR, `--max-dumps`, or exit (always numbered when `--out` is set; enabled automatically when launching `-- <APPLICATION>...` unless `--stop-on-trigger` is passed).
+    #[arg(long, conflicts_with = "stop_on_trigger")]
     rearm: bool,
+    /// Stop early (and terminate a launched `-- <APPLICATION>...` child) immediately after the first trigger dump instead of waiting for the child to exit.
+    #[arg(long, conflicts_with_all = ["rearm", "max_dumps"])]
+    stop_on_trigger: bool,
+    /// Stop early (and terminate a launched `-- <APPLICATION>...` child) after writing N trigger dumps (omitted = run until child exit when launching `-- <APPLICATION>...`).
+    #[arg(long, value_name = "N")]
+    max_dumps: Option<usize>,
     /// Optional maximum wall-clock seconds to stay armed before dumping cleanly.
     #[arg(long)]
     max_wait: Option<f64>,
@@ -293,7 +301,7 @@ pub struct FlightArgs {
     out: Option<PathBuf>,
     #[command(flatten)]
     view: TimelineFilterArgs,
-    /// Optional bare command to launch with ZERO Vulkan layer and zero disk writes while armed (`-- <APPLICATION> [args...]`; auto-follows spawned child and dumps on TDR/removal/stall/non-zero exit).
+    /// Optional bare command to launch with ZERO Vulkan layer and zero disk writes while armed (`-- <APPLICATION> [args...]`; runs until child exits unless `--stop-on-trigger` / `--max-dumps` / `--max-wait` is set, auto-follows spawned child, and defaults `--on` to `tdr,device-removed,nvlddmkm,nonzero-exit`).
     #[arg(last = true)]
     application: Vec<OsString>,
 }
@@ -777,8 +785,8 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
             Ok(())
         }
         MemCommand::Flight(args) => {
-            let (mut child_guard, pid, launched) =
-                prepare_target_or_launch(&args.target, &args.application, true)?;
+            let launched = !args.application.is_empty();
+            let policy = resolve_flight_policy(&args, launched)?;
             let kind_filter = args
                 .view
                 .kind
@@ -793,33 +801,27 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                 limit: args.view.limit,
                 list_pids: args.view.list_pids,
             };
-            let triggers = FlightTriggers::parse(&args.on)?;
-            let rearm = args.rearm;
+            let (mut child_guard, pid, _) =
+                prepare_target_or_launch(&args.target, &args.application, true)?;
             let out_base = args.out.clone();
             let as_json = args.view.json;
+            let always_number = policy.always_number_dumps;
 
             let follow_child = !args.target.no_follow_child
                 && (launched || args.target.follow_child || args.target.pid_of_child.is_some());
-            // When launching `-- <cmd>` or explicitly passing `--dump-on-nonzero-exit`:
-            // dump on non-zero exit (and skip noisy clean exit 0), unless `--no-dump-on-exit` was set.
-            let (dump_on_exit, dump_on_nonzero_exit) = if args.dump_on_nonzero_exit {
-                (false, true)
-            } else if launched {
-                (false, !args.no_dump_on_exit)
-            } else {
-                (!args.no_dump_on_exit, !args.no_dump_on_exit)
-            };
 
             let dumps = run_flight_recorder_with_callback(
                 FlightRecorderOptions {
                     pid,
                     ring_secs: args.ring_secs,
                     stall_secs: args.stall_secs,
-                    triggers,
-                    rearm,
+                    triggers: policy.triggers,
+                    rearm: policy.rearm,
+                    keep_running_until_exit: policy.keep_running_until_exit,
+                    max_dumps: policy.max_dumps,
                     max_wait_secs: args.max_wait,
-                    dump_on_exit,
-                    dump_on_nonzero_exit,
+                    dump_on_exit: policy.dump_on_exit,
+                    dump_on_nonzero_exit: policy.dump_on_nonzero_exit,
                     follow_child,
                     exe_name: args.target.exe_name.clone(),
                     capture_event_log: !args.no_event_log,
@@ -835,17 +837,7 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                         format_timeline_text(&rep, &fmt_opts)
                     };
                     if let Some(ref base) = out_base {
-                        let dest = if rearm {
-                            let stem = base.file_stem().and_then(|s| s.to_str()).unwrap_or("flight");
-                            let ext = base.extension().and_then(|s| s.to_str());
-                            let name = match ext {
-                                Some(e) => format!("{stem}.{dump_idx}.{e}"),
-                                None => format!("{stem}.{dump_idx}"),
-                            };
-                            base.with_file_name(name)
-                        } else {
-                            base.clone()
-                        };
+                        let dest = flight_dump_path(base, dump_idx, always_number);
                         if let Some(parent) = dest.parent()
                             && !parent.as_os_str().is_empty()
                         {
@@ -871,12 +863,19 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                 },
             )?;
             if let Some(ref mut guard) = child_guard {
-                guard.terminate_tree();
+                let early_stop_possible =
+                    args.stop_on_trigger || policy.max_dumps.is_some() || args.max_wait.is_some();
+                if early_stop_possible {
+                    guard.terminate_tree();
+                } else {
+                    let _ = guard.wait();
+                    guard.terminate_tree();
+                }
             }
             if dumps == 0 {
                 println!(
                     "flight recorder exited cleanly without firing any configured trigger (--on={})",
-                    args.on
+                    policy.effective_on
                 );
             }
             Ok(())
@@ -950,6 +949,73 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
             }
             Ok(())
         }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ResolvedFlightPolicy {
+    effective_on: String,
+    triggers: FlightTriggers,
+    rearm: bool,
+    keep_running_until_exit: bool,
+    max_dumps: Option<usize>,
+    dump_on_exit: bool,
+    dump_on_nonzero_exit: bool,
+    always_number_dumps: bool,
+}
+
+fn resolve_flight_policy(args: &FlightArgs, launched: bool) -> Result<ResolvedFlightPolicy, String> {
+    if args.max_dumps == Some(0) {
+        return Err("--max-dumps must be >= 1".into());
+    }
+    let effective_on = args
+        .on
+        .as_deref()
+        .unwrap_or(if launched { DEFAULT_LAUNCH_ON } else { "all" })
+        .to_string();
+    let triggers = FlightTriggers::parse(&effective_on)?;
+
+    let (rearm, keep_running_until_exit, max_dumps) = if args.stop_on_trigger {
+        (false, false, Some(1))
+    } else if launched {
+        (true, true, args.max_dumps)
+    } else {
+        (
+            args.rearm || args.max_dumps.is_some_and(|n| n > 1),
+            false,
+            args.max_dumps,
+        )
+    };
+
+    let (dump_on_exit, dump_on_nonzero_exit) = if args.dump_on_nonzero_exit {
+        (false, true)
+    } else {
+        (!args.no_dump_on_exit, !args.no_dump_on_exit)
+    };
+
+    Ok(ResolvedFlightPolicy {
+        effective_on,
+        triggers,
+        rearm,
+        keep_running_until_exit,
+        max_dumps,
+        dump_on_exit,
+        dump_on_nonzero_exit,
+        always_number_dumps: args.rearm,
+    })
+}
+
+fn flight_dump_path(base: &Path, dump_idx: usize, always_number: bool) -> PathBuf {
+    if always_number || dump_idx > 1 {
+        let stem = base.file_stem().and_then(|s| s.to_str()).unwrap_or("flight");
+        let ext = base.extension().and_then(|s| s.to_str());
+        let name = match ext {
+            Some(e) => format!("{stem}.{dump_idx}.{e}"),
+            None => format!("{stem}.{dump_idx}"),
+        };
+        base.with_file_name(name)
+    } else {
+        base.to_path_buf()
     }
 }
 
@@ -1240,6 +1306,17 @@ fn emit_snapshot_results(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct TestFlightCli {
+        #[command(flatten)]
+        args: FlightArgs,
+    }
+
+    fn parse_flight(argv: &[&str]) -> FlightArgs {
+        TestFlightCli::try_parse_from(argv).expect("parse flight args").args
+    }
 
     #[test]
     fn parses_at_s_schedule_sorted() {
@@ -1259,5 +1336,84 @@ mod tests {
             stamped_etl_path(Path::new("out/mem.etl"), 1.5),
             PathBuf::from("out/mem.t1p5s.etl")
         );
+    }
+
+    #[test]
+    fn flight_launch_defaults_exclude_stall_and_keep_running() {
+        let args = parse_flight(&["flight", "--out", "flight.json", "--", "cmd", "/c", "exit", "0"]);
+        let pol = resolve_flight_policy(&args, true).unwrap();
+        assert_eq!(pol.effective_on, DEFAULT_LAUNCH_ON);
+        assert_eq!(pol.triggers, FlightTriggers::launch_default());
+        assert!(!pol.triggers.stall);
+        assert!(!pol.triggers.exit);
+        assert!(pol.triggers.removal_tdr);
+        assert!(pol.triggers.nvlddmkm);
+        assert!(pol.triggers.nonzero_exit);
+        assert!(pol.rearm);
+        assert!(pol.keep_running_until_exit);
+        assert_eq!(pol.max_dumps, None);
+        assert!(!pol.always_number_dumps);
+    }
+
+    #[test]
+    fn flight_launch_explicit_stall_still_keeps_running_unless_opted_in() {
+        let args = parse_flight(&["flight", "--on", "stall,tdr", "--", "cmd", "/c", "exit", "0"]);
+        let pol = resolve_flight_policy(&args, true).unwrap();
+        assert!(pol.triggers.stall);
+        assert!(pol.triggers.removal_tdr);
+        assert!(pol.rearm);
+        assert!(pol.keep_running_until_exit);
+        assert_eq!(pol.max_dumps, None);
+
+        let stop_args = parse_flight(&[
+            "flight",
+            "--stop-on-trigger",
+            "--on",
+            "stall",
+            "--",
+            "cmd",
+            "/c",
+            "exit",
+            "0",
+        ]);
+        let stop_pol = resolve_flight_policy(&stop_args, true).unwrap();
+        assert!(!stop_pol.rearm);
+        assert!(!stop_pol.keep_running_until_exit);
+        assert_eq!(stop_pol.max_dumps, Some(1));
+
+        let capped_args = parse_flight(&["flight", "--max-dumps", "3", "--", "cmd", "/c", "exit", "0"]);
+        let capped_pol = resolve_flight_policy(&capped_args, true).unwrap();
+        assert!(capped_pol.rearm);
+        assert!(capped_pol.keep_running_until_exit);
+        assert_eq!(capped_pol.max_dumps, Some(3));
+
+        let zero_args = parse_flight(&["flight", "--max-dumps", "0", "--", "cmd", "/c", "exit", "0"]);
+        assert!(resolve_flight_policy(&zero_args, true).is_err());
+    }
+
+    #[test]
+    fn flight_attach_defaults_keep_existing_behavior() {
+        let args = parse_flight(&["flight", "--pid", "1234"]);
+        let pol = resolve_flight_policy(&args, false).unwrap();
+        assert_eq!(pol.effective_on, "all");
+        assert_eq!(pol.triggers, FlightTriggers::default());
+        assert!(!pol.rearm);
+        assert!(!pol.keep_running_until_exit);
+        assert_eq!(pol.max_dumps, None);
+
+        let capped = parse_flight(&["flight", "--pid", "1234", "--max-dumps", "2"]);
+        let capped_pol = resolve_flight_policy(&capped, false).unwrap();
+        assert!(capped_pol.rearm);
+        assert!(!capped_pol.keep_running_until_exit);
+        assert_eq!(capped_pol.max_dumps, Some(2));
+    }
+
+    #[test]
+    fn flight_dump_path_preserves_exact_first_path_unless_rearm_flag() {
+        let base = Path::new("out/flight.json");
+        assert_eq!(flight_dump_path(base, 1, false), PathBuf::from("out/flight.json"));
+        assert_eq!(flight_dump_path(base, 2, false), PathBuf::from("out/flight.2.json"));
+        assert_eq!(flight_dump_path(base, 1, true), PathBuf::from("out/flight.1.json"));
+        assert_eq!(flight_dump_path(base, 2, true), PathBuf::from("out/flight.2.json"));
     }
 }
