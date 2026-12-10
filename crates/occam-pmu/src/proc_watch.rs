@@ -151,6 +151,10 @@ mod platform {
             })
         }
 
+        pub fn pid(&self) -> u32 {
+            self.pid
+        }
+
         fn read_raw(&self) -> Option<RawSnapshot> {
             let ts_qpc = occam_timeline::qpc_now();
             let mut creation = FILETIME::default();
@@ -284,6 +288,9 @@ mod platform {
         pub fn open(_pid: u32) -> Option<Self> {
             None
         }
+        pub fn pid(&self) -> u32 {
+            0
+        }
         pub fn sample(&mut self, _elapsed_ms: f64) -> Option<ProcSample> {
             None
         }
@@ -294,6 +301,456 @@ mod platform {
 }
 
 pub use platform::ProcessWatcher;
+
+/// Process entry from OS process enumeration (zero suspends).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProcessEntry {
+    pub pid: u32,
+    pub parent_pid: u32,
+    pub exe_name: String,
+}
+
+/// Candidate process metrics used to pick the GPU-active / heaviest descendant.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProcessCandidate {
+    pub pid: u32,
+    pub depth: usize,
+    pub exe_name: String,
+    pub d3dkmt_local_bytes: u64,
+    pub d3dkmt_non_local_bytes: u64,
+    pub private_commit_bytes: u64,
+    pub working_set_bytes: u64,
+}
+
+impl ProcessCandidate {
+    #[inline]
+    pub fn total_gpu_bytes(&self) -> u64 {
+        self.d3dkmt_local_bytes
+            .saturating_add(self.d3dkmt_non_local_bytes)
+    }
+}
+
+/// Result of resolving a root/launcher PID to its active GPU/worker descendant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedChildTarget {
+    pub pid: u32,
+    pub root_pid: u32,
+    pub followed: bool,
+    pub exe_name: Option<String>,
+    pub d3dkmt_local_bytes: u64,
+    pub d3dkmt_non_local_bytes: u64,
+}
+
+pub(crate) fn exe_matches(actual: &str, wanted: &str) -> bool {
+    let w = std::path::Path::new(wanted)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(wanted)
+        .trim();
+    if w.is_empty() {
+        return false;
+    }
+    if actual.eq_ignore_ascii_case(w) {
+        return true;
+    }
+    let actual_stem = actual
+        .strip_suffix(".exe")
+        .or_else(|| actual.strip_suffix(".EXE"))
+        .unwrap_or(actual);
+    let wanted_stem = w
+        .strip_suffix(".exe")
+        .or_else(|| w.strip_suffix(".EXE"))
+        .unwrap_or(w);
+    actual_stem.eq_ignore_ascii_case(wanted_stem)
+}
+
+pub(crate) fn is_helper_process(exe: &str) -> bool {
+    exe.eq_ignore_ascii_case("conhost.exe")
+        || exe.eq_ignore_ascii_case("openconsole.exe")
+        || exe.eq_ignore_ascii_case("werfault.exe")
+        || exe.eq_ignore_ascii_case("werfaultsecure.exe")
+}
+
+/// Collect non-helper descendants of `root_pid` with BFS depth >= 1.
+pub fn collect_descendants<'a>(
+    procs: &'a [ProcessEntry],
+    root_pid: u32,
+    self_pid: u32,
+) -> Vec<(&'a ProcessEntry, usize)> {
+    let mut children_by_parent: std::collections::HashMap<u32, Vec<&ProcessEntry>> =
+        std::collections::HashMap::new();
+    for p in procs {
+        if p.pid != 0 && p.pid != self_pid {
+            children_by_parent.entry(p.parent_pid).or_default().push(p);
+        }
+    }
+    let mut descendants: Vec<(&ProcessEntry, usize)> = Vec::new();
+    let mut q = std::collections::VecDeque::new();
+    q.push_back((root_pid, 0usize));
+    while let Some((cur, depth)) = q.pop_front() {
+        if let Some(kids) = children_by_parent.get(&cur) {
+            for &k in kids {
+                if k.pid == root_pid || descendants.iter().any(|(d, _)| d.pid == k.pid) {
+                    continue;
+                }
+                descendants.push((k, depth + 1));
+                q.push_back((k.pid, depth + 1));
+            }
+        }
+    }
+    descendants
+}
+
+/// Resolve a target PID from `--pid`, `--pid-of-child`, and/or `--exe-name` against a snapshot list.
+pub fn resolve_target_pid_from_list(
+    procs: &[ProcessEntry],
+    pid: Option<u32>,
+    pid_of_child: Option<u32>,
+    exe_name: Option<&str>,
+    self_pid: u32,
+) -> anyhow::Result<u32> {
+    if let Some(p) = pid {
+        return Ok(p);
+    }
+    if let Some(ppid) = pid_of_child {
+        let descendants = collect_descendants(procs, ppid, self_pid);
+        if let Some(want) = exe_name {
+            let matches: Vec<_> = descendants
+                .into_iter()
+                .filter(|(p, _)| exe_matches(&p.exe_name, want))
+                .collect();
+            return match matches.as_slice() {
+                [] => anyhow::bail!(
+                    "no live child/descendant of parent PID {ppid} matching --exe-name {want:?}"
+                ),
+                [(only, _)] => Ok(only.pid),
+                many => {
+                    let list = many
+                        .iter()
+                        .map(|(p, d)| format!("pid={} ({}, depth={d})", p.pid, p.exe_name))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    anyhow::bail!(
+                        "multiple descendants of parent PID {ppid} match --exe-name {want:?}: {list}; pass --pid"
+                    )
+                }
+            };
+        }
+        let non_helper: Vec<_> = descendants
+            .iter()
+            .copied()
+            .filter(|(p, _)| !is_helper_process(&p.exe_name))
+            .collect();
+        let pool = if non_helper.is_empty() {
+            descendants
+        } else {
+            non_helper
+        };
+        let direct: Vec<_> = pool.iter().copied().filter(|(_, d)| *d == 1).collect();
+        let candidates = if !direct.is_empty() { direct } else { pool };
+        return match candidates.as_slice() {
+            [] => anyhow::bail!("no live child process found for parent PID {ppid}"),
+            [(only, _)] => Ok(only.pid),
+            many => {
+                let list = many
+                    .iter()
+                    .map(|(p, d)| format!("pid={} ({}, depth={d})", p.pid, p.exe_name))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                anyhow::bail!(
+                    "multiple child processes found for parent PID {ppid}: {list}; narrow with --exe-name <NAME> or pass --pid"
+                )
+            }
+        };
+    }
+
+    if let Some(want) = exe_name {
+        let matches: Vec<&ProcessEntry> = procs
+            .iter()
+            .filter(|p| p.pid != 0 && p.pid != self_pid && exe_matches(&p.exe_name, want))
+            .collect();
+        return match matches.as_slice() {
+            [] => anyhow::bail!("no running process matching --exe-name {want:?}"),
+            [only] => Ok(only.pid),
+            many => {
+                let list = many
+                    .iter()
+                    .map(|p| format!("pid={} (parent={}, {})", p.pid, p.parent_pid, p.exe_name))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                anyhow::bail!(
+                    "multiple running processes match --exe-name {want:?}: {list}; narrow with --pid-of-child <PPID> or pass --pid"
+                )
+            }
+        };
+    }
+
+    anyhow::bail!("specify one of --pid <PID>, --pid-of-child <PARENT_PID>, or --exe-name <NAME>")
+}
+
+/// Pure selection rule: pick the GPU-active or heaviest descendant over an idle launcher wrapper.
+pub fn pick_best_descendant_candidate<'a>(
+    root: &'a ProcessCandidate,
+    descendants: &'a [ProcessCandidate],
+    exe_name: Option<&str>,
+    prefer_child: bool,
+) -> &'a ProcessCandidate {
+    let filtered: Vec<&ProcessCandidate> = descendants
+        .iter()
+        .filter(|c| !is_helper_process(&c.exe_name))
+        .filter(|c| exe_name.is_none_or(|want| exe_matches(&c.exe_name, want)))
+        .collect();
+
+    if filtered.is_empty() {
+        return root;
+    }
+
+    let best_desc = filtered
+        .into_iter()
+        .max_by_key(|c| {
+            (
+                c.total_gpu_bytes(),
+                c.private_commit_bytes,
+                c.working_set_bytes,
+                std::cmp::Reverse(c.depth),
+            )
+        })
+        .unwrap();
+
+    let root_gpu = root.total_gpu_bytes();
+    let desc_gpu = best_desc.total_gpu_bytes();
+
+    // Always switch if a descendant holds GPU VRAM and the launcher holds none (or strictly less).
+    if desc_gpu > 0 && (root_gpu == 0 || desc_gpu > root_gpu.saturating_add(1024 * 1024)) {
+        return best_desc;
+    }
+
+    // If explicitly filtering by exe_name, switch as soon as a matching descendant exists.
+    if exe_name.is_some() {
+        return best_desc;
+    }
+
+    // When following a launched/wrapper process and no GPU VRAM is allocated yet,
+    // follow a non-helper descendant if root has no GPU usage and the descendant is heavier
+    // (or is a child spawned by a small launcher wrapper).
+    if prefer_child && root_gpu == 0 {
+        if best_desc.private_commit_bytes > root.private_commit_bytes
+            || best_desc.working_set_bytes > root.working_set_bytes
+            || root.working_set_bytes < 128 * 1024 * 1024
+        {
+            return best_desc;
+        }
+    }
+
+    root
+}
+
+#[cfg(windows)]
+pub fn list_processes() -> anyhow::Result<Vec<ProcessEntry>> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }
+        .map_err(|e| anyhow::anyhow!("CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS): {e}"))?;
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut out = Vec::new();
+    if unsafe { Process32FirstW(snap, &mut entry) }.is_ok() {
+        loop {
+            let end = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            out.push(ProcessEntry {
+                pid: entry.th32ProcessID,
+                parent_pid: entry.th32ParentProcessID,
+                exe_name: String::from_utf16_lossy(&entry.szExeFile[..end]),
+            });
+            if unsafe { Process32NextW(snap, &mut entry) }.is_err() {
+                break;
+            }
+        }
+    }
+    unsafe {
+        let _ = CloseHandle(snap);
+    }
+    Ok(out)
+}
+
+#[cfg(not(windows))]
+pub fn list_processes() -> anyhow::Result<Vec<ProcessEntry>> {
+    Ok(Vec::new())
+}
+
+/// Resolve a live target PID from `--pid`, `--pid-of-child`, and/or `--exe-name`.
+pub fn resolve_target_pid(
+    pid: Option<u32>,
+    pid_of_child: Option<u32>,
+    exe_name: Option<&str>,
+) -> anyhow::Result<u32> {
+    if let Some(p) = pid {
+        return Ok(p);
+    }
+    let procs = list_processes()?;
+    resolve_target_pid_from_list(&procs, pid, pid_of_child, exe_name, std::process::id())
+}
+
+#[cfg(windows)]
+fn query_candidate_metrics(
+    pid: u32,
+    depth: usize,
+    exe_name: String,
+    d3dkmt_adapter: Option<u32>,
+) -> ProcessCandidate {
+    use windows::Wdk::Graphics::Direct3D::{
+        D3DKMT_MEMORY_SEGMENT_GROUP_LOCAL, D3DKMT_MEMORY_SEGMENT_GROUP_NON_LOCAL,
+        D3DKMT_QUERYVIDEOMEMORYINFO, D3DKMTQueryVideoMemoryInfo,
+    };
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    let mut cand = ProcessCandidate {
+        pid,
+        depth,
+        exe_name,
+        ..Default::default()
+    };
+
+    let handle = unsafe {
+        OpenProcess(PROCESS_QUERY_INFORMATION, false, pid)
+            .or_else(|_| OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid))
+    };
+    let Ok(hproc) = handle else {
+        return cand;
+    };
+
+    let mut pmc = PROCESS_MEMORY_COUNTERS_EX::default();
+    pmc.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    if unsafe {
+        GetProcessMemoryInfo(
+            hproc,
+            (&mut pmc as *mut PROCESS_MEMORY_COUNTERS_EX).cast::<PROCESS_MEMORY_COUNTERS>(),
+            pmc.cb,
+        )
+    }
+    .is_ok()
+    {
+        cand.working_set_bytes = pmc.WorkingSetSize as u64;
+        cand.private_commit_bytes = if pmc.PrivateUsage > 0 {
+            pmc.PrivateUsage as u64
+        } else {
+            pmc.PagefileUsage as u64
+        };
+    }
+
+    if let Some(hadapter) = d3dkmt_adapter {
+        let mut q_loc = D3DKMT_QUERYVIDEOMEMORYINFO {
+            hProcess: hproc,
+            hAdapter: hadapter,
+            MemorySegmentGroup: D3DKMT_MEMORY_SEGMENT_GROUP_LOCAL,
+            ..Default::default()
+        };
+        if unsafe { D3DKMTQueryVideoMemoryInfo(&mut q_loc) }.0 == 0 {
+            cand.d3dkmt_local_bytes = q_loc.CurrentUsage;
+        }
+        let mut q_non = D3DKMT_QUERYVIDEOMEMORYINFO {
+            hProcess: hproc,
+            hAdapter: hadapter,
+            MemorySegmentGroup: D3DKMT_MEMORY_SEGMENT_GROUP_NON_LOCAL,
+            ..Default::default()
+        };
+        if unsafe { D3DKMTQueryVideoMemoryInfo(&mut q_non) }.0 == 0 {
+            cand.d3dkmt_non_local_bytes = q_non.CurrentUsage;
+        }
+    }
+
+    unsafe {
+        let _ = CloseHandle(hproc);
+    }
+    cand
+}
+
+/// Inspect `root_pid` and its live descendants, returning the GPU-active / heaviest descendant
+/// when appropriate (using D3DKMT VRAM + Win32 commit/WS, zero suspends).
+#[cfg(windows)]
+pub fn resolve_best_descendant(
+    root_pid: u32,
+    exe_name: Option<&str>,
+    prefer_child: bool,
+    d3dkmt_adapter: Option<u32>,
+) -> ResolvedChildTarget {
+    let Ok(procs) = list_processes() else {
+        return ResolvedChildTarget {
+            pid: root_pid,
+            root_pid,
+            followed: false,
+            exe_name: None,
+            d3dkmt_local_bytes: 0,
+            d3dkmt_non_local_bytes: 0,
+        };
+    };
+    let root_exe = procs
+        .iter()
+        .find(|p| p.pid == root_pid)
+        .map(|p| p.exe_name.clone())
+        .unwrap_or_default();
+    let raw_desc = collect_descendants(&procs, root_pid, std::process::id());
+    if raw_desc.is_empty() {
+        return ResolvedChildTarget {
+            pid: root_pid,
+            root_pid,
+            followed: false,
+            exe_name: (!root_exe.is_empty()).then_some(root_exe),
+            d3dkmt_local_bytes: 0,
+            d3dkmt_non_local_bytes: 0,
+        };
+    }
+
+    let root_cand = query_candidate_metrics(root_pid, 0, root_exe, d3dkmt_adapter);
+    let desc_cands: Vec<ProcessCandidate> = raw_desc
+        .into_iter()
+        .filter(|(p, _)| !is_helper_process(&p.exe_name))
+        .map(|(p, d)| query_candidate_metrics(p.pid, d, p.exe_name.clone(), d3dkmt_adapter))
+        .collect();
+
+    let chosen = pick_best_descendant_candidate(&root_cand, &desc_cands, exe_name, prefer_child);
+    ResolvedChildTarget {
+        pid: chosen.pid,
+        root_pid,
+        followed: chosen.pid != root_pid,
+        exe_name: (!chosen.exe_name.is_empty()).then_some(chosen.exe_name.clone()),
+        d3dkmt_local_bytes: chosen.d3dkmt_local_bytes,
+        d3dkmt_non_local_bytes: chosen.d3dkmt_non_local_bytes,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn resolve_best_descendant(
+    root_pid: u32,
+    _exe_name: Option<&str>,
+    _prefer_child: bool,
+    _d3dkmt_adapter: Option<u32>,
+) -> ResolvedChildTarget {
+    ResolvedChildTarget {
+        pid: root_pid,
+        root_pid,
+        followed: false,
+        exe_name: None,
+        d3dkmt_local_bytes: 0,
+        d3dkmt_non_local_bytes: 0,
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -381,5 +838,76 @@ mod tests {
         assert!(summary.page_faults_per_sec.max > 1_000.0);
         assert!(summary.working_set_mib.max > 1.0);
         assert!(summary.private_commit_mib.max > 1.0);
+    }
+
+    #[test]
+    fn picks_gpu_active_child_over_idle_launcher_wrapper() {
+        let root = ProcessCandidate {
+            pid: 1000,
+            depth: 0,
+            exe_name: "xcl-vk.exe".into(),
+            d3dkmt_local_bytes: 0,
+            d3dkmt_non_local_bytes: 0,
+            private_commit_bytes: 42 * 1024 * 1024,
+            working_set_bytes: 42 * 1024 * 1024,
+        };
+        let descs = vec![
+            ProcessCandidate {
+                pid: 1001,
+                depth: 1,
+                exe_name: "conhost.exe".into(),
+                d3dkmt_local_bytes: 0,
+                d3dkmt_non_local_bytes: 0,
+                private_commit_bytes: 8 * 1024 * 1024,
+                working_set_bytes: 8 * 1024 * 1024,
+            },
+            ProcessCandidate {
+                pid: 1002,
+                depth: 1,
+                exe_name: "xcl-vk.exe".into(),
+                d3dkmt_local_bytes: 14u64 * 1024 * 1024 * 1024,
+                d3dkmt_non_local_bytes: 512 * 1024 * 1024,
+                private_commit_bytes: 8u64 * 1024 * 1024 * 1024,
+                working_set_bytes: 6u64 * 1024 * 1024 * 1024,
+            },
+        ];
+        // Even with prefer_child=false, a GPU-active child wins over a 0-VRAM launcher!
+        assert_eq!(
+            pick_best_descendant_candidate(&root, &descs, None, false).pid,
+            1002
+        );
+        assert_eq!(
+            pick_best_descendant_candidate(&root, &descs, Some("xcl-vk"), true).pid,
+            1002
+        );
+    }
+
+    #[test]
+    fn resolves_pid_of_child_and_exe_name() {
+        let procs = vec![
+            ProcessEntry {
+                pid: 10,
+                parent_pid: 1,
+                exe_name: "xcl-vk.exe".into(),
+            },
+            ProcessEntry {
+                pid: 11,
+                parent_pid: 10,
+                exe_name: "conhost.exe".into(),
+            },
+            ProcessEntry {
+                pid: 20,
+                parent_pid: 10,
+                exe_name: "xcl-vk.exe".into(),
+            },
+        ];
+        assert_eq!(
+            resolve_target_pid_from_list(&procs, None, Some(10), None, 999).unwrap(),
+            20
+        );
+        assert_eq!(
+            resolve_target_pid_from_list(&procs, None, Some(10), Some("xcl-vk"), 999).unwrap(),
+            20
+        );
     }
 }

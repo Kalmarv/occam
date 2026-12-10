@@ -428,6 +428,8 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                 delay_ms: 0,
                 duration_ms: duration_cap_ms.unwrap_or(0),
                 pid: Some(target_pid),
+                follow_child: true,
+                exe_name: None,
                 include_samples: false,
             };
             std::thread::spawn(move || {

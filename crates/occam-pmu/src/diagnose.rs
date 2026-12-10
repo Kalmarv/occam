@@ -780,6 +780,7 @@ mod tests {
             duration_ms: 1000.0,
             sample_count: 50,
             pid: proc.as_ref().map(|p| p.pid),
+            followed_from_pid: None,
             summary: NvmlSummary {
                 sm_util_pct: stat(sm_util),
                 mem_util_pct: stat(5.0),

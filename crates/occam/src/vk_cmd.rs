@@ -336,7 +336,9 @@ pub fn fault_watch(
     let out_dir = std::path::absolute(out_dir)?;
     fs::create_dir_all(&out_dir)?;
     let report_path = out_dir.join("fault_report.json");
+    let oom_path = out_dir.join("oom_report.json");
     let _ = fs::remove_file(&report_path);
+    let _ = fs::remove_file(&oom_path);
     let (layer_path, instance_layers) = layer_env(&directory, &layer_name)?;
     let mut cmd = Command::new(&application[0]);
     cmd.args(&application[1..])
@@ -354,20 +356,30 @@ pub fn fault_watch(
     let status = cmd
         .status()
         .with_context(|| format!("launch {:?}", application[0]))?;
+    let mut emitted_any = false;
+    if oom_path.is_file() {
+        let oom = occam_fault::report::load_oom_report(&oom_path)?;
+        writeln!(out, "oom_report: {}", oom_path.display())?;
+        write!(out, "{}", occam_fault::format::format_oom_summary(&oom))?;
+        emitted_any = true;
+    }
     if report_path.is_file() {
         let report = occam_fault::report::load_report(&report_path)?;
         writeln!(out, "fault_report: {}", report_path.display())?;
         write!(out, "{}", occam_fault::format::format_summary(&report))?;
+        emitted_any = true;
+    }
+    if emitted_any {
         return Ok(());
     }
     ensure!(
         status.success(),
-        "application exited with {status}; no GPU fault report produced in {}",
+        "application exited with {status}; no GPU fault or OOM report produced in {}",
         out_dir.display()
     );
     writeln!(
         out,
-        "no GPU fault detected (output dir: {})",
+        "no GPU fault or OOM detected (output dir: {})",
         out_dir.display()
     )?;
     Ok(())

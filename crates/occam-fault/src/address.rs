@@ -6,6 +6,127 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 
 pub const MAX_RECENT_UNBINDS: usize = 4096;
 
+/// Fixed 10-bucket power-of-two size histogram labels for live `VkDeviceMemory` allocations.
+pub const MEM_SIZE_BUCKETS: [&str; 10] = [
+    "<4KiB",
+    "4KiB..64KiB",
+    "64KiB..256KiB",
+    "256KiB..1MiB",
+    "1MiB..4MiB",
+    "4MiB..16MiB",
+    "16MiB..64MiB",
+    "64MiB..256MiB",
+    "256MiB..1GiB",
+    ">=1GiB",
+];
+
+#[inline]
+pub fn mem_size_bucket_index(bytes: u64) -> usize {
+    const K: u64 = 1024;
+    const M: u64 = 1024 * 1024;
+    const G: u64 = 1024 * 1024 * 1024;
+    if bytes < 4 * K {
+        0
+    } else if bytes < 64 * K {
+        1
+    } else if bytes < 256 * K {
+        2
+    } else if bytes < M {
+        3
+    } else if bytes < 4 * M {
+        4
+    } else if bytes < 16 * M {
+        5
+    } else if bytes < 64 * M {
+        6
+    } else if bytes < 256 * M {
+        7
+    } else if bytes < G {
+        8
+    } else {
+        9
+    }
+}
+
+/// Zero-alloc O(1) live allocation counters & size histogram per `(device, memoryTypeIndex)`.
+#[derive(Clone, Debug, Default)]
+pub struct MemoryTypeCounters {
+    pub live_count: u64,
+    pub live_bytes: u64,
+    pub peak_live_count: u64,
+    pub peak_live_bytes: u64,
+    pub total_allocs: u64,
+    pub total_frees: u64,
+    pub bucket_counts: [u64; 10],
+    pub bucket_bytes: [u64; 10],
+}
+
+impl MemoryTypeCounters {
+    #[inline]
+    pub fn record_alloc(&mut self, size: u64) {
+        self.live_count = self.live_count.saturating_add(1);
+        self.live_bytes = self.live_bytes.saturating_add(size);
+        self.total_allocs = self.total_allocs.saturating_add(1);
+        if self.live_count > self.peak_live_count {
+            self.peak_live_count = self.live_count;
+        }
+        if self.live_bytes > self.peak_live_bytes {
+            self.peak_live_bytes = self.live_bytes;
+        }
+        let b = mem_size_bucket_index(size);
+        self.bucket_counts[b] = self.bucket_counts[b].saturating_add(1);
+        self.bucket_bytes[b] = self.bucket_bytes[b].saturating_add(size);
+    }
+
+    #[inline]
+    pub fn record_free(&mut self, size: u64) {
+        self.live_count = self.live_count.saturating_sub(1);
+        self.live_bytes = self.live_bytes.saturating_sub(size);
+        self.total_frees = self.total_frees.saturating_add(1);
+        let b = mem_size_bucket_index(size);
+        self.bucket_counts[b] = self.bucket_counts[b].saturating_sub(1);
+        self.bucket_bytes[b] = self.bucket_bytes[b].saturating_sub(size);
+    }
+}
+
+/// Serializable size bucket entry in an OOM report.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SizeBucketEntry {
+    pub bucket: String,
+    pub count: u64,
+    pub bytes: u64,
+}
+
+/// Live `VkDeviceMemory` breakdown for one `memoryTypeIndex` at OOM time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryTypeBreakdown {
+    pub memory_type_index: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heap_index: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub property_flags: Vec<String>,
+    pub live_count: u64,
+    pub live_bytes: u64,
+    pub peak_live_count: u64,
+    pub peak_live_bytes: u64,
+    pub total_allocs: u64,
+    pub total_frees: u64,
+    pub size_histogram: Vec<SizeBucketEntry>,
+}
+
+/// Live `VkDeviceMemory` summary for one of the largest allocations on the faulting device.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveMemorySample {
+    pub handle: u64,
+    pub handle_hex: String,
+    pub size: u64,
+    pub memory_type_index: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heap_index: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub debug_name: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SparseExtent {
     pub offset: u64,
@@ -351,6 +472,8 @@ pub struct AddressTracker {
     pub bda_index: BTreeMap<u64, Vec<u64>>,
     pub images: HashMap<u64, ImageRecord>,
     pub memories: HashMap<u64, MemoryRecord>,
+    /// Lightweight per-`(device, memory_type_index)` live counters + size histogram.
+    pub mem_type_counters: HashMap<(u64, u32), MemoryTypeCounters>,
     pub recent_unbinds: VecDeque<RecentUnbind>,
     pub debug_names: HashMap<u64, String>,
 }
@@ -379,7 +502,7 @@ impl AddressTracker {
         seq: u64,
         ts_ns: u64,
     ) {
-        self.memories.insert(
+        if let Some(old) = self.memories.insert(
             handle,
             MemoryRecord {
                 handle,
@@ -392,11 +515,25 @@ impl AddressTracker {
                 freed_seq: None,
                 freed_ns: None,
             },
-        );
+        ) && !old.freed
+        {
+            if let Some(c) = self.mem_type_counters.get_mut(&(old.device, old.memory_type)) {
+                c.record_free(old.size);
+            }
+        }
+        self.mem_type_counters
+            .entry((device, memory_type))
+            .or_default()
+            .record_alloc(size);
     }
 
     pub fn on_free_memory(&mut self, handle: u64, seq: u64, submit_id: u64, ts_ns: u64) {
         let size = if let Some(m) = self.memories.get_mut(&handle) {
+            if !m.freed {
+                if let Some(c) = self.mem_type_counters.get_mut(&(m.device, m.memory_type)) {
+                    c.record_free(m.size);
+                }
+            }
             m.freed = true;
             m.freed_seq = Some(seq);
             m.freed_ns = Some(ts_ns);
@@ -424,6 +561,85 @@ impl AddressTracker {
         if self.memories.len() > 65_536 {
             self.memories.retain(|_, m| !m.freed);
         }
+    }
+
+    /// Exact count of live (non-freed) `VkDeviceMemory` allocations across all devices.
+    pub fn live_memory_count(&self) -> usize {
+        self.mem_type_counters
+            .values()
+            .map(|c| c.live_count as usize)
+            .sum()
+    }
+
+    /// Snapshot per-`memoryTypeIndex` live count, bytes, and size histogram for `device`.
+    pub fn memory_type_breakdown(
+        &self,
+        device: u64,
+        mem_type_heaps: &[(u32, Vec<String>)],
+    ) -> Vec<MemoryTypeBreakdown> {
+        let mut rows: Vec<(u32, &MemoryTypeCounters)> = self
+            .mem_type_counters
+            .iter()
+            .filter(|((d, _), c)| *d == device && (c.live_count > 0 || c.total_allocs > 0))
+            .map(|((_, mt), c)| (*mt, c))
+            .collect();
+        rows.sort_by_key(|(mt, _)| *mt);
+        rows.into_iter()
+            .map(|(mt, c)| {
+                let (heap_index, property_flags) = mem_type_heaps
+                    .get(mt as usize)
+                    .map(|(h, f)| (Some(*h), f.clone()))
+                    .unwrap_or((None, Vec::new()));
+                let size_histogram: Vec<SizeBucketEntry> = MEM_SIZE_BUCKETS
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| c.bucket_counts[*i] > 0)
+                    .map(|(i, label)| SizeBucketEntry {
+                        bucket: (*label).to_string(),
+                        count: c.bucket_counts[i],
+                        bytes: c.bucket_bytes[i],
+                    })
+                    .collect();
+                MemoryTypeBreakdown {
+                    memory_type_index: mt,
+                    heap_index,
+                    property_flags,
+                    live_count: c.live_count,
+                    live_bytes: c.live_bytes,
+                    peak_live_count: c.peak_live_count,
+                    peak_live_bytes: c.peak_live_bytes,
+                    total_allocs: c.total_allocs,
+                    total_frees: c.total_frees,
+                    size_histogram,
+                }
+            })
+            .collect()
+    }
+
+    /// Top-N largest live `VkDeviceMemory` allocations for `device`.
+    pub fn largest_live_memories(
+        &self,
+        device: u64,
+        mem_type_heaps: &[(u32, Vec<String>)],
+        limit: usize,
+    ) -> Vec<LiveMemorySample> {
+        let mut live: Vec<&MemoryRecord> = self
+            .memories
+            .values()
+            .filter(|m| m.device == device && !m.freed)
+            .collect();
+        live.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.handle.cmp(&b.handle)));
+        live.into_iter()
+            .take(limit)
+            .map(|m| LiveMemorySample {
+                handle: m.handle,
+                handle_hex: format!("0x{:x}", m.handle),
+                size: m.size,
+                memory_type_index: m.memory_type,
+                heap_index: mem_type_heaps.get(m.memory_type as usize).map(|(h, _)| *h),
+                debug_name: self.debug_names.get(&m.handle).cloned(),
+            })
+            .collect()
     }
 
     pub fn on_create_buffer(
@@ -715,6 +931,7 @@ impl AddressTracker {
         }
         self.images.retain(|_, i| i.device != device);
         self.memories.retain(|_, m| m.device != device);
+        self.mem_type_counters.retain(|(d, _), _| *d != device);
     }
 
     fn remove_from_bda_index(&mut self, bda: Option<u64>, handle: u64) {

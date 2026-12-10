@@ -36,8 +36,20 @@ pub enum GpuCommand {
         #[arg(long, default_value_t = 2000)]
         duration_ms: u64,
         /// Optional target PID for per-process OS telemetry (page faults, CPU %, commit, I/O) + D3DKMT VRAM.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "pid_of_child")]
         pid: Option<u32>,
+        /// Resolve target as the live child/descendant process of this parent PID.
+        #[arg(long, alias = "child-of")]
+        pid_of_child: Option<u32>,
+        /// Resolve or filter target descendant by executable name.
+        #[arg(long, alias = "name")]
+        exe_name: Option<String>,
+        /// Follow the GPU-active/heaviest descendant process (default ON for `-- <cmd>`).
+        #[arg(long, conflicts_with = "no_follow_child")]
+        follow_child: bool,
+        /// Disable automatic child-process following.
+        #[arg(long)]
+        no_follow_child: bool,
         /// Include raw per-sample time-series in JSON output.
         #[arg(long)]
         samples: bool,
@@ -58,16 +70,34 @@ pub fn run(args: GpuArgs, out: &mut impl Write) -> Result<()> {
             delay_ms,
             duration_ms,
             pid,
+            pid_of_child,
+            exe_name,
+            follow_child: _,
+            no_follow_child,
             samples,
             json,
             application,
         }) => {
+            let resolved_pid = if application.is_empty()
+                && (pid.is_some() || pid_of_child.is_some() || exe_name.is_some())
+            {
+                Some(occam_pmu::proc_watch::resolve_target_pid(
+                    pid,
+                    pid_of_child,
+                    exe_name.as_deref(),
+                )?)
+            } else {
+                pid
+            };
+            let follow = !no_follow_child;
             let opts = WatchOptions {
                 device_index: device,
                 interval_ms,
                 delay_ms,
                 duration_ms,
-                pid,
+                pid: resolved_pid,
+                follow_child: follow,
+                exe_name,
                 include_samples: samples,
             };
             let rep = if !application.is_empty() {

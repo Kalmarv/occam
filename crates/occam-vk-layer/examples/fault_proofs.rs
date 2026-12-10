@@ -5,6 +5,7 @@
 //!   - `sparse-unbind`: Intentional sparse-unbind race via vkQueueBindSparse + compute write
 //!   - `tdr-loop`:      Intentional infinite-loop TDR via VK_EXT_shader_object + vkQueueSubmit2
 //!   - `ram-check`:     2,500 unique shader objects (~80 MiB SPIR-V) + 5,000 dispatches RAM check
+//!   - `oom`:           Live allocations across sizes + intentional VK_ERROR_OUT_OF_DEVICE_MEMORY
 
 #![allow(unsafe_op_in_unsafe_fn)]
 use ash::{vk, Entry};
@@ -746,6 +747,82 @@ unsafe fn run_ram_check() {
     ctx.instance.destroy_instance(None);
 }
 
+unsafe fn run_oom() {
+    let ctx = VkCtx::new(false);
+    let mem_props = ctx
+        .instance
+        .get_physical_device_memory_properties(ctx.physical);
+    let dev_local_mt = (0..mem_props.memory_type_count)
+        .find(|&i| {
+            mem_props.memory_types[i as usize]
+                .property_flags
+                .contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
+        })
+        .expect("device local memory type");
+    let host_vis_mt = (0..mem_props.memory_type_count)
+        .find(|&i| {
+            let f = mem_props.memory_types[i as usize].property_flags;
+            f.contains(vk::MemoryPropertyFlags::HOST_VISIBLE)
+                && !f.contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
+        })
+        .unwrap_or(dev_local_mt);
+
+    let mut live = Vec::new();
+    for &(size, mt) in &[
+        (64u64 * 1024, dev_local_mt),
+        (256 * 1024, dev_local_mt),
+        (2 * 1024 * 1024, dev_local_mt),
+        (8 * 1024 * 1024, dev_local_mt),
+        (1024 * 1024, host_vis_mt),
+    ] {
+        let m = ctx
+            .device
+            .allocate_memory(
+                &vk::MemoryAllocateInfo::default()
+                    .allocation_size(size)
+                    .memory_type_index(mt),
+                None,
+            )
+            .expect("seed allocation");
+        live.push(m);
+    }
+
+    // Request an impossibly large allocation on the DEVICE_LOCAL heap to deterministically
+    // trigger VK_ERROR_OUT_OF_DEVICE_MEMORY without thrashing host RAM.
+    let heap_idx = mem_props.memory_types[dev_local_mt as usize].heap_index as usize;
+    let impossible_size = mem_props.memory_heaps[heap_idx]
+        .size
+        .saturating_mul(4)
+        .max(256u64 << 30);
+    let res = ctx.device.allocate_memory(
+        &vk::MemoryAllocateInfo::default()
+            .allocation_size(impossible_size)
+            .memory_type_index(dev_local_mt),
+        None,
+    );
+    eprintln!(
+        "oom: allocate_memory(size={} GiB, mt={}) -> {:?}",
+        impossible_size >> 30,
+        dev_local_mt,
+        res
+    );
+    assert!(
+        matches!(
+            res,
+            Err(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY | vk::Result::ERROR_OUT_OF_HOST_MEMORY)
+        ),
+        "expected OOM error, got {res:?}"
+    );
+    for m in live {
+        ctx.device.free_memory(m, None);
+    }
+    ctx.device.destroy_pipeline_layout(ctx.layout, None);
+    ctx.device.destroy_command_pool(ctx.pool, None);
+    ctx.device.destroy_device(None);
+    ctx.instance.destroy_instance(None);
+    eprintln!("oom: PASS (triggered real Vulkan OOM)");
+}
+
 fn main() {
     let mode = std::env::args().nth(1).unwrap_or_default();
     unsafe {
@@ -754,9 +831,10 @@ fn main() {
             "sparse-unbind" => run_sparse_unbind(),
             "tdr-loop" => run_tdr_loop(),
             "ram-check" => run_ram_check(),
+            "oom" => run_oom(),
             other => {
                 eprintln!(
-                    "usage: fault_proofs <oob-bda|sparse-unbind|tdr-loop|ram-check> (got {other:?})"
+                    "usage: fault_proofs <oob-bda|sparse-unbind|tdr-loop|ram-check|oom> (got {other:?})"
                 );
                 std::process::exit(2);
             }

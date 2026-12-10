@@ -126,11 +126,28 @@ fn run() -> Result<()> {
             report,
             json: as_json,
         } => {
-            let loaded = occam_fault::report::load_report(&report)?;
-            if as_json {
-                writeln!(out, "{}", serde_json::to_string_pretty(&loaded)?)?;
+            let is_oom_file = report
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("oom_report.json"))
+                || (report.is_dir()
+                    && !report.join("fault_report.json").is_file()
+                    && !report.join("fault_snapshot.sqlite").is_file()
+                    && report.join("oom_report.json").is_file());
+            if is_oom_file {
+                let loaded = occam_fault::report::load_oom_report(&report)?;
+                if as_json {
+                    writeln!(out, "{}", serde_json::to_string_pretty(&loaded)?)?;
+                } else {
+                    write!(out, "{}", occam_fault::format::format_oom_summary(&loaded))?;
+                }
             } else {
-                write!(out, "{}", occam_fault::format::format_summary(&loaded))?;
+                let loaded = occam_fault::report::load_report(&report)?;
+                if as_json {
+                    writeln!(out, "{}", serde_json::to_string_pretty(&loaded)?)?;
+                } else {
+                    write!(out, "{}", occam_fault::format::format_summary(&loaded))?;
+                }
             }
         }
         Action::Spv { command } => spv_cmd::run(command, &mut out)?,

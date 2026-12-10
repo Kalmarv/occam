@@ -1,7 +1,9 @@
 //! Agent-first `fault_report.json` schema, atomic writer, SPIR-V dumper,
 //! and optional compact SQLite snapshot export/import.
 
-use crate::address::{AddressLookup, RecentUnbind};
+use crate::address::{
+    AddressLookup, LiveMemorySample, MemoryTypeBreakdown, RecentUnbind,
+};
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -202,6 +204,201 @@ pub struct RecentSubmitSummary {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MemoryHeapMeta {
+    pub heap_index: u32,
+    pub size: u64,
+    pub flags: u32,
+    pub device_local: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MemoryTypeMeta {
+    pub memory_type_index: u32,
+    pub heap_index: u32,
+    pub property_flags_raw: u32,
+    pub property_flags: Vec<String>,
+}
+
+/// Live `VK_EXT_memory_budget` + static heap snapshot captured at OOM instant.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MemoryHeapBudget {
+    pub heap_index: u32,
+    pub size: u64,
+    pub device_local: bool,
+    pub budget_queried: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub budget: Option<u64>,
+    pub tracked_live_count: u64,
+    pub tracked_live_bytes: u64,
+}
+
+/// One resolved host caller stack frame captured at `vkAllocateMemory` failure.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CallerStackFrame {
+    pub address: u64,
+    pub address_hex: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module_offset_hex: Option<String>,
+}
+
+/// Raw OOM failure payload passed in from the Vulkan layer immediately after `vkAllocateMemory` fails.
+#[derive(Clone, Debug, Default)]
+pub struct RawOomInfo {
+    pub vk_result: i32,
+    pub allocation_size: u64,
+    pub memory_type_index: u32,
+    pub allocate_flags: Option<u32>,
+    pub dedicated_buffer: Option<u64>,
+    pub dedicated_image: Option<u64>,
+    pub win32_last_error: Option<u32>,
+    pub nt_last_status: Option<u32>,
+    pub heap_budgets: Vec<RawHeapBudget>,
+    pub caller_stack: Vec<CallerStackFrame>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RawHeapBudget {
+    pub heap_index: u32,
+    pub size: u64,
+    pub device_local: bool,
+    pub budget_queried: bool,
+    pub usage: Option<u64>,
+    pub budget: Option<u64>,
+}
+
+/// Compact summary of one OOM event (embedded in `FaultReport` if a fault follows).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct OomEvent {
+    pub oom_seq: u64,
+    pub ts_qpc: i64,
+    pub tid: u32,
+    pub uptime_ms: f64,
+    pub vk_result: i32,
+    pub vk_result_name: String,
+    pub allocation_size: u64,
+    pub memory_type_index: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heap_index: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub win32_last_error: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub win32_last_error_hex: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nt_last_status: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nt_last_status_hex: Option<String>,
+    pub total_live_allocs: u64,
+    pub total_live_bytes: u64,
+}
+
+/// Standalone structured `oom_report.json` emitted on `VK_ERROR_OUT_OF_DEVICE_MEMORY` /
+/// `VK_ERROR_OUT_OF_HOST_MEMORY`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct OomReport {
+    pub schema_version: u32,
+    pub timestamp_unix_ms: u64,
+    pub qpc_freq_hz: u64,
+    pub oom_qpc: i64,
+    pub pid: u32,
+    pub tid: u32,
+    pub uptime_ms: f64,
+    pub oom_count: u64,
+    pub vk_result: i32,
+    pub vk_result_name: String,
+    pub allocation_size: u64,
+    pub memory_type_index: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heap_index: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub memory_type_flags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allocate_flags: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dedicated_buffer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dedicated_image: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub win32_last_error: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub win32_last_error_hex: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nt_last_status: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nt_last_status_hex: Option<String>,
+    pub device: DeviceSummary,
+    pub heaps: Vec<MemoryHeapBudget>,
+    pub memory_types: Vec<MemoryTypeBreakdown>,
+    pub total_live_allocs: u64,
+    pub total_live_bytes: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub largest_live_allocations: Vec<LiveMemorySample>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub caller_stack: Vec<CallerStackFrame>,
+}
+
+/// Wait or signal semaphore recorded on a `vkQueueBindSparse` call.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SparseSemaphoreOp {
+    pub semaphore: u64,
+    pub semaphore_hex: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeline_value: Option<u64>,
+}
+
+/// First few VA/offset/size bind or unbind entries captured on a `vkQueueBindSparse` call.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SparseBindEntrySample {
+    pub kind: String,
+    pub resource: u64,
+    pub resource_hex: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub debug_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub va_start: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub va_start_hex: Option<String>,
+    pub resource_offset: u64,
+    pub size: u64,
+    pub memory: u64,
+    pub memory_hex: String,
+    pub memory_offset: u64,
+    pub is_unbind: bool,
+}
+
+/// Recent `vkQueueBindSparse` operation recorded in the bounded flight-recorder ring buffer.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RecentSparseBindSummary {
+    pub sparse_bind_id: u64,
+    pub seq: u64,
+    pub submit_id: u64,
+    pub queue: u64,
+    pub queue_hex: String,
+    #[serde(default)]
+    pub ts_qpc: i64,
+    #[serde(default)]
+    pub tid: u32,
+    pub ms_ago: f64,
+    pub fence: u64,
+    pub fence_hex: String,
+    pub bind_info_count: u32,
+    pub buffer_bind_count: u32,
+    pub image_opaque_bind_count: u32,
+    pub image_bind_count: u32,
+    pub unbind_count: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wait_semaphores: Vec<SparseSemaphoreOp>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signal_semaphores: Vec<SparseSemaphoreOp>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<SparseBindEntrySample>,
+    pub result: i32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RecorderStats {
     pub live_buffers: usize,
     pub live_bda_buffers: usize,
@@ -214,6 +411,10 @@ pub struct RecorderStats {
     pub recent_unbinds_recorded: usize,
     pub total_ops_recorded: u64,
     pub total_submits: u64,
+    #[serde(default)]
+    pub total_sparse_binds: u64,
+    #[serde(default)]
+    pub oom_count: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -237,8 +438,43 @@ pub struct FaultReport {
     pub last_completed_ops: Vec<OpDetail>,
     pub recent_ops: Vec<OpDetail>,
     pub recent_submits: Vec<RecentSubmitSummary>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_sparse_binds: Vec<RecentSparseBindSummary>,
     pub recent_unbinds: Vec<RecentUnbind>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub oom_events: Vec<OomEvent>,
     pub stats: RecorderStats,
+}
+
+pub fn vk_memory_property_names(flags: u32) -> Vec<String> {
+    let table: &[(u32, &str)] = &[
+        (0x0000_0001, "DEVICE_LOCAL"),
+        (0x0000_0002, "HOST_VISIBLE"),
+        (0x0000_0004, "HOST_COHERENT"),
+        (0x0000_0008, "HOST_CACHED"),
+        (0x0000_0010, "LAZILY_ALLOCATED"),
+        (0x0000_0020, "PROTECTED"),
+        (0x0000_0040, "DEVICE_COHERENT_AMD"),
+        (0x0000_0080, "DEVICE_UNCACHED_AMD"),
+        (0x0000_0100, "RDMA_CAPABLE_NV"),
+    ];
+    let mut out = Vec::new();
+    for &(bit, name) in table {
+        if (flags & bit) != 0 {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+pub fn vk_oom_result_name(raw: i32) -> &'static str {
+    match raw {
+        -1 => "VK_ERROR_OUT_OF_HOST_MEMORY",
+        -2 => "VK_ERROR_OUT_OF_DEVICE_MEMORY",
+        -4 => "VK_ERROR_DEVICE_LOST",
+        -1000072003 => "VK_ERROR_INVALID_EXTERNAL_HANDLE",
+        _ => "VK_ERROR_OTHER",
+    }
 }
 
 pub fn fault_address_type_name(raw: i32) -> &'static str {
@@ -331,6 +567,42 @@ pub fn pipeline_stage2_names(mask: u64) -> Vec<String> {
         out.push(format!("STAGE2_0x{:x}", rem));
     }
     out
+}
+
+/// Atomically write `oom_report.json` inside `out_dir`.
+pub fn write_oom_report_atomic(out_dir: &Path, report: &OomReport) -> Result<PathBuf> {
+    fs::create_dir_all(out_dir)
+        .with_context(|| format!("create fault output dir {}", out_dir.display()))?;
+    let report_path = out_dir.join("oom_report.json");
+    let tmp_path = out_dir.join(format!("oom_report.{}.tmp", std::process::id()));
+    let bytes = serde_json::to_vec_pretty(report)?;
+    {
+        let mut f = fs::File::create(&tmp_path)
+            .with_context(|| format!("create temp oom report {}", tmp_path.display()))?;
+        f.write_all(&bytes)?;
+        f.sync_all()?;
+    }
+    fs::rename(&tmp_path, &report_path).with_context(|| {
+        format!(
+            "atomically move {} -> {}",
+            tmp_path.display(),
+            report_path.display()
+        )
+    })?;
+    Ok(report_path)
+}
+
+/// Load an `OomReport` from an `oom_report.json` path or output directory.
+pub fn load_oom_report(path: &Path) -> Result<OomReport> {
+    let resolved = if path.is_dir() {
+        path.join("oom_report.json")
+    } else {
+        path.to_path_buf()
+    };
+    let bytes =
+        fs::read(&resolved).with_context(|| format!("read oom report {}", resolved.display()))?;
+    serde_json::from_slice(&bytes)
+        .with_context(|| format!("parse oom report JSON {}", resolved.display()))
 }
 
 /// Atomically write `fault_report.json` inside `out_dir`.

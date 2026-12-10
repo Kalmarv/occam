@@ -67,6 +67,9 @@ pub struct RunPmuOptions {
     pub nvml_interval_ms: u64,
     pub metrics_spec: String,
     pub pid: Option<u32>,
+    pub pid_of_child: Option<u32>,
+    pub exe_name: Option<String>,
+    pub follow_child: bool,
     pub include_samples: bool,
     pub command: Vec<std::ffi::OsString>,
 }
@@ -82,6 +85,9 @@ impl Default for RunPmuOptions {
             nvml_interval_ms: 20,
             metrics_spec: "overview".to_string(),
             pid: None,
+            pid_of_child: None,
+            exe_name: None,
+            follow_child: true,
             include_samples: false,
             command: Vec::new(),
         }
@@ -129,7 +135,17 @@ pub fn run_pmu(opts: &RunPmuOptions) -> Result<PmuReport> {
         None
     };
 
-    let target_pid = child.as_ref().map(|c| c.id()).or(opts.pid);
+    let target_pid = if let Some(ref c) = child {
+        Some(c.id())
+    } else if opts.pid.is_some() || opts.pid_of_child.is_some() || opts.exe_name.is_some() {
+        Some(proc_watch::resolve_target_pid(
+            opts.pid,
+            opts.pid_of_child,
+            opts.exe_name.as_deref(),
+        )?)
+    } else {
+        None
+    };
     let stop_flag = Arc::new(AtomicBool::new(false));
 
     let want_cupti = matches!(opts.backend, PmuBackend::Auto | PmuBackend::Cupti | PmuBackend::Nvperf);
@@ -147,6 +163,8 @@ pub fn run_pmu(opts: &RunPmuOptions) -> Result<PmuReport> {
         delay_ms: opts.delay_ms,
         duration_ms: opts.duration_ms,
         pid: target_pid,
+        follow_child: opts.follow_child,
+        exe_name: opts.exe_name.clone(),
         include_samples: opts.include_samples,
     };
 
@@ -397,9 +415,20 @@ fn append_nvml_lines(s: &mut String, n: &NvmlWatchReport) {
         n.power_limit_watts.unwrap_or(0.0),
         m.temperature_c.max,
     );
+    let pid_vram_note = match (n.pid, m.pid_vram_mib.as_ref()) {
+        (Some(pid), Some(pv)) if pv.count > 0 => {
+            let nl = m
+                .pid_non_local_mib
+                .as_ref()
+                .map(|x| x.max)
+                .unwrap_or(0.0);
+            format!(" | PID({pid}) Local={:.0}MiB NonLocal={nl:.0}MiB", pv.max)
+        }
+        _ => String::new(),
+    };
     let _ = writeln!(
         s,
-        "NVML MEM  | VRAM={:.0}/{:.0}MiB (budget={:.0}MiB) | BAR1={:.0}MiB | SharedDDR5={:.0}MiB",
+        "NVML MEM  | VRAM={:.0}/{:.0}MiB (budget={:.0}MiB) | BAR1={:.0}MiB | SharedDDR5={:.0}MiB{pid_vram_note}",
         m.vram_used_mib.max,
         n.vram_total_mib,
         m.vram_budget_mib.p50,
@@ -418,9 +447,13 @@ fn append_nvml_lines(s: &mut String, n: &NvmlWatchReport) {
         );
     }
     if let Some(ref p) = m.proc {
+        let follow_note = n
+            .followed_from_pid
+            .map(|parent| format!(" (followed from {parent})"))
+            .unwrap_or_default();
         let _ = writeln!(
             s,
-            "PROC OS   | pid={} | pf/s={:.0} (p90={:.0} max={:.0} tot={}) | CPU={:.1}% (kern={:.1}% user={:.1}% kshare={:.1}%) | WS={:.0}MiB Commit={:.0}MiB | IO R={:.1} W={:.1} MB/s",
+            "PROC OS   | pid={}{follow_note} | pf/s={:.0} (p90={:.0} max={:.0} tot={}) | CPU={:.1}% (kern={:.1}% user={:.1}% kshare={:.1}%) | WS={:.0}MiB Commit={:.0}MiB | IO R={:.1} W={:.1} MB/s",
             p.pid,
             p.page_faults_per_sec.mean,
             p.page_faults_per_sec.p90,

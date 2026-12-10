@@ -26,6 +26,8 @@ pub use occam_timeline::qpc_now;
 
 pub const OP_RING_CAPACITY: usize = 262_144;
 pub const MAX_RECENT_SUBMITS: usize = 256;
+pub const MAX_RECENT_SPARSE_BINDS: usize = 256;
+pub const MAX_OOM_EVENTS: usize = 16;
 pub const DEFAULT_SPIRV_CACHE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_TRACKED_SHADERS: usize = 65_536;
 pub const MAX_PUSH_BYTES: usize = 128;
@@ -642,6 +644,28 @@ pub struct SubmitRecord {
 }
 
 #[derive(Clone, Debug)]
+pub struct SparseBindRecord {
+    pub sparse_bind_id: u64,
+    pub seq: u64,
+    pub submit_id: u64,
+    pub device: u64,
+    pub queue: u64,
+    pub timestamp_ns: u64,
+    pub ts_qpc: i64,
+    pub tid: u32,
+    pub fence: u64,
+    pub bind_info_count: u32,
+    pub buffer_bind_count: u32,
+    pub image_opaque_bind_count: u32,
+    pub image_bind_count: u32,
+    pub unbind_count: u32,
+    pub wait_semaphores: Vec<SparseSemaphoreOp>,
+    pub signal_semaphores: Vec<SparseSemaphoreOp>,
+    pub entries: Vec<SparseBindEntrySample>,
+    pub result: i32,
+}
+
+#[derive(Clone, Debug)]
 pub struct DeviceMeta {
     pub handle: u64,
     pub name: String,
@@ -652,6 +676,8 @@ pub struct DeviceMeta {
     pub api_version: u32,
     pub checkpoints_enabled: bool,
     pub device_fault_enabled: bool,
+    pub memory_heaps: Vec<MemoryHeapMeta>,
+    pub memory_types: Vec<MemoryTypeMeta>,
 }
 
 #[derive(Clone, Debug)]
@@ -671,6 +697,8 @@ pub struct FlightRecorder {
     next_seq: u64,
     next_op_id: u64,
     next_submit_id: u64,
+    next_sparse_bind_id: u64,
+    total_oom_count: u64,
     pub address: AddressTracker,
     pub devices: HashMap<u64, DeviceMeta>,
     pub queues: HashMap<u64, QueueMeta>,
@@ -680,6 +708,8 @@ pub struct FlightRecorder {
     pub cmd_buffers: HashMap<u64, CmdBufferState>,
     op_ring: Vec<Option<OpRecord>>,
     pub submits: VecDeque<SubmitRecord>,
+    pub sparse_binds: VecDeque<SparseBindRecord>,
+    pub oom_events: Vec<OomEvent>,
 }
 
 #[cfg(windows)]
@@ -722,6 +752,8 @@ impl FlightRecorder {
             next_seq: 0,
             next_op_id: 1,
             next_submit_id: 0,
+            next_sparse_bind_id: 0,
+            total_oom_count: 0,
             address: AddressTracker::default(),
             devices: HashMap::new(),
             queues: HashMap::new(),
@@ -731,6 +763,8 @@ impl FlightRecorder {
             cmd_buffers: HashMap::new(),
             op_ring: Vec::new(),
             submits: VecDeque::new(),
+            sparse_binds: VecDeque::new(),
+            oom_events: Vec::new(),
         }
     }
 
@@ -992,6 +1026,314 @@ impl FlightRecorder {
             submit,
             ts,
         );
+    }
+
+    /// Record a `vkQueueBindSparse` call into the bounded sparse-bind ring buffer.
+    #[allow(clippy::too_many_arguments)]
+    pub fn on_queue_bind_sparse(
+        &mut self,
+        device: u64,
+        queue: u64,
+        fence: u64,
+        bind_info_count: u32,
+        buffer_bind_count: u32,
+        image_opaque_bind_count: u32,
+        image_bind_count: u32,
+        unbind_count: u32,
+        wait_semaphores: Vec<SparseSemaphoreOp>,
+        signal_semaphores: Vec<SparseSemaphoreOp>,
+        mut entries: Vec<SparseBindEntrySample>,
+        result: i32,
+        enter_qpc: i64,
+        exit_qpc: i64,
+    ) -> u64 {
+        let seq = self.bump_seq();
+        self.next_sparse_bind_id += 1;
+        let sparse_bind_id = self.next_sparse_bind_id;
+        let submit_id = self.next_submit_id;
+        let tid = current_tid();
+        let ts_ns = occam_timeline::qpc_delta_to_ns(
+            enter_qpc.saturating_sub(self.start_qpc).max(0),
+            self.qpc_freq_hz,
+        )
+        .max(0) as u64;
+
+        // Enrich sample entries with BDA base VA and debug names from AddressTracker.
+        for e in &mut entries {
+            if e.debug_name.is_none() {
+                e.debug_name = self.address.debug_names.get(&e.resource).cloned();
+            }
+            if e.kind == "buffer"
+                && e.va_start.is_none()
+                && let Some(buf) = self.address.buffers.get(&e.resource)
+            {
+                if e.debug_name.is_none() {
+                    e.debug_name = buf.debug_name.clone();
+                }
+                if let Some(bda) = buf.bda {
+                    let va = bda.saturating_add(e.resource_offset);
+                    e.va_start = Some(va);
+                    e.va_start_hex = Some(format!("0x{va:x}"));
+                }
+            }
+        }
+
+        if self.sparse_binds.len() >= MAX_RECENT_SPARSE_BINDS {
+            self.sparse_binds.pop_front();
+        }
+        self.sparse_binds.push_back(SparseBindRecord {
+            sparse_bind_id,
+            seq,
+            submit_id,
+            device,
+            queue,
+            timestamp_ns: ts_ns,
+            ts_qpc: enter_qpc,
+            tid,
+            fence,
+            bind_info_count,
+            buffer_bind_count,
+            image_opaque_bind_count,
+            image_bind_count,
+            unbind_count,
+            wait_semaphores,
+            signal_semaphores,
+            entries,
+            result,
+        });
+
+        let dur_qpc = exit_qpc.saturating_sub(enter_qpc).max(0);
+        self.emit_timeline_event(
+            timeline::LayerTimelineEvent {
+                ts_qpc: enter_qpc,
+                dur_qpc: Some(dur_qpc),
+                pid: std::process::id(),
+                tid,
+                category: "vk_sparse".to_string(),
+                name: "vkQueueBindSparse".to_string(),
+                queue: Some(queue),
+                submit_id: Some(submit_id),
+                op_count: Some(
+                    (buffer_bind_count + image_opaque_bind_count + image_bind_count) as usize,
+                ),
+                result: Some(result),
+                detail: Some(format!(
+                    "sb#{sparse_bind_id} buf={buffer_bind_count} img_opq={image_opaque_bind_count} img={image_bind_count} unbinds={unbind_count}"
+                )),
+            },
+            result != 0,
+        );
+
+        sparse_bind_id
+    }
+
+    /// Build an `OomReport` for a failed `vkAllocateMemory` call, record it in `oom_events`,
+    /// and atomically write `oom_report.json` in `self.config.out_dir`.
+    pub fn capture_and_write_oom(
+        &mut self,
+        device: u64,
+        raw: &RawOomInfo,
+    ) -> Result<(OomReport, PathBuf)> {
+        let report = self.build_oom_report(device, raw);
+        let path = write_oom_report_atomic(&self.config.out_dir, &report)?;
+        Ok((report, path))
+    }
+
+    pub fn build_oom_report(&mut self, device: u64, raw: &RawOomInfo) -> OomReport {
+        self.total_oom_count += 1;
+        let oom_seq = self.total_oom_count;
+        let oom_qpc = self.now_qpc();
+        let tid = current_tid();
+        let oom_ns = occam_timeline::qpc_delta_to_ns(
+            oom_qpc.saturating_sub(self.start_qpc).max(0),
+            self.qpc_freq_hz,
+        )
+        .max(0) as u64;
+        let uptime_ms = (oom_ns as f64) / 1_000_000.0;
+        let unix_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+
+        let dev_meta = self.devices.get(&device);
+        let device_summary = dev_meta
+            .map(|d| DeviceSummary {
+                handle: d.handle,
+                handle_hex: format!("0x{:x}", d.handle),
+                name: d.name.clone(),
+                vendor_id: d.vendor_id,
+                device_id: d.device_id,
+                driver_version: d.driver_version,
+                driver_info: d.driver_info.clone(),
+                api_version: d.api_version,
+                checkpoints_enabled: d.checkpoints_enabled,
+                device_fault_enabled: d.device_fault_enabled,
+            })
+            .unwrap_or_else(|| DeviceSummary {
+                handle: device,
+                handle_hex: format!("0x{:x}", device),
+                name: "unknown".into(),
+                vendor_id: 0,
+                device_id: 0,
+                driver_version: 0,
+                driver_info: String::new(),
+                api_version: 0,
+                checkpoints_enabled: false,
+                device_fault_enabled: false,
+            });
+
+        let mem_type_heaps: Vec<(u32, Vec<String>)> = dev_meta
+            .map(|d| {
+                d.memory_types
+                    .iter()
+                    .map(|mt| (mt.heap_index, mt.property_flags.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let memory_types = self.address.memory_type_breakdown(device, &mem_type_heaps);
+        let largest_live_allocations =
+            self.address.largest_live_memories(device, &mem_type_heaps, 16);
+        let total_live_allocs: u64 = memory_types.iter().map(|m| m.live_count).sum();
+        let total_live_bytes: u64 = memory_types.iter().map(|m| m.live_bytes).sum();
+
+        // Aggregate tracked live count & bytes per heapIndex.
+        let mut tracked_by_heap: HashMap<u32, (u64, u64)> = HashMap::new();
+        for mt in &memory_types {
+            if let Some(hi) = mt.heap_index {
+                let entry = tracked_by_heap.entry(hi).or_insert((0, 0));
+                entry.0 = entry.0.saturating_add(mt.live_count);
+                entry.1 = entry.1.saturating_add(mt.live_bytes);
+            }
+        }
+
+        let heaps: Vec<MemoryHeapBudget> = if !raw.heap_budgets.is_empty() {
+            raw.heap_budgets
+                .iter()
+                .map(|hb| {
+                    let (cnt, bytes) = tracked_by_heap
+                        .get(&hb.heap_index)
+                        .copied()
+                        .unwrap_or((0, 0));
+                    MemoryHeapBudget {
+                        heap_index: hb.heap_index,
+                        size: hb.size,
+                        device_local: hb.device_local,
+                        budget_queried: hb.budget_queried,
+                        usage: hb.usage,
+                        budget: hb.budget,
+                        tracked_live_count: cnt,
+                        tracked_live_bytes: bytes,
+                    }
+                })
+                .collect()
+        } else if let Some(d) = dev_meta {
+            d.memory_heaps
+                .iter()
+                .map(|h| {
+                    let (cnt, bytes) = tracked_by_heap
+                        .get(&h.heap_index)
+                        .copied()
+                        .unwrap_or((0, 0));
+                    MemoryHeapBudget {
+                        heap_index: h.heap_index,
+                        size: h.size,
+                        device_local: h.device_local,
+                        budget_queried: false,
+                        usage: None,
+                        budget: None,
+                        tracked_live_count: cnt,
+                        tracked_live_bytes: bytes,
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let (req_heap_index, req_flags) = mem_type_heaps
+            .get(raw.memory_type_index as usize)
+            .map(|(h, f)| (Some(*h), f.clone()))
+            .unwrap_or((None, Vec::new()));
+
+        let vk_result_name = vk_oom_result_name(raw.vk_result).to_string();
+        let win32_last_error_hex = raw.win32_last_error.map(|e| format!("0x{e:08x}"));
+        let nt_last_status_hex = raw.nt_last_status.map(|s| format!("0x{s:08x}"));
+
+        if self.oom_events.len() < MAX_OOM_EVENTS {
+            self.oom_events.push(OomEvent {
+                oom_seq,
+                ts_qpc: oom_qpc,
+                tid,
+                uptime_ms,
+                vk_result: raw.vk_result,
+                vk_result_name: vk_result_name.clone(),
+                allocation_size: raw.allocation_size,
+                memory_type_index: raw.memory_type_index,
+                heap_index: req_heap_index,
+                win32_last_error: raw.win32_last_error,
+                win32_last_error_hex: win32_last_error_hex.clone(),
+                nt_last_status: raw.nt_last_status,
+                nt_last_status_hex: nt_last_status_hex.clone(),
+                total_live_allocs,
+                total_live_bytes,
+            });
+        }
+
+        self.emit_timeline_event(
+            timeline::LayerTimelineEvent {
+                ts_qpc: oom_qpc,
+                dur_qpc: None,
+                pid: std::process::id(),
+                tid,
+                category: "vk_oom".to_string(),
+                name: "vkAllocateMemory".to_string(),
+                queue: None,
+                submit_id: Some(self.next_submit_id),
+                op_count: Some(total_live_allocs as usize),
+                result: Some(raw.vk_result),
+                detail: Some(format!(
+                    "{vk_result_name} size={} mt={} heap={:?} win32={:?} nt={:?}",
+                    raw.allocation_size,
+                    raw.memory_type_index,
+                    req_heap_index,
+                    win32_last_error_hex,
+                    nt_last_status_hex
+                )),
+            },
+            true,
+        );
+
+        OomReport {
+            schema_version: REPORT_SCHEMA_VERSION,
+            timestamp_unix_ms: unix_ms,
+            qpc_freq_hz: self.qpc_freq_hz,
+            oom_qpc,
+            pid: std::process::id(),
+            tid,
+            uptime_ms,
+            oom_count: oom_seq,
+            vk_result: raw.vk_result,
+            vk_result_name,
+            allocation_size: raw.allocation_size,
+            memory_type_index: raw.memory_type_index,
+            heap_index: req_heap_index,
+            memory_type_flags: req_flags,
+            allocate_flags: raw.allocate_flags,
+            dedicated_buffer: raw.dedicated_buffer.map(|b| format!("0x{b:x}")),
+            dedicated_image: raw.dedicated_image.map(|i| format!("0x{i:x}")),
+            win32_last_error: raw.win32_last_error,
+            win32_last_error_hex,
+            nt_last_status: raw.nt_last_status,
+            nt_last_status_hex,
+            device: device_summary,
+            heaps,
+            memory_types,
+            total_live_allocs,
+            total_live_bytes,
+            largest_live_allocations,
+            caller_stack: raw.caller_stack.clone(),
+        }
     }
 
     // ---- Shaders & Pipelines ----
@@ -1667,6 +2009,35 @@ impl FlightRecorder {
             })
             .collect();
 
+        let recent_sparse_binds: Vec<RecentSparseBindSummary> = self
+            .sparse_binds
+            .iter()
+            .rev()
+            .filter(|s| s.device == device)
+            .take(32)
+            .map(|s| RecentSparseBindSummary {
+                sparse_bind_id: s.sparse_bind_id,
+                seq: s.seq,
+                submit_id: s.submit_id,
+                queue: s.queue,
+                queue_hex: format!("0x{:x}", s.queue),
+                ts_qpc: s.ts_qpc,
+                tid: s.tid,
+                ms_ago: (fault_ns.saturating_sub(s.timestamp_ns) as f64) / 1_000_000.0,
+                fence: s.fence,
+                fence_hex: format!("0x{:x}", s.fence),
+                bind_info_count: s.bind_info_count,
+                buffer_bind_count: s.buffer_bind_count,
+                image_opaque_bind_count: s.image_opaque_bind_count,
+                image_bind_count: s.image_bind_count,
+                unbind_count: s.unbind_count,
+                wait_semaphores: s.wait_semaphores.clone(),
+                signal_semaphores: s.signal_semaphores.clone(),
+                entries: s.entries.clone(),
+                result: s.result,
+            })
+            .collect();
+
         let recent_unbinds: Vec<RecentUnbind> = self
             .address
             .recent_unbinds
@@ -1707,12 +2078,14 @@ impl FlightRecorder {
             last_completed_ops,
             recent_ops,
             recent_submits,
+            recent_sparse_binds,
             recent_unbinds,
+            oom_events: self.oom_events.clone(),
             stats: RecorderStats {
                 live_buffers: self.address.buffers.len(),
                 live_bda_buffers,
                 live_images: self.address.images.len(),
-                live_memories: self.address.memories.len(),
+                live_memories: self.address.live_memory_count(),
                 tracked_shaders: self.shaders.len(),
                 tracked_pipelines: self.pipelines.len(),
                 spirv_cache_bytes: self.spirv_cache.used_bytes(),
@@ -1720,6 +2093,8 @@ impl FlightRecorder {
                 recent_unbinds_recorded: self.address.recent_unbinds.len(),
                 total_ops_recorded: self.next_op_id.saturating_sub(1),
                 total_submits: self.next_submit_id,
+                total_sparse_binds: self.next_sparse_bind_id,
+                oom_count: self.total_oom_count,
             },
         }
     }
@@ -2008,6 +2383,8 @@ mod tests {
             api_version: 0x0040_4000,
             checkpoints_enabled: true,
             device_fault_enabled: true,
+            memory_heaps: Vec::new(),
+            memory_types: Vec::new(),
         });
         let spv = [0x0723_0203u32, 0x0001_0600, 0, 1, 0];
         let spv_bytes: Vec<u8> = spv.iter().flat_map(|w| w.to_le_bytes()).collect();
@@ -2185,5 +2562,202 @@ mod tests {
             summary.contains("0123456789abcdef_CS"),
             "expected debug_name in occam fault summary:\n{summary}"
         );
+    }
+
+    #[test]
+    fn oom_attribution_tracks_live_histogram_heaps_and_roundtrips_json() {
+        let dir = std::env::temp_dir().join(format!("occam_fault_oom_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut rec = FlightRecorder::new(RecorderConfig {
+            out_dir: dir.clone(),
+            ..Default::default()
+        });
+        rec.register_device(DeviceMeta {
+            handle: 0x10,
+            name: "RTX 5070 Ti".into(),
+            vendor_id: 0x10de,
+            device_id: 0x2c05,
+            driver_version: 610,
+            driver_info: "610.74".into(),
+            api_version: 0x0040_3000,
+            checkpoints_enabled: true,
+            device_fault_enabled: true,
+            memory_heaps: vec![
+                MemoryHeapMeta {
+                    heap_index: 0,
+                    size: 16u64 << 30,
+                    flags: 1,
+                    device_local: true,
+                },
+                MemoryHeapMeta {
+                    heap_index: 1,
+                    size: 16u64 << 30,
+                    flags: 0,
+                    device_local: false,
+                },
+            ],
+            memory_types: vec![
+                MemoryTypeMeta {
+                    memory_type_index: 0,
+                    heap_index: 0,
+                    property_flags_raw: 1,
+                    property_flags: vec!["DEVICE_LOCAL".into()],
+                },
+                MemoryTypeMeta {
+                    memory_type_index: 1,
+                    heap_index: 1,
+                    property_flags_raw: 6,
+                    property_flags: vec!["HOST_VISIBLE".into(), "HOST_COHERENT".into()],
+                },
+            ],
+        });
+
+        // Allocate 3 live + 1 freed on mt=1 (heap 1), and 1 live on mt=0 (heap 0).
+        rec.on_allocate_memory(0x10, 0x1001, 64 * 1024, 1);
+        rec.on_allocate_memory(0x10, 0x1002, 2 * 1024 * 1024, 1);
+        rec.on_allocate_memory(0x10, 0x1003, 8 * 1024 * 1024, 1);
+        rec.on_allocate_memory(0x10, 0x1004, 16 * 1024 * 1024, 1);
+        rec.on_free_memory(0x1004);
+        rec.on_allocate_memory(0x10, 0x2001, 128 * 1024 * 1024, 0);
+
+        let raw_oom = RawOomInfo {
+            vk_result: -2, // VK_ERROR_OUT_OF_DEVICE_MEMORY
+            allocation_size: 4 * 1024 * 1024,
+            memory_type_index: 1,
+            allocate_flags: Some(0x2),
+            dedicated_buffer: None,
+            dedicated_image: None,
+            win32_last_error: Some(1455), // ERROR_COMMITMENT_LIMIT
+            nt_last_status: Some(0xC000_0017), // STATUS_NO_MEMORY
+            heap_budgets: vec![
+                RawHeapBudget {
+                    heap_index: 0,
+                    size: 16u64 << 30,
+                    device_local: true,
+                    budget_queried: true,
+                    usage: Some(128 << 20),
+                    budget: Some(15u64 << 30),
+                },
+                RawHeapBudget {
+                    heap_index: 1,
+                    size: 16u64 << 30,
+                    device_local: false,
+                    budget_queried: true,
+                    usage: Some(10u64 << 30),
+                    budget: Some(10u64 << 30),
+                },
+            ],
+            caller_stack: vec![CallerStackFrame {
+                address: 0x7ff6_1234_5678,
+                address_hex: "0x7ff612345678".into(),
+                module: Some("xcl-vk.exe".into()),
+                module_offset_hex: Some("0x45678".into()),
+            }],
+        };
+
+        let (_oom_rep, path) = rec.capture_and_write_oom(0x10, &raw_oom).unwrap();
+        assert!(path.is_file());
+        let loaded = report::load_oom_report(&path).unwrap();
+        assert_eq!(loaded.vk_result_name, "VK_ERROR_OUT_OF_DEVICE_MEMORY");
+        assert_eq!(loaded.heap_index, Some(1));
+        assert_eq!(loaded.win32_last_error, Some(1455));
+        assert_eq!(loaded.nt_last_status_hex.as_deref(), Some("0xc0000017"));
+        assert_eq!(loaded.total_live_allocs, 4);
+        let mt1 = loaded
+            .memory_types
+            .iter()
+            .find(|m| m.memory_type_index == 1)
+            .expect("mt 1 present");
+        assert_eq!(mt1.live_count, 3);
+        assert_eq!(mt1.total_allocs, 4);
+        assert_eq!(mt1.total_frees, 1);
+        assert_eq!(mt1.live_bytes, 64 * 1024 + 2 * 1024 * 1024 + 8 * 1024 * 1024);
+        assert_eq!(mt1.size_histogram.len(), 3);
+        let summary = format::format_oom_summary(&loaded);
+        assert!(summary.contains("VK_ERROR_OUT_OF_DEVICE_MEMORY"));
+        assert!(summary.contains("0xc0000017"));
+        assert!(summary.contains("xcl-vk.exe+0x45678"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sparse_bind_ring_captures_unbinds_timelines_and_bda_vas() {
+        let mut rec = FlightRecorder::new(RecorderConfig::default());
+        rec.register_device(DeviceMeta {
+            handle: 0x10,
+            name: "Test GPU".into(),
+            vendor_id: 0x10de,
+            device_id: 0x2c05,
+            driver_version: 1,
+            driver_info: "610.74".into(),
+            api_version: 0x0040_3000,
+            checkpoints_enabled: false,
+            device_fault_enabled: false,
+            memory_heaps: Vec::new(),
+            memory_types: Vec::new(),
+        });
+        rec.on_create_buffer(0x10, 0x777, 16 << 20, 0x80, 0x1, true);
+        rec.on_buffer_device_address(0x777, 0x1_0000_0000);
+        rec.set_debug_name(0x777, "sparse_heap_buf".into());
+
+        let qpc = rec.now_qpc();
+        rec.on_queue_bind_sparse(
+            0x10,
+            0x900,
+            0x555,
+            1,
+            2,
+            0,
+            0,
+            1,
+            vec![SparseSemaphoreOp {
+                semaphore: 0xA1,
+                semaphore_hex: "0xa1".into(),
+                timeline_value: Some(42),
+            }],
+            vec![SparseSemaphoreOp {
+                semaphore: 0xB2,
+                semaphore_hex: "0xb2".into(),
+                timeline_value: Some(43),
+            }],
+            vec![SparseBindEntrySample {
+                kind: "buffer".into(),
+                resource: 0x777,
+                resource_hex: "0x777".into(),
+                debug_name: None,
+                va_start: None,
+                va_start_hex: None,
+                resource_offset: 0x20000,
+                size: 0x10000,
+                memory: 0,
+                memory_hex: "0x0".into(),
+                memory_offset: 0,
+                is_unbind: true,
+            }],
+            -4,
+            qpc,
+            qpc + 100,
+        );
+
+        let report = rec.build_fault_report(
+            0x10,
+            "vkQueueBindSparse",
+            Some(0x900),
+            &RawDeviceFault::default(),
+            &[],
+        );
+        assert_eq!(report.trigger_api, "vkQueueBindSparse");
+        assert_eq!(report.stats.total_sparse_binds, 1);
+        assert_eq!(report.recent_sparse_binds.len(), 1);
+        let sb = &report.recent_sparse_binds[0];
+        assert_eq!(sb.buffer_bind_count, 2);
+        assert_eq!(sb.unbind_count, 1);
+        assert_eq!(sb.wait_semaphores[0].timeline_value, Some(42));
+        assert_eq!(sb.signal_semaphores[0].timeline_value, Some(43));
+        assert_eq!(sb.entries[0].va_start, Some(0x1_0002_0000));
+        assert_eq!(sb.entries[0].debug_name.as_deref(), Some("sparse_heap_buf"));
+        let summary = format::format_summary(&report);
+        assert!(summary.contains("RECENT SPARSE BINDS"));
+        assert!(summary.contains("va=0x100020000"));
     }
 }

@@ -899,6 +899,8 @@ pub fn run_bench(opts: &BenchOptions) -> Result<BenchReport> {
             delay_ms: 0,
             duration_ms: 0, // stopped explicitly via stop_flag after all passes finish
             pid: Some(std::process::id()),
+            follow_child: false,
+            exe_name: None,
             include_samples: opts.include_samples,
         };
         let sf = stop_flag.clone();

@@ -1,9 +1,11 @@
 //! `occam mem`: out-of-process, zero-suspend CPU and GPU (VidMm/DxgKrnl ETW) memory ground truth.
 
-use std::path::PathBuf;
-use std::time::Duration;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use clap::{Args, Subcommand};
+use serde::Serialize;
 use occam_mem::capture_join::join_capture;
 use occam_mem::diff::{diff_reports, format_diff_text, load_report_or_etl};
 use occam_mem::etw::{
@@ -22,7 +24,9 @@ use occam_mem::timeline::{
     LiveTimelineOptions, TimelineCutOptions, TimelineEventKind, TimelineFormatOptions, capture_live_timeline,
     format_capabilities_text, format_timeline_text, parse_timeline_etl_with_options, probe_etw_capabilities,
 };
-use occam_mem::win32::{InspectOptions, inspect_process, resolve_target_pid};
+use occam_mem::win32::{
+    ChildProcessGuard, InspectOptions, inspect_process, resolve_best_descendant, resolve_target_pid,
+};
 
 
 #[derive(Args)]
@@ -33,9 +37,15 @@ pub struct TargetArgs {
     /// Resolve target as the live child/descendant process of this parent PID (e.g. a launcher/runner PID); may be combined with --exe-name.
     #[arg(long, alias = "child-of")]
     pub pid_of_child: Option<u32>,
-    /// Resolve target by executable name (case-insensitive, with or without `.exe`); may be combined with --pid-of-child.
+    /// Resolve target by executable name (case-insensitive, with or without `.exe`); may be combined with --pid-of-child or `-- <APPLICATION>...`.
     #[arg(long, alias = "name")]
     pub exe_name: Option<String>,
+    /// Follow the GPU-active or heaviest child/descendant process (default ON when launching `-- <APPLICATION>...`, and auto-triggers if a child owns GPU VRAM).
+    #[arg(long, conflicts_with = "no_follow_child")]
+    pub follow_child: bool,
+    /// Disable automatic child-process following (inspect/trace the outer PID directly).
+    #[arg(long)]
+    pub no_follow_child: bool,
 }
 
 #[derive(Args)]
@@ -67,6 +77,18 @@ pub struct FilterArgs {
 pub struct InspectArgs {
     #[command(flatten)]
     target: TargetArgs,
+    /// Delay (ms) after launch/start before taking the snapshot (ignored if `--at-s` is provided).
+    #[arg(long, default_value_t = 0)]
+    delay_ms: u64,
+    /// Comma-separated snapshot timestamps in seconds from launch/start (e.g. `--at-s 64,130`).
+    #[arg(long, value_name = "T1,T2,...")]
+    at_s: Option<String>,
+    /// Optional output file or directory for the rendered report(s) (with `--at-s`, writes per-timestamp files + combined JSON/text).
+    #[arg(long, alias = "out")]
+    report_out: Option<PathBuf>,
+    /// When launching `-- <APPLICATION>...`, wait for the child to exit naturally instead of terminating it after the final snapshot.
+    #[arg(long)]
+    wait_exit: bool,
     /// Optional TSV mapping address ranges to owners: `start<TAB>end<TAB>owner` (or `start..end<TAB>owner`, `[start..end] -> owner`, or header `start<TAB>size<TAB>owner`); nested ranges allowed (innermost wins).
     #[arg(long)]
     labels: Option<PathBuf>,
@@ -81,13 +103,22 @@ pub struct InspectArgs {
     sample_step: u64,
     #[command(flatten)]
     filter: FilterArgs,
+    /// Optional command to launch and inspect (`-- <APPLICATION> [args...]`; auto-follows spawned GPU child).
+    #[arg(last = true)]
+    application: Vec<OsString>,
 }
 
 #[derive(Args)]
 pub struct TraceArgs {
     #[command(flatten)]
     target: TargetArgs,
-    /// Recording window in seconds.
+    /// Delay (ms) after launch/start before opening the trace window (ignored if `--at-s` is provided).
+    #[arg(long, default_value_t = 0)]
+    delay_ms: u64,
+    /// Comma-separated trace start timestamps in seconds from launch/start (e.g. `--at-s 64,130`).
+    #[arg(long, value_name = "T1,T2,...")]
+    at_s: Option<String>,
+    /// Recording window in seconds (per snapshot when `--at-s` is set).
     #[arg(long, default_value_t = 5.0)]
     duration: f64,
     /// Low-overhead mode: drops high-volume `Base` (per-draw/scheduler/VSync) and `GPUVA` steady-state events while still capturing full `CAPTURE_STATE` rundown for segments and live allocations.
@@ -102,6 +133,12 @@ pub struct TraceArgs {
     /// Keep the recorded .etl file on disk after parsing.
     #[arg(long)]
     keep_etl: bool,
+    /// Optional output file or directory for the rendered report(s) (with `--at-s`, writes per-timestamp files + combined report).
+    #[arg(long)]
+    report_out: Option<PathBuf>,
+    /// When launching `-- <APPLICATION>...`, wait for the child to exit naturally instead of terminating it after the final snapshot.
+    #[arg(long)]
+    wait_exit: bool,
     /// Optional TSV mapping address ranges to owners: `start<TAB>end<TAB>owner` (or `start..end<TAB>owner`, `[start..end] -> owner`, or header `start<TAB>size<TAB>owner`); nested ranges allowed (innermost wins).
     #[arg(long)]
     labels: Option<PathBuf>,
@@ -113,6 +150,9 @@ pub struct TraceArgs {
     sample_step: u64,
     #[command(flatten)]
     filter: FilterArgs,
+    /// Optional command to launch and trace (`-- <APPLICATION> [args...]`; auto-follows spawned GPU child).
+    #[arg(last = true)]
+    application: Vec<OsString>,
 }
 
 #[derive(Args)]
@@ -221,7 +261,7 @@ pub struct FlightArgs {
     /// Submit stall threshold in seconds (default 2.0): dumps ring on in-flight GPU stall or submit silence while process is alive.
     #[arg(long, default_value_t = 2.0)]
     stall_secs: f64,
-    /// Comma-separated trigger set (`all`, or subset of `removal,tdr,stall,exit`, e.g. `--on removal,tdr`).
+    /// Comma-separated trigger set (`all`, or subset of `removal,tdr,stall,exit,nonzero_exit`, e.g. `--on removal,tdr,nonzero_exit`).
     #[arg(long, default_value = "all")]
     on: String,
     /// Keep watching after a non-fatal dump (e.g. stall) until `--max-wait`, fatal removal/TDR, or exit (writes numbered files when `--out` is set).
@@ -230,9 +270,18 @@ pub struct FlightArgs {
     /// Optional maximum wall-clock seconds to stay armed before dumping cleanly.
     #[arg(long)]
     max_wait: Option<f64>,
-    /// Do not dump if the target process exits cleanly.
+    /// Dump when the target exits with a non-zero exit code (skipping clean exit code 0; default when launching `-- <APPLICATION>...`).
+    #[arg(long)]
+    dump_on_nonzero_exit: bool,
+    /// Do not dump if the target process exits cleanly (or at all unless `--dump-on-nonzero-exit` is set).
     #[arg(long)]
     no_dump_on_exit: bool,
+    /// Disable querying Windows System Event Log (`nvlddmkm` / `Display` / `DXGKrnl`) on fault/exit.
+    #[arg(long)]
+    no_event_log: bool,
+    /// Disable final Win32/D3DKMT lightweight memory snapshot on dump.
+    #[arg(long)]
+    no_final_mem: bool,
     /// Disable inline ETW stack capture.
     #[arg(long)]
     no_stacks: bool,
@@ -244,6 +293,9 @@ pub struct FlightArgs {
     out: Option<PathBuf>,
     #[command(flatten)]
     view: TimelineFilterArgs,
+    /// Optional bare command to launch with ZERO Vulkan layer and zero disk writes while armed (`-- <APPLICATION> [args...]`; auto-follows spawned child and dumps on TDR/removal/stall/non-zero exit).
+    #[arg(last = true)]
+    application: Vec<OsString>,
 }
 
 #[derive(Subcommand)]
@@ -316,99 +368,293 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
         MemCommand::Inspect(args) => {
             let InspectArgs {
                 target,
+                delay_ms,
+                at_s,
+                report_out,
+                wait_exit,
                 labels,
                 etl,
                 capture,
                 sample_step,
                 filter,
+                application,
             } = *args;
             let fmt_opts = build_format_options(&filter)?;
-            let pid = resolve_target_pid(target.pid, target.pid_of_child, target.exe_name.as_deref())?;
             let label_map = load_labels(labels.as_deref())?;
-            let mut etw_rep = etl.as_deref().map(|p| parse_etl(p, Some(pid))).transpose()?;
-            let win32 = match inspect_process(pid, InspectOptions { sample_step }) {
-                Ok(w) => Some(w),
-                Err(e) if etw_rep.is_some() => {
-                    if let Some(ref mut er) = etw_rep {
-                        er.warnings.push(format!(
-                            "Win32 process inspection unavailable ({e}); showing ETW adapter-wide / PID data only"
-                        ));
-                    }
-                    None
+            let schedule = build_snapshot_schedule(at_s.as_deref(), delay_ms)?;
+            let multi_mode = at_s.is_some();
+
+            let (mut child_guard, base_pid, launched) =
+                prepare_target_or_launch(&target, &application, !wait_exit)?;
+            let t0 = Instant::now();
+            let mut snapshots = Vec::with_capacity(schedule.len());
+            let mut run_warnings = Vec::new();
+            let mut child_exit_code: Option<i32> = None;
+
+            for (idx, &target_s) in schedule.iter().enumerate() {
+                if let Some(code) = wait_until_elapsed(t0, target_s, child_guard.as_mut())? {
+                    child_exit_code = Some(code);
+                    run_warnings.push(format!(
+                        "launched process exited early at t={:.2}s with exit_code={code} before snapshot #{} (target t={target_s:.1}s)",
+                        t0.elapsed().as_secs_f64(),
+                        idx + 1
+                    ));
+                    break;
                 }
-                Err(e) => return Err(e),
-            };
-            let cap_rep = capture
-                .as_deref()
-                .map(|p| join_capture(p, &label_map, etw_rep.as_ref()))
-                .transpose()?;
-            let rep = reconcile(win32, etw_rep, &label_map, cap_rep);
-            emit(&rep, Some(&label_map), &fmt_opts, filter.json)
+                let actual_s = t0.elapsed().as_secs_f64();
+                let (pid, followed_from, follow_note) =
+                    resolve_active_pid_for_snapshot(base_pid, &target, launched);
+
+                let mut etw_rep = etl.as_deref().map(|p| parse_etl(p, Some(pid))).transpose()?;
+                let win32 = match inspect_process(pid, InspectOptions { sample_step }) {
+                    Ok(w) => Some(w),
+                    Err(e) if etw_rep.is_some() => {
+                        if let Some(ref mut er) = etw_rep {
+                            er.warnings.push(format!(
+                                "Win32 process inspection unavailable ({e}); showing ETW adapter-wide / PID data only"
+                            ));
+                        }
+                        None
+                    }
+                    Err(e) => {
+                        if multi_mode && !snapshots.is_empty() {
+                            run_warnings.push(format!(
+                                "snapshot #{} @ t={target_s:.1}s failed (pid={pid}): {e}",
+                                idx + 1
+                            ));
+                            break;
+                        }
+                        return Err(e);
+                    }
+                };
+                let cap_rep = capture
+                    .as_deref()
+                    .map(|p| join_capture(p, &label_map, etw_rep.as_ref()))
+                    .transpose()?;
+                let mut rep = reconcile(win32, etw_rep, &label_map, cap_rep);
+                if let Some(note) = follow_note {
+                    rep.warnings.push(note);
+                }
+
+                if multi_mode
+                    && let Some(ref out_target) = report_out
+                {
+                    let per_file = stamped_report_path(out_target, target_s, filter.json);
+                    write_single_report(&per_file, &rep, Some(&label_map), &fmt_opts, filter.json)?;
+                }
+
+                snapshots.push(TimedSnapshot {
+                    index: idx,
+                    target_s,
+                    actual_s,
+                    pid,
+                    followed_from_pid: followed_from,
+                    report: rep,
+                });
+            }
+
+            if let Some(ref mut guard) = child_guard {
+                if wait_exit {
+                    if child_exit_code.is_none()
+                        && let Ok(st) = guard.wait()
+                    {
+                        child_exit_code = st.code();
+                    }
+                } else {
+                    if child_exit_code.is_none()
+                        && let Ok(Some(st)) = guard.try_wait()
+                    {
+                        child_exit_code = st.code();
+                    }
+                    guard.terminate_tree();
+                }
+            }
+
+            emit_snapshot_results(
+                snapshots,
+                multi_mode,
+                launched.then_some(base_pid),
+                child_exit_code,
+                run_warnings,
+                report_out.as_deref(),
+                Some(&label_map),
+                &fmt_opts,
+                filter.json,
+            )
         }
         MemCommand::Trace(args) => {
             let TraceArgs {
                 target,
+                delay_ms,
+                at_s,
                 duration,
                 allocs_only,
                 max_etl_mb,
                 out: etl_out,
                 keep_etl,
+                report_out,
+                wait_exit,
                 labels,
                 capture,
                 sample_step,
                 filter,
+                application,
             } = *args;
             let fmt_opts = build_format_options(&filter)?;
-            let pid = resolve_target_pid(target.pid, target.pid_of_child, target.exe_name.as_deref())?;
             let label_map = load_labels(labels.as_deref())?;
-            let is_temp = etl_out.is_none();
-            let etl_path = etl_out.unwrap_or_else(|| {
-                std::env::temp_dir().join(format!("occam_mem_{}_{}.etl", pid, std::process::id()))
-            });
-            let mut trace_opts = LiveTraceOptions::new(etl_path.clone());
-            trace_opts.max_file_mb = max_etl_mb.max(16);
-            if allocs_only {
-                trace_opts.dxgkrnl_keywords = DXGKRNL_KEYWORDS_ALLOCS_ONLY;
-            }
-            let mut sess = TraceSession::start(trace_opts)?;
-            let hf_enabled = sess.hard_fault_provider_enabled;
-            let mut extra_warnings = Vec::new();
+            let schedule = build_snapshot_schedule(at_s.as_deref(), delay_ms)?;
+            let multi_mode = at_s.is_some();
 
-            let dur_ms = (duration.max(0.1) * 1000.0) as u64;
-            std::thread::sleep(Duration::from_millis(dur_ms));
+            let (mut child_guard, base_pid, launched) =
+                prepare_target_or_launch(&target, &application, !wait_exit)?;
+            let t0 = Instant::now();
+            let mut snapshots = Vec::with_capacity(schedule.len());
+            let mut run_warnings = Vec::new();
+            let mut child_exit_code: Option<i32> = None;
 
-            // Take zero-suspend Win32 + D3DKMT snapshot while target is live; if the target is a
-            // protected process (e.g. dwm.exe -> Access Denied), still keep the ETW adapter-wide + PID report!
-            let win32 = match inspect_process(pid, InspectOptions { sample_step }) {
-                Ok(w) => Some(w),
-                Err(e) => {
-                    extra_warnings.push(format!(
-                        "Win32 process inspection unavailable ({e}); showing ETW adapter-wide / PID data only"
+            for (idx, &target_s) in schedule.iter().enumerate() {
+                if let Some(code) = wait_until_elapsed(t0, target_s, child_guard.as_mut())? {
+                    child_exit_code = Some(code);
+                    run_warnings.push(format!(
+                        "launched process exited early at t={:.2}s with exit_code={code} before trace #{} (target t={target_s:.1}s)",
+                        t0.elapsed().as_secs_f64(),
+                        idx + 1
                     ));
-                    None
+                    break;
                 }
-            };
-            sess.capture_state(DXGKRNL_KEYWORDS_DEFAULT);
-            std::thread::sleep(Duration::from_millis(150));
-            let stop_res = sess.stop_with_stats()?;
-            let mut warnings = stop_res.warnings;
-            warnings.extend(extra_warnings);
+                let actual_s = t0.elapsed().as_secs_f64();
+                let (mut pid, mut followed_from, mut follow_note) =
+                    resolve_active_pid_for_snapshot(base_pid, &target, launched);
 
-            let mut etw_rep = parse_etl(&stop_res.etl_path, Some(pid))?;
-            etw_rep.events_lost = stop_res.events_lost;
-            etw_rep.truncated_by_max_size = stop_res.truncated_by_max_size;
-            etw_rep.apply_live_session_metadata(hf_enabled, warnings);
+                let is_temp = etl_out.is_none();
+                let etl_path = match etl_out.as_ref() {
+                    Some(base) if multi_mode => stamped_etl_path(base, target_s),
+                    Some(base) => base.clone(),
+                    None => std::env::temp_dir().join(format!(
+                        "occam_mem_{}_{}_{}.etl",
+                        pid,
+                        std::process::id(),
+                        idx
+                    )),
+                };
+                let mut trace_opts = LiveTraceOptions::new(etl_path.clone());
+                trace_opts.max_file_mb = max_etl_mb.max(16);
+                if allocs_only {
+                    trace_opts.dxgkrnl_keywords = DXGKRNL_KEYWORDS_ALLOCS_ONLY;
+                }
+                let mut sess = TraceSession::start(trace_opts)?;
+                let hf_enabled = sess.hard_fault_provider_enabled;
+                let mut extra_warnings = Vec::new();
 
-            if is_temp && !keep_etl {
-                let _ = std::fs::remove_file(&stop_res.etl_path);
+                let dur_ms = (duration.max(0.1) * 1000.0) as u64;
+                let window_end = Instant::now() + Duration::from_millis(dur_ms);
+                while Instant::now() < window_end {
+                    let rem = window_end.saturating_duration_since(Instant::now());
+                    std::thread::sleep(rem.min(Duration::from_millis(50)));
+                    if let Some(ref mut g) = child_guard
+                        && let Ok(Some(st)) = g.try_wait()
+                    {
+                        child_exit_code = st.code();
+                        extra_warnings.push(format!(
+                            "launched process exited during trace window (exit_code={:?})",
+                            child_exit_code
+                        ));
+                        break;
+                    }
+                }
+
+                // Re-resolve at the end of the trace window in case the child spawned or initialized
+                // its GPU device during the window!
+                if !target.no_follow_child {
+                    let (pid2, f2, note2) =
+                        resolve_active_pid_for_snapshot(base_pid, &target, launched);
+                    if pid2 != pid {
+                        pid = pid2;
+                        followed_from = f2;
+                        follow_note = note2;
+                    }
+                }
+
+                // Take zero-suspend Win32 + D3DKMT snapshot while target is live; if the target is a
+                // protected process (e.g. dwm.exe -> Access Denied), still keep the ETW adapter-wide + PID report!
+                let win32 = match inspect_process(pid, InspectOptions { sample_step }) {
+                    Ok(w) => Some(w),
+                    Err(e) => {
+                        extra_warnings.push(format!(
+                            "Win32 process inspection unavailable ({e}); showing ETW adapter-wide / PID data only"
+                        ));
+                        None
+                    }
+                };
+                sess.capture_state(DXGKRNL_KEYWORDS_DEFAULT);
+                std::thread::sleep(Duration::from_millis(150));
+                let stop_res = sess.stop_with_stats()?;
+                let mut warnings = stop_res.warnings;
+                warnings.extend(extra_warnings);
+
+                let mut etw_rep = parse_etl(&stop_res.etl_path, Some(pid))?;
+                etw_rep.events_lost = stop_res.events_lost;
+                etw_rep.truncated_by_max_size = stop_res.truncated_by_max_size;
+                etw_rep.apply_live_session_metadata(hf_enabled, warnings);
+
+                if is_temp && !keep_etl {
+                    let _ = std::fs::remove_file(&stop_res.etl_path);
+                }
+
+                let cap_rep = capture
+                    .as_deref()
+                    .map(|p| join_capture(p, &label_map, Some(&etw_rep)))
+                    .transpose()?;
+                let mut rep = reconcile(win32, Some(etw_rep), &label_map, cap_rep);
+                if let Some(note) = follow_note {
+                    rep.warnings.push(note);
+                }
+
+                if multi_mode
+                    && let Some(ref out_target) = report_out
+                {
+                    let per_file = stamped_report_path(out_target, target_s, filter.json);
+                    write_single_report(&per_file, &rep, Some(&label_map), &fmt_opts, filter.json)?;
+                }
+
+                snapshots.push(TimedSnapshot {
+                    index: idx,
+                    target_s,
+                    actual_s,
+                    pid,
+                    followed_from_pid: followed_from,
+                    report: rep,
+                });
             }
 
-            let cap_rep = capture
-                .as_deref()
-                .map(|p| join_capture(p, &label_map, Some(&etw_rep)))
-                .transpose()?;
-            let rep = reconcile(win32, Some(etw_rep), &label_map, cap_rep);
-            emit(&rep, Some(&label_map), &fmt_opts, filter.json)
+            if let Some(ref mut guard) = child_guard {
+                if wait_exit {
+                    if child_exit_code.is_none()
+                        && let Ok(st) = guard.wait()
+                    {
+                        child_exit_code = st.code();
+                    }
+                } else {
+                    if child_exit_code.is_none()
+                        && let Ok(Some(st)) = guard.try_wait()
+                    {
+                        child_exit_code = st.code();
+                    }
+                    guard.terminate_tree();
+                }
+            }
+
+            emit_snapshot_results(
+                snapshots,
+                multi_mode,
+                launched.then_some(base_pid),
+                child_exit_code,
+                run_warnings,
+                report_out.as_deref(),
+                Some(&label_map),
+                &fmt_opts,
+                filter.json,
+            )
         }
         MemCommand::Etl(args) => {
             let EtlArgs {
@@ -531,11 +777,8 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
             Ok(())
         }
         MemCommand::Flight(args) => {
-            let pid = resolve_target_pid(
-                args.target.pid,
-                args.target.pid_of_child,
-                args.target.exe_name.as_deref(),
-            )?;
+            let (mut child_guard, pid, launched) =
+                prepare_target_or_launch(&args.target, &args.application, true)?;
             let kind_filter = args
                 .view
                 .kind
@@ -554,6 +797,19 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
             let rearm = args.rearm;
             let out_base = args.out.clone();
             let as_json = args.view.json;
+
+            let follow_child = !args.target.no_follow_child
+                && (launched || args.target.follow_child || args.target.pid_of_child.is_some());
+            // When launching `-- <cmd>` or explicitly passing `--dump-on-nonzero-exit`:
+            // dump on non-zero exit (and skip noisy clean exit 0), unless `--no-dump-on-exit` was set.
+            let (dump_on_exit, dump_on_nonzero_exit) = if args.dump_on_nonzero_exit {
+                (false, true)
+            } else if launched {
+                (false, !args.no_dump_on_exit)
+            } else {
+                (!args.no_dump_on_exit, !args.no_dump_on_exit)
+            };
+
             let dumps = run_flight_recorder_with_callback(
                 FlightRecorderOptions {
                     pid,
@@ -562,7 +818,12 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                     triggers,
                     rearm,
                     max_wait_secs: args.max_wait,
-                    dump_on_exit: !args.no_dump_on_exit,
+                    dump_on_exit,
+                    dump_on_nonzero_exit,
+                    follow_child,
+                    exe_name: args.target.exe_name.clone(),
+                    capture_event_log: !args.no_event_log,
+                    capture_final_memory: !args.no_final_mem,
                     enable_stacks: !args.no_stacks,
                     max_ring_events: args.max_ring_events,
                 },
@@ -593,7 +854,7 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                         std::fs::write(&dest, &rendered)
                             .map_err(|e| format!("write flight report {}: {e}", dest.display()))?;
                         println!(
-                            "flight dump #{dump_idx} written to {} (trigger={:?}, events={}, retained_secs={:.2})",
+                            "flight dump #{dump_idx} written to {} (trigger={:?}, events={}, retained_secs={:.2}, evlog={})",
                             dest.display(),
                             rep.flight_trigger.as_ref().map(|t| t.reason.as_str()),
                             rep.target_events,
@@ -601,6 +862,7 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                                 .as_ref()
                                 .map(|t| t.retained_secs)
                                 .unwrap_or(rep.duration_ms / 1000.0),
+                            rep.event_log_errors.len(),
                         );
                     } else {
                         println!("{rendered}");
@@ -608,6 +870,9 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                     Ok(())
                 },
             )?;
+            if let Some(ref mut guard) = child_guard {
+                guard.terminate_tree();
+            }
             if dumps == 0 {
                 println!(
                     "flight recorder exited cleanly without firing any configured trigger (--on={})",
@@ -719,4 +984,280 @@ fn emit(
         println!("{}", format_text_with_options(rep, labels, opts));
     }
     Ok(())
+}
+
+#[derive(Serialize)]
+struct TimedSnapshot {
+    index: usize,
+    target_s: f64,
+    actual_s: f64,
+    pid: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    followed_from_pid: Option<u32>,
+    report: occam_mem::reconcile::MemReport,
+}
+
+#[derive(Serialize)]
+struct MultiSnapshotReport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    launched_pid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    child_exit_code: Option<i32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    warnings: Vec<String>,
+    snapshots: Vec<TimedSnapshot>,
+}
+
+fn parse_at_s_schedule(spec: &str) -> Result<Vec<f64>, String> {
+    let mut times = Vec::new();
+    for raw in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let trimmed = raw.strip_suffix('s').or_else(|| raw.strip_suffix('S')).unwrap_or(raw);
+        let t: f64 = trimmed
+            .parse()
+            .map_err(|e| format!("invalid --at-s value {raw:?}: {e}"))?;
+        if !t.is_finite() || t < 0.0 {
+            return Err(format!("invalid negative/non-finite --at-s value {raw:?}"));
+        }
+        times.push(t);
+    }
+    if times.is_empty() {
+        return Err("--at-s must specify at least one timestamp in seconds (e.g. --at-s 64,130)".into());
+    }
+    times.sort_by(|a, b| a.total_cmp(b));
+    Ok(times)
+}
+
+fn build_snapshot_schedule(at_s: Option<&str>, delay_ms: u64) -> Result<Vec<f64>, String> {
+    if let Some(spec) = at_s {
+        parse_at_s_schedule(spec)
+    } else {
+        Ok(vec![delay_ms as f64 / 1000.0])
+    }
+}
+
+fn prepare_target_or_launch(
+    target: &TargetArgs,
+    application: &[OsString],
+    kill_on_drop: bool,
+) -> Result<(Option<ChildProcessGuard>, u32, bool), String> {
+    if !application.is_empty() {
+        if target.pid.is_some() || target.pid_of_child.is_some() {
+            return Err("cannot combine --pid or --pid-of-child with `-- <APPLICATION>...`".into());
+        }
+        let guard = ChildProcessGuard::spawn(application, kill_on_drop)?;
+        let pid = guard.pid();
+        Ok((Some(guard), pid, true))
+    } else {
+        let pid = resolve_target_pid(target.pid, target.pid_of_child, target.exe_name.as_deref())?;
+        Ok((None, pid, false))
+    }
+}
+
+fn wait_until_elapsed(
+    t0: Instant,
+    target_s: f64,
+    mut child: Option<&mut ChildProcessGuard>,
+) -> Result<Option<i32>, String> {
+    let target_dur = Duration::from_secs_f64(target_s.max(0.0));
+    while t0.elapsed() < target_dur {
+        if let Some(ref mut g) = child
+            && let Some(st) = g.try_wait()?
+        {
+            return Ok(Some(st.code().unwrap_or(-1)));
+        }
+        let rem = target_dur.saturating_sub(t0.elapsed());
+        std::thread::sleep(rem.min(Duration::from_millis(50)));
+    }
+    if let Some(ref mut g) = child
+        && let Some(st) = g.try_wait()?
+    {
+        return Ok(Some(st.code().unwrap_or(-1)));
+    }
+    Ok(None)
+}
+
+fn resolve_active_pid_for_snapshot(
+    base_pid: u32,
+    target: &TargetArgs,
+    launched: bool,
+) -> (u32, Option<u32>, Option<String>) {
+    if target.no_follow_child {
+        return (base_pid, None, None);
+    }
+    let prefer_child = launched || target.follow_child;
+    let res = resolve_best_descendant(base_pid, target.exe_name.as_deref(), prefer_child);
+    if res.followed {
+        let exe = res.exe_name.as_deref().unwrap_or("?");
+        let vram_mib = (res.d3dkmt_local_bytes + res.d3dkmt_non_local_bytes) as f64 / (1024.0 * 1024.0);
+        let note = format!(
+            "auto-followed child pid={} ({exe}, D3DKMT={vram_mib:.1} MiB) from outer pid={base_pid} (pass --no-follow-child to target outer pid)",
+            res.pid
+        );
+        (res.pid, Some(base_pid), Some(note))
+    } else {
+        (base_pid, None, None)
+    }
+}
+
+fn fmt_time_tag(t_s: f64) -> String {
+    if (t_s - t_s.round()).abs() < 1e-6 {
+        format!("t{}s", t_s.round() as u64)
+    } else {
+        format!("t{:.1}s", t_s).replace('.', "p")
+    }
+}
+
+fn stamped_etl_path(base: &Path, t_s: f64) -> PathBuf {
+    let tag = fmt_time_tag(t_s);
+    if base.is_dir() {
+        return base.join(format!("trace_{tag}.etl"));
+    }
+    let stem = base.file_stem().and_then(|s| s.to_str()).unwrap_or("trace");
+    let ext = base.extension().and_then(|s| s.to_str()).unwrap_or("etl");
+    base.with_file_name(format!("{stem}.{tag}.{ext}"))
+}
+
+fn stamped_report_path(base: &Path, t_s: f64, json: bool) -> PathBuf {
+    let tag = fmt_time_tag(t_s);
+    let default_ext = if json { "json" } else { "txt" };
+    if base.is_dir() || base.to_string_lossy().ends_with(['\\', '/']) {
+        return base.join(format!("snapshot_{tag}.{default_ext}"));
+    }
+    let stem = base.file_stem().and_then(|s| s.to_str()).unwrap_or("snapshot");
+    let ext = base.extension().and_then(|s| s.to_str()).unwrap_or(default_ext);
+    base.with_file_name(format!("{stem}.{tag}.{ext}"))
+}
+
+fn write_single_report(
+    dest: &Path,
+    rep: &occam_mem::reconcile::MemReport,
+    labels: Option<&LabelMap>,
+    opts: &FormatOptions,
+    json: bool,
+) -> Result<(), String> {
+    if let Some(parent) = dest.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let rendered = if json {
+        serde_json::to_string_pretty(rep).map_err(|e| format!("serialize report: {e}"))?
+    } else {
+        format_text_with_options(rep, labels, opts)
+    };
+    std::fs::write(dest, rendered).map_err(|e| format!("write {}: {e}", dest.display()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_snapshot_results(
+    snapshots: Vec<TimedSnapshot>,
+    multi_mode: bool,
+    launched_pid: Option<u32>,
+    child_exit_code: Option<i32>,
+    warnings: Vec<String>,
+    report_out: Option<&Path>,
+    labels: Option<&LabelMap>,
+    opts: &FormatOptions,
+    json: bool,
+) -> Result<(), String> {
+    if !multi_mode {
+        if let Some(only) = snapshots.into_iter().next() {
+            if let Some(dest) = report_out {
+                write_single_report(dest, &only.report, labels, opts, json)?;
+            }
+            return emit(&only.report, labels, opts, json);
+        }
+        return Err(warnings
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| "no snapshot captured".into()));
+    }
+
+    if json {
+        let combined = MultiSnapshotReport {
+            launched_pid,
+            child_exit_code,
+            warnings,
+            snapshots,
+        };
+        let rendered = serde_json::to_string_pretty(&combined)
+            .map_err(|e| format!("serialize multi-snapshot report: {e}"))?;
+        if let Some(out_target) = report_out {
+            let dest = if out_target.is_dir() || out_target.to_string_lossy().ends_with(['\\', '/']) {
+                out_target.join("snapshots.json")
+            } else {
+                out_target.to_path_buf()
+            };
+            if let Some(parent) = dest.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            std::fs::write(&dest, &rendered).map_err(|e| format!("write {}: {e}", dest.display()))?;
+        }
+        println!("{rendered}");
+    } else {
+        let mut combined_txt = String::new();
+        use std::fmt::Write;
+        for w in &warnings {
+            let _ = writeln!(combined_txt, "WARN {w}");
+        }
+        for snap in &snapshots {
+            let follow = snap
+                .followed_from_pid
+                .map(|p| format!(", followed_from={p}"))
+                .unwrap_or_default();
+            let _ = writeln!(
+                combined_txt,
+                "=== SNAPSHOT #{} @ t={:.1}s (actual={:.2}s, pid={}{follow}) ===",
+                snap.index + 1,
+                snap.target_s,
+                snap.actual_s,
+                snap.pid,
+            );
+            combined_txt.push_str(&format_text_with_options(&snap.report, labels, opts));
+            combined_txt.push('\n');
+        }
+        if let Some(out_target) = report_out {
+            let dest = if out_target.is_dir() || out_target.to_string_lossy().ends_with(['\\', '/']) {
+                out_target.join("snapshots.txt")
+            } else {
+                out_target.to_path_buf()
+            };
+            if let Some(parent) = dest.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            std::fs::write(&dest, &combined_txt)
+                .map_err(|e| format!("write {}: {e}", dest.display()))?;
+        }
+        print!("{combined_txt}");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_at_s_schedule_sorted() {
+        assert_eq!(parse_at_s_schedule("130, 64, 1.5s").unwrap(), vec![1.5, 64.0, 130.0]);
+        assert!(parse_at_s_schedule("").is_err());
+        assert!(parse_at_s_schedule("-5").is_err());
+        assert!(parse_at_s_schedule("abc").is_err());
+    }
+
+    #[test]
+    fn stamps_paths_cleanly() {
+        assert_eq!(
+            stamped_report_path(Path::new("out/snap.json"), 64.0, true),
+            PathBuf::from("out/snap.t64s.json")
+        );
+        assert_eq!(
+            stamped_etl_path(Path::new("out/mem.etl"), 1.5),
+            PathBuf::from("out/mem.t1p5s.etl")
+        );
+    }
 }

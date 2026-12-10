@@ -11,10 +11,11 @@
 use crate::{command_dispatch, device_dispatch, next_device_proc, next_instance_proc, queue_dispatch};
 use ash::vk::{self, Handle};
 use occam_fault::{
-    encode_checkpoint_marker, format::format_summary,
+    encode_checkpoint_marker, format::{format_oom_summary, format_summary},
     report::{
-        RawDeviceFault, RawFaultAddress, RawFaultVendorInfo, RawQueueCheckpoint,
-        RawQueueCheckpoints,
+        CallerStackFrame, MemoryHeapMeta, MemoryTypeMeta, RawDeviceFault, RawFaultAddress,
+        RawFaultVendorInfo, RawHeapBudget, RawOomInfo, RawQueueCheckpoint, RawQueueCheckpoints,
+        SparseBindEntrySample, SparseSemaphoreOp, vk_memory_property_names,
     },
     DeviceMeta, FlightRecorder, OpKind, QueueMeta, RecorderConfig, ShaderKind,
 };
@@ -84,17 +85,145 @@ pub struct CachedHotFns {
 }
 
 pub struct DeviceFaultCtx {
+    pub physical_device: vk::PhysicalDevice,
     pub checkpoints_enabled: bool,
     pub device_fault_enabled: bool,
+    pub memory_budget_supported: bool,
     pub cmd_set_checkpoint_nv: Option<vk::PFN_vkCmdSetCheckpointNV>,
     pub get_queue_checkpoint_data2_nv: Option<vk::PFN_vkGetQueueCheckpointData2NV>,
     pub get_queue_checkpoint_data_nv: Option<vk::PFN_vkGetQueueCheckpointDataNV>,
     pub get_device_fault_info_ext: Option<vk::PFN_vkGetDeviceFaultInfoEXT>,
+    pub get_physical_device_memory_properties2:
+        Option<vk::PFN_vkGetPhysicalDeviceMemoryProperties2>,
     pub fns: CachedHotFns,
     pub queue_family_checkpoint_masks: Vec<u64>,
     pub cmd_checkpoint_allowed: RwLock<HashMap<u64, bool>>,
     pub pool_families: Mutex<HashMap<u64, u32>>,
     pub fault_captured: AtomicBool,
+    pub oom_reported: AtomicBool,
+}
+
+#[cfg(windows)]
+type PfnRtlGetLastNtStatus = unsafe extern "system" fn() -> i32;
+
+/// Resolve and cache `ntdll!RtlGetLastNtStatus` once during device init so reading it right
+/// after `vkAllocateMemory` fails NEVER invokes `GetProcAddress` or clobbers TEB `LastStatusValue`.
+#[cfg(windows)]
+fn init_and_get_rtl_last_nt_status() -> Option<PfnRtlGetLastNtStatus> {
+    static FN: OnceLock<Option<PfnRtlGetLastNtStatus>> = OnceLock::new();
+    *FN.get_or_init(|| unsafe {
+        unsafe extern "system" {
+            fn GetModuleHandleA(lp_module_name: *const c_char) -> *mut c_void;
+            fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const c_char) -> *const c_void;
+        }
+        let ntdll = GetModuleHandleA(c"ntdll.dll".as_ptr());
+        if ntdll.is_null() {
+            return None;
+        }
+        let sym = GetProcAddress(ntdll, c"RtlGetLastNtStatus".as_ptr());
+        if sym.is_null() {
+            None
+        } else {
+            Some(std::mem::transmute::<*const c_void, PfnRtlGetLastNtStatus>(sym))
+        }
+    })
+}
+
+/// Immediately read Win32 `GetLastError()` and `ntdll!RtlGetLastNtStatus()` before any other
+/// OS/allocator call can overwrite thread-local error state.
+#[cfg(windows)]
+#[inline]
+fn capture_os_last_errors_immediately() -> (Option<u32>, Option<u32>) {
+    unsafe extern "system" {
+        fn GetLastError() -> u32;
+    }
+    let gle = unsafe { GetLastError() };
+    let nt = init_and_get_rtl_last_nt_status().map(|f| unsafe { f() as u32 });
+    (Some(gle), nt)
+}
+
+#[cfg(not(windows))]
+#[inline]
+fn capture_os_last_errors_immediately() -> (Option<u32>, Option<u32>) {
+    (None, None)
+}
+
+/// Capture up to 24 host caller frames with `module+0xRVA` resolution (zero dbghelp/symbol hang).
+#[cfg(windows)]
+fn capture_caller_stack(skip_frames: u32) -> Vec<CallerStackFrame> {
+    unsafe extern "system" {
+        fn RtlCaptureStackBackTrace(
+            frames_to_skip: u32,
+            frames_to_capture: u32,
+            back_trace: *mut *mut c_void,
+            back_trace_hash: *mut u32,
+        ) -> u16;
+        fn GetModuleHandleExW(
+            dw_flags: u32,
+            lp_module_name: *const u16,
+            ph_module: *mut *mut c_void,
+        ) -> i32;
+        fn GetModuleFileNameW(h_module: *mut c_void, lp_filename: *mut u16, n_size: u32) -> u32;
+    }
+    const GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT: u32 = 0x0000_0002;
+    const GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS: u32 = 0x0000_0004;
+
+    let mut raw: [*mut c_void; 24] = [std::ptr::null_mut(); 24];
+    let n = unsafe {
+        RtlCaptureStackBackTrace(
+            skip_frames,
+            raw.len() as u32,
+            raw.as_mut_ptr(),
+            std::ptr::null_mut(),
+        )
+    } as usize;
+
+    let mut out = Vec::with_capacity(n);
+    let mut name_buf = [0u16; 512];
+    for &ptr in &raw[..n] {
+        let addr = ptr as usize as u64;
+        let mut hmod: *mut c_void = std::ptr::null_mut();
+        let (module, module_offset_hex) = unsafe {
+            if GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                    | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                ptr.cast::<u16>(),
+                &mut hmod,
+            ) != 0
+                && !hmod.is_null()
+            {
+                let base = hmod as usize as u64;
+                let len = GetModuleFileNameW(hmod, name_buf.as_mut_ptr(), name_buf.len() as u32)
+                    as usize;
+                let full = if len > 0 {
+                    String::from_utf16_lossy(&name_buf[..len.min(name_buf.len())])
+                } else {
+                    String::new()
+                };
+                let basename = std::path::Path::new(&full)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .map(str::to_owned)
+                    .filter(|s| !s.is_empty());
+                let off = addr.saturating_sub(base);
+                (basename, Some(format!("0x{off:x}")))
+            } else {
+                (None, None)
+            }
+        };
+        out.push(CallerStackFrame {
+            address: addr,
+            address_hex: format!("0x{addr:x}"),
+            module,
+            module_offset_hex,
+        });
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn capture_caller_stack(_skip_frames: u32) -> Vec<CallerStackFrame> {
+    Vec::new()
 }
 
 fn device_ctxs_lock() -> &'static RwLock<HashMap<u64, Arc<DeviceFaultCtx>>> {
@@ -121,6 +250,7 @@ pub struct PreparedDeviceCreate {
     pub fault_features: Option<vk::PhysicalDeviceFaultFeaturesEXT<'static>>,
     pub checkpoints_enabled: bool,
     pub device_fault_enabled: bool,
+    pub memory_budget_supported: bool,
     pub queue_family_checkpoint_masks: Vec<u64>,
 }
 
@@ -258,11 +388,19 @@ pub unsafe fn prepare_device_create(
         }
     }
 
+    // Auto-enable VK_EXT_memory_budget if supported so OOM reports always include live heap usage/budget.
+    let budget_ext = c"VK_EXT_memory_budget";
+    let memory_budget_supported = has_avail(budget_ext);
+    if memory_budget_supported && !already_requested(&extensions, budget_ext) {
+        extensions.push(budget_ext.as_ptr());
+    }
+
     PreparedDeviceCreate {
         extensions,
         fault_features,
         checkpoints_enabled,
         device_fault_enabled,
+        memory_budget_supported,
         queue_family_checkpoint_masks,
     }
 }
@@ -372,18 +510,66 @@ pub unsafe fn on_device_created(
         acquire_next_image2_khr: load(c"vkAcquireNextImage2KHR").map(|f| std::mem::transmute(f)),
     };
 
+    #[cfg(windows)]
+    let _ = init_and_get_rtl_last_nt_status();
+
+    let get_physical_device_memory_properties2: Option<
+        vk::PFN_vkGetPhysicalDeviceMemoryProperties2,
+    > = next_instance_proc(
+        dispatch.instance.handle(),
+        c"vkGetPhysicalDeviceMemoryProperties2",
+    )
+    .or_else(|| {
+        next_instance_proc(
+            dispatch.instance.handle(),
+            c"vkGetPhysicalDeviceMemoryProperties2KHR",
+        )
+    })
+    .map(|f| std::mem::transmute(f));
+
+    let mem_props = dispatch
+        .instance
+        .get_physical_device_memory_properties(dispatch.physical_device);
+    let memory_heaps: Vec<MemoryHeapMeta> = mem_props.memory_heaps
+        [..mem_props.memory_heap_count as usize]
+        .iter()
+        .enumerate()
+        .map(|(idx, h)| MemoryHeapMeta {
+            heap_index: idx as u32,
+            size: h.size,
+            flags: h.flags.as_raw(),
+            device_local: h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL),
+        })
+        .collect();
+    let memory_types: Vec<MemoryTypeMeta> = mem_props.memory_types
+        [..mem_props.memory_type_count as usize]
+        .iter()
+        .enumerate()
+        .map(|(idx, mt)| MemoryTypeMeta {
+            memory_type_index: idx as u32,
+            heap_index: mt.heap_index,
+            property_flags_raw: mt.property_flags.as_raw(),
+            property_flags: vk_memory_property_names(mt.property_flags.as_raw()),
+        })
+        .collect();
+
     let ctx = Arc::new(DeviceFaultCtx {
+        physical_device: dispatch.physical_device,
         checkpoints_enabled: prepared.checkpoints_enabled && cmd_set_checkpoint_nv.is_some(),
         device_fault_enabled: prepared.device_fault_enabled && get_device_fault_info_ext.is_some(),
+        memory_budget_supported: prepared.memory_budget_supported
+            && get_physical_device_memory_properties2.is_some(),
         cmd_set_checkpoint_nv,
         get_queue_checkpoint_data2_nv,
         get_queue_checkpoint_data_nv,
         get_device_fault_info_ext,
+        get_physical_device_memory_properties2,
         fns,
         queue_family_checkpoint_masks: prepared.queue_family_checkpoint_masks.clone(),
         cmd_checkpoint_allowed: RwLock::new(HashMap::new()),
         pool_families: Mutex::new(HashMap::new()),
         fault_captured: AtomicBool::new(false),
+        oom_reported: AtomicBool::new(false),
     });
 
     recorder().register_device(DeviceMeta {
@@ -396,6 +582,8 @@ pub unsafe fn on_device_created(
         api_version: props.api_version,
         checkpoints_enabled: ctx.checkpoints_enabled,
         device_fault_enabled: ctx.device_fault_enabled,
+        memory_heaps,
+        memory_types,
     });
     device_ctxs_write().insert(device.as_raw(), ctx);
 }
@@ -699,6 +887,118 @@ unsafe extern "system" fn fg_vkCreateCommandPool(
     r
 }
 
+unsafe fn on_allocate_memory_oom(
+    device: vk::Device,
+    result: vk::Result,
+    info: *const vk::MemoryAllocateInfo<'_>,
+    win32_last_error: Option<u32>,
+    nt_last_status: Option<u32>,
+) {
+    let caller_stack = capture_caller_stack(2);
+    let (allocation_size, memory_type_index, allocate_flags, dedicated_buffer, dedicated_image) =
+        if !info.is_null() {
+            let i = &*info;
+            let mut alloc_flags = None;
+            let mut ded_buf = None;
+            let mut ded_img = None;
+            let mut p = i.p_next;
+            let mut hops = 0usize;
+            while !p.is_null() && hops < 64 {
+                let base = &*p.cast::<vk::BaseInStructure<'_>>();
+                if base.s_type == vk::StructureType::MEMORY_ALLOCATE_FLAGS_INFO {
+                    let f = &*p.cast::<vk::MemoryAllocateFlagsInfo<'_>>();
+                    alloc_flags = Some(f.flags.as_raw());
+                } else if base.s_type == vk::StructureType::MEMORY_DEDICATED_ALLOCATE_INFO {
+                    let d = &*p.cast::<vk::MemoryDedicatedAllocateInfo<'_>>();
+                    if d.buffer != vk::Buffer::null() {
+                        ded_buf = Some(d.buffer.as_raw());
+                    }
+                    if d.image != vk::Image::null() {
+                        ded_img = Some(d.image.as_raw());
+                    }
+                }
+                p = base.p_next.cast();
+                hops += 1;
+            }
+            (i.allocation_size, i.memory_type_index, alloc_flags, ded_buf, ded_img)
+        } else {
+            (0, 0, None, None, None)
+        };
+
+    // Query live VK_EXT_memory_budget usage/budget per heap right at OOM time.
+    let mut heap_budgets = Vec::new();
+    if let Some(ctx) = get_device_ctx(device) {
+        if let Some(get_mp2) = ctx.get_physical_device_memory_properties2 {
+            let mut budget_props = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
+            let mut mp2 = vk::PhysicalDeviceMemoryProperties2::default();
+            if ctx.memory_budget_supported {
+                mp2.p_next =
+                    (&mut budget_props as *mut vk::PhysicalDeviceMemoryBudgetPropertiesEXT<'_>)
+                        .cast();
+            }
+            get_mp2(ctx.physical_device, &mut mp2);
+            let count = mp2.memory_properties.memory_heap_count as usize;
+            for idx in 0..count {
+                let h = mp2.memory_properties.memory_heaps[idx];
+                heap_budgets.push(RawHeapBudget {
+                    heap_index: idx as u32,
+                    size: h.size,
+                    device_local: h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL),
+                    budget_queried: ctx.memory_budget_supported,
+                    usage: ctx
+                        .memory_budget_supported
+                        .then_some(budget_props.heap_usage[idx]),
+                    budget: ctx
+                        .memory_budget_supported
+                        .then_some(budget_props.heap_budget[idx]),
+                });
+            }
+        } else if let Some(dispatch) = device_dispatch(device) {
+            let mp = dispatch
+                .instance
+                .get_physical_device_memory_properties(ctx.physical_device);
+            for idx in 0..mp.memory_heap_count as usize {
+                let h = mp.memory_heaps[idx];
+                heap_budgets.push(RawHeapBudget {
+                    heap_index: idx as u32,
+                    size: h.size,
+                    device_local: h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL),
+                    budget_queried: false,
+                    usage: None,
+                    budget: None,
+                });
+            }
+        }
+    }
+
+    let raw = RawOomInfo {
+        vk_result: result.as_raw(),
+        allocation_size,
+        memory_type_index,
+        allocate_flags,
+        dedicated_buffer,
+        dedicated_image,
+        win32_last_error,
+        nt_last_status,
+        heap_budgets,
+        caller_stack,
+    };
+
+    let first_oom = get_device_ctx(device)
+        .map(|ctx| !ctx.oom_reported.swap(true, Ordering::SeqCst))
+        .unwrap_or(true);
+    let mut rec = recorder();
+    if first_oom {
+        if let Ok((report, path)) = rec.capture_and_write_oom(device.as_raw(), &raw) {
+            eprintln!("occam-fault: wrote {}", path.display());
+            eprint!("{}", format_oom_summary(&report));
+        }
+    } else {
+        // Record subsequent OOMs into recorder.oom_events without spamming disk/stderr.
+        let _ = rec.build_oom_report(device.as_raw(), &raw);
+    }
+}
+
 unsafe extern "system" fn fg_vkAllocateMemory(
     device: vk::Device,
     info: *const vk::MemoryAllocateInfo<'_>,
@@ -717,6 +1017,12 @@ unsafe extern "system" fn fg_vkAllocateMemory(
             i.allocation_size,
             i.memory_type_index,
         );
+    } else if r == vk::Result::ERROR_OUT_OF_DEVICE_MEMORY
+        || r == vk::Result::ERROR_OUT_OF_HOST_MEMORY
+    {
+        // Capture GetLastError() + RtlGetLastNtStatus() IMMEDIATELY before any other OS/allocator call!
+        let (win32_err, nt_status) = capture_os_last_errors_immediately();
+        on_allocate_memory_oom(device, r, info, win32_err, nt_status);
     }
     r
 }
@@ -2389,40 +2695,234 @@ unsafe extern "system" fn fg_vkQueueBindSparse(
     let Some(d) = queue_dispatch(queue) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
+    let enter_qpc = occam_fault::qpc_now();
     let r = (d.table.fp_v1_0().queue_bind_sparse)(queue, count, infos, fence);
-    if r == vk::Result::SUCCESS || r == vk::Result::ERROR_DEVICE_LOST {
-        let mut rec = recorder();
-        for batch in slice(infos, count) {
-            for bb in slice(batch.p_buffer_binds, batch.buffer_bind_count) {
-                for b in slice(bb.p_binds, bb.bind_count) {
-                    rec.on_sparse_buffer_bind(
-                        queue.as_raw(),
-                        bb.buffer.as_raw(),
-                        b.resource_offset,
-                        b.size,
-                        b.memory.as_raw(),
-                        b.memory_offset,
-                        b.flags.as_raw(),
-                    );
+    let exit_qpc = occam_fault::qpc_now();
+
+    const MAX_ENTRY_SAMPLES: usize = 8;
+    let mut buffer_bind_count: u32 = 0;
+    let mut image_opaque_bind_count: u32 = 0;
+    let mut image_bind_count: u32 = 0;
+    let mut unbind_count: u32 = 0;
+    let mut wait_semaphores: Vec<SparseSemaphoreOp> = Vec::new();
+    let mut signal_semaphores: Vec<SparseSemaphoreOp> = Vec::new();
+    let mut unbind_samples: Vec<SparseBindEntrySample> = Vec::new();
+    let mut bind_samples: Vec<SparseBindEntrySample> = Vec::new();
+
+    for batch in slice(infos, count) {
+        // Check pNext chain for VkTimelineSemaphoreSubmitInfo.
+        let mut wait_vals: &[u64] = &[];
+        let mut sig_vals: &[u64] = &[];
+        let mut p = batch.p_next;
+        let mut hops = 0usize;
+        while !p.is_null() && hops < 64 {
+            let base = &*p.cast::<vk::BaseInStructure<'_>>();
+            if base.s_type == vk::StructureType::TIMELINE_SEMAPHORE_SUBMIT_INFO {
+                let ts = &*p.cast::<vk::TimelineSemaphoreSubmitInfo<'_>>();
+                wait_vals = slice(ts.p_wait_semaphore_values, ts.wait_semaphore_value_count);
+                sig_vals = slice(
+                    ts.p_signal_semaphore_values,
+                    ts.signal_semaphore_value_count,
+                );
+                break;
+            }
+            p = base.p_next.cast();
+            hops += 1;
+        }
+        for (i, sem) in slice(batch.p_wait_semaphores, batch.wait_semaphore_count)
+            .iter()
+            .enumerate()
+        {
+            if wait_semaphores.len() < 16 {
+                let raw = sem.as_raw();
+                wait_semaphores.push(SparseSemaphoreOp {
+                    semaphore: raw,
+                    semaphore_hex: format!("0x{raw:x}"),
+                    timeline_value: wait_vals.get(i).copied(),
+                });
+            }
+        }
+        for (i, sem) in slice(batch.p_signal_semaphores, batch.signal_semaphore_count)
+            .iter()
+            .enumerate()
+        {
+            if signal_semaphores.len() < 16 {
+                let raw = sem.as_raw();
+                signal_semaphores.push(SparseSemaphoreOp {
+                    semaphore: raw,
+                    semaphore_hex: format!("0x{raw:x}"),
+                    timeline_value: sig_vals.get(i).copied(),
+                });
+            }
+        }
+
+        for bb in slice(batch.p_buffer_binds, batch.buffer_bind_count) {
+            for b in slice(bb.p_binds, bb.bind_count) {
+                buffer_bind_count = buffer_bind_count.saturating_add(1);
+                let is_unbind = b.memory == vk::DeviceMemory::null();
+                if is_unbind {
+                    unbind_count = unbind_count.saturating_add(1);
+                }
+                let bucket = if is_unbind {
+                    &mut unbind_samples
+                } else {
+                    &mut bind_samples
+                };
+                if bucket.len() < MAX_ENTRY_SAMPLES {
+                    let res = bb.buffer.as_raw();
+                    let mem = b.memory.as_raw();
+                    bucket.push(SparseBindEntrySample {
+                        kind: "buffer".into(),
+                        resource: res,
+                        resource_hex: format!("0x{res:x}"),
+                        debug_name: None,
+                        va_start: None,
+                        va_start_hex: None,
+                        resource_offset: b.resource_offset,
+                        size: b.size,
+                        memory: mem,
+                        memory_hex: format!("0x{mem:x}"),
+                        memory_offset: b.memory_offset,
+                        is_unbind,
+                    });
                 }
             }
-            for ib in slice(batch.p_image_opaque_binds, batch.image_opaque_bind_count) {
-                for b in slice(ib.p_binds, ib.bind_count) {
-                    if b.memory == vk::DeviceMemory::null() {
-                        rec.on_sparse_image_unbind(
+        }
+        for ib in slice(batch.p_image_opaque_binds, batch.image_opaque_bind_count) {
+            for b in slice(ib.p_binds, ib.bind_count) {
+                image_opaque_bind_count = image_opaque_bind_count.saturating_add(1);
+                let is_unbind = b.memory == vk::DeviceMemory::null();
+                if is_unbind {
+                    unbind_count = unbind_count.saturating_add(1);
+                }
+                let bucket = if is_unbind {
+                    &mut unbind_samples
+                } else {
+                    &mut bind_samples
+                };
+                if bucket.len() < MAX_ENTRY_SAMPLES {
+                    let res = ib.image.as_raw();
+                    let mem = b.memory.as_raw();
+                    bucket.push(SparseBindEntrySample {
+                        kind: "image_opaque".into(),
+                        resource: res,
+                        resource_hex: format!("0x{res:x}"),
+                        debug_name: None,
+                        va_start: None,
+                        va_start_hex: None,
+                        resource_offset: b.resource_offset,
+                        size: b.size,
+                        memory: mem,
+                        memory_hex: format!("0x{mem:x}"),
+                        memory_offset: b.memory_offset,
+                        is_unbind,
+                    });
+                }
+            }
+        }
+        for ib in slice(batch.p_image_binds, batch.image_bind_count) {
+            for b in slice(ib.p_binds, ib.bind_count) {
+                image_bind_count = image_bind_count.saturating_add(1);
+                let is_unbind = b.memory == vk::DeviceMemory::null();
+                if is_unbind {
+                    unbind_count = unbind_count.saturating_add(1);
+                }
+                let bucket = if is_unbind {
+                    &mut unbind_samples
+                } else {
+                    &mut bind_samples
+                };
+                if bucket.len() < MAX_ENTRY_SAMPLES {
+                    let res = ib.image.as_raw();
+                    let mem = b.memory.as_raw();
+                    let extent_vol = (b.extent.width as u64)
+                        .saturating_mul(b.extent.height as u64)
+                        .saturating_mul(b.extent.depth as u64);
+                    bucket.push(SparseBindEntrySample {
+                        kind: "image".into(),
+                        resource: res,
+                        resource_hex: format!("0x{res:x}"),
+                        debug_name: None,
+                        va_start: None,
+                        va_start_hex: None,
+                        resource_offset: b.subresource.mip_level as u64,
+                        size: extent_vol,
+                        memory: mem,
+                        memory_hex: format!("0x{mem:x}"),
+                        memory_offset: b.memory_offset,
+                        is_unbind,
+                    });
+                }
+            }
+        }
+    }
+
+    // Prioritize unbind entries first, then fill remaining sample slots with regular binds.
+    let mut entries = unbind_samples;
+    for b in bind_samples {
+        if entries.len() >= MAX_ENTRY_SAMPLES {
+            break;
+        }
+        entries.push(b);
+    }
+
+    {
+        let mut rec = recorder();
+        rec.on_queue_bind_sparse(
+            d.table.handle().as_raw(),
+            queue.as_raw(),
+            fence.as_raw(),
+            count,
+            buffer_bind_count,
+            image_opaque_bind_count,
+            image_bind_count,
+            unbind_count,
+            wait_semaphores,
+            signal_semaphores,
+            entries,
+            r.as_raw(),
+            enter_qpc,
+            exit_qpc,
+        );
+        if r == vk::Result::SUCCESS || r == vk::Result::ERROR_DEVICE_LOST {
+            for batch in slice(infos, count) {
+                for bb in slice(batch.p_buffer_binds, batch.buffer_bind_count) {
+                    for b in slice(bb.p_binds, bb.bind_count) {
+                        rec.on_sparse_buffer_bind(
                             queue.as_raw(),
-                            ib.image.as_raw(),
-                            true,
+                            bb.buffer.as_raw(),
                             b.resource_offset,
                             b.size,
+                            b.memory.as_raw(),
+                            b.memory_offset,
+                            b.flags.as_raw(),
                         );
                     }
                 }
-            }
-            for ib in slice(batch.p_image_binds, batch.image_bind_count) {
-                for b in slice(ib.p_binds, ib.bind_count) {
-                    if b.memory == vk::DeviceMemory::null() {
-                        rec.on_sparse_image_unbind(queue.as_raw(), ib.image.as_raw(), false, 0, 0);
+                for ib in slice(batch.p_image_opaque_binds, batch.image_opaque_bind_count) {
+                    for b in slice(ib.p_binds, ib.bind_count) {
+                        if b.memory == vk::DeviceMemory::null() {
+                            rec.on_sparse_image_unbind(
+                                queue.as_raw(),
+                                ib.image.as_raw(),
+                                true,
+                                b.resource_offset,
+                                b.size,
+                            );
+                        }
+                    }
+                }
+                for ib in slice(batch.p_image_binds, batch.image_bind_count) {
+                    for b in slice(ib.p_binds, ib.bind_count) {
+                        if b.memory == vk::DeviceMemory::null() {
+                            rec.on_sparse_image_unbind(
+                                queue.as_raw(),
+                                ib.image.as_raw(),
+                                false,
+                                0,
+                                0,
+                            );
+                        }
                     }
                 }
             }

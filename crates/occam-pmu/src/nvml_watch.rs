@@ -30,7 +30,7 @@ use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION};
 use windows::core::{Interface, PCSTR, PCWSTR};
 
-use crate::proc_watch::{ProcSample, ProcSummary, ProcessWatcher};
+use crate::proc_watch::{ProcSample, ProcSummary, ProcessWatcher, resolve_best_descendant};
 use crate::stats::{IdleGapStats, SeriesStats};
 
 const NVML_SUCCESS: c_int = 0;
@@ -71,6 +71,10 @@ pub struct WatchOptions {
     pub delay_ms: u64,
     pub duration_ms: u64,
     pub pid: Option<u32>,
+    #[serde(default)]
+    pub follow_child: bool,
+    #[serde(default)]
+    pub exe_name: Option<String>,
     pub include_samples: bool,
 }
 
@@ -82,6 +86,8 @@ impl Default for WatchOptions {
             delay_ms: 0,
             duration_ms: 2000,
             pid: None,
+            follow_child: false,
+            exe_name: None,
             include_samples: false,
         }
     }
@@ -162,6 +168,8 @@ pub struct NvmlWatchReport {
     pub sample_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub followed_from_pid: Option<u32>,
     pub summary: NvmlSummary,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub samples: Vec<NvmlSample>,
@@ -556,10 +564,8 @@ where
         anyhow::bail!("neither nvml.dll nor a hardware DXGI adapter is available");
     }
 
-    let d3dkmt = opts
-        .pid
-        .and_then(|_| dxgi.as_ref().and_then(|d| open_d3dkmt_adapter(d.luid)));
-    let mut proc_watcher = opts.pid.and_then(ProcessWatcher::open);
+    let root_pid = opts.pid;
+    let d3dkmt = root_pid.and_then(|_| dxgi.as_ref().and_then(|d| open_d3dkmt_adapter(d.luid)));
 
     if opts.delay_ms > 0 {
         let delay_end = Instant::now() + Duration::from_millis(opts.delay_ms);
@@ -573,6 +579,27 @@ where
             std::thread::sleep(Duration::from_millis(10));
         }
     }
+
+    let mut active_pid = root_pid;
+    let mut followed_from_pid: Option<u32> = None;
+    let mut active_switch_sample_idx: usize = 0;
+
+    if opts.follow_child
+        && let Some(rpid) = root_pid
+    {
+        let resolved = resolve_best_descendant(
+            rpid,
+            opts.exe_name.as_deref(),
+            true,
+            d3dkmt.as_ref().map(|d| d.0),
+        );
+        if resolved.pid != rpid {
+            active_pid = Some(resolved.pid);
+            followed_from_pid = Some(rpid);
+        }
+    }
+    let mut proc_watcher = active_pid.and_then(ProcessWatcher::open);
+    let mut last_follow_scan = Instant::now();
 
     let pcie_max_link_gb_s = nvml.as_ref().and_then(|n| {
         let pcie_gen = n.pcie_max_gen.or(n.pcie_curr_gen)?;
@@ -721,7 +748,32 @@ where
             }
         }
 
-        if let (Some(pid), Some(dk)) = (opts.pid, d3dkmt.as_ref()) {
+        if opts.follow_child
+            && let Some(rpid) = root_pid
+        {
+            let scan_interval = if active_pid == Some(rpid) {
+                Duration::from_millis(200)
+            } else {
+                Duration::from_millis(500)
+            };
+            if last_follow_scan.elapsed() >= scan_interval {
+                last_follow_scan = Instant::now();
+                let resolved = resolve_best_descendant(
+                    rpid,
+                    opts.exe_name.as_deref(),
+                    true,
+                    d3dkmt.as_ref().map(|d| d.0),
+                );
+                if resolved.pid != active_pid.unwrap_or(rpid) {
+                    active_pid = Some(resolved.pid);
+                    followed_from_pid = (resolved.pid != rpid).then_some(rpid);
+                    proc_watcher = ProcessWatcher::open(resolved.pid);
+                    active_switch_sample_idx = samples.len();
+                }
+            }
+        }
+
+        if let (Some(pid), Some(dk)) = (active_pid, d3dkmt.as_ref()) {
             let (l, nl) = query_pid_vram_d3dkmt(dk.0, pid);
             s.pid_vram_mib = l;
             s.pid_non_local_mib = nl;
@@ -788,6 +840,19 @@ where
         IdleGapStats::from_elapsed_timeline(&sm_timeline, opts.interval_ms.max(5) as f64, 5.0);
     let proc_summary = proc_watcher.and_then(ProcessWatcher::finish);
 
+    let collect_pid_opt = |f: fn(&NvmlSample) -> Option<f64>| -> SeriesStats {
+        let start_idx = active_switch_sample_idx.min(samples.len());
+        let mut vals = Vec::with_capacity(samples.len().saturating_sub(start_idx));
+        let mut mask = Vec::with_capacity(samples.len().saturating_sub(start_idx));
+        for (i, s) in samples.iter().enumerate().skip(start_idx) {
+            if let Some(v) = f(s) {
+                vals.push(v);
+                mask.push(active_mask[i]);
+            }
+        }
+        SeriesStats::from_values_with_active(&vals, has_active.then_some(mask.as_slice()))
+    };
+
     let summary = NvmlSummary {
         sm_util_pct: collect_opt(|s| s.sm_util_pct.map(|v| v as f64)),
         mem_util_pct: collect_opt(|s| s.mem_util_pct.map(|v| v as f64)),
@@ -804,8 +869,8 @@ where
         vram_budget_mib: collect_opt(|s| s.vram_budget_mib),
         bar1_used_mib: collect_opt(|s| s.bar1_used_mib),
         dxgi_non_local_used_mib: collect_opt(|s| s.dxgi_non_local_used_mib),
-        pid_vram_mib: opts.pid.map(|_| collect_opt(|s| s.pid_vram_mib)),
-        pid_non_local_mib: opts.pid.map(|_| collect_opt(|s| s.pid_non_local_mib)),
+        pid_vram_mib: active_pid.map(|_| collect_pid_opt(|s| s.pid_vram_mib)),
+        pid_non_local_mib: active_pid.map(|_| collect_pid_opt(|s| s.pid_non_local_mib)),
         idle_gaps,
         proc: proc_summary,
         throttle_reason_counts: throttle_counts,
@@ -839,7 +904,8 @@ where
         sample_interval_ms: opts.interval_ms,
         duration_ms,
         sample_count: samples.len(),
-        pid: opts.pid,
+        pid: active_pid,
+        followed_from_pid,
         summary,
         samples: if opts.include_samples {
             samples

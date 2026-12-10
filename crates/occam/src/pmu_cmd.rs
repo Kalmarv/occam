@@ -46,8 +46,24 @@ pub struct PmuArgs {
     pub metrics: String,
 
     /// Optional target PID for per-process OS telemetry (page faults, CPU %, commit, I/O) + D3DKMT VRAM.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "pid_of_child")]
     pub pid: Option<u32>,
+
+    /// Resolve target as the live child/descendant process of this parent PID (may be combined with --exe-name).
+    #[arg(long, alias = "child-of")]
+    pub pid_of_child: Option<u32>,
+
+    /// Resolve or filter target descendant by executable name (case-insensitive, with or without `.exe`).
+    #[arg(long, alias = "name")]
+    pub exe_name: Option<String>,
+
+    /// Follow the GPU-active/heaviest descendant process (enabled by default for `-- <cmd>` and auto-triggers when a child owns VRAM).
+    #[arg(long, conflicts_with = "no_follow_child")]
+    pub follow_child: bool,
+
+    /// Disable automatic child-process following (track the outer launcher PID directly).
+    #[arg(long)]
+    pub no_follow_child: bool,
 
     /// Include raw per-sample time-series in JSON output.
     #[arg(long)]
@@ -205,6 +221,7 @@ pub fn run(args: PmuArgs, out: &mut impl Write) -> Result<()> {
         }
         None => {
             let backend = PmuBackend::parse(&args.backend)?;
+            let follow_child = !args.no_follow_child;
             let opts = RunPmuOptions {
                 backend,
                 device_index: args.device,
@@ -214,6 +231,9 @@ pub fn run(args: PmuArgs, out: &mut impl Write) -> Result<()> {
                 nvml_interval_ms: args.interval_ms,
                 metrics_spec: args.metrics,
                 pid: args.pid,
+                pid_of_child: args.pid_of_child,
+                exe_name: args.exe_name,
+                follow_child,
                 include_samples: args.samples,
                 command: args.application,
             };

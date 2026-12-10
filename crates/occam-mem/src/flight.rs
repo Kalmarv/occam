@@ -11,25 +11,34 @@ use std::ffi::c_void;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::ERROR_SUCCESS;
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE};
 use windows::Win32::System::Diagnostics::Etw::{
     CloseTrace, EVENT_RECORD, EVENT_TRACE_LOGFILEW, OpenTraceW, PROCESS_TRACE_MODE_EVENT_RECORD,
     PROCESS_TRACE_MODE_RAW_TIMESTAMP, PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE, ProcessTrace,
+};
+use windows::Win32::System::Threading::{
+    GetExitCodeProcess, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::core::PWSTR;
 
 use crate::symbols::Symbolizer;
 use crate::timeline::{
-    FlightTriggerInfo, StalledPacketInfo, TimelineBuilder, TimelineReport, probe_process_alive,
-    qpc_frequency, qpc_now, start_timeline_session, stop_session_handle,
+    EventLogEntry, FlightTriggerInfo, StalledPacketInfo, TimelineBuilder, TimelineReport,
+    probe_process_alive, qpc_frequency, qpc_now, query_recent_display_event_log,
+    start_timeline_session, stop_session_handle,
+};
+use crate::win32::{
+    LightweightProcessMemory, collect_descendants, inspect_handle_lightweight,
+    inspect_process_lightweight, list_processes, resolve_best_descendant,
 };
 
-/// Which conditions should trigger a flight-recorder dump (`--on removal,tdr`, `--on all`, etc.).
+/// Which conditions should trigger a flight-recorder dump (`--on removal,tdr,nonzero_exit`, `--on all`, etc.).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FlightTriggers {
     pub removal_tdr: bool,
     pub stall: bool,
     pub exit: bool,
+    pub nonzero_exit: bool,
 }
 
 impl Default for FlightTriggers {
@@ -38,12 +47,13 @@ impl Default for FlightTriggers {
             removal_tdr: true,
             stall: true,
             exit: true,
+            nonzero_exit: true,
         }
     }
 }
 
 impl FlightTriggers {
-    /// Parses `all` or a comma-separated list from `{removal, tdr, stall, exit}`.
+    /// Parses `all` or a comma-separated list from `{removal, tdr, stall, exit, nonzero_exit}`.
     pub fn parse(spec: &str) -> Result<Self, String> {
         let s = spec.trim().to_ascii_lowercase();
         if s.is_empty() || s == "all" {
@@ -53,22 +63,30 @@ impl FlightTriggers {
             removal_tdr: false,
             stall: false,
             exit: false,
+            nonzero_exit: false,
         };
         for tok in s.split(',').map(str::trim).filter(|t| !t.is_empty()) {
             match tok {
                 "removal" | "device_removal" | "tdr" | "hang" => out.removal_tdr = true,
                 "stall" | "gpu_stall" | "submit_stall" => out.stall = true,
-                "exit" | "process_exit" => out.exit = true,
+                "exit" | "process_exit" => {
+                    out.exit = true;
+                    out.nonzero_exit = true;
+                }
+                "nonzero_exit" | "nonzero" | "crash" => out.nonzero_exit = true,
                 "all" => return Ok(Self::default()),
                 other => {
                     return Err(format!(
-                        "unknown --on trigger {other:?} (expected comma-separated: removal, tdr, stall, exit, or all)"
+                        "unknown --on trigger {other:?} (expected comma-separated: removal, tdr, stall, exit, nonzero_exit, or all)"
                     ));
                 }
             }
         }
-        if !out.removal_tdr && !out.stall && !out.exit {
-            return Err("--on must enable at least one trigger (removal, tdr, stall, exit, or all)".into());
+        if !out.removal_tdr && !out.stall && !out.exit && !out.nonzero_exit {
+            return Err(
+                "--on must enable at least one trigger (removal, tdr, stall, exit, nonzero_exit, or all)"
+                    .into(),
+            );
         }
         Ok(out)
     }
@@ -83,17 +101,27 @@ pub struct FlightRecorderOptions {
     /// Stall threshold in seconds (default 2.0): triggers if an in-flight GPU packet or silence after
     /// active GPU submission exceeds this duration while the target process is still alive.
     pub stall_secs: f64,
-    /// Trigger set (`--on`, default `all`: `removal,tdr,stall,exit`).
+    /// Trigger set (`--on`, default `all`: `removal,tdr,stall,exit,nonzero_exit`).
     pub triggers: FlightTriggers,
     /// Keep watching after a non-fatal dump (e.g. stall) until `--max-wait`, fatal removal/TDR, or exit.
     pub rearm: bool,
     /// Maximum wall-clock time to arm before dumping cleanly (`None` = wait until trigger).
     pub max_wait_secs: Option<f64>,
-    /// Trigger a dump if the target process exits (also gated by `triggers.exit`).
+    /// Trigger a dump if the target process exits cleanly (`exit_code == 0`, also gated by `triggers.exit`).
     pub dump_on_exit: bool,
+    /// Trigger a dump if the target process exits with a non-zero exit code (also gated by `triggers.nonzero_exit`).
+    pub dump_on_nonzero_exit: bool,
+    /// Automatically follow the GPU-active / heaviest child process spawned by `pid`.
+    pub follow_child: bool,
+    /// Optional executable name filter when following child processes.
+    pub exe_name: Option<String>,
+    /// Capture recent `nvlddmkm` / `Display` / `DXGKrnl` Windows Event Log entries on dump and monitor for new faults.
+    pub capture_event_log: bool,
+    /// Capture a final zero-suspend Win32 + D3DKMT lightweight memory snapshot on dump.
+    pub capture_final_memory: bool,
     /// Capture inline ETW CPU stacks (symbolized out-of-process via dbghelp on dump).
     pub enable_stacks: bool,
-    /// Hard event cap in the in-memory ring to bound RAM usage (default 600,000 ~ 10 s at 60k ev/s).
+    /// Hard event cap in the in-memory ring to bound RAM usage (default 600,000 ~ 10s at 60k ev/s).
     pub max_ring_events: usize,
 }
 
@@ -107,9 +135,102 @@ impl FlightRecorderOptions {
             rearm: false,
             max_wait_secs: None,
             dump_on_exit: true,
+            dump_on_nonzero_exit: true,
+            follow_child: false,
+            exe_name: None,
+            capture_event_log: true,
+            capture_final_memory: true,
             enable_stacks: true,
             max_ring_events: 600_000,
         }
+    }
+}
+
+struct OwnedProcessHandle(HANDLE);
+
+impl OwnedProcessHandle {
+    fn open(pid: u32) -> Option<Self> {
+        let h = unsafe {
+            OpenProcess(PROCESS_QUERY_INFORMATION, false, pid)
+                .or_else(|_| OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid))
+        }
+        .ok()?;
+        if h.is_invalid() {
+            return None;
+        }
+        Some(Self(h))
+    }
+
+    fn probe_alive(&self) -> (bool, Option<u32>) {
+        const STILL_ACTIVE: u32 = 259;
+        let mut code = 0u32;
+        if unsafe { GetExitCodeProcess(self.0, &mut code) }.is_ok() {
+            if code == STILL_ACTIVE {
+                (true, None)
+            } else {
+                (false, Some(code))
+            }
+        } else {
+            (false, None)
+        }
+    }
+}
+
+impl Drop for OwnedProcessHandle {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+fn probe_target_alive(handle: Option<&OwnedProcessHandle>, pid: u32) -> (bool, Option<u32>) {
+    if let Some(h) = handle {
+        h.probe_alive()
+    } else {
+        probe_process_alive(pid)
+    }
+}
+
+fn should_dump_on_exit(opts: &FlightRecorderOptions, exit_code: Option<u32>) -> bool {
+    match exit_code {
+        Some(0) => opts.dump_on_exit && opts.triggers.exit,
+        Some(_) => {
+            (opts.dump_on_nonzero_exit && opts.triggers.nonzero_exit)
+                || (opts.dump_on_exit && opts.triggers.exit)
+        }
+        None => opts.dump_on_exit && opts.triggers.exit,
+    }
+}
+
+fn capture_final_memory_snapshot(
+    active_handle: Option<&OwnedProcessHandle>,
+    active_pid: u32,
+    last_live: Option<LightweightProcessMemory>,
+) -> Option<LightweightProcessMemory> {
+    let live_now = match active_handle {
+        Some(h) => inspect_handle_lightweight(h.0, active_pid).ok(),
+        None => inspect_process_lightweight(active_pid).ok(),
+    };
+    match (live_now, last_live) {
+        (Some(mut now), Some(prev)) => {
+            if now.video_memory.is_empty() && !prev.video_memory.is_empty() {
+                now.video_memory = prev.video_memory;
+                now.video_memory_error = Some(
+                    "process exited; showing last live D3DKMT VRAM snapshot captured <=500ms prior"
+                        .into(),
+                );
+            }
+            if now.exe_name.is_none() {
+                now.exe_name = prev.exe_name;
+            }
+            Some(now)
+        }
+        (Some(now), None) => Some(now),
+        (None, Some(prev)) => Some(prev),
+        (None, None) => None,
     }
 }
 
@@ -129,10 +250,6 @@ unsafe extern "system" fn flight_event_cb(rec: *mut EVENT_RECORD) {
     if let Ok(mut b) = shared.builder.lock() {
         b.on_event(rec_ref);
     }
-}
-
-fn is_process_alive(pid: u32) -> bool {
-    probe_process_alive(pid).0
 }
 
 /// Arms the real-time in-memory flight recorder and blocks until a trigger fires (device removal /
@@ -162,14 +279,46 @@ where
     let name = format!("occam_flight_{}_{}", std::process::id(), qpc_now() & 0xFFFF_FFFF);
     let mut warnings = Vec::new();
 
+    let root_pid = opts.pid;
+    let mut active_pid = root_pid;
+    let mut followed_from_pid: Option<u32> = None;
+
+    if opts.follow_child {
+        let res = resolve_best_descendant(root_pid, opts.exe_name.as_deref(), true);
+        if res.followed {
+            active_pid = res.pid;
+            followed_from_pid = Some(root_pid);
+        }
+    }
+
+    let mut active_handle = OwnedProcessHandle::open(active_pid);
+    let mut last_live_memory: Option<LightweightProcessMemory> = if opts.capture_final_memory {
+        active_handle
+            .as_ref()
+            .and_then(|h| inspect_handle_lightweight(h.0, active_pid).ok())
+            .filter(|m| !m.process_exited)
+    } else {
+        None
+    };
+
+    // Baseline System Event Log record ID so we only trigger on *new* nvlddmkm/Display faults.
+    let baseline_event_record_id: u64 = if opts.capture_event_log {
+        query_recent_display_event_log(60.0, 4)
+            .first()
+            .map(|e| e.record_id)
+            .unwrap_or(0)
+    } else {
+        0
+    };
+
     // Pre-snapshot modules while target is live so we can still symbolize if target crashes/exits!
-    let mut symbolizer = Symbolizer::for_process(opts.pid);
+    let mut symbolizer = Symbolizer::for_process(active_pid);
 
     let (sess_handle, _) = start_timeline_session(&name, None, 0, opts.enable_stacks, true, &mut warnings)?;
 
     let shared = Arc::new(SharedRing {
         builder: Mutex::new(
-            TimelineBuilder::new(Some(opts.pid), freq).with_ring(opts.ring_secs, opts.max_ring_events),
+            TimelineBuilder::new(Some(active_pid), freq).with_ring(opts.ring_secs, opts.max_ring_events),
         ),
     });
 
@@ -207,6 +356,10 @@ where
     });
 
     let started = Instant::now();
+    let mut last_follow_scan = Instant::now();
+    let mut last_mem_poll = Instant::now();
+    let mut last_evlog_poll = Instant::now();
+    let mut target_exit_code: Option<u32> = None;
     let mut ack_stalled_pkts: HashSet<(u64, u64)> = HashSet::new();
     let mut last_silence_dump: Option<Instant> = None;
     let mut dump_count = 0usize;
@@ -245,6 +398,72 @@ where
     loop {
         std::thread::sleep(Duration::from_millis(50));
         let now_qpc = qpc_now();
+
+        // Periodically check for a spawned GPU-active / heaviest child process when follow_child is on.
+        if opts.follow_child {
+            let scan_every = if active_pid == root_pid {
+                Duration::from_millis(200)
+            } else {
+                Duration::from_millis(500)
+            };
+            if last_follow_scan.elapsed() >= scan_every {
+                last_follow_scan = Instant::now();
+                let mut candidate_pid = active_pid;
+                let mut candidate_exe: Option<String> = None;
+
+                let res = resolve_best_descendant(root_pid, opts.exe_name.as_deref(), true);
+                if res.pid != active_pid && res.pid != root_pid {
+                    candidate_pid = res.pid;
+                    candidate_exe = res.exe_name;
+                } else if active_pid == root_pid
+                    && let Ok(procs) = list_processes()
+                {
+                    let descs = collect_descendants(&procs, root_pid);
+                    let b = shared.builder.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some((best_p, _)) = descs
+                        .into_iter()
+                        .filter(|(p, _)| b.pid_dxg_submits(p.pid) > 0)
+                        .max_by_key(|(p, _)| b.pid_dxg_submits(p.pid))
+                    {
+                        candidate_pid = best_p.pid;
+                        candidate_exe = Some(best_p.exe_name);
+                    }
+                }
+
+                if candidate_pid != active_pid {
+                    active_pid = candidate_pid;
+                    followed_from_pid = (active_pid != root_pid).then_some(root_pid);
+                    active_handle = OwnedProcessHandle::open(active_pid);
+                    {
+                        let mut b = shared.builder.lock().unwrap_or_else(|e| e.into_inner());
+                        b.retarget_pid(active_pid, candidate_exe);
+                    }
+                    if let Ok(mods) = crate::symbols::snapshot_process_modules(active_pid) {
+                        for m in mods {
+                            symbolizer.add_module(m);
+                        }
+                    }
+                    if opts.capture_final_memory {
+                        last_live_memory = active_handle
+                            .as_ref()
+                            .and_then(|h| inspect_handle_lightweight(h.0, active_pid).ok())
+                            .filter(|m| !m.process_exited);
+                    }
+                }
+            }
+        }
+
+        // Lightweight (<0.1ms, zero-disk-write) memory snapshot every 500ms so we still have
+        // final VRAM/DDR5/WS/Commit even if the target dies abruptly before we can inspect it.
+        if opts.capture_final_memory && last_mem_poll.elapsed() >= Duration::from_millis(500) {
+            last_mem_poll = Instant::now();
+            if let Some(ref h) = active_handle
+                && let Ok(mem) = inspect_handle_lightweight(h.0, active_pid)
+                && !mem.process_exited
+            {
+                last_live_memory = Some(mem);
+            }
+        }
 
         // Check device-removal / TDR and submit stall conditions under lock.
         enum TriggerEvent {
@@ -329,10 +548,13 @@ where
                     let silence = (now_qpc - last_sub).max(0) as f64 / freq as f64;
                     let cooled_down = last_silence_dump
                         .is_none_or(|t| t.elapsed().as_secs_f64() >= opts.stall_secs.max(1.0));
-                    if silence >= opts.stall_secs && cooled_down && is_process_alive(opts.pid) {
+                    if silence >= opts.stall_secs
+                        && cooled_down
+                        && probe_target_alive(active_handle.as_ref(), active_pid).0
+                    {
                         let reason = format!(
                             "submit_stall: no GPU submission on pid={} for {silence:.2}s (>= {:.1}s threshold after {} submits)",
-                            opts.pid, opts.stall_secs, b.total_target_submits
+                            active_pid, opts.stall_secs, b.total_target_submits
                         );
                         if opts.rearm {
                             Some(TriggerEvent::RearmableStall(
@@ -377,21 +599,33 @@ where
                     } else {
                         last_silence_dump = Some(Instant::now());
                     }
-                    if let Ok(mods) = crate::symbols::snapshot_process_modules(opts.pid) {
+                    if let Ok(mods) = crate::symbols::snapshot_process_modules(active_pid) {
                         for m in mods {
                             symbolizer.add_module(m);
                         }
                     }
-                    let rep = {
+                    let mut rep = {
                         let b = shared.builder.lock().unwrap_or_else(|e| e.into_inner());
                         let trig = make_trigger_info(&b, qpc, reason, stalled, siblings, oldest_wait);
                         b.snapshot_report(
-                            format!("flight_ring(pid={}, {:.0}s)", opts.pid, opts.ring_secs),
+                            format!("flight_ring(pid={}, {:.0}s)", active_pid, opts.ring_secs),
                             &mut symbolizer,
                             warnings.clone(),
                             Some(trig),
                         )
                     };
+                    rep.followed_from_pid = followed_from_pid;
+                    if opts.capture_final_memory {
+                        rep.final_memory = capture_final_memory_snapshot(
+                            active_handle.as_ref(),
+                            active_pid,
+                            last_live_memory.clone(),
+                        );
+                    }
+                    if opts.capture_event_log {
+                        let lookback = (opts.ring_secs + 15.0).max(30.0);
+                        rep.event_log_errors = query_recent_display_event_log(lookback, 20);
+                    }
                     dump_count += 1;
                     on_dump(dump_count, rep)?;
                     continue;
@@ -399,8 +633,19 @@ where
             }
         }
 
-        if !is_process_alive(opts.pid) {
-            if opts.dump_on_exit && opts.triggers.exit {
+        // Poll System Event Log every 1.5s for brand-new nvlddmkm / Display error/warning events.
+        if opts.triggers.removal_tdr
+            && opts.capture_event_log
+            && last_evlog_poll.elapsed() >= Duration::from_millis(1500)
+        {
+            last_evlog_poll = Instant::now();
+            let recent = query_recent_display_event_log(15.0, 8);
+            if let Some(ev) = recent.into_iter().find(|e| {
+                e.record_id > baseline_event_record_id
+                    && e.level <= 3
+                    && (e.provider.eq_ignore_ascii_case("nvlddmkm")
+                        || e.provider.eq_ignore_ascii_case("Display"))
+            }) {
                 let (stalled, siblings, oldest_wait) = {
                     let b = shared.builder.lock().unwrap_or_else(|e| e.into_inner());
                     let (p, s) = b
@@ -411,11 +656,36 @@ where
                 };
                 final_trigger = Some((
                     now_qpc,
-                    format!("process_exited: pid={} terminated", opts.pid),
+                    format!("nvlddmkm_or_display_event: {}", ev.summary),
                     stalled,
                     siblings,
                     oldest_wait,
                 ));
+                break;
+            }
+        }
+
+        let (alive, exit_code) = probe_target_alive(active_handle.as_ref(), active_pid);
+        if !alive {
+            target_exit_code = exit_code;
+            if should_dump_on_exit(&opts, exit_code) {
+                let (stalled, siblings, oldest_wait) = {
+                    let b = shared.builder.lock().unwrap_or_else(|e| e.into_inner());
+                    let (p, s) = b
+                        .oldest_in_flight_work_packet_group(now_qpc, None)
+                        .map(|(p, s)| (Some(p), s))
+                        .unwrap_or((None, Vec::new()));
+                    (p, s, b.oldest_in_flight_wait_packet(now_qpc))
+                };
+                let reason = match exit_code {
+                    Some(c) if c != 0 => {
+                        format!("process_exited_nonzero: pid={active_pid} exit_code={c:#x} ({c})")
+                    }
+                    Some(0) => format!("process_exited: pid={active_pid} exit_code=0x0"),
+                    None => format!("process_exited: pid={active_pid} terminated"),
+                    _ => unreachable!(),
+                };
+                final_trigger = Some((now_qpc, reason, stalled, siblings, oldest_wait));
             } else {
                 final_trigger = None;
             }
@@ -449,11 +719,17 @@ where
     }
 
     // Refresh modules one last time if process is still alive (picks up dynamically loaded DLLs).
-    if let Ok(mods) = crate::symbols::snapshot_process_modules(opts.pid) {
+    if let Ok(mods) = crate::symbols::snapshot_process_modules(active_pid) {
         for m in mods {
             symbolizer.add_module(m);
         }
     }
+
+    let final_memory = if opts.capture_final_memory && final_trigger.is_some() {
+        capture_final_memory_snapshot(active_handle.as_ref(), active_pid, last_live_memory)
+    } else {
+        None
+    };
 
     // Stop the real-time ETW session; ProcessTrace returns cleanly once remaining buffers flush.
     stop_session_handle(sess_handle, &name);
@@ -461,11 +737,21 @@ where
         warnings.push(format!("real-time consumer note: {e}"));
     }
 
+    let event_log_errors: Vec<EventLogEntry> = if opts.capture_event_log && final_trigger.is_some()
+    {
+        // Brief pause allows asynchronous nvlddmkm Event 153 / Display 4101 entries to land in System log.
+        std::thread::sleep(Duration::from_millis(150));
+        let lookback = (opts.ring_secs + 20.0).max(30.0);
+        query_recent_display_event_log(lookback, 20)
+    } else {
+        Vec::new()
+    };
+
     let builder = match Arc::try_unwrap(shared) {
         Ok(s) => s.builder.into_inner().unwrap_or_else(|e| e.into_inner()),
         Err(arc) => {
             let mut guard = arc.builder.lock().unwrap_or_else(|e| e.into_inner());
-            std::mem::replace(&mut *guard, TimelineBuilder::new(Some(opts.pid), freq))
+            std::mem::replace(&mut *guard, TimelineBuilder::new(Some(active_pid), freq))
         }
     };
 
@@ -478,12 +764,23 @@ where
             siblings,
             oldest_wait,
         );
-        let rep = builder.finish(
-            format!("flight_ring(pid={}, {:.0}s)", opts.pid, opts.ring_secs),
+        let mut rep = builder.finish(
+            format!("flight_ring(pid={}, {:.0}s)", active_pid, opts.ring_secs),
             &mut symbolizer,
             warnings,
             Some(trig),
         );
+        rep.followed_from_pid = followed_from_pid;
+        rep.target_exit_code = target_exit_code.or_else(|| {
+            final_memory.as_ref().and_then(|fm| fm.exit_code)
+        });
+        rep.final_memory = final_memory;
+        for ev in &event_log_errors {
+            if ev.record_id > baseline_event_record_id && ev.level <= 3 {
+                rep.alerts.push(format!("event_log: {}", ev.summary));
+            }
+        }
+        rep.event_log_errors = event_log_errors;
         dump_count += 1;
         on_dump(dump_count, rep)?;
     }
@@ -504,6 +801,7 @@ mod tests {
                 removal_tdr: true,
                 stall: false,
                 exit: false,
+                nonzero_exit: false,
             }
         );
         assert_eq!(
@@ -512,8 +810,32 @@ mod tests {
                 removal_tdr: false,
                 stall: true,
                 exit: true,
+                nonzero_exit: true,
+            }
+        );
+        assert_eq!(
+            FlightTriggers::parse("removal,nonzero_exit").unwrap(),
+            FlightTriggers {
+                removal_tdr: true,
+                stall: false,
+                exit: false,
+                nonzero_exit: true,
             }
         );
         assert!(FlightTriggers::parse("bogus").is_err());
+    }
+
+    #[test]
+    fn nonzero_exit_dump_policy() {
+        let mut opts = FlightRecorderOptions::for_pid(1);
+        opts.dump_on_exit = false;
+        opts.dump_on_nonzero_exit = true;
+        assert!(!should_dump_on_exit(&opts, Some(0)));
+        assert!(should_dump_on_exit(&opts, Some(1)));
+        assert!(should_dump_on_exit(&opts, Some(0xC000_0005)));
+        assert!(!should_dump_on_exit(&opts, None));
+
+        opts.dump_on_exit = true;
+        assert!(should_dump_on_exit(&opts, Some(0)));
     }
 }

@@ -1075,6 +1075,7 @@ dependencies = [
  "occam-vk-replay",
  "occam-vk-store",
  "rusqlite",
+ "serde",
  "serde_json",
 ]
 

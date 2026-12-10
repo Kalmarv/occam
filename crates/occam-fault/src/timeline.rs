@@ -289,6 +289,8 @@ mod tests {
             api_version: 0x0040_3000,
             checkpoints_enabled: true,
             device_fault_enabled: true,
+            memory_heaps: Vec::new(),
+            memory_types: Vec::new(),
         });
         let _op = rec.record_op(0x100, 0x200, OpKind::Dispatch { groups: [16, 1, 1] });
         rec.on_queue_submit(0x100, 0x300, "vkQueueSubmit", &[0x200], 0);

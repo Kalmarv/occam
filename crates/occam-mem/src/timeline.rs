@@ -37,7 +37,7 @@ use crate::etw::{
     CLASSIC_PAGEFAULT_GUID, DXGKRNL_PROVIDER, SYSTEM_MEMORY_PROVIDER, SegmentKind, classify_segment,
 };
 use crate::symbols::Symbolizer;
-use crate::win32::list_processes;
+use crate::win32::{LightweightProcessMemory, list_processes};
 
 // ---------------------------------------------------------------------------
 // Provider GUIDs & Keyword Constants
@@ -1034,11 +1034,201 @@ pub struct FlightTriggerInfo {
     pub oldest_wait_packet: Option<StalledPacketInfo>,
 }
 
+/// One Windows System Event Log entry from `nvlddmkm`, `Display`, or `Microsoft-Windows-DXGKrnl`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventLogEntry {
+    pub record_id: u64,
+    pub provider: String,
+    pub event_id: u32,
+    pub level: u32,
+    pub time_created: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub data_fields: Vec<String>,
+    pub summary: String,
+}
+
+fn extract_xml_attr<'a>(xml: &'a str, tag: &str, attr: &str) -> Option<&'a str> {
+    let tag_needle = format!("<{tag}");
+    let start = xml.find(&tag_needle)?;
+    let rest = &xml[start..];
+    let end = rest.find('>')?;
+    let elem = &rest[..end];
+    for quote in ['\'', '"'] {
+        let attr_needle = format!("{attr}={quote}");
+        if let Some(a_pos) = elem.find(&attr_needle) {
+            let val_rest = &elem[a_pos + attr_needle.len()..];
+            if let Some(v_end) = val_rest.find(quote) {
+                return Some(&val_rest[..v_end]);
+            }
+        }
+    }
+    None
+}
+
+fn extract_xml_tag_text<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
+    let open = format!("<{tag}");
+    let start = xml.find(&open)?;
+    let after_open = &xml[start + open.len()..];
+    let gt = after_open.find('>')?;
+    let body = &after_open[gt + 1..];
+    let close = format!("</{tag}>");
+    let end = body.find(&close)?;
+    Some(body[..end].trim())
+}
+
+/// Parses a single Windows Event Log `<Event>...</Event>` XML string into `EventLogEntry`.
+pub fn parse_event_log_xml(xml: &str) -> Option<EventLogEntry> {
+    let provider = extract_xml_attr(xml, "Provider", "Name")?.to_string();
+    let event_id: u32 = extract_xml_tag_text(xml, "EventID")?.parse().ok()?;
+    let level: u32 = extract_xml_tag_text(xml, "Level")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let record_id: u64 = extract_xml_tag_text(xml, "EventRecordID")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let time_created = extract_xml_attr(xml, "TimeCreated", "SystemTime")
+        .unwrap_or("")
+        .to_string();
+
+    let mut data_fields = Vec::new();
+    let mut scan = xml;
+    while let Some(pos) = scan.find("<Data") {
+        let after = &scan[pos + 5..];
+        let Some(gt) = after.find('>') else { break };
+        if after[..gt].ends_with('/') {
+            scan = &after[gt + 1..];
+            continue;
+        }
+        let body = &after[gt + 1..];
+        let Some(end) = body.find("</Data>") else {
+            break;
+        };
+        let text = body[..end].trim();
+        if !text.is_empty() {
+            data_fields.push(text.to_string());
+        }
+        scan = &body[end + 7..];
+    }
+
+    let level_name = match level {
+        1 => "CRITICAL",
+        2 => "ERROR",
+        3 => "WARN",
+        4 => "INFO",
+        _ => "OTHER",
+    };
+    let joined = if data_fields.is_empty() {
+        String::new()
+    } else {
+        format!(" | {}", data_fields.join(" ; "))
+    };
+    let summary = format!(
+        "[{time_created}] {provider} id={event_id} ({level_name}, rec={record_id}){joined}"
+    );
+    Some(EventLogEntry {
+        record_id,
+        provider,
+        event_id,
+        level,
+        time_created,
+        data_fields,
+        summary,
+    })
+}
+
+/// Queries recent `nvlddmkm`, `Display`, and `Microsoft-Windows-DXGKrnl` events from the Windows
+/// `System` Event Log via native `wevtapi` (`EvtQuery` + `EvtRender`, zero admin required).
+pub fn query_recent_display_event_log(lookback_secs: f64, max_entries: usize) -> Vec<EventLogEntry> {
+    use windows::Win32::System::EventLog::{
+        EVT_HANDLE, EvtClose, EvtNext, EvtQuery, EvtQueryChannelPath, EvtQueryReverseDirection,
+        EvtRender, EvtRenderEventXml,
+    };
+
+    let ms = (lookback_secs.clamp(1.0, 3600.0) * 1000.0).round() as u64;
+    let xpath = format!(
+        "*[System[(Provider[@Name='nvlddmkm'] or Provider[@Name='Display'] or Provider[@Name='Microsoft-Windows-DXGKrnl']) and TimeCreated[timediff(@SystemTime) <= {ms}]]]"
+    );
+    let channel = HSTRING::from("System");
+    let query = HSTRING::from(&xpath);
+
+    let Ok(hquery) = (unsafe {
+        EvtQuery(
+            None,
+            &channel,
+            &query,
+            EvtQueryChannelPath.0 | EvtQueryReverseDirection.0,
+        )
+    }) else {
+        return Vec::new();
+    };
+
+    let mut out = Vec::new();
+    let cap = max_entries.clamp(1, 64);
+    let mut handles = vec![0isize; cap.min(16)];
+
+    while out.len() < cap {
+        let mut returned = 0u32;
+        let want = (cap - out.len()).min(handles.len());
+        let ok = unsafe { EvtNext(hquery, &mut handles[..want], 500, 0, &mut returned) };
+        if ok.is_err() || returned == 0 {
+            break;
+        }
+        for &raw_h in &handles[..returned as usize] {
+            let ev_h = EVT_HANDLE(raw_h);
+            let mut needed = 0u32;
+            let mut prop_count = 0u32;
+            let _ = unsafe {
+                EvtRender(
+                    None,
+                    ev_h,
+                    EvtRenderEventXml.0,
+                    0,
+                    None,
+                    &mut needed,
+                    &mut prop_count,
+                )
+            };
+            if needed > 0 && needed < 1024 * 1024 {
+                let mut buf = vec![0u16; (needed as usize).div_ceil(2)];
+                if unsafe {
+                    EvtRender(
+                        None,
+                        ev_h,
+                        EvtRenderEventXml.0,
+                        (buf.len() * 2) as u32,
+                        Some(buf.as_mut_ptr().cast::<c_void>()),
+                        &mut needed,
+                        &mut prop_count,
+                    )
+                }
+                .is_ok()
+                {
+                    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+                    let xml = String::from_utf16_lossy(&buf[..end]);
+                    if let Some(entry) = parse_event_log_xml(&xml) {
+                        out.push(entry);
+                    }
+                }
+            }
+            unsafe {
+                let _ = EvtClose(ev_h);
+            }
+        }
+    }
+
+    unsafe {
+        let _ = EvtClose(hquery);
+    }
+    out
+}
+
 /// Complete unified QPC timeline report (text-greppable + JSON).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct TimelineReport {
     pub source: String,
     pub pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub followed_from_pid: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame_pid: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1071,6 +1261,10 @@ pub struct TimelineReport {
     pub alerts: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flight_trigger: Option<FlightTriggerInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_memory: Option<LightweightProcessMemory>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_log_errors: Vec<EventLogEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pids: Vec<PidActivitySummary>,
     pub queues: Vec<QueueSummary>,
@@ -1661,6 +1855,45 @@ impl TimelineBuilder {
         self.ring_window_qpc = Some((ring_secs.max(0.5) * self.qpc_freq_hz as f64) as i64);
         self.max_retained_events = max_events.max(1024);
         self
+    }
+
+    /// Dynamically retargets the live ring from an outer launcher PID to its spawned GPU child PID
+    /// without discarding adapter segments, device/context maps, or VidMm allocation tables.
+    pub fn retarget_pid(&mut self, new_pid: u32, exe_name: Option<String>) {
+        if self.filter_pid == Some(new_pid) {
+            return;
+        }
+        self.filter_pid = Some(new_pid);
+        if let Some(name) = exe_name {
+            self.pid_names.insert(new_pid, name);
+        } else if let Ok(procs) = list_processes() {
+            for p in procs {
+                if p.pid == new_pid {
+                    self.pid_names.insert(p.pid, p.exe_name);
+                    break;
+                }
+            }
+        }
+        self.target_start_qpc = None;
+        self.target_end_qpc = None;
+        self.dxg_pid_events = 0;
+        self.dxg_ctx_other_pid_events = 0;
+        self.last_present_qpc = None;
+        self.last_submit_qpc = None;
+        self.last_complete_qpc = None;
+        self.total_target_submits = 0;
+        self.in_flight_queue_pkts.clear();
+        self.in_flight_wait_pkts.clear();
+        self.in_flight_sig_pkts.clear();
+        self.in_flight_dma_pkts.clear();
+        self.in_flight_hwq_pkts.clear();
+        self.raw_events.clear();
+        self.queues.clear();
+    }
+
+    /// Returns the DxgKrnl submit count observed for `pid` so far (helps detect GPU-active children).
+    pub fn pid_dxg_submits(&self, pid: u32) -> u64 {
+        self.pid_stats.get(&pid).map(|s| s.submits).unwrap_or(0)
     }
 
     #[inline]
@@ -4723,6 +4956,7 @@ impl TimelineBuilder {
         TimelineReport {
             source,
             pid: self.filter_pid,
+            followed_from_pid: None,
             frame_pid,
             submit_tid,
             target_exited_at_ms: None,
@@ -4747,6 +4981,8 @@ impl TimelineBuilder {
             warnings,
             alerts: self.alerts,
             flight_trigger,
+            final_memory: None,
+            event_log_errors: Vec::new(),
             pids,
             queues,
             paging,
@@ -6311,6 +6547,65 @@ pub fn format_timeline_text(rep: &TimelineReport, opts: &TimelineFormatOptions) 
         }
         if let Some(ref wpkt) = trig.oldest_wait_packet {
             let _ = writeln!(out, "IN_FLIGHT_WAIT {}", wpkt.format_compact());
+        }
+    }
+    if let Some(parent) = rep.followed_from_pid {
+        let _ = writeln!(
+            out,
+            "FOLLOWED_CHILD pid={} followed_from_pid={parent} exit_code={}",
+            rep.pid.unwrap_or(0),
+            rep.target_exit_code
+                .map(|c| format!("{c:#x}"))
+                .unwrap_or_else(|| "alive".into())
+        );
+    } else if let Some(code) = rep.target_exit_code {
+        let _ = writeln!(out, "TARGET_EXIT pid={} exit_code={code:#x} ({code})", rep.pid.unwrap_or(0));
+    }
+    if let Some(ref fm) = rep.final_memory {
+        let mib = |b: u64| b as f64 / (1024.0 * 1024.0);
+        let vram_parts: Vec<String> = fm
+            .video_memory
+            .iter()
+            .filter(|a| a.local_usage > 0 || a.non_local_usage > 0 || a.local_budget > 0)
+            .map(|a| {
+                format!(
+                    "{}[local={:.1}/{:.1}MiB nonlocal={:.1}/{:.1}MiB]",
+                    a.adapter_name,
+                    mib(a.local_usage),
+                    mib(a.local_budget),
+                    mib(a.non_local_usage),
+                    mib(a.non_local_budget)
+                )
+            })
+            .collect();
+        let vram_s = if vram_parts.is_empty() {
+            fm.video_memory_error
+                .as_deref()
+                .map(|e| format!("d3dkmt=n/a({e})"))
+                .unwrap_or_else(|| "d3dkmt=none".into())
+        } else {
+            vram_parts.join(" ")
+        };
+        let _ = writeln!(
+            out,
+            "FINAL_MEM pid={} exited={} ws={:.1}MiB peak_ws={:.1}MiB commit={:.1}MiB peak_commit={:.1}MiB pf={} | {vram_s}",
+            fm.pid,
+            fm.process_exited,
+            mib(fm.counters.working_set_size),
+            mib(fm.counters.peak_working_set_size),
+            mib(fm.counters.private_usage),
+            mib(fm.counters.peak_pagefile_usage),
+            fm.counters.page_fault_count,
+        );
+    }
+    if !rep.event_log_errors.is_empty() {
+        let _ = writeln!(
+            out,
+            "\n== Windows Event Log (nvlddmkm / Display / DXGKrnl: {} recent) ==",
+            rep.event_log_errors.len()
+        );
+        for ev in &rep.event_log_errors {
+            let _ = writeln!(out, "EVLOG {}", ev.summary);
         }
     }
     for w in &rep.warnings {
@@ -8002,5 +8297,20 @@ mod tests {
             "ALLOC_CREATE_STACK size=64KiB n=3 total=192.0KiB kind=local_default(DEFAULT) prio=NORMAL(0x78000000) stack="
         ));
         assert!(text.contains("kind=page_table prio=HIGH(0xa0000000) size=4KiB count=1"));
+    }
+
+    #[test]
+    fn parses_nvlddmkm_and_display_event_log_xml() {
+        let xml = r#"<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='nvlddmkm'/><EventID Qualifiers='49322'>153</EventID><Level>2</Level><TimeCreated SystemTime='2026-12-09T23:55:01.1234567Z'/><EventRecordID>98765</EventRecordID></System><EventData><Data>\Device\Video3</Data><Data>Error occurred on GPUID: 100</Data></EventData></Event>"#;
+        let parsed = parse_event_log_xml(xml).expect("parse nvlddmkm xml");
+        assert_eq!(parsed.provider, "nvlddmkm");
+        assert_eq!(parsed.event_id, 153);
+        assert_eq!(parsed.level, 2);
+        assert_eq!(parsed.record_id, 98765);
+        assert_eq!(
+            parsed.data_fields,
+            vec!["\\Device\\Video3", "Error occurred on GPUID: 100"]
+        );
+        assert!(parsed.summary.contains("nvlddmkm id=153 (ERROR, rec=98765)"));
     }
 }
