@@ -57,6 +57,8 @@ pub struct DiagnoseVerdict {
     pub primary_label: String,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub secondary: Vec<BottleneckKind>,
+    #[serde(default)]
+    pub profiler_stalled_workload: bool,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub warnings: Vec<String>,
     pub headline: String,
@@ -291,65 +293,110 @@ pub fn classify_bottleneck_with_context(
         ],
     );
 
-    // Stall reasons
-    let stall_long_sb = pick_metric(
+    // Stall reasons: prefer active-warp-normalized percentages from `pmu_derived` when available,
+    // falling back to raw `% of peak sustained elapsed`.
+    let stall_long_sb = pmu_derived
+        .and_then(|d| pick_metric(d, &["stall_norm_long_scoreboard_pct"]))
+        .or_else(|| {
+            pick_metric(
+                pmu_metrics,
+                &[
+                    "smsp__warps_issue_stalled_long_scoreboard_pipe_l1tex.avg.pct_of_peak_sustained_elapsed",
+                    "smsp__warps_issue_stalled_long_scoreboard.avg.pct_of_peak_sustained_elapsed",
+                    "smsp__warps_issue_stalled_long_scoreboard.avg.pct_of_peak_sustained_active",
+                    "smsp__warp_issue_stalled_long_scoreboard_per_warp_active.pct",
+                    "smsp__warps_issue_stalled_long_scoreboard.avg.per_cycle_active",
+                ],
+            )
+        });
+    let stall_short_sb = pmu_derived
+        .and_then(|d| pick_metric(d, &["stall_norm_short_scoreboard_pct"]))
+        .or_else(|| {
+            pick_metric(
+                pmu_metrics,
+                &[
+                    "smsp__warps_issue_stalled_short_scoreboard.avg.pct_of_peak_sustained_elapsed",
+                    "smsp__warps_issue_stalled_short_scoreboard.avg.pct_of_peak_sustained_active",
+                ],
+            )
+        });
+    let stall_lg = pmu_derived
+        .and_then(|d| pick_metric(d, &["stall_norm_lg_throttle_pct"]))
+        .or_else(|| {
+            pick_metric(
+                pmu_metrics,
+                &[
+                    "smsp__warps_issue_stalled_lg_throttle.avg.pct_of_peak_sustained_elapsed",
+                    "smsp__warps_issue_stalled_lg_throttle.avg.pct_of_peak_sustained_active",
+                    "smsp__warp_issue_stalled_lg_throttle_per_warp_active.pct",
+                    "smsp__warps_issue_stalled_lg_throttle.avg.per_cycle_active",
+                ],
+            )
+        });
+    let stall_barrier = pmu_derived
+        .and_then(|d| pick_metric(d, &["stall_norm_barrier_pct"]))
+        .or_else(|| {
+            pick_metric(
+                pmu_metrics,
+                &[
+                    "smsp__warps_issue_stalled_barrier.avg.pct_of_peak_sustained_elapsed",
+                    "smsp__warps_issue_stalled_barrier.avg.pct_of_peak_sustained_active",
+                ],
+            )
+        });
+    let stall_drain = pmu_derived
+        .and_then(|d| pick_metric(d, &["stall_norm_drain_pct"]))
+        .or_else(|| {
+            pick_metric(
+                pmu_metrics,
+                &[
+                    "smsp__warps_issue_stalled_drain.avg.pct_of_peak_sustained_elapsed",
+                    "smsp__warps_issue_stalled_drain.avg.pct_of_peak_sustained_active",
+                ],
+            )
+        });
+    let stall_membar = pmu_derived
+        .and_then(|d| pick_metric(d, &["stall_norm_membar_pct"]))
+        .or_else(|| {
+            pick_metric(
+                pmu_metrics,
+                &[
+                    "smsp__warps_issue_stalled_membar.avg.pct_of_peak_sustained_elapsed",
+                    "smsp__warps_issue_stalled_membar.avg.pct_of_peak_sustained_active",
+                ],
+            )
+        });
+    let stall_wait = pmu_derived
+        .and_then(|d| pick_metric(d, &["stall_norm_wait_pct"]))
+        .or_else(|| {
+            pick_metric(
+                pmu_metrics,
+                &["smsp__warps_issue_stalled_wait.avg.pct_of_peak_sustained_elapsed"],
+            )
+        });
+    let stall_not_selected = pmu_derived
+        .and_then(|d| pick_metric(d, &["stall_norm_not_selected_pct"]))
+        .or_else(|| {
+            pick_metric(
+                pmu_metrics,
+                &["smsp__warps_issue_stalled_not_selected.avg.pct_of_peak_sustained_elapsed"],
+            )
+        });
+    let stall_math = pmu_derived
+        .and_then(|d| pick_metric(d, &["stall_norm_math_pipe_throttle_pct"]))
+        .or_else(|| {
+            pick_metric(
+                pmu_metrics,
+                &["smsp__warps_issue_stalled_math_pipe_throttle.avg.pct_of_peak_sustained_elapsed"],
+            )
+        });
+
+    let fe_wfi_sync = pick_metric(
         pmu_metrics,
         &[
-            "smsp__warps_issue_stalled_long_scoreboard_pipe_l1tex.avg.pct_of_peak_sustained_elapsed",
-            "smsp__warps_issue_stalled_long_scoreboard.avg.pct_of_peak_sustained_elapsed",
-            "smsp__warps_issue_stalled_long_scoreboard.avg.pct_of_peak_sustained_active",
-            "smsp__warp_issue_stalled_long_scoreboard_per_warp_active.pct",
-            "smsp__warps_issue_stalled_long_scoreboard.avg.per_cycle_active",
+            "fe__cycles_stalled_cmd_wfi_queue_sync.avg.pct_of_peak_sustained_elapsed",
+            "fe__cycles_cmd_wfi.avg.pct_of_peak_sustained_elapsed",
         ],
-    );
-    let stall_short_sb = pick_metric(
-        pmu_metrics,
-        &[
-            "smsp__warps_issue_stalled_short_scoreboard.avg.pct_of_peak_sustained_elapsed",
-            "smsp__warps_issue_stalled_short_scoreboard.avg.pct_of_peak_sustained_active",
-        ],
-    );
-    let stall_lg = pick_metric(
-        pmu_metrics,
-        &[
-            "smsp__warps_issue_stalled_lg_throttle.avg.pct_of_peak_sustained_elapsed",
-            "smsp__warps_issue_stalled_lg_throttle.avg.pct_of_peak_sustained_active",
-            "smsp__warp_issue_stalled_lg_throttle_per_warp_active.pct",
-            "smsp__warps_issue_stalled_lg_throttle.avg.per_cycle_active",
-        ],
-    );
-    let stall_barrier = pick_metric(
-        pmu_metrics,
-        &[
-            "smsp__warps_issue_stalled_barrier.avg.pct_of_peak_sustained_elapsed",
-            "smsp__warps_issue_stalled_barrier.avg.pct_of_peak_sustained_active",
-        ],
-    );
-    let stall_drain = pick_metric(
-        pmu_metrics,
-        &[
-            "smsp__warps_issue_stalled_drain.avg.pct_of_peak_sustained_elapsed",
-            "smsp__warps_issue_stalled_drain.avg.pct_of_peak_sustained_active",
-        ],
-    );
-    let stall_membar = pick_metric(
-        pmu_metrics,
-        &[
-            "smsp__warps_issue_stalled_membar.avg.pct_of_peak_sustained_elapsed",
-            "smsp__warps_issue_stalled_membar.avg.pct_of_peak_sustained_active",
-        ],
-    );
-    let stall_wait = pick_metric(
-        pmu_metrics,
-        &["smsp__warps_issue_stalled_wait.avg.pct_of_peak_sustained_elapsed"],
-    );
-    let stall_not_selected = pick_metric(
-        pmu_metrics,
-        &["smsp__warps_issue_stalled_not_selected.avg.pct_of_peak_sustained_elapsed"],
-    );
-    let stall_math = pick_metric(
-        pmu_metrics,
-        &["smsp__warps_issue_stalled_math_pipe_throttle.avg.pct_of_peak_sustained_elapsed"],
     );
 
     let l2_hit_pct = pick_metric(
@@ -744,11 +791,56 @@ pub fn classify_bottleneck_with_context(
         push_unique(&mut secondary, BottleneckKind::CpuSubmitIdleGapLimited);
     }
 
+    // Profiler-stall liveness guard: detect when an external profiler (e.g. live-attach CUPTI)
+    // collides with the active Vulkan/D3D GR context and collapses GPU throughput while pinning
+    // GR active at 90-100%.
+    let mut profiler_stalled_workload = false;
+    let mut stall_reasons = Vec::new();
+    if let (Some(gr), Some(dram)) = (gr_active, dram_total_pct)
+        && gr >= 90.0
+        && dram < 0.5
+        && sm_issue.unwrap_or(0.0) < 10.0
+    {
+        profiler_stalled_workload = true;
+        stall_reasons.push(format!("GR active={gr:.1}% while DRAM={dram:.2}% (<0.5%)"));
+    }
+    if let (Some(gr), Some(wfi)) = (gr_active, fe_wfi_sync)
+        && gr >= 90.0
+        && wfi >= 80.0
+        && dram_total_pct.unwrap_or(0.0) < 1.0
+    {
+        profiler_stalled_workload = true;
+        stall_reasons.push(format!("GR active={gr:.1}% with FE CMD_WFI={wfi:.1}%"));
+    }
+    if let Some(n) = nvml {
+        // Detect sharp PCIe RX collapse during the capture window when NVML peak was high
+        // while steady-state p50/mean collapsed >=4x and SM util stayed pinned >=90%.
+        let rx_max = n.summary.pcie_rx_gb_s.max;
+        let rx_p50 = n.summary.pcie_rx_gb_s.p50;
+        let sm_p50 = n.summary.sm_util_pct.p50;
+        let mem_p50 = n.summary.mem_util_pct.p50;
+        if rx_max >= 3.0 && rx_p50 > 0.0 && rx_p50 <= rx_max * 0.25 && sm_p50 >= 90.0 && mem_p50 <= 2.0 {
+            profiler_stalled_workload = true;
+            stall_reasons.push(format!(
+                "NVML PCIe RX collapsed {rx_max:.2}->{rx_p50:.2} GB/s with SM={sm_p50:.0}% MemCtrl={mem_p50:.0}%"
+            ));
+        }
+    }
+    if profiler_stalled_workload {
+        let msg = format!(
+            "PROFILER STALLED WORKLOAD: {} — GPU GR context likely collided with profiler attach; re-run with `--backend nvperf` pre-spawn (`occam pmu --backend nvperf --delay-ms <N> -- <cmd>`).",
+            stall_reasons.join("; ")
+        );
+        warnings.push(msg.clone());
+        evidence.push(msg);
+    }
+
     let headline = format!("{} ({})", primary.label(), evidence.join(" | "));
     DiagnoseVerdict {
         primary,
         primary_label: primary.label().to_string(),
         secondary,
+        profiler_stalled_workload,
         warnings,
         headline,
         evidence,
@@ -968,5 +1060,49 @@ mod tests {
         let v_spike = classify_bottleneck(&empty, Some(&nvml_pcie), None);
         assert_eq!(v_spike.primary, BottleneckKind::PcieSysmemBound);
         assert!(v_spike.warnings.is_empty());
+        assert!(!v_spike.profiler_stalled_workload);
+    }
+
+    #[test]
+    fn flags_profiler_stalled_workload_on_frozen_cupti_signature() {
+        // Exact proven CUPTI/Vulkan freeze signature: GR active=96%, DRAM=0.22%, FE WFI=92%
+        let mut frozen = BTreeMap::new();
+        frozen.insert(
+            "gr__cycles_active.sum.pct_of_peak_sustained_elapsed".into(),
+            stat(96.0),
+        );
+        frozen.insert(
+            "dram__throughput.avg.pct_of_peak_sustained_elapsed".into(),
+            stat(0.22),
+        );
+        frozen.insert(
+            "fe__cycles_stalled_cmd_wfi_queue_sync.avg.pct_of_peak_sustained_elapsed".into(),
+            stat(92.0),
+        );
+        let v_frozen = classify_bottleneck(&frozen, None, None);
+        assert!(v_frozen.profiler_stalled_workload);
+        assert!(
+            v_frozen
+                .warnings
+                .iter()
+                .any(|w| w.contains("PROFILER STALLED WORKLOAD"))
+        );
+
+        // Healthy pure-ALU compute kernel (GR=98%, DRAM=0.1%, SM issue=78%) must NOT trigger!
+        let mut alu = BTreeMap::new();
+        alu.insert(
+            "gr__cycles_active.sum.pct_of_peak_sustained_elapsed".into(),
+            stat(98.0),
+        );
+        alu.insert(
+            "sm__inst_executed_realtime.avg.pct_of_peak_sustained_elapsed".into(),
+            stat(78.0),
+        );
+        alu.insert(
+            "dram__throughput.avg.pct_of_peak_sustained_elapsed".into(),
+            stat(0.1),
+        );
+        let v_alu = classify_bottleneck(&alu, None, None);
+        assert!(!v_alu.profiler_stalled_workload);
     }
 }

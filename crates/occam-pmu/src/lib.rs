@@ -3,8 +3,10 @@
 //! Three clean layers, ZERO wrapping of `nsys`, `ncu`, or `nvidia-smi`:
 //! - **Layer A (`nvml_watch`)**: Continuous dynamic `nvml.dll` + DXGI `IDXGIAdapter3` + `D3DKMT`
 //!   telemetry (zero admin, works everywhere).
-//! - **Layer B (`cupti_pm`)**: Native Blackwell (`gb20x`) / Ada / Ampere / Turing hardware PMU
-//!   periodic sampler via dynamic `cupti64_*.dll` (`cuptiPmSampling*` + `cuptiProfilerHost*`).
+//! - **Layer B1 (`nvperf_pm`)**: Native Blackwell (`gb20x`) / Ada / Ampere / Turing hardware PMU
+//!   periodic sampler via dynamic `nvperf_target.dll` + `nvperf_grfx_host.dll`/`nvperf_host.dll`
+//!   (`NVPW_GPU_PeriodicSampler_*`, ZERO `cuInit()` / ZERO CUDA context, pre-spawn session init).
+//! - **Layer B2 (`cupti_pm`)**: Optional CUPTI PM periodic sampler via dynamic `cupti64_*.dll`.
 //! - **Layer C (`vk_pmu`)**: Vulkan `VK_KHR_performance_query` discovery/enumeration and native
 //!   compute shader benchmark driver (`occam pmu bench`) with GPU timestamps,
 //!   `VK_KHR_pipeline_executable_properties`, `VK_EXT_external_memory_host`, and 4 built-in
@@ -13,6 +15,7 @@
 pub mod cupti_pm;
 pub mod diagnose;
 pub mod nvml_watch;
+pub mod nvperf_pm;
 pub mod proc_watch;
 pub mod spirv_gen;
 pub mod stats;
@@ -32,6 +35,7 @@ use crate::cupti_pm::{
 };
 use crate::diagnose::{DiagnoseVerdict, classify_bottleneck_with_context};
 use crate::nvml_watch::{NvmlWatchReport, WatchOptions, watch_nvml};
+use crate::nvperf_pm::{NvperfSession, list_nvperf_base_metrics_and_validate};
 use crate::vk_pmu::{
     BenchOptions, BenchReport, VkDevicePmuCapabilities, probe_vk_pmu_capabilities, run_bench,
 };
@@ -123,7 +127,51 @@ pub struct CountersReport {
 }
 
 /// Execute unified `occam pmu` capture (optional child command or timed window).
+///
+/// When using `PmuBackend::Nvperf` (or `PmuBackend::Auto` selecting NvPerf), the hardware
+/// Periodic Sampler session (`BeginSession_V2` + `SetConfig`) is initialized **BEFORE**
+/// spawning the child Vulkan process so there is zero GR context collision on live submits.
 pub fn run_pmu(opts: &RunPmuOptions) -> Result<PmuReport> {
+    let pmu_opts = PmuCaptureOptions {
+        device_index: opts.device_index,
+        delay_ms: opts.delay_ms,
+        duration_ms: opts.duration_ms,
+        sample_hz: opts.sample_hz,
+        metrics_spec: opts.metrics_spec.clone(),
+        include_samples: opts.include_samples,
+    };
+
+    enum PreparedPmu {
+        Nvperf(NvperfSession),
+        Cupti,
+        PreFailed(CuptiPmReport),
+        None,
+    }
+
+    // Phase 1: Prepare NvPerf BEFORE spawning any child Vulkan process!
+    let (prepared, pmu_backend_name): (PreparedPmu, &'static str) = match opts.backend {
+        PmuBackend::Nvperf => match NvperfSession::prepare(&pmu_opts) {
+            Ok(sess) => (PreparedPmu::Nvperf(sess), "nvperf"),
+            Err(rep) => {
+                bail!(
+                    "{}",
+                    rep.status_detail
+                        .as_deref()
+                        .unwrap_or("NvPerf periodic sampler initialization failed")
+                );
+            }
+        },
+        PmuBackend::Auto => match NvperfSession::prepare(&pmu_opts) {
+            Ok(sess) => (PreparedPmu::Nvperf(sess), "nvperf"),
+            Err(rep) if rep.status == PmuStatusKind::LibraryNotFound => {
+                (PreparedPmu::Cupti, "cupti")
+            }
+            Err(rep) => (PreparedPmu::PreFailed(rep), "nvperf"),
+        },
+        PmuBackend::Cupti => (PreparedPmu::Cupti, "cupti"),
+        PmuBackend::Nvml => (PreparedPmu::None, "nvml"),
+    };
+
     let mut child = if !opts.command.is_empty() {
         Some(
             std::process::Command::new(&opts.command[0])
@@ -148,15 +196,6 @@ pub fn run_pmu(opts: &RunPmuOptions) -> Result<PmuReport> {
     };
     let stop_flag = Arc::new(AtomicBool::new(false));
 
-    let want_cupti = matches!(opts.backend, PmuBackend::Auto | PmuBackend::Cupti | PmuBackend::Nvperf);
-    let pmu_opts = PmuCaptureOptions {
-        device_index: opts.device_index,
-        delay_ms: opts.delay_ms,
-        duration_ms: opts.duration_ms,
-        sample_hz: opts.sample_hz,
-        metrics_spec: opts.metrics_spec.clone(),
-        include_samples: opts.include_samples,
-    };
     let nvml_opts = WatchOptions {
         device_index: opts.device_index,
         interval_ms: opts.nvml_interval_ms,
@@ -168,12 +207,22 @@ pub fn run_pmu(opts: &RunPmuOptions) -> Result<PmuReport> {
         include_samples: opts.include_samples,
     };
 
-    let pmu_thread = if want_cupti {
-        let sf = stop_flag.clone();
-        let po = pmu_opts.clone();
-        Some(std::thread::spawn(move || sample_cupti_pmu(&po, Some(sf))))
-    } else {
-        None
+    let mut pre_failed_pmu: Option<CuptiPmReport> = None;
+    let pmu_thread = match prepared {
+        PreparedPmu::Nvperf(sess) => {
+            let sf = stop_flag.clone();
+            Some(std::thread::spawn(move || sess.capture(Some(sf))))
+        }
+        PreparedPmu::Cupti => {
+            let sf = stop_flag.clone();
+            let po = pmu_opts.clone();
+            Some(std::thread::spawn(move || sample_cupti_pmu(&po, Some(sf))))
+        }
+        PreparedPmu::PreFailed(rep) => {
+            pre_failed_pmu = Some(rep);
+            None
+        }
+        PreparedPmu::None => None,
     };
 
     let nvml_thread = {
@@ -192,7 +241,7 @@ pub fn run_pmu(opts: &RunPmuOptions) -> Result<PmuReport> {
 
     let pmu = match pmu_thread {
         Some(h) => Some(h.join().map_err(|_| anyhow::anyhow!("PMU thread panicked"))?),
-        None => None,
+        None => pre_failed_pmu,
     };
     let nvml = nvml_thread
         .join()
@@ -208,18 +257,17 @@ pub fn run_pmu(opts: &RunPmuOptions) -> Result<PmuReport> {
             "{}",
             pr.status_detail
                 .as_deref()
-                .unwrap_or("CUPTI PM sampling failed")
+                .unwrap_or("Hardware PMU sampling failed")
         );
     }
 
     let pmu_ok = pmu.as_ref().is_some_and(|p| p.status == PmuStatusKind::Ok);
     let backend_active = match (pmu_ok, nvml.is_some()) {
-        (true, true) => "cupti+nvml",
-        (true, false) => "cupti",
-        (false, true) => "nvml",
-        (false, false) => "none",
-    }
-    .to_string();
+        (true, true) => format!("{pmu_backend_name}+nvml"),
+        (true, false) => pmu_backend_name.to_string(),
+        (false, true) => "nvml".to_string(),
+        (false, false) => "none".to_string(),
+    };
 
     let empty_map = std::collections::BTreeMap::new();
     let pmu_metrics = pmu.as_ref().map(|p| &p.metrics).unwrap_or(&empty_map);
@@ -243,7 +291,9 @@ pub fn list_counters(device_index: u32, filter: Option<&str>) -> Result<Counters
     list_counters_with_validation(device_index, filter, false)
 }
 
-/// Enumerate counters and optionally validate every named CUPTI preset against the live chip.
+/// Enumerate counters and optionally validate every named PMU preset against the live chip.
+/// Prefers zero-CUDA NvPerf (`nvperf_target.dll` + `nvperf_grfx_host.dll`/`nvperf_host.dll`),
+/// falling back to CUPTI if NvPerf DLLs are unavailable.
 pub fn list_counters_with_validation(
     device_index: u32,
     filter: Option<&str>,
@@ -251,15 +301,26 @@ pub fn list_counters_with_validation(
 ) -> Result<CountersReport> {
     let vulkan_devices = probe_vk_pmu_capabilities(filter).unwrap_or_default();
     let (cupti_chip, cupti_library, cupti_error, cupti_base_metrics, preset_validations) =
-        match list_cupti_base_metrics_and_validate(device_index, filter, verify_presets) {
-            Ok((chip, lib, list, validations)) => (
-                Some(chip),
-                Some(lib.display().to_string()),
-                None,
-                list,
-                validations,
-            ),
-            Err(e) => (None, None, Some(format!("{e:#}")), Vec::new(), Vec::new()),
+        match list_nvperf_base_metrics_and_validate(device_index, filter, verify_presets) {
+            Ok((chip, lib, list, validations)) => (Some(chip), Some(lib), None, list, validations),
+            Err(nvperf_err) => {
+                match list_cupti_base_metrics_and_validate(device_index, filter, verify_presets) {
+                    Ok((chip, lib, list, validations)) => (
+                        Some(chip),
+                        Some(lib.display().to_string()),
+                        None,
+                        list,
+                        validations,
+                    ),
+                    Err(cupti_err) => (
+                        None,
+                        None,
+                        Some(format!("nvperf: {nvperf_err:#} | cupti: {cupti_err:#}")),
+                        Vec::new(),
+                        Vec::new(),
+                    ),
+                }
+            }
         };
 
     Ok(CountersReport {
@@ -297,6 +358,12 @@ pub fn format_pmu_summary(rep: &PmuReport) -> String {
         dev, chip, rep.backend_active, rep.backend_requested
     );
     let _ = writeln!(&mut s, "VERDICT   | {}", rep.verdict.headline);
+    if rep.verdict.profiler_stalled_workload {
+        let _ = writeln!(
+            &mut s,
+            "LIVENESS  | PROFILER STALLED WORKLOAD (captured numbers may reflect a frozen GPU)"
+        );
+    }
     for w in &rep.verdict.warnings {
         let _ = writeln!(&mut s, "WARNING   | {w}");
     }
@@ -315,9 +382,14 @@ pub fn format_pmu_summary(rep: &PmuReport) -> String {
                 p.sample_hz
             );
             if let Some(ref g) = p.idle_gaps {
+                let src = if rep.backend_active.starts_with("nvperf") {
+                    "nvperf"
+                } else {
+                    "cupti"
+                };
                 let _ = writeln!(
                     &mut s,
-                    "IDLE GAPS | src=cupti idle={:.1}% | bubbles={} ({:.1}/s) | longest={:.1}ms mean={:.1}ms",
+                    "IDLE GAPS | src={src} idle={:.1}% | bubbles={} ({:.1}/s) | longest={:.1}ms mean={:.1}ms",
                     g.idle_pct,
                     g.idle_bubble_count,
                     g.idle_bubbles_per_sec,
@@ -325,7 +397,34 @@ pub fn format_pmu_summary(rep: &PmuReport) -> String {
                     g.mean_idle_bubble_ms
                 );
             }
+            let mut stall_pie: Vec<(&str, f64, f64)> = p
+                .derived
+                .iter()
+                .filter_map(|(k, st)| {
+                    let short = k.strip_prefix("stall_norm_")?.strip_suffix("_pct")?;
+                    (st.count > 0).then_some((short, st.representative(), st.p90))
+                })
+                .collect();
+            if !stall_pie.is_empty() {
+                stall_pie.sort_by(|a, b| b.1.total_cmp(&a.1));
+                let _ = writeln!(
+                    &mut s,
+                    "STALL PIE | active-warp-normalized (% of active warps):"
+                );
+                for (reason, act, p90) in &stall_pie {
+                    let bars = ((act / 5.0).round() as usize).min(20);
+                    let bar: String = "#".repeat(bars);
+                    let _ = writeln!(
+                        &mut s,
+                        "  [stall]   {:<24} {:>6.1}% (p90={:>5.1}%) {bar}",
+                        reason, act, p90
+                    );
+                }
+            }
             for (k, st) in &p.derived {
+                if k.starts_with("stall_norm_") {
+                    continue;
+                }
                 let _ = writeln!(
                     &mut s,
                     "  [derived] {:<48} act={:>8.2}  mean={:>8.2}  p90={:>8.2}  max={:>8.2}",
@@ -514,7 +613,12 @@ pub fn format_counters_summary(rep: &CountersReport) -> String {
         }
     }
     if let Some(ref lib) = rep.cupti_library {
-        let _ = writeln!(&mut s, "  CUPTI DLL: {lib}");
+        let label = if lib.to_ascii_lowercase().contains("nvperf") {
+            "NVPERF DLL"
+        } else {
+            "CUPTI DLL"
+        };
+        let _ = writeln!(&mut s, "  {label}: {lib}");
     }
     if let Some(ref err) = rep.cupti_error {
         let _ = writeln!(&mut s, "  CUPTI ERR: {err}");

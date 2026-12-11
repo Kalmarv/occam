@@ -941,14 +941,62 @@ impl CuptiApi {
 
 /// Standard named PMU presets supported by `occam pmu --metrics <preset>`.
 pub const NAMED_PRESETS: &[&str] = &[
-    "overview", "memory", "pcie", "aperture", "lmem", "stalls", "rt", "frontend", "all",
+    "overview",
+    "gb20x",
+    "memory",
+    "pcie",
+    "aperture",
+    "lmem",
+    "stalls",
+    "stalls_norm",
+    "rt",
+    "frontend",
+    "all",
 ];
 
 /// Verified Blackwell `GB20x` (and Ada/Ampere/Turing compatible) PMU pass plans.
-/// Multi-pass presets (`aperture`, `lmem`, `stalls`, `all`) automatically time-multiplex their 1-pass windows.
+/// Multi-pass presets (`aperture`, `lmem`, `stalls`, `stalls_norm`, `all`) automatically
+/// time-multiplex their 1-pass windows.
 pub fn resolve_metric_passes(spec: &str) -> Vec<Vec<String>> {
     let s = |list: &[&str]| -> Vec<String> { list.iter().map(|x| (*x).to_string()).collect() };
+    let norm_stall_pass = |stall_metric: &str| -> Vec<String> {
+        vec![
+            "gr__cycles_active.sum.pct_of_peak_sustained_elapsed".to_string(),
+            stall_metric.to_string(),
+            "tpc__warps_active_shader_vtg_realtime.avg.pct_of_peak_sustained_elapsed".to_string(),
+            "tpc__warps_active_shader_ps_realtime.avg.pct_of_peak_sustained_elapsed".to_string(),
+            "tpc__warps_active_shader_cs_realtime.avg.pct_of_peak_sustained_elapsed".to_string(),
+        ]
+    };
     match spec.trim().to_ascii_lowercase().as_str() {
+        "gb20x" => vec![s(&[
+            "gpc__cycles_elapsed.avg.per_second",
+            "sys__cycles_elapsed.avg.per_second",
+            "gpu__engine_cycles_active_any_syncce.avg.pct_of_peak_sustained_elapsed",
+            "gpu__scheduler_engine_asyncce0_cycles_active.avg.pct_of_peak_sustained_elapsed",
+            "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+            "sm__cycles_active.avg.pct_of_peak_sustained_elapsed",
+            "sm__inst_executed_realtime.avg.pct_of_peak_sustained_elapsed",
+            "sm__pipe_tensor_cycles_active_realtime.avg.pct_of_peak_sustained_elapsed",
+            "tpc__warps_active_shader_vtg_realtime.avg.pct_of_peak_sustained_elapsed",
+            "tpc__warps_active_shader_ps_realtime.avg.pct_of_peak_sustained_elapsed",
+            "tpc__warps_active_shader_cs_realtime.avg.pct_of_peak_sustained_elapsed",
+            "fe__cycles_cmd_wfi.avg.pct_of_peak_sustained_elapsed",
+            "fe__cycles_stalled_cmd_wfi_queue_sync.avg.pct_of_peak_sustained_elapsed",
+            "fe__cycles_stalled_cmd_wfi_queue_async.avg.pct_of_peak_sustained_elapsed",
+            "dram__read_throughput.avg.pct_of_peak_sustained_elapsed",
+            "dram__write_throughput.avg.pct_of_peak_sustained_elapsed",
+            "dram__throughput.avg.pct_of_peak_sustained_elapsed",
+            "lts__t_sector_throughput.avg.pct_of_peak_sustained_elapsed",
+            "lts__average_t_sector_hit_rate_realtime.ratio",
+            "l1tex__lsu_writeback_active_mem_lgds.avg.pct_of_peak_sustained_elapsed",
+            "pcie__read_bytes.avg.pct_of_peak_sustained_elapsed",
+            "pcie__read_bytes.sum.per_second",
+            "pcie__write_bytes.avg.pct_of_peak_sustained_elapsed",
+            "pcie__write_bytes.sum.per_second",
+            "pcie__rx_requests_aperture_bar1_op_read.sum.per_second",
+            "pcie__rx_requests_aperture_bar1_op_write.sum.per_second",
+        ])],
         "overview" => vec![s(&[
             "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
             "sm__cycles_active.avg.pct_of_peak_sustained_elapsed",
@@ -1048,51 +1096,66 @@ pub fn resolve_metric_passes(spec: &str) -> Vec<Vec<String>> {
             ]),
         ],
         "stalls" => vec![
-            s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+            norm_stall_pass(
                 "smsp__warps_issue_stalled_long_scoreboard_pipe_l1tex.avg.pct_of_peak_sustained_elapsed",
-            ]),
-            s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+            ),
+            norm_stall_pass(
                 "smsp__warps_issue_stalled_short_scoreboard.avg.pct_of_peak_sustained_elapsed",
-            ]),
-            s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+            ),
+            norm_stall_pass(
                 "smsp__warps_issue_stalled_barrier.avg.pct_of_peak_sustained_elapsed",
-            ]),
-            s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+            ),
+            norm_stall_pass(
                 "smsp__warps_issue_stalled_drain.avg.pct_of_peak_sustained_elapsed",
-            ]),
-            s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+            ),
+            norm_stall_pass(
                 "smsp__warps_issue_stalled_membar.avg.pct_of_peak_sustained_elapsed",
-            ]),
-            s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+            ),
+            norm_stall_pass(
                 "smsp__warps_issue_stalled_wait.avg.pct_of_peak_sustained_elapsed",
-            ]),
-            s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+            ),
+            norm_stall_pass(
                 "smsp__warps_issue_stalled_not_selected.avg.pct_of_peak_sustained_elapsed",
-            ]),
-            s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+            ),
+            norm_stall_pass(
+                "smsp__warps_issue_stalled_selected.avg.pct_of_peak_sustained_elapsed",
+            ),
+            norm_stall_pass(
                 "smsp__warps_issue_stalled_math_pipe_throttle.avg.pct_of_peak_sustained_elapsed",
-            ]),
-            s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+            ),
+            norm_stall_pass(
                 "smsp__warps_issue_stalled_lg_throttle.avg.pct_of_peak_sustained_elapsed",
-            ]),
-            s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+            ),
+            norm_stall_pass(
                 "smsp__warps_issue_stalled_mio_throttle_pipe_mio.avg.pct_of_peak_sustained_elapsed",
-            ]),
-            s(&[
-                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+            ),
+            norm_stall_pass(
                 "smsp__warps_issue_stalled_tex_throttle.avg.pct_of_peak_sustained_elapsed",
-            ]),
+            ),
+            norm_stall_pass(
+                "smsp__warps_issue_stalled_branch_resolving.avg.pct_of_peak_sustained_elapsed",
+            ),
+            norm_stall_pass(
+                "smsp__warps_issue_stalled_no_instruction.avg.pct_of_peak_sustained_elapsed",
+            ),
         ],
+        "stalls_norm" => {
+            let mut passes = resolve_metric_passes("gb20x");
+            passes.push(s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "l1tex__t_sector_hit_rate.pct",
+            ]));
+            passes.push(s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "l1tex__average_t_sector_pipe_lsu_mem_local_op_ld.ratio",
+            ]));
+            passes.push(s(&[
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
+                "l1tex__average_t_sector_pipe_lsu_mem_local_op_st.ratio",
+            ]));
+            passes.extend(resolve_metric_passes("stalls"));
+            passes
+        }
         "rt" => vec![s(&[
             "gr__cycles_active.sum.pct_of_peak_sustained_elapsed",
             "sm__cycles_active.avg.pct_of_peak_sustained_elapsed",
@@ -1542,6 +1605,7 @@ where
             SeriesStats::from_values_with_active(&vals, any_active.then_some(mask.as_slice())),
         );
     }
+    fill_cross_pass_normalized_stalls(&metrics, &mut derived);
     let idle_gaps = IdleGapStats::from_segments(&gr_segments, 5.0);
 
     Ok(CuptiPmReport {
@@ -1714,7 +1778,145 @@ pub fn compute_pass_derived_series(
         out.insert("pcie_rx_non_sysmem_gb_s".to_string(), non_sys);
     }
 
+    // Friendly clock MHz from gb20x preset
+    if let Some(v) = scale("gpc__cycles_elapsed.avg.per_second", 1e-6) {
+        out.insert("gpc_clock_mhz".to_string(), v);
+    }
+    if let Some(v) = scale("sys__cycles_elapsed.avg.per_second", 1e-6) {
+        out.insert("sys_clock_mhz".to_string(), v);
+    }
+
+    // Total active warps (% of peak warp slots over elapsed cycles), from direct smsp__warps_active
+    // OR the exact sum of co-sampled per-stage TPC realtime warp counters (vtg + ps + cs).
+    let active_warps_pct: Option<Vec<(f64, bool)>> = series
+        .get("smsp__warps_active.avg.pct_of_peak_sustained_elapsed")
+        .cloned()
+        .or_else(|| {
+            let vtg = series
+                .get("tpc__warps_active_shader_vtg_realtime.avg.pct_of_peak_sustained_elapsed");
+            let ps = series
+                .get("tpc__warps_active_shader_ps_realtime.avg.pct_of_peak_sustained_elapsed");
+            let cs = series
+                .get("tpc__warps_active_shader_cs_realtime.avg.pct_of_peak_sustained_elapsed");
+            let present: Vec<&Vec<(f64, bool)>> = [vtg, ps, cs].into_iter().flatten().collect();
+            if present.is_empty() {
+                return None;
+            }
+            let len = present.iter().map(|v| v.len()).min().unwrap_or(0);
+            Some(
+                (0..len)
+                    .map(|i| {
+                        let sum: f64 = present.iter().map(|v| v[i].0.max(0.0)).sum();
+                        let act = present.iter().any(|v| v[i].1);
+                        (sum, act)
+                    })
+                    .collect(),
+            )
+        });
+
+    if let Some(ref warps_pct) = active_warps_pct {
+        out.insert("warps_active_total_pct".to_string(), warps_pct.clone());
+
+        // Normalize every co-sampled `smsp__warps_issue_stalled_*` reason by active warps so
+        // low-occupancy shaders (e.g. 128-reg compute/RT shaders at 0.25% slot occupancy) reveal
+        // their true stall breakdown (% of active warps) instead of hiding behind ~0.2%.
+        const MIN_ACTIVE_WARPS_PCT: f64 = 0.05;
+        for (metric_name, stall_series) in series {
+            if let Some(short) = normalize_stall_metric_short_name(metric_name) {
+                let len = stall_series.len().min(warps_pct.len());
+                let mut norm_vals = Vec::with_capacity(len);
+                for i in 0..len {
+                    let denom = warps_pct[i].0;
+                    if denom >= MIN_ACTIVE_WARPS_PCT {
+                        let pct = (stall_series[i].0 / denom * 100.0).clamp(0.0, 100.0);
+                        norm_vals.push((pct, stall_series[i].1 || warps_pct[i].1));
+                    }
+                }
+                if !norm_vals.is_empty() {
+                    out.insert(format!("stall_norm_{short}_pct"), norm_vals);
+                }
+            }
+        }
+    }
+
     out
+}
+
+/// Fallback cross-pass normalization: if a pass could not co-sample `tpc__warps_active_shader_*`
+/// alongside an SMSP stall metric (e.g. older CUDA 12.8 chip DB), normalize any missing
+/// `stall_norm_<reason>_pct` entries using the session-wide active warp slot occupancy.
+pub fn fill_cross_pass_normalized_stalls(
+    metrics: &BTreeMap<String, SeriesStats>,
+    derived: &mut BTreeMap<String, SeriesStats>,
+) {
+    let denom = derived
+        .get("warps_active_total_pct")
+        .filter(|s| s.count > 0)
+        .map(|s| s.representative())
+        .or_else(|| {
+            metrics
+                .get("smsp__warps_active.avg.pct_of_peak_sustained_elapsed")
+                .filter(|s| s.count > 0)
+                .map(|s| s.representative())
+        });
+    let Some(denom) = denom else {
+        return;
+    };
+    if denom < 0.05 {
+        return;
+    }
+    let scale = 100.0 / denom;
+    for (metric_name, st) in metrics {
+        if st.count == 0 {
+            continue;
+        }
+        let Some(short) = normalize_stall_metric_short_name(metric_name) else {
+            continue;
+        };
+        let key = format!("stall_norm_{short}_pct");
+        if derived.contains_key(&key) {
+            continue;
+        }
+        derived.insert(
+            key,
+            SeriesStats {
+                count: st.count,
+                mean: (st.mean * scale).clamp(0.0, 100.0),
+                active_mean: st.active_mean.map(|v| (v * scale).clamp(0.0, 100.0)),
+                min: (st.min * scale).clamp(0.0, 100.0),
+                p50: (st.p50 * scale).clamp(0.0, 100.0),
+                p90: (st.p90 * scale).clamp(0.0, 100.0),
+                p99: (st.p99 * scale).clamp(0.0, 100.0),
+                max: (st.max * scale).clamp(0.0, 100.0),
+            },
+        );
+    }
+}
+
+fn normalize_stall_metric_short_name(metric: &str) -> Option<&'static str> {
+    let base = metric.split('.').next()?;
+    match base {
+        "smsp__warps_issue_stalled_long_scoreboard"
+        | "smsp__warps_issue_stalled_long_scoreboard_pipe_l1tex" => Some("long_scoreboard"),
+        "smsp__warps_issue_stalled_short_scoreboard" => Some("short_scoreboard"),
+        "smsp__warps_issue_stalled_barrier" => Some("barrier"),
+        "smsp__warps_issue_stalled_drain" => Some("drain"),
+        "smsp__warps_issue_stalled_membar" => Some("membar"),
+        "smsp__warps_issue_stalled_wait" => Some("wait"),
+        "smsp__warps_issue_stalled_not_selected" => Some("not_selected"),
+        "smsp__warps_issue_stalled_selected" => Some("selected"),
+        "smsp__warps_issue_stalled_math_pipe_throttle" => Some("math_pipe_throttle"),
+        "smsp__warps_issue_stalled_lg_throttle" => Some("lg_throttle"),
+        "smsp__warps_issue_stalled_mio_throttle"
+        | "smsp__warps_issue_stalled_mio_throttle_pipe_mio" => Some("mio_throttle"),
+        "smsp__warps_issue_stalled_tex_throttle" => Some("tex_throttle"),
+        "smsp__warps_issue_stalled_branch_resolving" => Some("branch_resolving"),
+        "smsp__warps_issue_stalled_no_instruction" => Some("no_instruction"),
+        "smsp__warps_issue_stalled_dispatch_stall" => Some("dispatch_stall"),
+        "smsp__warps_issue_stalled_sleeping" => Some("sleeping"),
+        "smsp__warps_issue_stalled_misc" => Some("misc"),
+        _ => None,
+    }
 }
 
 struct PassOutput {
@@ -2208,6 +2410,7 @@ mod tests {
     #[test]
     fn metric_presets_resolve_cleanly() {
         assert_eq!(resolve_metric_passes("overview").len(), 1);
+        assert_eq!(resolve_metric_passes("gb20x").len(), 1);
         assert_eq!(resolve_metric_passes("memory").len(), 1);
         assert_eq!(resolve_metric_passes("pcie").len(), 1);
         assert_eq!(resolve_metric_passes("aperture").len(), 2);
@@ -2217,9 +2420,19 @@ mod tests {
         let fe_flat: Vec<String> = resolve_metric_passes("frontend").into_iter().flatten().collect();
         assert!(fe_flat.iter().any(|m| m.contains("fe__cycles_cmd_wfi")));
         assert!(fe_flat.iter().any(|m| m.contains("gpu__scheduler_engine_gr_cycles_stalled_cmd_semacquire")));
-        assert!(resolve_metric_passes("stalls").len() >= 10);
+        assert!(resolve_metric_passes("stalls").len() >= 14);
+        assert!(resolve_metric_passes("stalls_norm").len() >= 18);
         assert!(resolve_metric_passes("lmem").len() >= 4);
         assert!(resolve_metric_passes("all").len() >= 14);
+        // Verify every stall pass co-samples per-stage TPC active warps for normalization
+        for pass in resolve_metric_passes("stalls") {
+            assert!(pass.iter().any(|m| m.contains("tpc__warps_active_shader_cs_realtime")));
+            assert!(pass.iter().any(|m| m.contains("tpc__warps_active_shader_ps_realtime")));
+            assert!(pass.iter().any(|m| m.contains("tpc__warps_active_shader_vtg_realtime")));
+        }
+        let gb_flat: Vec<String> = resolve_metric_passes("gb20x").into_iter().flatten().collect();
+        assert!(gb_flat.iter().any(|m| m.contains("fe__cycles_stalled_cmd_wfi_queue_sync")));
+        assert!(gb_flat.iter().any(|m| m.contains("tpc__warps_active_shader_cs_realtime")));
         // Verify drain and membar stalls are in stalls and all presets
         let stalls_flat: Vec<String> = resolve_metric_passes("stalls").into_iter().flatten().collect();
         assert!(stalls_flat.iter().any(|m| m.contains("stalled_barrier")));
@@ -2271,5 +2484,33 @@ mod tests {
         assert!((derived["gpu_vram_write_gb_s"][0].0 - 100.0).abs() < 1e-6);
         assert!((derived["pcie_rx_non_sysmem_gb_s"][0].0 - 18.0).abs() < 1e-6);
         assert!((derived["pcie_rx_non_sysmem_gb_s"][1].0 - 20.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn normalizes_low_occupancy_warp_stalls_by_active_warps() {
+        let mut pass = BTreeMap::new();
+        // Low-occupancy 128-reg shader: only 0.25% of peak warp slots active (0.05 VTG + 0.05 PS + 0.15 CS)
+        // Raw stall looks tiny (0.20%), but normalized by active warps it is 80.0%!
+        pass.insert(
+            "tpc__warps_active_shader_vtg_realtime.avg.pct_of_peak_sustained_elapsed".to_string(),
+            vec![(0.05, true), (0.0, false)],
+        );
+        pass.insert(
+            "tpc__warps_active_shader_ps_realtime.avg.pct_of_peak_sustained_elapsed".to_string(),
+            vec![(0.05, true), (0.0, false)],
+        );
+        pass.insert(
+            "tpc__warps_active_shader_cs_realtime.avg.pct_of_peak_sustained_elapsed".to_string(),
+            vec![(0.15, true), (0.0, false)],
+        );
+        pass.insert(
+            "smsp__warps_issue_stalled_long_scoreboard_pipe_l1tex.avg.pct_of_peak_sustained_elapsed"
+                .to_string(),
+            vec![(0.20, true), (0.0, false)],
+        );
+        let derived = compute_pass_derived_series(&pass);
+        assert!((derived["warps_active_total_pct"][0].0 - 0.25).abs() < 1e-6);
+        assert_eq!(derived["stall_norm_long_scoreboard_pct"].len(), 1);
+        assert!((derived["stall_norm_long_scoreboard_pct"][0].0 - 80.0).abs() < 1e-6);
     }
 }

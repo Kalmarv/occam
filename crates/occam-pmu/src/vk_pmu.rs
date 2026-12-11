@@ -23,7 +23,8 @@ use windows::Win32::System::Memory::{
     MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
 };
 
-use crate::cupti_pm::{CuptiPmReport, PmuCaptureOptions, sample_cupti_pmu_around};
+use crate::cupti_pm::{CuptiPmReport, PmuCaptureOptions, PmuStatusKind, sample_cupti_pmu_around};
+use crate::nvperf_pm::sample_nvperf_pmu_around;
 use crate::diagnose::{DiagnoseVerdict, PipelineHints, classify_bottleneck_with_context};
 use crate::nvml_watch::{NvmlWatchReport, WatchOptions, watch_nvml};
 use crate::spirv_gen::{
@@ -883,14 +884,9 @@ pub fn run_bench(opts: &BenchOptions) -> Result<BenchReport> {
     // Run steady-state dispatches cleanly bracketed by CUPTI PMU + NVML telemetry
     // so CUPTI init/teardown NEVER overlaps an active Vulkan submit!
     let stop_flag = Arc::new(AtomicBool::new(false));
-    let want_cupti = matches!(
-        opts.backend.to_ascii_lowercase().as_str(),
-        "auto" | "cupti" | "nvperf"
-    );
-    let want_nvml = matches!(
-        opts.backend.to_ascii_lowercase().as_str(),
-        "auto" | "nvml" | "cupti" | "nvperf"
-    );
+    let backend_lc = opts.backend.to_ascii_lowercase();
+    let want_pmu = matches!(backend_lc.as_str(), "auto" | "cupti" | "nvperf");
+    let want_nvml = matches!(backend_lc.as_str(), "auto" | "nvml" | "cupti" | "nvperf");
 
     let nvml_handle = if want_nvml {
         let nvml_opts = WatchOptions {
@@ -911,7 +907,7 @@ pub fn run_bench(opts: &BenchOptions) -> Result<BenchReport> {
 
     let mut dispatch_ms = Vec::new();
     let mut iter = 0u32;
-    let pmu_report = if want_cupti {
+    let pmu_report = if want_pmu {
         let pmu_opts = PmuCaptureOptions {
             device_index: opts.device_index,
             delay_ms: 0,
@@ -920,7 +916,7 @@ pub fn run_bench(opts: &BenchOptions) -> Result<BenchReport> {
             metrics_spec: opts.metrics_spec.clone(),
             include_samples: opts.include_samples,
         };
-        let rep = sample_cupti_pmu_around(&pmu_opts, None, |_pass_idx, pass_ms, _sf| {
+        let mut run_win = |_pass_idx: usize, pass_ms: u64, _sf: &Option<Arc<AtomicBool>>| {
             let t0 = Instant::now();
             let win = Duration::from_millis(pass_ms);
             while t0.elapsed() < win {
@@ -932,7 +928,19 @@ pub fn run_bench(opts: &BenchOptions) -> Result<BenchReport> {
                 let _ = device.device_wait_idle();
             }
             Ok(())
-        })?;
+        };
+        let rep = match backend_lc.as_str() {
+            "nvperf" => sample_nvperf_pmu_around(&pmu_opts, None, &mut run_win)?,
+            "cupti" => sample_cupti_pmu_around(&pmu_opts, None, &mut run_win)?,
+            _ => {
+                let r = sample_nvperf_pmu_around(&pmu_opts, None, &mut run_win)?;
+                if r.status == PmuStatusKind::LibraryNotFound {
+                    sample_cupti_pmu_around(&pmu_opts, None, &mut run_win)?
+                } else {
+                    r
+                }
+            }
+        };
         Some(rep)
     } else {
         let t0 = Instant::now();
