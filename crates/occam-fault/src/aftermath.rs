@@ -1845,8 +1845,32 @@ unsafe extern "C" fn decode_shader_lookup_cb(
     });
 }
 
-/// Resolve a `.nv-gpudmp` file path from either a direct file or a directory containing one
-/// (checking `<dir>` and `<dir>/aftermath/`).
+/// Magic bytes at offset 0 of a raw NVIDIA `.nv-gpudmp` crash dump.
+const NV_GPUDMP_MAGIC: [u8; 4] = [0xCD, 0xF6, 0xDF, 0x6C];
+
+/// If `bytes` is a `VK_EXT_device_fault` vendor binary (`VkDeviceFaultVendorBinaryHeaderVersionOneEXT`,
+/// 56-byte header) wrapping an NVIDIA `.nv-gpudmp` payload, strip the Vulkan header and return the
+/// embedded `.nv-gpudmp` slice. Returns `None` if `bytes` is already raw `.nv-gpudmp` or another format.
+pub fn strip_vk_vendor_fault_header(bytes: &[u8]) -> Option<&[u8]> {
+    if bytes.len() < 60 || bytes[..4] == NV_GPUDMP_MAGIC {
+        return None;
+    }
+    let header_size = u32::from_le_bytes(bytes[0..4].try_into().ok()?) as usize;
+    let header_version = u32::from_le_bytes(bytes[4..8].try_into().ok()?);
+    if header_version == 1
+        && header_size >= 56
+        && bytes.len() >= header_size + NV_GPUDMP_MAGIC.len()
+        && bytes[header_size..header_size + 4] == NV_GPUDMP_MAGIC
+    {
+        Some(&bytes[header_size..])
+    } else {
+        None
+    }
+}
+
+/// Resolve a `.nv-gpudmp` (or NVIDIA `VK_EXT_device_fault` `vendor_fault.bin`) path from either
+/// a direct file or a directory containing one (checking `<dir>`, `<dir>/aftermath/`, and
+/// `<dir>/vendor_fault.bin`).
 pub fn resolve_dump_file(path: &Path) -> Result<PathBuf> {
     if path.is_file() {
         return Ok(path.to_path_buf());
@@ -1859,7 +1883,14 @@ pub fn resolve_dump_file(path: &Path) -> Result<PathBuf> {
         if let Some(first) = found.into_iter().next() {
             return Ok(first);
         }
-        bail!("no .nv-gpudmp files found in {}", path.display());
+        let vendor_bin = path.join("vendor_fault.bin");
+        if vendor_bin.is_file()
+            && let Ok(head) = fs::read(&vendor_bin)
+            && strip_vk_vendor_fault_header(&head).is_some()
+        {
+            return Ok(vendor_bin);
+        }
+        bail!("no .nv-gpudmp or decodable vendor_fault.bin found in {}", path.display());
     }
     bail!("GPU crash dump path not found: {}", path.display())
 }
@@ -1922,6 +1953,7 @@ fn decode_crash_dump_bytes_internal(
     dll_path: Option<&Path>,
     write_raw_json_to: Option<&Path>,
 ) -> Result<AftermathDecodedDump> {
+    let dump_bytes = strip_vk_vendor_fault_header(dump_bytes).unwrap_or(dump_bytes);
     let api = load_or_init_api(dll_path)?;
     let dump_u32 = u32::try_from(dump_bytes.len()).context("crash dump exceeds 4 GiB")?;
     let mut decoder: DecoderHandle = std::ptr::null_mut();
@@ -3688,5 +3720,27 @@ mod tests {
         );
         let old = Path::new(r"C:\Program Files\Unity\Editor\GFSDK_Aftermath_Lib.x64.dll");
         assert!(score_dll_path(sdk) > score_dll_path(old));
+    }
+
+    #[test]
+    fn strip_vk_vendor_fault_header_detects_nvidia_embedded_gpudmp() {
+        let mut raw = vec![0u8; 56 + 16];
+        raw[0..4].copy_from_slice(&56u32.to_le_bytes()); // headerSize
+        raw[4..8].copy_from_slice(&1u32.to_le_bytes()); // headerVersion = 1
+        raw[8..12].copy_from_slice(&0x10DEu32.to_le_bytes()); // NVIDIA vendorID
+        raw[56..60].copy_from_slice(&NV_GPUDMP_MAGIC);
+        raw[60..64].copy_from_slice(&[1, 2, 3, 4]);
+
+        let stripped = strip_vk_vendor_fault_header(&raw).expect("should strip 56-byte header");
+        assert_eq!(stripped.len(), 16);
+        assert_eq!(&stripped[0..4], &NV_GPUDMP_MAGIC);
+        assert_eq!(&stripped[4..8], &[1, 2, 3, 4]);
+
+        // Already-raw .nv-gpudmp is untouched (returns None).
+        assert!(strip_vk_vendor_fault_header(stripped).is_none());
+        // Non-gpudmp vendor blob returns None.
+        let mut other = raw.clone();
+        other[56..60].copy_from_slice(&[0, 0, 0, 0]);
+        assert!(strip_vk_vendor_fault_header(&other).is_none());
     }
 }

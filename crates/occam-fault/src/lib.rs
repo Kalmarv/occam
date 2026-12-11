@@ -1747,11 +1747,13 @@ impl FlightRecorder {
         report.aftermath = aftermath;
 
         // Dump vendor binary if present.
+        let mut vendor_bin_path: Option<PathBuf> = None;
         if !raw_fault.vendor_binary.is_empty() {
             let _ = fs::create_dir_all(&self.config.out_dir);
             let bin_path = self.config.out_dir.join("vendor_fault.bin");
             if fs::write(&bin_path, &raw_fault.vendor_binary).is_ok() {
                 report.device_fault.vendor_binary_path = Some(bin_path.display().to_string());
+                vendor_bin_path = Some(bin_path);
             }
         }
 
@@ -1777,6 +1779,37 @@ impl FlightRecorder {
                         }
                     }
                 }
+            }
+        }
+
+        // Even under --no-aftermath, NVIDIA's VK_EXT_device_fault vendor_fault.bin embeds a full
+        // .nv-gpudmp after its 56-byte VkDeviceFaultVendorBinaryHeaderVersionOneEXT header.
+        // Auto-decode it if Aftermath capture didn't already populate dumps.
+        if report.aftermath.as_ref().is_none_or(|a| a.dumps.is_empty())
+            && aftermath::strip_vk_vendor_fault_header(&raw_fault.vendor_binary).is_some()
+        {
+            let spv_opt = if shader_dir.is_dir() {
+                Some(shader_dir.as_path())
+            } else {
+                None
+            };
+            if let Ok(mut decoded) =
+                aftermath::decode_crash_dump_bytes(&raw_fault.vendor_binary, spv_opt, None)
+            {
+                if let Some(ref p) = vendor_bin_path {
+                    decoded.dump_path = Some(p.display().to_string());
+                }
+                let dll_path = decoded.dll_path.clone();
+                report.aftermath = Some(aftermath::AftermathReportSection {
+                    enabled: false,
+                    dll_path,
+                    output_dir: Some(self.config.out_dir.display().to_string()),
+                    status: "DecodedFromVkDeviceFaultVendorBinary".into(),
+                    waited_ms: 0,
+                    nvdbg_count: 0,
+                    registered_spirv_count: dumped_paths.len(),
+                    dumps: vec![decoded],
+                });
             }
         }
 
