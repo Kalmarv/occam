@@ -4,6 +4,7 @@
 use crate::address::{
     AddressLookup, LiveMemorySample, MemoryTypeBreakdown, RecentUnbind,
 };
+use crate::aftermath::AftermathReportSection;
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -71,6 +72,8 @@ pub struct DeviceSummary {
     pub api_version: u32,
     pub checkpoints_enabled: bool,
     pub device_fault_enabled: bool,
+    #[serde(default)]
+    pub aftermath_enabled: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -443,6 +446,8 @@ pub struct FaultReport {
     pub recent_unbinds: Vec<RecentUnbind>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub oom_events: Vec<OomEvent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aftermath: Option<AftermathReportSection>,
     pub stats: RecorderStats,
 }
 

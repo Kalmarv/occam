@@ -38,9 +38,9 @@ enum Action {
     Sql(sql_cmd::SqlArgs),
     /// Inspect tables, views, metadata, and producer status of an occam SQLite store.
     Schema(sql_cmd::SchemaArgs),
-    /// Run a Vulkan application under zero-bloat GPU fault-guard mode (Aftermath replacement).
+    /// Run a Vulkan application under zero-bloat GPU fault-guard mode (VK_EXT_device_fault + checkpoints + native Aftermath).
     FaultWatch {
-        /// Output directory for fault_report.json and active faulting shader SPIR-V.
+        /// Output directory for fault_report.json, active faulting shader SPIR-V, and aftermath/*.nv-gpudmp.
         #[arg(long, default_value = "occam-fault")]
         out: PathBuf,
         #[arg(long)]
@@ -51,12 +51,26 @@ enum Action {
         /// Maximum host RAM (MiB) for the deduplicated SPIR-V bytecode cache (default 16).
         #[arg(long)]
         spirv_mem_mb: Option<usize>,
+        /// Require native NVIDIA Aftermath GPU crash-dump capture (default: auto-enable when GFSDK_Aftermath_Lib.x64.dll is detected).
+        #[arg(long, conflicts_with = "no_aftermath")]
+        aftermath: bool,
+        /// Disable native Aftermath capture completely (zero Aftermath overhead).
+        #[arg(long, conflicts_with = "aftermath")]
+        no_aftermath: bool,
+        /// Explicit path to GFSDK_Aftermath_Lib.x64.dll (implies --aftermath; auto-detected if omitted).
+        #[arg(long, conflicts_with = "no_aftermath")]
+        aftermath_dll: Option<PathBuf>,
         #[arg(last = true, required = true)]
         application: Vec<std::ffi::OsString>,
     },
-    /// Print a concise GPU fault triage summary from a fault_report.json, output directory, or fault_snapshot.sqlite.
+    /// Print a GPU fault triage summary from a fault_report.json/oom_report.json/SQLite/directory,
+    /// or natively decode an NVIDIA Aftermath `.nv-gpudmp` via `occam fault decode <dump.nv-gpudmp>`.
+    #[command(args_conflicts_with_subcommands = true)]
     Fault {
-        report: PathBuf,
+        #[command(subcommand)]
+        command: Option<FaultCommand>,
+        /// Path to fault_report.json, oom_report.json, output directory, fault_snapshot.sqlite, or .nv-gpudmp file.
+        report: Option<PathBuf>,
         /// Emit the full fault report as pretty-printed JSON instead of the concise summary.
         #[arg(long)]
         json: bool,
@@ -113,42 +127,102 @@ fn run() -> Result<()> {
             layer,
             sqlite,
             spirv_mem_mb,
+            aftermath,
+            no_aftermath,
+            aftermath_dll,
             application,
         } => vk_cmd::fault_watch(
             &out_dir,
             layer.as_deref(),
             sqlite,
             spirv_mem_mb,
+            &vk_cmd::FaultWatchAftermath {
+                require: aftermath,
+                disable: no_aftermath,
+                dll: aftermath_dll,
+            },
             &application,
             &mut out,
         )?,
         Action::Fault {
-            report,
+            command: Some(FaultCommand::Decode {
+                dump,
+                spirv_dir,
+                aftermath_dll,
+                json: as_json,
+            }),
+            ..
+        } => {
+            let decoded = occam_fault::aftermath::decode_crash_dump_file(
+                &dump,
+                spirv_dir.as_deref(),
+                aftermath_dll.as_deref(),
+            )?;
+            if as_json {
+                writeln!(out, "{}", serde_json::to_string_pretty(&decoded)?)?;
+            } else {
+                write!(
+                    out,
+                    "{}",
+                    occam_fault::aftermath::format_aftermath_summary(&decoded)
+                )?;
+            }
+        }
+        Action::Fault {
+            command: None,
+            report: Some(report),
             json: as_json,
         } => {
-            let is_oom_file = report
-                .file_name()
-                .and_then(|s| s.to_str())
-                .is_some_and(|n| n.eq_ignore_ascii_case("oom_report.json"))
-                || (report.is_dir()
-                    && !report.join("fault_report.json").is_file()
-                    && !report.join("fault_snapshot.sqlite").is_file()
-                    && report.join("oom_report.json").is_file());
-            if is_oom_file {
-                let loaded = occam_fault::report::load_oom_report(&report)?;
+            let is_gpudmp = report
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("nv-gpudmp"));
+            if is_gpudmp {
+                let decoded =
+                    occam_fault::aftermath::decode_crash_dump_file(&report, None, None)?;
                 if as_json {
-                    writeln!(out, "{}", serde_json::to_string_pretty(&loaded)?)?;
+                    writeln!(out, "{}", serde_json::to_string_pretty(&decoded)?)?;
                 } else {
-                    write!(out, "{}", occam_fault::format::format_oom_summary(&loaded))?;
+                    write!(
+                        out,
+                        "{}",
+                        occam_fault::aftermath::format_aftermath_summary(&decoded)
+                    )?;
                 }
             } else {
-                let loaded = occam_fault::report::load_report(&report)?;
-                if as_json {
-                    writeln!(out, "{}", serde_json::to_string_pretty(&loaded)?)?;
+                let is_oom_file = report
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case("oom_report.json"))
+                    || (report.is_dir()
+                        && !report.join("fault_report.json").is_file()
+                        && !report.join("fault_snapshot.sqlite").is_file()
+                        && report.join("oom_report.json").is_file());
+                if is_oom_file {
+                    let loaded = occam_fault::report::load_oom_report(&report)?;
+                    if as_json {
+                        writeln!(out, "{}", serde_json::to_string_pretty(&loaded)?)?;
+                    } else {
+                        write!(out, "{}", occam_fault::format::format_oom_summary(&loaded))?;
+                    }
                 } else {
-                    write!(out, "{}", occam_fault::format::format_summary(&loaded))?;
+                    let loaded = occam_fault::report::load_report(&report)?;
+                    if as_json {
+                        writeln!(out, "{}", serde_json::to_string_pretty(&loaded)?)?;
+                    } else {
+                        write!(out, "{}", occam_fault::format::format_summary(&loaded))?;
+                    }
                 }
             }
+        }
+        Action::Fault {
+            command: None,
+            report: None,
+            ..
+        } => {
+            anyhow::bail!(
+                "expected a fault report path or `occam fault decode <dump.nv-gpudmp>`"
+            );
         }
         Action::Spv { command } => spv_cmd::run(command, &mut out)?,
         Action::Bin { command } => bin_cmd::run(command, &mut out)?,
@@ -174,12 +248,109 @@ fn run() -> Result<()> {
     Ok(())
 }
 
+#[derive(Subcommand)]
+enum FaultCommand {
+    /// Natively decode an NVIDIA Aftermath `.nv-gpudmp` crash dump (device state, page fault, active/faulted warps per GPC/TPC, shader hash + PC, checkpoints, SPIR-V context).
+    Decode {
+        /// Path to a `.nv-gpudmp` file (or directory containing one).
+        dump: PathBuf,
+        /// Optional directory containing SPIR-V `.spv` shaders (and/or `shader_index.jsonl` / `nvdbg/`) to resolve shader name, entry point, and SPIR-V context.
+        #[arg(long)]
+        spirv_dir: Option<PathBuf>,
+        /// Optional explicit path to `GFSDK_Aftermath_Lib.x64.dll` (auto-detected if omitted).
+        #[arg(long)]
+        aftermath_dll: Option<PathBuf>,
+        /// Emit the full decoded crash dump as pretty-printed JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("occam: {e:#}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_parses_fault_decode_and_report_modes() {
+        let parsed = Cli::try_parse_from([
+            "occam",
+            "fault",
+            "decode",
+            "crash.nv-gpudmp",
+            "--spirv-dir",
+            "spv_dir",
+            "--json",
+        ])
+        .expect("parse fault decode");
+        match parsed.command {
+            Action::Fault {
+                command:
+                    Some(FaultCommand::Decode {
+                        dump,
+                        spirv_dir,
+                        aftermath_dll,
+                        json,
+                    }),
+                ..
+            } => {
+                assert_eq!(dump, PathBuf::from("crash.nv-gpudmp"));
+                assert_eq!(spirv_dir, Some(PathBuf::from("spv_dir")));
+                assert_eq!(aftermath_dll, None);
+                assert!(json);
+            }
+            _ => panic!("expected FaultCommand::Decode"),
+        }
+
+        let report_parsed =
+            Cli::try_parse_from(["occam", "fault", "occam-fault/fault_report.json", "--json"])
+                .expect("parse fault report");
+        match report_parsed.command {
+            Action::Fault {
+                command: None,
+                report: Some(p),
+                json,
+            } => {
+                assert_eq!(p, PathBuf::from("occam-fault/fault_report.json"));
+                assert!(json);
+            }
+            _ => panic!("expected Fault report"),
+        }
+
+        let watch_parsed = Cli::try_parse_from([
+            "occam",
+            "fault-watch",
+            "--aftermath",
+            "--out",
+            "out_dir",
+            "--",
+            "app.exe",
+            "--arg",
+        ])
+        .expect("parse fault-watch");
+        match watch_parsed.command {
+            Action::FaultWatch {
+                aftermath,
+                no_aftermath,
+                out,
+                application,
+                ..
+            } => {
+                assert!(aftermath);
+                assert!(!no_aftermath);
+                assert_eq!(out, PathBuf::from("out_dir"));
+                assert_eq!(application.len(), 2);
+            }
+            _ => panic!("expected FaultWatch"),
         }
     }
 }

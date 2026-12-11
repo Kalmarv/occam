@@ -289,6 +289,7 @@ mod tests {
             api_version: 0x0040_3000,
             checkpoints_enabled: true,
             device_fault_enabled: true,
+            aftermath_enabled: false,
             memory_heaps: Vec::new(),
             memory_types: Vec::new(),
         });

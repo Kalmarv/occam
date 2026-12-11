@@ -474,6 +474,16 @@ pub unsafe extern "system" fn vkCreateDevice(
             modified_info.p_next =
                 (feat as *const vk::PhysicalDeviceFaultFeaturesEXT<'_>).cast();
         }
+        if let Some(ref mut df) = prep.diag_features {
+            df.p_next = modified_info.p_next as *mut c_void;
+            modified_info.p_next =
+                (df as *const vk::PhysicalDeviceDiagnosticsConfigFeaturesNV<'_>).cast();
+        }
+        if let Some(ref mut dci) = prep.diag_create_info {
+            dci.p_next = modified_info.p_next as *mut c_void;
+            modified_info.p_next =
+                (dci as *const vk::DeviceDiagnosticsConfigCreateInfoNV<'_>).cast();
+        }
     }
     let result = f(
         physical,

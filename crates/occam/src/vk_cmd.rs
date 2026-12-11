@@ -390,11 +390,19 @@ pub(crate) fn layer_env(directory: &Path, layer_name: &str) -> Result<(std::ffi:
     Ok((env::join_paths(paths)?, env::join_paths(layers)?))
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct FaultWatchAftermath {
+    pub require: bool,
+    pub disable: bool,
+    pub dll: Option<PathBuf>,
+}
+
 pub fn fault_watch(
     out_dir: &Path,
     layer: Option<&Path>,
     sqlite: bool,
     spirv_mem_mb: Option<usize>,
+    aftermath: &FaultWatchAftermath,
     application: &[std::ffi::OsString],
     out: &mut impl Write,
 ) -> Result<()> {
@@ -403,8 +411,32 @@ pub fn fault_watch(
     fs::create_dir_all(&out_dir)?;
     let report_path = out_dir.join("fault_report.json");
     let oom_path = out_dir.join("oom_report.json");
+    let aftermath_dir = out_dir.join("aftermath");
     let _ = fs::remove_file(&report_path);
     let _ = fs::remove_file(&oom_path);
+    for stale_dir in [&aftermath_dir, &out_dir] {
+        for stale in occam_fault::aftermath::find_dump_files_in_dir(stale_dir) {
+            let _ = fs::remove_file(&stale);
+            let mut stale_json = stale.into_os_string();
+            stale_json.push(".json");
+            let _ = fs::remove_file(PathBuf::from(stale_json));
+        }
+    }
+
+    let resolved_aftermath_dll = if aftermath.disable {
+        None
+    } else if aftermath.require || aftermath.dll.is_some() {
+        let dll = occam_fault::aftermath::find_aftermath_dll(aftermath.dll.as_deref())
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "GFSDK_Aftermath_Lib.x64.dll not found (pass --aftermath-dll or set OCCAM_FAULT_AFTERMATH_DLL)"
+                )
+            })?;
+        Some(dll)
+    } else {
+        occam_fault::aftermath::find_aftermath_dll(None)
+    };
+
     let (layer_path, instance_layers) = layer_env(&directory, &layer_name)?;
     let mut cmd = Command::new(&application[0]);
     cmd.args(&application[1..])
@@ -413,6 +445,22 @@ pub fn fault_watch(
         .env("OCCAM_FAULT_OUT", &out_dir)
         .env("VK_LAYER_PATH", layer_path)
         .env("VK_INSTANCE_LAYERS", instance_layers);
+    if aftermath.disable {
+        cmd.env("OCCAM_FAULT_AFTERMATH", "0")
+            .env_remove("OCCAM_FAULT_AFTERMATH_DLL");
+    } else if let Some(ref dll) = resolved_aftermath_dll {
+        cmd.env(
+            "OCCAM_FAULT_AFTERMATH",
+            if aftermath.require || aftermath.dll.is_some() {
+                "1"
+            } else {
+                "auto"
+            },
+        )
+        .env("OCCAM_FAULT_AFTERMATH_DLL", dll);
+    } else {
+        cmd.env("OCCAM_FAULT_AFTERMATH", "0");
+    }
     if sqlite {
         cmd.env("OCCAM_FAULT_SQLITE", "1");
     }
@@ -423,6 +471,7 @@ pub fn fault_watch(
         .status()
         .with_context(|| format!("launch {:?}", application[0]))?;
     let mut emitted_any = false;
+    let mut already_decoded_dumps: Vec<String> = Vec::new();
     if oom_path.is_file() {
         let oom = occam_fault::report::load_oom_report(&oom_path)?;
         writeln!(out, "oom_report: {}", oom_path.display())?;
@@ -431,9 +480,53 @@ pub fn fault_watch(
     }
     if report_path.is_file() {
         let report = occam_fault::report::load_report(&report_path)?;
+        if let Some(ref af) = report.aftermath {
+            for d in &af.dumps {
+                if let Some(ref p) = d.dump_path {
+                    already_decoded_dumps.push(p.to_ascii_lowercase());
+                }
+            }
+        }
         writeln!(out, "fault_report: {}", report_path.display())?;
         write!(out, "{}", occam_fault::format::format_summary(&report))?;
         emitted_any = true;
+    }
+    // Auto-decode any `.nv-gpudmp` files produced on device loss that were not already embedded in fault_report.json.
+    let mut extra_dumps = occam_fault::aftermath::find_dump_files_in_dir(&aftermath_dir);
+    extra_dumps.extend(occam_fault::aftermath::find_dump_files_in_dir(&out_dir));
+    for dump_file in extra_dumps {
+        let key = dump_file.display().to_string().to_ascii_lowercase();
+        if already_decoded_dumps.contains(&key) {
+            continue;
+        }
+        let spirv_hint = if aftermath_dir.is_dir() {
+            Some(aftermath_dir.as_path())
+        } else {
+            Some(out_dir.as_path())
+        };
+        match occam_fault::aftermath::decode_crash_dump_file(
+            &dump_file,
+            spirv_hint,
+            resolved_aftermath_dll.as_deref(),
+        ) {
+            Ok(decoded) => {
+                writeln!(out, "aftermath_dump: {}", dump_file.display())?;
+                write!(
+                    out,
+                    "{}",
+                    occam_fault::aftermath::format_aftermath_summary(&decoded)
+                )?;
+                emitted_any = true;
+            }
+            Err(e) => {
+                writeln!(
+                    out,
+                    "aftermath_dump: {} (decode failed: {e:#})",
+                    dump_file.display()
+                )?;
+                emitted_any = true;
+            }
+        }
     }
     if emitted_any {
         return Ok(());

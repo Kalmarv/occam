@@ -11,11 +11,13 @@
 use crate::{command_dispatch, device_dispatch, next_device_proc, next_instance_proc, queue_dispatch};
 use ash::vk::{self, Handle};
 use occam_fault::{
-    encode_checkpoint_marker, format::{format_oom_summary, format_summary},
+    aftermath::{self, AftermathCaptureConfig},
+    encode_checkpoint_marker,
+    format::{format_oom_summary, format_summary},
     report::{
         CallerStackFrame, MemoryHeapMeta, MemoryTypeMeta, RawDeviceFault, RawFaultAddress,
         RawFaultVendorInfo, RawHeapBudget, RawOomInfo, RawQueueCheckpoint, RawQueueCheckpoints,
-        SparseBindEntrySample, SparseSemaphoreOp, vk_memory_property_names,
+        SparseBindEntrySample, SparseSemaphoreOp, shader_stage_name, vk_memory_property_names,
     },
     DeviceMeta, FlightRecorder, OpKind, QueueMeta, RecorderConfig, ShaderKind,
 };
@@ -62,11 +64,95 @@ pub fn recording_active() -> bool {
     occam_fault::control::global_reader().is_armed()
 }
 
-fn recorder() -> std::sync::MutexGuard<'static, FlightRecorder> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AftermathMode {
+    Off,
+    Auto,
+    Required,
+}
+
+fn aftermath_mode() -> AftermathMode {
+    static MODE: OnceLock<AftermathMode> = OnceLock::new();
+    *MODE.get_or_init(|| {
+        if let Ok(val) = std::env::var("OCCAM_FAULT_AFTERMATH") {
+            let trimmed = val.trim();
+            if trimmed == "0"
+                || trimmed.eq_ignore_ascii_case("false")
+                || trimmed.eq_ignore_ascii_case("off")
+            {
+                return AftermathMode::Off;
+            }
+            if trimmed.eq_ignore_ascii_case("auto") {
+                return AftermathMode::Auto;
+            }
+            if trimmed == "1"
+                || trimmed.eq_ignore_ascii_case("true")
+                || trimmed.eq_ignore_ascii_case("on")
+            {
+                return AftermathMode::Required;
+            }
+        }
+        if std::env::var_os("OCCAM_FAULT_AFTERMATH_DLL").is_some_and(|v| !v.is_empty()) {
+            AftermathMode::Required
+        } else {
+            AftermathMode::Off
+        }
+    })
+}
+
+fn ensure_aftermath_enabled() -> bool {
+    let mode = aftermath_mode();
+    if mode == AftermathMode::Off {
+        return false;
+    }
+    static INIT: OnceLock<bool> = OnceLock::new();
+    *INIT.get_or_init(|| {
+        let out_dir = std::env::var_os("OCCAM_FAULT_OUT")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from("occam-fault"));
+        let dll_path = std::env::var_os("OCCAM_FAULT_AFTERMATH_DLL")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from);
+        if mode == AftermathMode::Auto && aftermath::find_aftermath_dll(dll_path.as_deref()).is_none()
+        {
+            return false;
+        }
+        let app_name = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "vulkan-app".into());
+        let marker_resolver: aftermath::MarkerResolver = Arc::new(|marker_id: u64| {
+            if let Some(cell) = recorder_cell().try_lock().ok() {
+                cell.describe_checkpoint_marker(marker_id)
+            } else {
+                None
+            }
+        });
+        match aftermath::enable_vulkan_crash_dumps(AftermathCaptureConfig {
+            out_dir,
+            dll_path,
+            app_name,
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            marker_resolver: Some(marker_resolver),
+        }) {
+            Ok(_) => true,
+            Err(e) => {
+                if mode == AftermathMode::Required {
+                    eprintln!("[occam-fault] aftermath init failed: {e:#}");
+                }
+                false
+            }
+        }
+    })
+}
+
+fn recorder_cell() -> &'static Mutex<FlightRecorder> {
     static REC: OnceLock<Mutex<FlightRecorder>> = OnceLock::new();
     REC.get_or_init(|| Mutex::new(FlightRecorder::new(RecorderConfig::from_env())))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+}
+
+fn recorder() -> std::sync::MutexGuard<'static, FlightRecorder> {
+    recorder_cell().lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub struct CachedHotFns {
@@ -255,8 +341,11 @@ fn get_device_ctx(device: vk::Device) -> Option<Arc<DeviceFaultCtx>> {
 pub struct PreparedDeviceCreate {
     pub extensions: Vec<*const c_char>,
     pub fault_features: Option<vk::PhysicalDeviceFaultFeaturesEXT<'static>>,
+    pub diag_features: Option<vk::PhysicalDeviceDiagnosticsConfigFeaturesNV<'static>>,
+    pub diag_create_info: Option<vk::DeviceDiagnosticsConfigCreateInfoNV<'static>>,
     pub checkpoints_enabled: bool,
     pub device_fault_enabled: bool,
+    pub aftermath_enabled: bool,
     pub memory_budget_supported: bool,
     pub queue_family_checkpoint_masks: Vec<u64>,
 }
@@ -402,11 +491,84 @@ pub unsafe fn prepare_device_create(
         extensions.push(budget_ext.as_ptr());
     }
 
+    // Opt-in native Aftermath crash dumps + VK_NV_device_diagnostics_config (zero overhead when off).
+    let mut diag_features: Option<vk::PhysicalDeviceDiagnosticsConfigFeaturesNV<'static>> = None;
+    let mut diag_create_info: Option<vk::DeviceDiagnosticsConfigCreateInfoNV<'static>> = None;
+    let mut aftermath_enabled = false;
+    if ensure_aftermath_enabled() {
+        aftermath_enabled = true;
+        let diag_ext = c"VK_NV_device_diagnostics_config";
+        if has_avail(diag_ext) && can_query_features2 {
+            if let Some(fp) =
+                next_instance_proc(instance.handle(), c"vkGetPhysicalDeviceFeatures2").or_else(
+                    || next_instance_proc(instance.handle(), c"vkGetPhysicalDeviceFeatures2KHR"),
+                )
+            {
+                let get_f2: vk::PFN_vkGetPhysicalDeviceFeatures2 = std::mem::transmute(fp);
+                let mut supported_diag =
+                    vk::PhysicalDeviceDiagnosticsConfigFeaturesNV::default();
+                let mut f2 = vk::PhysicalDeviceFeatures2::default();
+                f2.p_next =
+                    (&mut supported_diag as *mut vk::PhysicalDeviceDiagnosticsConfigFeaturesNV<'_>)
+                        .cast();
+                get_f2(physical, &mut f2);
+
+                if supported_diag.diagnostics_config != 0 {
+                    let mut has_diag_feat = false;
+                    let mut has_diag_info = false;
+                    let mut p = info.p_next;
+                    let mut hops = 0usize;
+                    while !p.is_null() && hops < 128 {
+                        let base = &*p.cast::<vk::BaseInStructure<'_>>();
+                        if base.s_type
+                            == vk::StructureType::PHYSICAL_DEVICE_DIAGNOSTICS_CONFIG_FEATURES_NV
+                        {
+                            has_diag_feat = true;
+                        } else if base.s_type
+                            == vk::StructureType::DEVICE_DIAGNOSTICS_CONFIG_CREATE_INFO_NV
+                        {
+                            has_diag_info = true;
+                        }
+                        p = base.p_next.cast();
+                        hops += 1;
+                    }
+
+                    if !already_requested(&extensions, diag_ext) {
+                        extensions.push(diag_ext.as_ptr());
+                    }
+                    if !has_diag_feat {
+                        let mut df = vk::PhysicalDeviceDiagnosticsConfigFeaturesNV::default();
+                        df.diagnostics_config = vk::TRUE;
+                        diag_features = Some(df);
+                    }
+                    if !has_diag_info {
+                        let mut flags =
+                            vk::DeviceDiagnosticsConfigFlagsNV::ENABLE_SHADER_DEBUG_INFO
+                                | vk::DeviceDiagnosticsConfigFlagsNV::ENABLE_RESOURCE_TRACKING
+                                | vk::DeviceDiagnosticsConfigFlagsNV::ENABLE_SHADER_ERROR_REPORTING;
+                        if std::env::var_os("OCCAM_FAULT_AFTERMATH_AUTO_CHECKPOINTS")
+                            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                        {
+                            flags |=
+                                vk::DeviceDiagnosticsConfigFlagsNV::ENABLE_AUTOMATIC_CHECKPOINTS;
+                        }
+                        let mut dci = vk::DeviceDiagnosticsConfigCreateInfoNV::default();
+                        dci.flags = flags;
+                        diag_create_info = Some(dci);
+                    }
+                }
+            }
+        }
+    }
+
     PreparedDeviceCreate {
         extensions,
         fault_features,
+        diag_features,
+        diag_create_info,
         checkpoints_enabled,
         device_fault_enabled,
+        aftermath_enabled,
         memory_budget_supported,
         queue_family_checkpoint_masks,
     }
@@ -589,6 +751,7 @@ pub unsafe fn on_device_created(
         api_version: props.api_version,
         checkpoints_enabled: ctx.checkpoints_enabled,
         device_fault_enabled: ctx.device_fault_enabled,
+        aftermath_enabled: prepared.aftermath_enabled,
         memory_heaps,
         memory_types,
     });
@@ -802,13 +965,27 @@ pub unsafe fn on_device_lost(device: vk::Device, trigger_api: &str, trigger_queu
         });
     }
 
-    // 3. Build report, dump active faulting shader SPIR-V(s), and write fault_report.json atomically.
-    let result = recorder().build_and_write_fault_report(
+    // 3. Wait for NVIDIA Aftermath crash-dump callback + native decode (NO recorder lock held!).
+    let aftermath_section = if aftermath::is_active() {
+        let timeout_ms = std::env::var("OCCAM_FAULT_AFTERMATH_TIMEOUT_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(5_000);
+        Some(aftermath::wait_for_crash_dump(
+            std::time::Duration::from_millis(timeout_ms),
+        ))
+    } else {
+        None
+    };
+
+    // 4. Build report, dump active faulting shader SPIR-V(s), and write fault_report.json atomically.
+    let result = recorder().build_and_write_fault_report_with_aftermath(
         device.as_raw(),
         trigger_api,
         trigger_queue.map(|q| q.as_raw()),
         &raw_fault,
         &raw_queues,
+        aftermath_section,
     );
     match result {
         Ok((report, path)) => {
@@ -1297,6 +1474,9 @@ unsafe extern "system" fn fg_vkSetDebugUtilsObjectNameEXT(
         let i = &*info;
         if !i.p_object_name.is_null() && i.object_handle != 0 {
             let name = CStr::from_ptr(i.p_object_name).to_string_lossy().into_owned();
+            if aftermath::is_active() {
+                aftermath::update_shader_debug_name(i.object_handle, &name);
+            }
             recorder().set_debug_name(i.object_handle, name);
         }
     }
@@ -1322,7 +1502,7 @@ unsafe extern "system" fn fg_vkCreateShaderModule(
         } else {
             &[]
         };
-        recorder().on_create_shader(
+        let blake3 = recorder().on_create_shader(
             device.as_raw(),
             (*out).as_raw(),
             ShaderKind::Module,
@@ -1331,6 +1511,9 @@ unsafe extern "system" fn fg_vkCreateShaderModule(
             vk::ShaderCodeTypeEXT::SPIRV.as_raw() as u32,
             code,
         );
+        if aftermath::is_active() && !code.is_empty() {
+            aftermath::register_spirv((*out).as_raw(), "", "", None, &blake3, code);
+        }
     }
     r
 }
@@ -1375,15 +1558,22 @@ unsafe extern "system" fn fg_vkCreateShadersEXT(
             } else {
                 CStr::from_ptr(i.p_name).to_string_lossy().into_owned()
             };
-            rec.on_create_shader(
+            let blake3 = rec.on_create_shader(
                 device.as_raw(),
                 sh.as_raw(),
                 ShaderKind::Object,
                 i.stage.as_raw(),
-                entry,
+                entry.clone(),
                 i.code_type.as_raw() as u32,
                 code,
             );
+            if aftermath::is_active()
+                && i.code_type == vk::ShaderCodeTypeEXT::SPIRV
+                && !code.is_empty()
+            {
+                let stage_s = shader_stage_name(i.stage.as_raw());
+                aftermath::register_spirv(sh.as_raw(), &stage_s, &entry, None, &blake3, code);
+            }
         }
     }
     r
@@ -1426,6 +1616,10 @@ unsafe extern "system" fn fg_vkCreateComputePipelines(
             } else {
                 CStr::from_ptr(i.stage.p_name).to_string_lossy().into_owned()
             };
+            if aftermath::is_active() {
+                let stage_s = shader_stage_name(i.stage.stage.as_raw());
+                aftermath::update_shader_stage_entry(i.stage.module.as_raw(), &stage_s, &entry);
+            }
             rec.on_create_pipeline(
                 device.as_raw(),
                 pipe.as_raw(),
@@ -1457,7 +1651,7 @@ unsafe extern "system" fn fg_vkCreateGraphicsPipelines(
             if pipe == vk::Pipeline::null() {
                 continue;
             }
-            let stages = slice(i.p_stages, i.stage_count)
+            let stages: Vec<(u32, u64, String)> = slice(i.p_stages, i.stage_count)
                 .iter()
                 .map(|s| {
                     let entry = if s.p_name.is_null() {
@@ -1465,6 +1659,10 @@ unsafe extern "system" fn fg_vkCreateGraphicsPipelines(
                     } else {
                         CStr::from_ptr(s.p_name).to_string_lossy().into_owned()
                     };
+                    if aftermath::is_active() {
+                        let stage_s = shader_stage_name(s.stage.as_raw());
+                        aftermath::update_shader_stage_entry(s.module.as_raw(), &stage_s, &entry);
+                    }
                     (s.stage.as_raw(), s.module.as_raw(), entry)
                 })
                 .collect();

@@ -192,6 +192,28 @@ pub fn format_summary(report: &FaultReport) -> String {
         }
     }
 
+    if let Some(af) = &report.aftermath
+        && af.enabled
+    {
+        let _ = writeln!(
+            out,
+            "AFTERMATH: status={} waited={}ms dumps={} nvdbg={} spv={}",
+            af.status,
+            af.waited_ms,
+            af.dumps.len(),
+            af.nvdbg_count,
+            af.registered_spirv_count
+        );
+        for d in &af.dumps {
+            if let Some(p) = &d.dump_path {
+                let _ = writeln!(out, "  dump: {p}");
+            }
+            for line in crate::aftermath::format_aftermath_summary(d).lines() {
+                let _ = writeln!(out, "  {line}");
+            }
+        }
+    }
+
     let _ = writeln!(
         out,
         "STATS: bufs={} (bda={}) imgs={} mems={} shaders={} ops={} submits={} sparse={} unbinds={} ooms={} spirv_cache={:.1}MiB",

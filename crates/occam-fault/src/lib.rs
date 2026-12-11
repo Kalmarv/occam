@@ -6,6 +6,7 @@
 //! active-only faulting shader SPIR-V dumps in bounded host RAM.
 
 pub mod address;
+pub mod aftermath;
 pub mod control;
 pub mod format;
 pub mod report;
@@ -680,6 +681,7 @@ pub struct DeviceMeta {
     pub api_version: u32,
     pub checkpoints_enabled: bool,
     pub device_fault_enabled: bool,
+    pub aftermath_enabled: bool,
     pub memory_heaps: Vec<MemoryHeapMeta>,
     pub memory_types: Vec<MemoryTypeMeta>,
 }
@@ -1178,6 +1180,7 @@ impl FlightRecorder {
                 api_version: d.api_version,
                 checkpoints_enabled: d.checkpoints_enabled,
                 device_fault_enabled: d.device_fault_enabled,
+                aftermath_enabled: d.aftermath_enabled,
             })
             .unwrap_or_else(|| DeviceSummary {
                 handle: device,
@@ -1190,6 +1193,7 @@ impl FlightRecorder {
                 api_version: 0,
                 checkpoints_enabled: false,
                 device_fault_enabled: false,
+                aftermath_enabled: false,
             });
 
         let mem_type_heaps: Vec<(u32, Vec<String>)> = dev_meta
@@ -1358,7 +1362,7 @@ impl FlightRecorder {
         entry: String,
         code_type: u32,
         code: &[u8],
-    ) {
+    ) -> String {
         let hash = blake3::hash(code).to_hex().to_string();
         self.spirv_cache.insert(&hash, code);
         if self.shaders.len() >= MAX_TRACKED_SHADERS {
@@ -1372,12 +1376,13 @@ impl FlightRecorder {
                 kind,
                 stage,
                 entry,
-                blake3: hash,
+                blake3: hash.clone(),
                 code_size: code.len(),
                 code_type,
                 destroyed: false,
             },
         );
+        hash
     }
 
     pub fn on_destroy_shader(&mut self, handle: u64) {
@@ -1655,6 +1660,59 @@ impl FlightRecorder {
         submit_id
     }
 
+    /// Format a concise human-readable description for a 64-bit `vkCmdSetCheckpointNV` marker token
+    /// (used by Aftermath's `resolve_marker_cb` during crash-dump generation).
+    pub fn describe_checkpoint_marker(&self, marker_raw: u64) -> Option<String> {
+        let (op_id, is_leave) = decode_checkpoint_marker(marker_raw)?;
+        let phase = if is_leave { "leave" } else { "enter" };
+        let Some(rec) = self.get_op(op_id) else {
+            return Some(format!("op#{op_id}({phase})"));
+        };
+        let mut s = format!("op#{op_id}({phase}) {} {}", rec.kind.name(), rec.kind.args_json());
+        let mut sh_labels = Vec::new();
+        for &(stage, handle) in &rec.bound.shader_objects[..rec.bound.shader_object_count as usize]
+        {
+            if handle == 0 {
+                continue;
+            }
+            if let Some(meta) = self.shaders.get(&handle) {
+                let dn = self
+                    .address
+                    .debug_names
+                    .get(&handle)
+                    .map(|n| format!("'{n}'"))
+                    .unwrap_or_else(|| meta.blake3[..meta.blake3.len().min(10)].to_string());
+                sh_labels.push(format!("{}:{dn}({})", shader_stage_name(stage), meta.entry));
+            }
+        }
+        let bound_pipe = if rec.kind.is_compute() {
+            rec.bound.compute_pipeline
+        } else if rec.kind.is_graphics() {
+            rec.bound.graphics_pipeline
+        } else {
+            0
+        };
+        if sh_labels.is_empty() && bound_pipe != 0
+            && let Some(pipe) = self.pipelines.get(&bound_pipe)
+        {
+            for st in &pipe.stages {
+                let dn = self
+                    .address
+                    .debug_names
+                    .get(&st.shader_handle)
+                    .map(|n| format!("'{n}'"))
+                    .unwrap_or_else(|| st.blake3[..st.blake3.len().min(10)].to_string());
+                sh_labels.push(format!("{}:{dn}({})", shader_stage_name(st.stage), st.entry));
+            }
+        }
+        if !sh_labels.is_empty() {
+            s.push_str(" shaders=[");
+            s.push_str(&sh_labels.join(","));
+            s.push(']');
+        }
+        Some(s)
+    }
+
     // ---- Fault Report Construction ----
 
     pub fn build_and_write_fault_report(
@@ -1665,8 +1723,28 @@ impl FlightRecorder {
         raw_fault: &RawDeviceFault,
         raw_queues: &[RawQueueCheckpoints],
     ) -> Result<(FaultReport, PathBuf)> {
+        self.build_and_write_fault_report_with_aftermath(
+            device,
+            trigger_api,
+            trigger_queue,
+            raw_fault,
+            raw_queues,
+            None,
+        )
+    }
+
+    pub fn build_and_write_fault_report_with_aftermath(
+        &self,
+        device: u64,
+        trigger_api: &str,
+        trigger_queue: Option<u64>,
+        raw_fault: &RawDeviceFault,
+        raw_queues: &[RawQueueCheckpoints],
+        aftermath: Option<aftermath::AftermathReportSection>,
+    ) -> Result<(FaultReport, PathBuf)> {
         let mut report =
             self.build_fault_report(device, trigger_api, trigger_queue, raw_fault, raw_queues);
+        report.aftermath = aftermath;
 
         // Dump vendor binary if present.
         if !raw_fault.vendor_binary.is_empty() {
@@ -1983,6 +2061,7 @@ impl FlightRecorder {
                 api_version: d.api_version,
                 checkpoints_enabled: d.checkpoints_enabled,
                 device_fault_enabled: d.device_fault_enabled,
+                aftermath_enabled: d.aftermath_enabled,
             })
             .unwrap_or_else(|| DeviceSummary {
                 handle: device,
@@ -1995,6 +2074,7 @@ impl FlightRecorder {
                 api_version: 0,
                 checkpoints_enabled: false,
                 device_fault_enabled: false,
+                aftermath_enabled: false,
             });
 
         let recent_submits: Vec<RecentSubmitSummary> = self
@@ -2091,6 +2171,7 @@ impl FlightRecorder {
             recent_sparse_binds,
             recent_unbinds,
             oom_events: self.oom_events.clone(),
+            aftermath: None,
             stats: RecorderStats {
                 live_buffers: self.address.buffers.len(),
                 live_bda_buffers,
@@ -2393,6 +2474,7 @@ mod tests {
             api_version: 0x0040_4000,
             checkpoints_enabled: true,
             device_fault_enabled: true,
+            aftermath_enabled: false,
             memory_heaps: Vec::new(),
             memory_types: Vec::new(),
         });
@@ -2592,6 +2674,7 @@ mod tests {
             api_version: 0x0040_3000,
             checkpoints_enabled: true,
             device_fault_enabled: true,
+            aftermath_enabled: false,
             memory_heaps: vec![
                 MemoryHeapMeta {
                     heap_index: 0,
@@ -2703,6 +2786,7 @@ mod tests {
             api_version: 0x0040_3000,
             checkpoints_enabled: false,
             device_fault_enabled: false,
+            aftermath_enabled: false,
             memory_heaps: Vec::new(),
             memory_types: Vec::new(),
         });
