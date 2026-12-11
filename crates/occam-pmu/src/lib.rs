@@ -707,9 +707,18 @@ pub fn format_bench_summary(rep: &BenchReport) -> String {
                 p.hw_buffer_overflows
             );
             if let Some(ref g) = p.idle_gaps {
+                let src = if p
+                    .library_path
+                    .as_deref()
+                    .is_some_and(|l| l.to_ascii_lowercase().contains("nvperf"))
+                {
+                    "nvperf"
+                } else {
+                    "cupti"
+                };
                 let _ = writeln!(
                     &mut s,
-                    "IDLE GAPS | src=cupti idle={:.1}% | bubbles={} ({:.1}/s) | longest={:.1}ms mean={:.1}ms",
+                    "IDLE GAPS | src={src} idle={:.1}% | bubbles={} ({:.1}/s) | longest={:.1}ms mean={:.1}ms",
                     g.idle_pct,
                     g.idle_bubble_count,
                     g.idle_bubbles_per_sec,

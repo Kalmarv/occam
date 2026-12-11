@@ -280,7 +280,7 @@ struct NvpwDeviceMetricsEvaluatorCalcScratchParams {
     p_priv: *mut c_void,
     p_chip_name: *const c_char,
     scratch_buffer_size: usize,
-    p_counter_availability_image: *const u8,
+    max_num_user_defined_metrics: usize,
 }
 
 #[repr(C)]
@@ -293,7 +293,6 @@ struct NvpwDeviceMetricsEvaluatorInitParams {
     p_counter_data_image: *const u8,
     counter_data_image_size: usize,
     p_metrics_evaluator: *mut c_void,
-    p_counter_availability_image: *const u8,
 }
 
 #[repr(C)]
@@ -1038,17 +1037,15 @@ impl NvperfApi {
     fn create_evaluator(
         &self,
         chip: &str,
-        avail: Option<&[u8]>,
+        _avail: Option<&[u8]>,
     ) -> Result<HostEvaluator> {
         let chip_c = CString::new(chip)?;
-        let avail_ptr = avail.map(|b| b.as_ptr()).unwrap_or(std::ptr::null());
-        let calc_size = if avail.is_some() { 0x28 } else { 0x20 };
         let mut cs = NvpwDeviceMetricsEvaluatorCalcScratchParams {
-            struct_size: calc_size,
+            struct_size: 0x20,
             p_priv: std::ptr::null_mut(),
             p_chip_name: chip_c.as_ptr(),
             scratch_buffer_size: 0,
-            p_counter_availability_image: avail_ptr,
+            max_num_user_defined_metrics: 0,
         };
         let rc = unsafe { (self.eval_calc_scratch)(&mut cs) };
         if rc != NVPA_STATUS_SUCCESS || cs.scratch_buffer_size == 0 {
@@ -1058,9 +1055,8 @@ impl NvperfApi {
             );
         }
         let mut scratch = vec![0u8; cs.scratch_buffer_size];
-        let init_size = if avail.is_some() { 0x48 } else { 0x40 };
         let mut ei = NvpwDeviceMetricsEvaluatorInitParams {
-            struct_size: init_size,
+            struct_size: std::mem::size_of::<NvpwDeviceMetricsEvaluatorInitParams>(),
             p_priv: std::ptr::null_mut(),
             p_scratch_buffer: scratch.as_mut_ptr(),
             scratch_buffer_size: scratch.len(),
@@ -1068,7 +1064,6 @@ impl NvperfApi {
             p_counter_data_image: std::ptr::null(),
             counter_data_image_size: 0,
             p_metrics_evaluator: std::ptr::null_mut(),
-            p_counter_availability_image: avail_ptr,
         };
         let rc = unsafe { (self.eval_init)(&mut ei) };
         if rc != NVPA_STATUS_SUCCESS || ei.p_metrics_evaluator.is_null() {
@@ -1513,10 +1508,12 @@ struct PreparedPass {
 /// `BeginSession_V2` and `SetConfig(pass 0)` complete before any Vulkan GR context is created,
 /// avoiding live-attach GR context collisions.
 pub struct NvperfSession {
+    // `eval` MUST be declared before `api` so `NVPW_MetricsEvaluator_Destroy` runs
+    // before `NvperfApi` drops and unloads `nvperf_grfx_host.dll` / `nvperf_host.dll`!
+    eval: Arc<HostEvaluator>,
     api: Arc<NvperfApi>,
     device_index: u32,
     chip_name: String,
-    eval: Arc<HostEvaluator>,
     passes: Vec<PreparedPass>,
     dropped_all: Vec<String>,
     opts: PmuCaptureOptions,
@@ -2150,7 +2147,10 @@ where
 
                 let is_active = gr_idx.map(|gi| eval_vals[gi] >= 1.0).unwrap_or(true);
                 if let Some(gi) = gr_idx {
-                    let dt_ms = if tm.timestamp_end > tm.timestamp_start {
+                    let dt_ms = if tm.timestamp_start > 0
+                        && tm.timestamp_end > tm.timestamp_start
+                        && (tm.timestamp_end - tm.timestamp_start) < 60_000_000_000
+                    {
                         (tm.timestamp_end - tm.timestamp_start) as f64 / 1e6
                     } else {
                         default_dt_ms
