@@ -583,6 +583,7 @@ const OPS: &[&str] = &[
     "fceil",
     "ffloor",
     "fround",
+    "fma",
 ];
 
 #[test]
@@ -1228,4 +1229,52 @@ fn slice_ret_drops_stores_only_a_noreturn_call_sees() {
     assert!(!op_names(&s).contains("store"));
     assert!(ops(&s).any(|o| o.op == "call"));
     assert_eq!(const_value(&s, ret_state(&s)["RAX"]), Some("0x0"));
+}
+
+#[test]
+fn fma_is_one_fused_op() {
+    // Chained through xmm0 so every result is live.
+    let code = [
+        0xc4, 0xe2, 0x71, 0x99, 0xc2, // vfmadd132ss xmm0,xmm1,xmm2: x0*x2 + x1
+        0xc4, 0xe2, 0xf1, 0xab, 0xc2, // vfmsub213sd xmm0,xmm1,xmm2: x1*x0 - x2
+        0xc4, 0xe2, 0x71, 0xbc, 0xc2, // vfnmadd231ps xmm0,xmm1,xmm2: -(x1*x2) + x0
+        0xc3,
+    ];
+    let Some(f) = lift_raw(&code, &[], &[]) else {
+        return;
+    };
+    dump(&f);
+    assert!(f.unsupported.is_empty());
+    let names = op_names(&f);
+    for split in ["fmul", "fadd", "fsub"] {
+        assert!(!names.contains(split), "{split} left over");
+    }
+    let fmas: Vec<&Op> = ops(&f).filter(|o| o.op == "fma").collect();
+    let tys: Vec<Ty> = fmas.iter().map(|o| o.ty).collect();
+    assert_eq!(tys, [Ty::F32, Ty::F64, Ty::F32, Ty::F32, Ty::F32, Ty::F32]);
+    // The low lane of an entry register, through bitcast.
+    let lane = |v: u32| -> (String, u32) {
+        let b = def_of(&f, v).unwrap();
+        assert_eq!(b.op, "bitcast");
+        let x = def_of(&f, b.args[0]).unwrap();
+        assert_eq!(x.op, "extract");
+        let src = f.inputs.iter().find(|i| i.id == x.args[0]).unwrap();
+        (src.loc.clone(), x.lo.unwrap())
+    };
+    assert_eq!(
+        fmas[0].args.iter().map(|&a| lane(a)).collect::<Vec<_>>(),
+        [("ZMM0".into(), 0), ("ZMM2".into(), 0), ("ZMM1".into(), 0)]
+    );
+    // x1*x0 - x2 = fma(x1, x0, -x2).
+    assert_eq!(lane(fmas[1].args[0]), ("ZMM1".into(), 0));
+    let neg = def_of(&f, fmas[1].args[2]).unwrap();
+    assert_eq!(neg.op, "fneg");
+    assert_eq!(lane(neg.args[0]), ("ZMM2".into(), 0));
+    // -(x1*x2) + x0 = fma(-x1, x2, x0), per lane.
+    for (k, m) in fmas[2..].iter().enumerate() {
+        let n = def_of(&f, m.args[0]).unwrap();
+        assert_eq!(n.op, "fneg");
+        assert_eq!(lane(n.args[0]), ("ZMM1".into(), 32 * k as u32));
+        assert_eq!(lane(m.args[1]), ("ZMM2".into(), 32 * k as u32));
+    }
 }

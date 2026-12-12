@@ -790,6 +790,13 @@ struct Decoded {
     fall: bool,
 }
 
+impl Decoded {
+    /// `vfmadd*`, `vfmsub*`, `vfnmadd*`, `vfnmsub*` (FMA3 and FMA4): one rounding.
+    fn fused_multiply_add(&self) -> bool {
+        self.text.starts_with("vfm") || self.text.starts_with("vfnm")
+    }
+}
+
 /// One instance of a function in the lifted slice: context 0 is the function itself, the
 /// others are inlined callees.
 struct CtxInfo {
@@ -1317,6 +1324,7 @@ impl<'a> Builder<'a> {
             unsupported: Vec::new(),
             cur_block: 0,
             cur_text: String::new(),
+            fused: None,
             stubs: Vec::new(),
         };
         let mut blocks: Vec<PreBlock> = Vec::with_capacity(leader_list.len());
@@ -1332,6 +1340,7 @@ impl<'a> Builder<'a> {
                     binsns.push(i);
                 }
                 lw.cur_text = d.text.clone();
+                lw.fused = d.fused_multiply_add().then(HashMap::new);
                 let ops = match &d.ops {
                     Ok(o) => o,
                     Err(e) => {
@@ -1629,6 +1638,10 @@ struct Lower<'l> {
     unsupported: Vec<Unsupported>,
     cur_block: usize,
     cur_text: String,
+    /// In a fused multiply-add instruction: the operands of each `FLOAT_MULT` (or its
+    /// `FLOAT_NEG`) by output varnode, so the following `FLOAT_ADD`/`FLOAT_SUB` becomes one
+    /// `fma` (SLEIGH splits it into two rounded ops).
+    fused: Option<HashMap<Varnode, (Arg, Arg)>>,
     stubs: Vec<Stub>,
 }
 
@@ -1941,6 +1954,36 @@ impl Lower<'_> {
             });
         }
         let fty = Ty::float(out.size).unwrap_or(Ty::None);
+        if let Some(fused) = &self.fused {
+            let hit = op.ins.iter().position(|v| fused.contains_key(v));
+            match (op.opc, hit) {
+                // a*b + c, c + a*b, a*b - c = fma(a, b, -c), c - a*b = fma(-a, b, c):
+                // negation is exact, so each is one rounding.
+                (47 | 50, Some(i)) => {
+                    let (a, b) = fused[&op.ins[i]];
+                    let c = fargs[1 - i];
+                    let (a, c) = match (op.opc, i) {
+                        (47, _) => (a, c),
+                        (_, 0) => (a, Arg::Val(self.emit("fneg", fty, vec![c], va))),
+                        _ => (Arg::Val(self.emit("fneg", fty, vec![a], va)), c),
+                    };
+                    let id = self.emit("fma", fty, vec![a, b, c], va);
+                    let bits = self.emit("bitcast", Ty::Bv(out.size * 8), vec![Arg::Val(id)], va);
+                    self.write(&out, Arg::Val(bits), va);
+                    return true;
+                }
+                (49, _) => {
+                    let ab = (fargs[0], fargs[1]);
+                    self.fused.as_mut().unwrap().insert(out, ab);
+                }
+                (51, Some(_)) => {
+                    let (a, b) = fused[&op.ins[0]];
+                    let na = Arg::Val(self.emit("fneg", fty, vec![a], va));
+                    self.fused.as_mut().unwrap().insert(out, (na, b));
+                }
+                _ => {}
+            }
+        }
         let (name, ty, pred) = match op.opc {
             41 => ("fcmp", Ty::Bv(8), Some("oeq")),
             42 => ("fcmp", Ty::Bv(8), Some("une")),

@@ -76,12 +76,12 @@ occam bin sql game.exe "SELECT kind, count(*) FROM xrefs GROUP BY kind"   # read
 - **Output.** Every query supports `--json` and has a `--limit`. Text output is compact and reports how many results were not shown.
 - **Versioned JSON.** `index`, `xrefs`, `sql`, `struct-access`, `struct-layout` and `ir` reports start with `schema`, `schema_version` and `binary` (path, SHA-256, size, image base). The fields are pinned in [docs/json-schemas.md](../../docs/json-schemas.md).
 - **`struct-access`.**
-  - Follows the pointer through register copies, stack spills, and nested pointer loads (`--deref`).
+  - Follows the pointer along the function's control flow (each block starts with the union of its incoming states) through register copies, stack spills, and nested pointer loads (`--deref`).
   - With `--depth`, it also follows callees the pointer is passed to as an argument.
   - Reports width, int/float/vector, load/store/rmw/addr, compared or stored constants, and virtual-call slots.
   - Follows thunks to the function they jump to.
   - Starts at the exact address given, even inside a function.
-  - Lists every place the pointer escapes the walk: calls beyond `--depth` or into imports, indirect calls, tail jumps (including thunks into imports and `jmp [reg+disp]`), pointer stores, indexed `[ptr+idx*s]` accesses, the 64-function limit, pointers dereferenced past `--deref`, and branches with the pointer live into code the linear scan does not cover (before a mid-function start, or another chunk). `complete` is true only when there are none.
+  - Lists every place the pointer escapes the walk: calls beyond `--depth` or into imports, indirect calls, tail jumps (including thunks into imports and `jmp [reg+disp]`), pointer stores, indexed `[ptr+idx*s]` accesses, the 64-function limit, pointers dereferenced past `--deref`, and branches with the pointer live into code the walk does not cover (before a mid-function start, another chunk, or switch cases past the function's code). `complete` is true only when there are none.
 - **`struct-layout`.**
   - Runs the struct-access walk from every place an object is reached: each `mov r64, [rip+G]` of a global pointer (`--global`), each vtable method of an RTTI class with `this` adjusted for secondary vtables (`--rtti`), or one function argument (`--root-fn fn:reg`).
   - Merges them into one field map keyed by offset and width, listing the functions that load, store, modify or take the address of each field, int/float hints, constants written and compared, and virtual-call slots.

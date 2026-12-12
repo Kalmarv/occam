@@ -140,6 +140,68 @@ std::arch::global_asm!(
     "mov rdx, qword ptr [rax + 0x20]",
     "mov eax, dword ptr [rdx + 0x114]",
     "ret",
+    // Early returns: the null path kills rax (`xor eax, eax; ret`) right before the block
+    // that uses it, which is reached only by the branch that keeps it.
+    ".globl occam_test_early_ret",
+    ".p2align 4",
+    "occam_test_early_ret:",
+    "cmp dword ptr [rcx + 0xac], 0",
+    "sete dl",
+    "cmp dword ptr [rcx + 0x9c], 0",
+    "je .Ler_a",
+    "xor edx, edx",
+    ".Ler_a:",
+    "mov al, 1",
+    "test dl, dl",
+    "jne .Ler_b",
+    ".Ler_ret:",
+    "ret",
+    ".Ler_b:",
+    "mov rax, qword ptr [rcx + 0xd8]",
+    "test rax, rax",
+    "jne .Ler_c",
+    "xor eax, eax",
+    "ret",
+    ".Ler_c:",
+    "cmp dword ptr [rax + 0x114], 0",
+    "setne al",
+    "jmp .Ler_ret",
+    // A switch dispatch (`jmp rax`): the case block, reached only through it, follows code
+    // that kills rdx.
+    ".globl occam_test_switch",
+    ".p2align 4",
+    "occam_test_switch:",
+    "mov rdx, rcx",
+    "test ecx, ecx",
+    "je .Lsw_end",
+    "lea rax, [rip + .Lsw_case]",
+    "jmp rax",
+    "xor edx, edx",
+    "ret",
+    ".Lsw_case:",
+    "mov dword ptr [rdx + 0x30], 1",
+    ".Lsw_end:",
+    "ret",
+    // The pointer, copied to rsi, is popped in the epilogue right before the body that uses it.
+    ".globl occam_test_epilogue",
+    ".p2align 4",
+    "occam_test_epilogue:",
+    "push rsi",
+    "mov rsi, rdx",
+    "test ecx, ecx",
+    "jne .Lep_body",
+    ".Lep_out:",
+    "pop rsi",
+    "ret",
+    ".Lep_body:",
+    "mov dword ptr [rsi + 0xb8], 1",
+    "jmp .Lep_out",
+    // A switch jump that ends the function: its cases are outside the walked code.
+    ".globl occam_test_switch_out",
+    ".p2align 4",
+    "occam_test_switch_out:",
+    "mov rdx, rcx",
+    "jmp rax",
 );
 
 unsafe extern "C" {
@@ -153,6 +215,10 @@ unsafe extern "C" {
     fn occam_test_span(p: *mut Marked, n: u32);
     fn occam_test_span_loop(p: *mut Marked, n: u32);
     fn occam_test_chain(p: *mut Marked) -> u32;
+    fn occam_test_early_ret(p: *mut Marked) -> u8;
+    fn occam_test_switch(p: *mut Marked);
+    fn occam_test_switch_out(p: *mut Marked);
+    fn occam_test_epilogue(n: u32, p: *mut Marked);
 }
 
 #[unsafe(no_mangle)]
@@ -209,6 +275,10 @@ fn self_db() -> BinDb {
     black_box(occam_test_span as unsafe extern "C" fn(*mut Marked, u32));
     black_box(occam_test_span_loop as unsafe extern "C" fn(*mut Marked, u32));
     black_box(occam_test_chain as unsafe extern "C" fn(*mut Marked) -> u32);
+    black_box(occam_test_early_ret as unsafe extern "C" fn(*mut Marked) -> u8);
+    black_box(occam_test_switch as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_switch_out as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_epilogue as unsafe extern "C" fn(u32, *mut Marked));
     BinDb::open(std::env::current_exe().unwrap(), &opts("self")).unwrap()
 }
 
@@ -500,6 +570,67 @@ fn struct_access_reports_pointers_dereferenced_past_deref() {
         ["+0xd8", "[+0xd8]+0x20", "[+0xd8][+0x20]+0x114"]
     );
     assert!(d2.complete, "{:?}", d2.escapes);
+}
+
+#[test]
+fn struct_access_follows_control_flow_across_early_returns() {
+    let db = self_db();
+    let fields = |name: &str| -> (Vec<String>, bool) {
+        let sa = db
+            .struct_access(db.resolve(name).unwrap(), &StructAccessOptions::default())
+            .unwrap();
+        (
+            sa.fields.iter().map(|f| f.field.clone()).collect(),
+            sa.complete,
+        )
+    };
+    assert_eq!(
+        fields("occam_test_early_ret"),
+        (
+            vec![
+                "+0x9c".to_string(),
+                "+0xac".into(),
+                "+0xd8".into(),
+                "[+0xd8]+0x114".into()
+            ],
+            true
+        )
+    );
+    assert_eq!(
+        fields("occam_test_switch"),
+        (vec!["+0x30".to_string()], true)
+    );
+    let ep = db
+        .struct_access(
+            db.resolve("occam_test_epilogue").unwrap(),
+            &StructAccessOptions {
+                reg: "rdx".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        ep.fields
+            .iter()
+            .map(|f| f.field.as_str())
+            .collect::<Vec<_>>(),
+        ["+0xb8"]
+    );
+    assert!(ep.complete, "{:?}", ep.escapes);
+    let out = db
+        .struct_access(
+            db.resolve("occam_test_switch_out").unwrap(),
+            &StructAccessOptions::default(),
+        )
+        .unwrap();
+    assert!(!out.complete);
+    assert!(
+        out.escapes
+            .iter()
+            .any(|e| e.kind == "indirect_jump" && e.reg == "rdx"),
+        "{:?}",
+        out.escapes
+    );
 }
 
 #[test]

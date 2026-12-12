@@ -84,7 +84,7 @@ The result is complete only when `has_more` is false. Table definitions are in `
 
 ## `occam.bin.struct-access`
 
-`occam bin struct-access --json --reg R --depth N --deref D <bin> <fn>` follows the pointer held in `R` at entry to `fn`. The walk is linear (it does not follow the CFG) and goes through:
+`occam bin struct-access --json --reg R --depth N --deref D <bin> <fn>` follows the pointer held in `R` at entry to `fn`. The walk follows the function's control flow over its decoded code: the state at each block start is the union of the states on the edges into it, so a register killed on one path stays tracked on another. It goes through:
 
 - register copies and stack spills
 - loaded pointer fields, up to `D` levels deep. A pointer loaded one level deeper is still tracked: any access through it is a `deref_limit` escape.
@@ -93,7 +93,7 @@ The result is complete only when `has_more` is false. Table definitions are in `
 
 `fn` names a function entry, or an address inside a function: the walk then starts at that address with the pointer in `R` (`root_rva` is the address).
 
-The scan is linear over `[start, end)` of the start's code range. A branch to code of the same function outside that window (before the start, or another chunk), taken while the pointer is live, is an escape, so code the scan does not see with the pointer never goes unreported.
+The walk decodes `[start, end)` of the start's code range. `ret` and unconditional jumps do not fall through. A switch jump (`jmp reg`, `jmp [table+idx*s]`) may reach any block of that code. A branch to code of the same function outside that window (before the start, or another chunk), taken while the pointer is live, is an escape. So is a switch jump that ends the decoded code. Code the walk does not see with the pointer therefore never goes unreported.
 
 ### Report fields
 
@@ -135,6 +135,7 @@ A complete report means that, within the walked functions, every access through 
 - `deref_limit`: a pointer loaded from a field `--deref` levels deep is dereferenced; raise `--deref` to follow it.
 - `mid_function_entry`: a branch, with the pointer live, to code before the walk's start (when the walk starts inside a function).
 - `chunk_not_walked`: a branch, with the pointer live, into another code range (chunk) of the function.
+- `indirect_jump`: a switch jump, with the pointer live, that ends the function's decoded code, so its cases are not walked.
 
 The walk does not detect pointers passed as stack arguments (the fifth argument and later).
 
@@ -250,6 +251,7 @@ Registers hold bits, so float ops read through `bitcast` and write back through 
 | `bitcast` | a | Reinterpret: `bv32` and `f32`, or `bv64` and `f64`. |
 | `fadd` `fsub` `fmul` `fdiv` | a, b | IEEE-754 with the rounding in `semantics.float`. |
 | `fsqrt` `fneg` `fabs` | a | |
+| `fma` | a, b, c | `a*b + c` rounded once. |
 | `fcmp` | a, b | Result `bv8` in {0, 1}. `pred` is `oeq`, `une`, `olt`, `ole` (ordered compares are false on NaN, `une` is true), or `uno` (either is NaN; `isnan(a)` is `fcmp uno a, a`). |
 | `sitofp` | a (`bvN`) | Signed integer to `ty`, rounded. |
 | `fptosi` | a | Truncate toward zero to `ty` (`bvN`). NaN or out of range gives the integer indefinite (only the sign bit set), as x86 does. |
@@ -258,6 +260,8 @@ Registers hold bits, so float ops read through `bitcast` and write back through 
 | `fround` | a | Round to integral, ties away from zero. This is p-code's `FLOAT_ROUND`; the instruction (`cvtss2si`, `cvtsd2si`) rounds by MXCSR (ties to even by default), so every `fround` is also an `fp_rounding` entry in `unsupported`. |
 
 `ucomiss`/`comiss` set `PF = uno`, `ZF = PF or oeq` and `CF = PF or olt`. `minss`/`maxss`/`minsd`/`maxsd` are `select(fcmp olt, ...)`, which is exactly x86's operand order: a NaN in either operand returns the second operand. There are no `fmin`/`fmax` ops, because IEEE `minNum` differs from x86.
+
+The FMA instructions (`vfmadd*`, `vfmsub*`, `vfnmadd*`, `vfnmsub*`, scalar and packed) are one `fma` per lane, not `fmul` then `fadd`: the product is not rounded. The subtracting and negated forms negate an operand with `fneg` first, which is exact (`a*b - c` is `fma(a, b, fneg c)`, `-(a*b) + c` is `fma(fneg a, b, c)`).
 
 `semantics.float` states the environment every float op assumes:
 

@@ -1,5 +1,5 @@
-//! Struct-layout recovery: follow a pointer register through a function (and the callees it is
-//! passed to) and record every `[base+off]` access with width, int/float, load/store, compared or
+//! Struct-layout recovery: follow a pointer register through a function's control flow (and
+//! the callees it is passed to) and record every `[base+off]` access with width, int/float, load/store, compared or
 //! stored constants, nested pointer loads and virtual calls.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -89,7 +89,8 @@ pub struct Escape {
     /// `stored` (pointer written to non-stack memory), `indexed_access` (`[ptr+idx*s+d]`),
     /// `function_limit` (the walk stopped at `max_functions`), `deref_limit` (a pointer loaded
     /// past `--deref` levels is dereferenced), `mid_function_entry` / `chunk_not_walked` (a
-    /// branch with the pointer live goes to code before the walk's start, or to another chunk).
+    /// branch with the pointer live goes to code before the walk's start, or to another chunk),
+    /// `indirect_jump` (a switch jump ends the function's code while the pointer is live).
     pub kind: String,
     /// Register holding the pointer, and the tracked field path (`+0x0`, `[+0x40]+0x8`).
     pub reg: String,
@@ -198,6 +199,10 @@ fn mem_type(ins: &Instruction) -> &'static str {
     }
 }
 
+/// Pointer copies in registers, and spilled copies in stack slots
+/// (`mov [rsp+0x20], rcx` ... `mov rax, [rsp+0x20]`).
+type State = (HashMap<Register, Alias>, HashMap<(Register, i64), Alias>);
+
 pub(crate) struct Walker<'a> {
     db: &'a BinDb,
     opts: &'a StructAccessOptions,
@@ -209,6 +214,8 @@ pub(crate) struct Walker<'a> {
     pub(crate) functions: Vec<String>,
     pub(crate) accesses: Vec<Access>,
     pub(crate) escapes: Vec<Escape>,
+    /// A block revisited with a larger state reports each access and escape once.
+    seen: HashSet<(u32, String, String, String)>,
 }
 
 impl<'a> Walker<'a> {
@@ -227,6 +234,7 @@ impl<'a> Walker<'a> {
             functions: Vec::new(),
             accesses: Vec::new(),
             escapes: Vec::new(),
+            seen: HashSet::new(),
         }
     }
 }
@@ -422,12 +430,10 @@ impl Walker<'_> {
         let mut calls: Vec<(u32, Register, Alias)> = Vec::new();
         let all_ranges = ranges.clone();
         for (begin, end) in ranges {
-            let mut aliases: HashMap<Register, Alias> = HashMap::new();
-            // Spilled copies in stack slots (`mov [rsp+0x20], rcx` ... `mov rax, [rsp+0x20]`).
-            let mut slots: HashMap<(Register, i64), Alias> = HashMap::new();
+            let mut entry: State = Default::default();
             let scan = match reg {
                 Some(r) if begin <= start && start < end => {
-                    aliases.insert(r, alias.clone());
+                    entry.0.insert(r, alias.clone());
                     start
                 }
                 Some(_) => continue,
@@ -439,52 +445,149 @@ impl Walker<'_> {
             };
             let base = self.db.pe.image_base;
             let mut dec = Decoder::with_ip(64, bytes, base + scan as u64, DecoderOptions::NONE);
-            let mut ins = Instruction::default();
-            while dec.can_decode() {
-                dec.decode_out(&mut ins);
-                if ins.is_invalid() {
-                    continue;
+            let insns: Vec<Instruction> =
+                std::iter::from_fn(|| dec.can_decode().then(|| dec.decode()))
+                    .filter(|i| !i.is_invalid())
+                    .collect();
+            if insns.is_empty() {
+                continue;
+            }
+            let index: HashMap<u32, usize> = insns
+                .iter()
+                .enumerate()
+                .map(|(i, x)| ((x.ip() - base) as u32, i))
+                .collect();
+            let target_of = |x: &Instruction| -> Option<usize> {
+                matches!(
+                    x.flow_control(),
+                    FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch
+                )
+                .then(|| self.db.pe.ptr_to_rva(x.near_branch_target()))
+                .flatten()
+                .and_then(|t| index.get(&t).copied())
+            };
+            // `jmp reg` / `jmp [table+idx*s]`: a switch whose cases may be any block.
+            let switch = |x: &Instruction| {
+                x.flow_control() == FlowControl::IndirectBranch
+                    && !(x.op0_kind() == OpKind::Memory && x.memory_index() == Register::None)
+            };
+            let mut leader = vec![false; insns.len()];
+            leader[0] = true;
+            for (i, x) in insns.iter().enumerate() {
+                if let Some(j) = target_of(x) {
+                    leader[j] = true;
                 }
-                let rva = (ins.ip() - base) as u32;
-                // The linear scan covers [scan, end): a branch elsewhere in the function while
-                // the pointer is live reaches code this walk does not see with it.
-                if (!aliases.is_empty() || !slots.is_empty())
-                    && matches!(
-                        ins.flow_control(),
-                        FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch
-                    )
-                    && let Some(t) = self.db.pe.ptr_to_rva(ins.near_branch_target())
-                    && all_ranges.iter().any(|&(b, e)| t >= b && t < e)
-                    && !(t >= scan && t < end)
+                if !matches!(x.flow_control(), FlowControl::Next | FlowControl::Call)
+                    && i + 1 < insns.len()
                 {
-                    let kind = if t >= begin && t < scan {
-                        "mid_function_entry"
-                    } else {
-                        "chunk_not_walked"
-                    };
-                    let mut live: Vec<(Register, Alias)> =
-                        aliases.iter().map(|(r, a)| (*r, a.clone())).collect();
-                    if live.is_empty() {
-                        live.extend(slots.iter().map(|((r, _), a)| (*r, a.clone())).take(1));
-                    }
-                    live.sort_by_key(|(r, _)| *r as u32);
-                    for (r, a) in live {
-                        self.escape(&ins, rva, &fname, kind, r, &a);
-                    }
+                    leader[i + 1] = true;
                 }
-                self.step(
-                    &ins,
-                    rva,
-                    &fname,
-                    &all_ranges,
-                    &mut aliases,
-                    &mut slots,
-                    &mut calls,
-                    level,
-                );
+            }
+            let leaders: Vec<usize> = (0..insns.len()).filter(|&i| leader[i]).collect();
+            // The pointer state at each block start is the union over the edges into it, so a
+            // register killed on one path (`xor eax, eax; ret`) stays live on another. Every
+            // block runs at least once (global loads may appear in any of them).
+            let mut state_in: HashMap<usize, State> = HashMap::new();
+            state_in.insert(0, entry);
+            let mut work: BTreeSet<usize> = leaders.iter().copied().collect();
+            while let Some(b) = work.pop_first() {
+                let (mut aliases, mut slots) = state_in.get(&b).cloned().unwrap_or_default();
+                let mut i = b;
+                loop {
+                    let ins = &insns[i];
+                    let rva = (ins.ip() - base) as u32;
+                    // The scan covers [scan, end): a branch elsewhere in the function while
+                    // the pointer is live reaches code this walk does not see with it.
+                    if (!aliases.is_empty() || !slots.is_empty())
+                        && matches!(
+                            ins.flow_control(),
+                            FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch
+                        )
+                        && let Some(t) = self.db.pe.ptr_to_rva(ins.near_branch_target())
+                        && all_ranges.iter().any(|&(b, e)| t >= b && t < e)
+                        && !(t >= scan && t < end)
+                    {
+                        let kind = if t >= begin && t < scan {
+                            "mid_function_entry"
+                        } else {
+                            "chunk_not_walked"
+                        };
+                        let mut live: Vec<(Register, Alias)> =
+                            aliases.iter().map(|(r, a)| (*r, a.clone())).collect();
+                        if live.is_empty() {
+                            live.extend(slots.iter().map(|((r, _), a)| (*r, a.clone())).take(1));
+                        }
+                        live.sort_by_key(|(r, _)| *r as u32);
+                        for (r, a) in live {
+                            self.escape(ins, rva, &fname, kind, r, &a);
+                        }
+                    }
+                    self.step(
+                        ins,
+                        rva,
+                        &fname,
+                        &all_ranges,
+                        &mut aliases,
+                        &mut slots,
+                        &mut calls,
+                        level,
+                    );
+                    let fc = ins.flow_control();
+                    let mut succs: Vec<usize> = target_of(ins).into_iter().collect();
+                    if switch(ins) {
+                        if i + 1 == insns.len() {
+                            // Nothing of the function follows: the cases are code this walk
+                            // does not see.
+                            let mut live: Vec<(Register, Alias)> =
+                                aliases.iter().map(|(r, a)| (*r, a.clone())).collect();
+                            live.extend(slots.iter().map(|((r, _), a)| (*r, a.clone())).take(1));
+                            live.sort_by_key(|(r, _)| *r as u32);
+                            for (r, a) in live {
+                                self.escape(ins, rva, &fname, "indirect_jump", r, &a);
+                            }
+                        }
+                        succs.extend(leaders.iter().copied());
+                    }
+                    let falls = !matches!(
+                        fc,
+                        FlowControl::Return
+                            | FlowControl::UnconditionalBranch
+                            | FlowControl::IndirectBranch
+                            | FlowControl::Interrupt
+                    );
+                    if falls && i + 1 < insns.len() {
+                        if !leader[i + 1] {
+                            i += 1;
+                            continue;
+                        }
+                        succs.push(i + 1);
+                    }
+                    for t in succs {
+                        let st = state_in.entry(t).or_default();
+                        let mut grew = false;
+                        for (r, a) in &aliases {
+                            if !st.0.contains_key(r) {
+                                st.0.insert(*r, a.clone());
+                                grew = true;
+                            }
+                        }
+                        for (k, a) in &slots {
+                            if !st.1.contains_key(k) {
+                                st.1.insert(*k, a.clone());
+                                grew = true;
+                            }
+                        }
+                        if grew {
+                            work.insert(t);
+                        }
+                    }
+                    break;
+                }
             }
         }
         if level < self.opts.depth {
+            let mut seen_calls = HashSet::new();
+            calls.retain(|c| seen_calls.insert(c.clone()));
             for (target, r, a) in calls {
                 self.walk(target, Some(r), a, level + 1);
             }
@@ -513,6 +616,17 @@ impl Walker<'_> {
                 ins.memory_size().size() as u32,
             )
         };
+        let field = format!(
+            "{}{}",
+            path_label(&field_path),
+            signed_hex(if access == "vcall" { 0 } else { off })
+        );
+        if !self
+            .seen
+            .insert((rva, field.clone(), access.to_string(), String::new()))
+        {
+            return;
+        }
         let func_rva = self
             .db
             .function_containing(rva)
@@ -524,11 +638,7 @@ impl Walker<'_> {
             func: format!("{fname}+0x{:x}", rva.saturating_sub(func_rva)),
             func_name: fname.to_string(),
             func_rva,
-            field: format!(
-                "{}{}",
-                path_label(&field_path),
-                signed_hex(if access == "vcall" { 0 } else { off })
-            ),
+            field,
             offset: if access == "vcall" { 0 } else { off },
             width,
             access: access.to_string(),
@@ -549,6 +659,13 @@ impl Walker<'_> {
         reg: Register,
         a: &Alias,
     ) {
+        let reg_name = format!("{reg:?}").to_ascii_lowercase();
+        if !self
+            .seen
+            .insert((rva, alias_label(a), kind.to_string(), reg_name.clone()))
+        {
+            return;
+        }
         let mut text = String::new();
         self.fmt.format(ins, &mut text);
         let func_rva = self
@@ -573,7 +690,7 @@ impl Walker<'_> {
             va: self.db.pe.image_base + rva as u64,
             func: format!("{fname}+0x{:x}", rva.saturating_sub(func_rva)),
             kind: kind.to_string(),
-            reg: format!("{reg:?}").to_ascii_lowercase(),
+            reg: reg_name,
             field: alias_label(a),
             insn: text,
             target: target_rva.map(|t| self.db.label(t)),
