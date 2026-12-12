@@ -87,11 +87,13 @@ The result is complete only when `has_more` is false. Table definitions are in `
 `occam bin struct-access --json --reg R --depth N --deref D <bin> <fn>` follows the pointer held in `R` at entry to `fn`. The walk is linear (it does not follow the CFG) and goes through:
 
 - register copies and stack spills
-- loaded pointer fields, up to `D` levels deep
+- loaded pointer fields, up to `D` levels deep. A pointer loaded one level deeper is still tracked: any access through it is a `deref_limit` escape.
 - direct calls that receive the pointer in `rcx`, `rdx`, `r8` or `r9`, up to `N` levels deep
 - thunks: a function that is a single jump is followed to its target function without using a call level. A thunk into an import or a non-function is a `tail_jump` escape.
 
-`fn` names a function entry; an address inside a function walks that function.
+`fn` names a function entry, or an address inside a function: the walk then starts at that address with the pointer in `R` (`root_rva` is the address).
+
+The scan is linear over `[start, end)` of the start's code range. A branch to code of the same function outside that window (before the start, or another chunk), taken while the pointer is live, is an escape, so code the scan does not see with the pointer never goes unreported.
 
 ### Report fields
 
@@ -130,6 +132,9 @@ A complete report means that, within the walked functions, every access through 
 - `stored`: the pointer is written to memory other than a stack spill slot, or pushed.
 - `indexed_access`: an access through `[ptr+idx*s+d]`, whose offset is not a constant.
 - `function_limit`: the walk stopped at 64 functions.
+- `deref_limit`: a pointer loaded from a field `--deref` levels deep is dereferenced; raise `--deref` to follow it.
+- `mid_function_entry`: a branch, with the pointer live, to code before the walk's start (when the walk starts inside a function).
+- `chunk_not_walked`: a branch, with the pointer live, into another code range (chunk) of the function.
 
 The walk does not detect pointers passed as stack arguments (the fifth argument and later).
 
@@ -141,7 +146,7 @@ The walk does not detect pointers passed as stack arguments (the fifth argument 
 |---|---|
 | `--global G` | `G` is a pointer variable (a singleton). Every function that reads `G` is walked from each `mov r64, [rip+G]`, in all of its chunks. |
 | `--rtti CLASS` | Every method in the class's vtables, with `this` in `rcx`. A secondary vtable at offset `o` walks with `this` = object + `o`, so offsets are relative to the full object. `CLASS` is an exact demangled or mangled name, or a substring matching one class. |
-| `--root-fn F[:reg]` | The pointer in `reg` (default `rcx`) on entry to `F`. |
+| `--root-fn F[:reg]` | The pointer in `reg` (default `rcx`) on entry to `F`, or at `F` when it is an address inside a function. |
 
 `--depth` (default 1), `--deref` (default 1) and `--max-functions` (default 256, per walk) bound each walk as in struct-access.
 

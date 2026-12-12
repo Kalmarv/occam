@@ -87,7 +87,9 @@ pub struct Escape {
     /// `call_not_followed` (depth limit or non-function target), `indirect_call`, `tail_jump`
     /// (including a thunk into an import or a non-function),
     /// `stored` (pointer written to non-stack memory), `indexed_access` (`[ptr+idx*s+d]`),
-    /// `function_limit` (the walk stopped at `max_functions`).
+    /// `function_limit` (the walk stopped at `max_functions`), `deref_limit` (a pointer loaded
+    /// past `--deref` levels is dereferenced), `mid_function_entry` / `chunk_not_walked` (a
+    /// branch with the pointer live goes to code before the walk's start, or to another chunk).
     pub kind: String,
     /// Register holding the pointer, and the tracked field path (`+0x0`, `[+0x40]+0x8`).
     pub reg: String,
@@ -235,14 +237,15 @@ impl BinDb {
         if !self.pe.is_64 {
             bail!("struct-access supports x64 binaries only");
         }
-        // An exact entry wins over an enclosing range (a thunk or chunk ending past it).
+        // An exact entry wins over an enclosing range; an address inside a function is walked
+        // from that address.
         let entry = self
             .function_at(func)
             .or_else(|| self.function_containing(func))
             .map(|f| f.rva)
             .unwrap_or(func);
         let mut w = Walker::new(self, opts, None);
-        w.walk(entry, Some(reg), Alias::root(0), 0);
+        w.walk_from(entry, func, Some(reg), Alias::root(0), 0);
 
         let mut fields: BTreeMap<
             (Vec<i64>, i64),
@@ -305,8 +308,12 @@ impl BinDb {
         let mut accesses = w.accesses;
         accesses.truncate(opts.max_accesses);
         Ok(StructAccess {
-            root: self.func_label(entry),
-            root_rva: entry,
+            root: if func == entry {
+                self.func_label(entry)
+            } else {
+                self.label(func)
+            },
+            root_rva: func,
             reg: opts.reg.to_ascii_lowercase(),
             depth: opts.depth,
             deref: opts.deref,
@@ -343,7 +350,20 @@ pub(crate) fn parse_path(field: &str) -> Vec<i64> {
 impl Walker<'_> {
     /// Walk `func` with the pointer in `reg` on entry (`None`: only from loads of the global).
     pub(crate) fn walk(&mut self, func: u32, reg: Option<Register>, alias: Alias, level: u32) {
-        if self.visited.contains(&(func, reg, alias.clone())) {
+        self.walk_from(func, func, reg, alias, level);
+    }
+
+    /// [`walk`](Self::walk) with the pointer in `reg` at `start` inside `func` (the linear scan
+    /// starts there).
+    pub(crate) fn walk_from(
+        &mut self,
+        func: u32,
+        start: u32,
+        reg: Option<Register>,
+        alias: Alias,
+        level: u32,
+    ) {
+        if self.visited.contains(&(start, reg, alias.clone())) {
             return;
         }
         let fname = self.db.func_label(func);
@@ -362,7 +382,7 @@ impl Walker<'_> {
             });
             return;
         }
-        self.visited.insert((func, reg, alias.clone()));
+        self.visited.insert((start, reg, alias.clone()));
         if !self.functions.contains(&fname) {
             self.functions.push(fname.clone());
         }
@@ -371,6 +391,7 @@ impl Walker<'_> {
         // escapes (import, non-function target, thunk chain too long).
         if let Some(f) = &row
             && f.kind == "thunk"
+            && start == func
         {
             let Some(reg) = reg else { return };
             let fin = self.db.thunk_final(func);
@@ -404,19 +425,20 @@ impl Walker<'_> {
             let mut aliases: HashMap<Register, Alias> = HashMap::new();
             // Spilled copies in stack slots (`mov [rsp+0x20], rcx` ... `mov rax, [rsp+0x20]`).
             let mut slots: HashMap<(Register, i64), Alias> = HashMap::new();
-            match reg {
-                Some(r) if begin == func => {
+            let scan = match reg {
+                Some(r) if begin <= start && start < end => {
                     aliases.insert(r, alias.clone());
+                    start
                 }
                 Some(_) => continue,
                 // Global roots appear wherever the global is loaded, in any chunk.
-                None => {}
-            }
-            let Some(bytes) = self.db.pe.slice_at_rva(begin, (end - begin) as usize) else {
+                None => begin,
+            };
+            let Some(bytes) = self.db.pe.slice_at_rva(scan, (end - scan) as usize) else {
                 continue;
             };
             let base = self.db.pe.image_base;
-            let mut dec = Decoder::with_ip(64, bytes, base + begin as u64, DecoderOptions::NONE);
+            let mut dec = Decoder::with_ip(64, bytes, base + scan as u64, DecoderOptions::NONE);
             let mut ins = Instruction::default();
             while dec.can_decode() {
                 dec.decode_out(&mut ins);
@@ -424,6 +446,32 @@ impl Walker<'_> {
                     continue;
                 }
                 let rva = (ins.ip() - base) as u32;
+                // The linear scan covers [scan, end): a branch elsewhere in the function while
+                // the pointer is live reaches code this walk does not see with it.
+                if (!aliases.is_empty() || !slots.is_empty())
+                    && matches!(
+                        ins.flow_control(),
+                        FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch
+                    )
+                    && let Some(t) = self.db.pe.ptr_to_rva(ins.near_branch_target())
+                    && all_ranges.iter().any(|&(b, e)| t >= b && t < e)
+                    && !(t >= scan && t < end)
+                {
+                    let kind = if t >= begin && t < scan {
+                        "mid_function_entry"
+                    } else {
+                        "chunk_not_walked"
+                    };
+                    let mut live: Vec<(Register, Alias)> =
+                        aliases.iter().map(|(r, a)| (*r, a.clone())).collect();
+                    if live.is_empty() {
+                        live.extend(slots.iter().map(|((r, _), a)| (*r, a.clone())).take(1));
+                    }
+                    live.sort_by_key(|(r, _)| *r as u32);
+                    for (r, a) in live {
+                        self.escape(&ins, rva, &fname, kind, r, &a);
+                    }
+                }
                 self.step(
                     &ins,
                     rva,
@@ -641,6 +689,20 @@ impl Walker<'_> {
                         bias: 0,
                     };
                     self.record(ins, rva, fname, &parent, off, "vcall", None, Some(slot));
+                } else if (a.path.len() as u32) > self.opts.deref {
+                    // A pointer loaded one level past `--deref`: its fields are not reported,
+                    // so using it as an address leaves the walk.
+                    if ins.mnemonic() == Mnemonic::Lea {
+                        loaded = Some((
+                            ins.op0_register().full_register(),
+                            Alias {
+                                path: a.path.clone(),
+                                bias: off,
+                            },
+                        ));
+                    } else {
+                        self.escape(ins, rva, fname, "deref_limit", mem_base, &a);
+                    }
                 } else if ins.mnemonic() == Mnemonic::Lea {
                     self.record(ins, rva, fname, &a, off, "addr", None, None);
                     loaded = Some((
@@ -667,7 +729,7 @@ impl Walker<'_> {
                         && ins.mnemonic() == Mnemonic::Mov
                         && ins.op0_kind() == OpKind::Register
                         && ins.op0_register().size() == 8
-                        && (a.path.len() as u32) < self.opts.deref
+                        && (a.path.len() as u32) <= self.opts.deref
                     {
                         let mut p = a.path.clone();
                         p.push(off);

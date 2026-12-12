@@ -104,6 +104,42 @@ std::arch::global_asm!(
     "occam_test_vtail:",
     "mov eax, dword ptr [rcx]",
     "jmp qword ptr [rcx + 0x10]",
+    // One leaf function, asked for at +0x10: its entry clobbers rcx, so the pointer in rcx at
+    // +0x10 is only seen walking from there.
+    ".globl occam_test_span",
+    ".p2align 4",
+    "occam_test_span:",
+    "xor ecx, ecx",
+    "test edx, edx",
+    "jne .Lspan_mid",
+    "xor eax, eax",
+    "jmp .Lspan_end",
+    ".p2align 4",
+    ".Lspan_mid:",
+    "mov dword ptr [rcx + 0x10], 7",
+    "mov dword ptr [rcx + 0x14], 8",
+    ".Lspan_end:",
+    "ret",
+    // The same, with a loop back to before +0x10 while rcx is live.
+    ".globl occam_test_span_loop",
+    ".p2align 4",
+    "occam_test_span_loop:",
+    "xor eax, eax",
+    ".Lloop_top:",
+    "add eax, 1",
+    ".p2align 4",
+    "mov dword ptr [rcx + 8], eax",
+    "dec edx",
+    "jne .Lloop_top",
+    "ret",
+    // A two-level pointer chain: [[[rcx+0xd8]+0x20]+0x114].
+    ".globl occam_test_chain",
+    ".p2align 4",
+    "occam_test_chain:",
+    "mov rax, qword ptr [rcx + 0xd8]",
+    "mov rdx, qword ptr [rax + 0x20]",
+    "mov eax, dword ptr [rdx + 0x114]",
+    "ret",
 );
 
 unsafe extern "C" {
@@ -114,6 +150,9 @@ unsafe extern "C" {
     fn occam_test_thunk(p: *mut Marked);
     fn occam_test_thunk_out(p: *mut Marked);
     fn occam_test_vtail(p: *mut Marked);
+    fn occam_test_span(p: *mut Marked, n: u32);
+    fn occam_test_span_loop(p: *mut Marked, n: u32);
+    fn occam_test_chain(p: *mut Marked) -> u32;
 }
 
 #[unsafe(no_mangle)]
@@ -167,6 +206,9 @@ fn self_db() -> BinDb {
     black_box(occam_test_thunk as unsafe extern "C" fn(*mut Marked));
     black_box(occam_test_thunk_out as unsafe extern "C" fn(*mut Marked));
     black_box(occam_test_vtail as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_span as unsafe extern "C" fn(*mut Marked, u32));
+    black_box(occam_test_span_loop as unsafe extern "C" fn(*mut Marked, u32));
+    black_box(occam_test_chain as unsafe extern "C" fn(*mut Marked) -> u32);
     BinDb::open(std::env::current_exe().unwrap(), &opts("self")).unwrap()
 }
 
@@ -386,6 +428,78 @@ fn struct_access_follows_thunks_or_escapes() {
         v.escapes
     );
     assert!(v.fields.iter().any(|f| f.field == "+0x0"));
+}
+
+#[test]
+fn struct_access_walks_from_an_address_inside_a_function() {
+    let db = self_db();
+    let span = db.resolve("occam_test_span").unwrap();
+    // The fixture is one function, not two.
+    assert_eq!(db.function_containing(span + 0x10).unwrap().rva, span);
+    assert!(db.function_at(span + 0x10).is_none());
+    let sa = db
+        .struct_access(span + 0x10, &StructAccessOptions::default())
+        .unwrap();
+    assert_eq!(sa.root_rva, span + 0x10);
+    let fields: Vec<&str> = sa.fields.iter().map(|f| f.field.as_str()).collect();
+    assert_eq!(fields, ["+0x10", "+0x14"]);
+    assert!(sa.complete, "{:?}", sa.escapes);
+    // From the entry, rcx is clobbered at once: nothing to report, and nothing missed.
+    let entry = db
+        .struct_access(span, &StructAccessOptions::default())
+        .unwrap();
+    assert!(entry.fields.is_empty() && entry.complete);
+
+    // A loop back to before the start, with the pointer live: not complete.
+    let looped = db.resolve("occam_test_span_loop").unwrap();
+    let sa = db
+        .struct_access(looped + 0x10, &StructAccessOptions::default())
+        .unwrap();
+    assert!(sa.fields.iter().any(|f| f.field == "+0x8"));
+    assert!(!sa.complete);
+    assert!(
+        sa.escapes
+            .iter()
+            .any(|e| e.kind == "mid_function_entry" && e.reg == "rcx"),
+        "{:?}",
+        sa.escapes
+    );
+}
+
+#[test]
+fn struct_access_reports_pointers_dereferenced_past_deref() {
+    let db = self_db();
+    let f = db.resolve("occam_test_chain").unwrap();
+    let walk = |deref: u32| {
+        db.struct_access(
+            f,
+            &StructAccessOptions {
+                deref,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let fields = |sa: &occam_bin::StructAccess| -> Vec<String> {
+        sa.fields.iter().map(|f| f.field.clone()).collect()
+    };
+    let d0 = walk(0);
+    assert_eq!(fields(&d0), ["+0xd8"]);
+    assert!(!d0.complete);
+    assert_eq!(
+        (d0.escapes[0].kind.as_str(), d0.escapes[0].field.as_str()),
+        ("deref_limit", "[+0xd8]+0x0")
+    );
+    let d1 = walk(1);
+    assert_eq!(fields(&d1), ["+0xd8", "[+0xd8]+0x20"]);
+    assert!(!d1.complete);
+    assert!(d1.escapes.iter().all(|e| e.kind == "deref_limit"));
+    let d2 = walk(2);
+    assert_eq!(
+        fields(&d2),
+        ["+0xd8", "[+0xd8]+0x20", "[+0xd8][+0x20]+0x114"]
+    );
+    assert!(d2.complete, "{:?}", d2.escapes);
 }
 
 #[test]

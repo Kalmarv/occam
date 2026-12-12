@@ -139,6 +139,8 @@ pub struct StructLayout {
 
 struct Start {
     func: u32,
+    /// Where the walk starts (`func`, or an address inside it for `root_fn`).
+    start: u32,
     reg: Option<Register>,
     bias: i64,
     origin: &'static str,
@@ -162,6 +164,7 @@ impl BinDb {
                             if !starts.iter().any(|s: &Start| s.func == f) {
                                 starts.push(Start {
                                     func: f,
+                                    start: f,
                                     reg: None,
                                     bias: 0,
                                     origin: "global_load",
@@ -196,6 +199,7 @@ impl BinDb {
                         {
                             starts.push(Start {
                                 func: s.rva,
+                                start: s.rva,
                                 reg: Some(Register::RCX),
                                 bias,
                                 origin: "vtable_slot",
@@ -228,6 +232,7 @@ impl BinDb {
                     .unwrap_or(*rva);
                 starts.push(Start {
                     func: f,
+                    start: *rva,
                     reg: Some(parse_gpr(reg)?),
                     bias: 0,
                     origin: "root_fn",
@@ -281,10 +286,10 @@ impl BinDb {
         let mut escapes: Vec<Escape> = Vec::new();
         for s in &starts {
             let mut w = Walker::new(self, &sa_opts, global);
-            w.walk(s.func, s.reg, Alias::root(s.bias), 0);
+            w.walk_from(s.func, s.start, s.reg, Alias::root(s.bias), 0);
             walks.push(LayoutWalk {
-                func: self.func_label(s.func),
-                func_rva: s.func,
+                func: self.label(s.start),
+                func_rva: s.start,
                 reg: s.reg.map(|r| format!("{r:?}").to_ascii_lowercase()),
                 bias: s.bias,
                 origin: s.origin.into(),
