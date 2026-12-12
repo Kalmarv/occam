@@ -1,79 +1,14 @@
 //! `occam bin ir` on hand-assembled x86-64 fixtures and on a real PE (needs a Ghidra install
 //! for `x86-64.sla`; skipped without one).
 
-use std::collections::{BTreeSet, HashMap};
-use std::sync::OnceLock;
+use std::collections::BTreeSet;
 
 use occam_decomp::ir::{
     Criterion, IrFunction, IrOptions, Op, Term, Ty, lift_function, slice, validate,
 };
-use occam_decomp::sleigh::Lifter;
-use occam_decomp::{CType, DataSym, FuncInfo, GhidraInstall, Mapped, Program, x86_64_lifter};
 
-const BASE: u64 = 0x1_4000_1000;
-
-fn lifter() -> Option<&'static Lifter> {
-    static L: OnceLock<Option<Lifter>> = OnceLock::new();
-    L.get_or_init(|| {
-        let g = GhidraInstall::discover(None).ok()?;
-        Some(x86_64_lifter(&g).expect("load x86-64.sla"))
-    })
-    .as_ref()
-}
-
-/// Code at `BASE`, plus named functions and import slots elsewhere.
-struct Raw {
-    code: Vec<u8>,
-    /// Entry -> (name, noreturn, size in bytes).
-    funcs: HashMap<u64, (&'static str, bool, u64)>,
-    imports: HashMap<u64, &'static str>,
-}
-
-impl Program for Raw {
-    fn read(&self, va: u64, buf: &mut [u8]) -> usize {
-        let Some(off) = va.checked_sub(BASE).map(|o| o as usize) else {
-            return 0;
-        };
-        if off >= self.code.len() {
-            return 0;
-        }
-        let n = buf.len().min(self.code.len() - off);
-        buf[..n].copy_from_slice(&self.code[off..off + n]);
-        n
-    }
-    fn mapped(&self, va: u64) -> Mapped {
-        if let Some(n) = self.imports.get(&va) {
-            return Mapped::Import {
-                slot: va,
-                name: n.to_string(),
-                noreturn: false,
-            };
-        }
-        Mapped::Hole {
-            first: va,
-            last: va,
-            readonly: false,
-        }
-    }
-    fn function_at(&self, va: u64) -> Option<FuncInfo> {
-        self.funcs.get(&va).map(|&(name, noreturn, size)| FuncInfo {
-            entry: va,
-            size,
-            name: name.into(),
-            prototype: None,
-            noreturn,
-        })
-    }
-    fn comments(&self, _: u64) -> Vec<(u64, String, bool)> {
-        Vec::new()
-    }
-    fn type_named(&self, _: &str) -> Option<CType> {
-        None
-    }
-}
-
-#[allow(dead_code)]
-fn unused(_: DataSym) {}
+mod common;
+use common::{BASE, Raw, lifter};
 
 fn lift_raw(
     code: &[u8],
@@ -466,7 +401,7 @@ fn check_schema(f: &IrFunction) {
     assert_eq!(v["schema_version"], 2);
     let ty_ok = |t: &Value| {
         let t = t.as_str().unwrap();
-        matches!(t, "mem" | "f32" | "f64")
+        matches!(t, "mem" | "f16" | "f32" | "f64")
             || t == "none"
             || t.strip_prefix("bv")
                 .is_some_and(|w| w.parse::<u32>().is_ok_and(|w| w > 0 && w % 8 == 0))
@@ -586,6 +521,14 @@ const OPS: &[&str] = &[
     "froundeven",
     "fround",
     "fma",
+    "frsqrte",
+    "frcpe",
+    "aesenc",
+    "aesenclast",
+    "aesdec",
+    "aesdeclast",
+    "aesimc",
+    "aeskeygenassist",
 ];
 
 #[test]
@@ -652,7 +595,7 @@ fn sse_f64_conversions_and_unmodeled_fp() {
         0xf2, 0x0f, 0x5e, 0xc1, // divsd xmm0,xmm1
         0xf2, 0x48, 0x0f, 0x2d, 0xc0, // cvtsd2si rax,xmm0
         0x0f, 0x58, 0xc3, // addps xmm0,xmm3 (four exact f32 lanes)
-        0x66, 0x0f, 0x38, 0xdc, 0xc1, 0x90, // aesenc xmm0,xmm1 (userop); nop
+        0x66, 0x0f, 0xae, 0x31, 0x90, 0x90, // clwb [rcx] (userop); nop x2
         0xd9, 0x01, // fld dword [rcx] (x87)
         0xc3,
     ];
@@ -1182,9 +1125,9 @@ fn slice_store_by_address_and_by_instruction() {
 
 #[test]
 fn slices_keep_unsupported_ops() {
-    // aesenc (userop) and fld (x87) feed nothing either criterion reads; both stay.
+    // rdtsc (userop) and fld (x87) feed nothing either criterion reads; both stay.
     let code = [
-        0x66, 0x0f, 0x38, 0xdc, 0xc1, // aesenc xmm0,xmm1
+        0x0f, 0x31, // rdtsc
         0xd9, 0x01, // fld dword [rcx]
         0x31, 0xc0, // xor eax,eax
         0xc3,

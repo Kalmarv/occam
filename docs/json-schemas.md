@@ -196,7 +196,7 @@ Instructions are lifted to Ghidra's raw p-code by occam's pure-Rust SLEIGH runti
 
 ### Values
 
-Every value has an integer `id` that is unique in the function and a `ty`: `bvN` (N bits), `f32`/`f64` (IEEE-754 binary32/binary64), `mem` (the whole byte-addressed memory, little-endian) or `none`. A value is defined exactly once, by one of the following.
+Every value has an integer `id` that is unique in the function and a `ty`: `bvN` (N bits), `f16`/`f32`/`f64` (IEEE-754 binary16/binary32/binary64), `mem` (the whole byte-addressed memory, little-endian) or `none`. A value is defined exactly once, by one of the following.
 
 | Definer | Meaning |
 |---|---|
@@ -248,29 +248,66 @@ Registers hold bits, so float ops read through `bitcast` and write back through 
 
 | Op | Args | Meaning |
 |---|---|---|
-| `bitcast` | a | Reinterpret: `bv32` and `f32`, or `bv64` and `f64`. |
+| `bitcast` | a | Reinterpret: `bv16` and `f16`, `bv32` and `f32`, or `bv64` and `f64`. |
 | `fadd` `fsub` `fmul` `fdiv` | a, b | IEEE-754 with the rounding in `semantics.float`. |
 | `fsqrt` `fneg` `fabs` | a | |
 | `fma` | a, b, c | `a*b + c` rounded once. |
+| `frsqrte` `frcpe` | a (`f32`) | Approximations of `1/sqrt(a)` and `1/a` with relative error at most 1.5*2^-12 (`rsqrtps`, `rcpps`). The exact bits are implementation-defined and differ between CPU vendors, so each is also an `fp_approx` entry in `unsupported`. |
 | `fcmp` | a, b | Result `bv8` in {0, 1}. `pred` is `oeq`, `une`, `olt`, `ole` (ordered compares are false on NaN, `une` is true), or `uno` (either is NaN; `isnan(a)` is `fcmp uno a, a`). |
 | `sitofp` | a (`bvN`) | Signed integer to `ty`, rounded. |
 | `fptosi` | a | Truncate toward zero to `ty` (`bvN`). NaN or out of range gives the integer indefinite (only the sign bit set), as x86 does. |
-| `fpext` `fptrunc` | a | `f32` to `f64` (exact) and `f64` to `f32` (rounded). |
+| `fpext` `fptrunc` | a | Widen (exact) or narrow (rounded) between `f16`, `f32` and `f64`. A `fptrunc` may carry `pred`, its rounding mode: `rne`, `rtn` (toward -inf), `rtp` (toward +inf) or `rtz` (toward zero); without `pred` it rounds as `semantics.float` says. |
 | `fceil` `ffloor` `ftrunc` `froundeven` | a | Round to an integral value in the same format: toward +inf, toward -inf, toward zero, to nearest with ties to even. |
 | `fround` | a | Round to integral, ties away from zero. This is p-code's `FLOAT_ROUND`; the instruction (`cvtss2si`, `cvtsd2si`) rounds by MXCSR (ties to even by default), so every `fround` is also an `fp_rounding` entry in `unsupported`. |
 
 `ucomiss`/`comiss` set `PF = uno`, `ZF = PF or oeq` and `CF = PF or olt`. `minss`/`maxss`/`minsd`/`maxsd` are `select(fcmp olt, ...)`, which is exactly x86's operand order: a NaN in either operand returns the second operand. There are no `fmin`/`fmax` ops, because IEEE `minNum` differs from x86.
 
-SLEIGH leaves these SSE/AVX forms as userops. They are lowered lane by lane, `bitcast` per lane, and the scalar forms keep the first source's upper lanes:
-
-- `vminss`/`vmaxss`/`vminsd`/`vmaxsd` and the packed `[v]minps`/`[v]maxps`/`[v]minpd`/`[v]maxpd`: `select(fcmp olt, ...)` as above.
-- `vcmpss`/`vcmpsd`/`vcmpps`/`vcmppd` (SSE `cmp*` with a valid imm8 is already plain p-code): each lane is all ones or zero by `select` on the imm8 predicate (bits 0-3), built from `fcmp` and the `bool_*` ops. Bit 4 only chooses a signalling or quiet compare, which nothing observes.
-- `[v]blendvps`/`[v]blendvpd`: `select(slt(mask lane, 0), second, first)`.
-- `[v]roundss`/`[v]roundsd`/`[v]roundps`/`[v]roundpd`: imm8 bits 0-1 pick `froundeven`, `ffloor`, `fceil` or `ftrunc`; with bit 2 set the mode is MXCSR's, which `semantics.float` fixes to `froundeven`. Bit 3 (suppress inexact) changes no result.
-
-Other userops stay `opaque` with a `userop` entry in `unsupported`.
-
 The FMA instructions (`vfmadd*`, `vfmsub*`, `vfnmadd*`, `vfnmsub*`, scalar and packed) are one `fma` per lane, not `fmul` then `fadd`: the product is not rounded. The subtracting and negated forms negate an operand with `fneg` first, which is exact (`a*b - c` is `fma(a, b, fneg c)`, `-(a*b) + c` is `fma(fneg a, b, c)`).
+
+### Vector userops
+
+SLEIGH lifts many SSE/AVX/AVX2/F16C/AES instructions as userops (`CALLOTHER`). These are lowered lane by lane to the ops above:
+
+- **Floats.** Float lanes go through `bitcast`.
+- **Scalar forms** (`ss`/`sd`) compute lane 0 and keep the first source's upper lanes.
+- **VEX forms** zero the register above the result.
+- **GPR results.** A 32-bit GPR result is zero-extended.
+- **256-bit forms** of the per-block instructions (shuffles, unpacks, packs, horizontal ops, byte shifts, `pshufb`, `palignr`) work on each 128-bit block.
+
+| Instructions (with and without the `v` prefix) | Lowering |
+|---|---|
+| `add`, `sub`, `mul`, `div`, `sqrt` with `ps`, `pd`, `ss`, `sd` | `fadd`, `fsub`, `fmul`, `fdiv`, `fsqrt` per lane. |
+| `min`, `max` with `ps`, `pd`, `ss`, `sd` | `select(fcmp olt, ...)`, as above. |
+| `rsqrtps`, `rsqrtss`, `rcpps`, `rcpss` | `frsqrte`, `frcpe`. |
+| `cmpps`, `cmppd`, `cmpss`, `cmpsd` | Each lane is all ones or zero, by a `select` on the imm8 predicate, built from `fcmp` and the `bool_*` ops. VEX reads imm8 bits 0-3 (bit 4 only picks a signalling or quiet compare, which nothing observes). The legacy encoding reads bits 0-2. |
+| `roundps`, `roundpd`, `roundss`, `roundsd` | imm8 bits 0-1 pick `froundeven`, `ffloor`, `fceil` or `ftrunc`. With bit 2 set the mode is MXCSR's, which `semantics.float` fixes to `froundeven`. Bit 3 (suppress inexact) changes no result. |
+| `haddps`, `haddpd`, `hsubps`, `hsubpd`, `phaddw`, `phaddd`, `phsubw`, `phsubd`, `addsubps`, `addsubpd` | Pairwise per block: the first source's pairs, then the second's. |
+| `blendps`, `blendpd`, `pblendw`, `pblendd` (imm8); `blendvps`, `blendvpd`, `pblendvb` (the mask lane's sign) | `select` per lane. |
+| `shufps`, `shufpd`, `pshufd`, `pshufhw`, `pshuflw`, `permilps`, `permilpd` (imm8 and vector control), `permq`, `permpd`, `permd`, `permps`, `perm2f128`, `perm2i128`, `movshdup`, `movsldup`, `movlhps`, `movhlps`, `unpck*`, `punpck*`, `insertps`, `extractps`, `pinsrb`, `pinsrw`, `movlps`, `movhps`, `movlpd`, `movhpd`, `movntps`, `movntpd`, `movntdq` | Lane moves with `extract`, `concat` and `zext`. An index taken from a vector is a `select` chain. |
+| `pshufb` | Per byte: the 128-bit block `lshr` by `(index & 15) * 8`, or zero when bit 7 of the index is set. |
+| `palignr`, `pslldq`, `psrldq` | Shifts of the 128-bit block (of the two blocks' concatenation for `palignr`). |
+| `padd*`, `psub*` (wrapping and saturating), `pmin*`, `pmax*`, `pabs*`, `psign*`, `pcmpeq*`, `pcmpgt*`, `pand`, `por`, `pxor`, `pandn`, `pmulld`, `pmullw`, `pmulhw`, `pmulhuw`, `pmuludq`, `pmuldq`, `pmaddwd`, `psadbw`, `packsswb`, `packssdw`, `packuswb`, `packusdw`, `phminposuw`, `pmovsx*`, `pmovzx*` | Bit-vector ops per lane. |
+| `psll*`, `psrl*`, `psra*` (count from imm8 or a vector's low qword), `psllv*`, `psrlv*`, `psrav*` | `shl`, `lshr`, `ashr` per lane. A count of at least the lane width gives 0, or the sign for `psra*`. |
+| `movmskps`, `movmskpd` | The lanes' sign bits, packed into the GPR. |
+| `maskmovps`, `maskmovpd`, `pmaskmovd`, `pmaskmovq` | Load form: masked-off lanes are zero. Store form: SLEIGH stores every lane, so a masked-off lane stores a `load` of its old bytes. The stored values are equal, but the IR reads bytes that the instruction does not touch, and it does not model the instruction's fault suppression. |
+| `cvtdq2ps`, `cvtdq2pd` | `sitofp`. |
+| `cvtps2pd`, `cvtpd2ps` | `fpext`, `fptrunc`. |
+| `cvtps2dq`, `cvttps2dq` | `fptosi(froundeven(x))` (rounding by MXCSR), `fptosi`. |
+| `cvtph2ps`, `cvtps2ph` | `fpext` from `f16`; `fptrunc` to `f16`, with `pred` from imm8 bits 0-1 unless bit 2 picks MXCSR. |
+| `aesenc`, `aesenclast`, `aesdec`, `aesdeclast`, `aesimc`, `aeskeygenassist` | One op each, named after the instruction (see below). |
+
+The AES ops are `bv128` and give exactly the instruction's result as Intel's SDM defines it:
+
+| Op | Args | Meaning |
+|---|---|---|
+| `aesenc` | state, key | One encryption round: ShiftRows, SubBytes, MixColumns, then xor `key`. |
+| `aesenclast` | state, key | The last round: ShiftRows, SubBytes, xor `key`. |
+| `aesdec` | state, key | One decryption round: InvShiftRows, InvSubBytes, InvMixColumns, then xor `key`. |
+| `aesdeclast` | state, key | The last decryption round: InvShiftRows, InvSubBytes, xor `key`. |
+| `aesimc` | a | InvMixColumns. |
+| `aeskeygenassist` | a, imm (`bv8`) | With `X1` and `X3` the dwords 1 and 3 of `a`: `[SubWord(X1), RotWord(SubWord(X1)) xor imm, SubWord(X3), RotWord(SubWord(X3)) xor imm]`. |
+
+Other userops stay `opaque` with a `userop` entry in `unsupported`. These are system instructions such as `cpuid`, `int`, `xgetbv` and `clwb`, plus `ldmxcsr`/`stmxcsr`, which change or read the float environment that `semantics.float` fixes. `crates/occam-decomp/tests/simd.rs` runs each lowering on the CPU and on its IR with the same random inputs, and checks that the results match.
 
 `semantics.float` states the environment every float op assumes:
 
@@ -313,7 +350,7 @@ The call model is the Win64 ABI, and it is an explicit assumption: see `abi` bel
 | `class` | Defines | Can change memory |
 |---|---|---|
 | `float` (a `FLOAT_*` p-code op on a format other than binary32/binary64, such as x87's 80-bit) | its output; a pure function of its inputs | no |
-| `userop` (SLEIGH `CALLOTHER`: `roundss`, many AVX and SIMD helpers, `cpuid`, `rdtsc`, ...) | new memory; its output via `opaque_out` | yes |
+| `userop` (SLEIGH `CALLOTHER` not lowered as a vector userop: `cpuid`, `rdtsc`, `int`, `ldmxcsr`, ...) | new memory; its output via `opaque_out` | yes |
 | `pcode` (other p-code ops) | new memory; its output via `opaque_out` | yes |
 | `space` (access to a non-RAM address space) | | yes |
 
@@ -346,6 +383,7 @@ Each entry is `{va, text, kind, detail, value?, block}`, where `kind` is one of:
 
 - `float`
 - `fp_rounding` (an `fround`; see the float ops)
+- `fp_approx` (an `frsqrte` or `frcpe`)
 - `userop`
 - `pcode`
 - `space`

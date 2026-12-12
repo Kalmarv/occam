@@ -17,6 +17,7 @@ use crate::program::{Mapped, Program};
 use crate::sla::calc_mask;
 use crate::sleigh::{Lifter, PcodeOp, Varnode};
 
+mod simd;
 mod slice;
 pub use slice::{Criterion, slice};
 
@@ -214,7 +215,8 @@ impl Default for IrOptions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     Bv(u32),
-    /// IEEE-754 binary32 / binary64.
+    /// IEEE-754 binary16 / binary32 / binary64.
+    F16,
     F32,
     F64,
     Mem,
@@ -235,6 +237,7 @@ impl Serialize for Ty {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match self {
             Ty::Bv(w) => s.serialize_str(&format!("bv{w}")),
+            Ty::F16 => s.serialize_str("f16"),
             Ty::F32 => s.serialize_str("f32"),
             Ty::F64 => s.serialize_str("f64"),
             Ty::Mem => s.serialize_str("mem"),
@@ -1325,6 +1328,7 @@ impl<'a> Builder<'a> {
             cur_block: 0,
             cur_text: String::new(),
             fused: None,
+            stored_at: HashMap::new(),
             stubs: Vec::new(),
         };
         let mut blocks: Vec<PreBlock> = Vec::with_capacity(leader_list.len());
@@ -1358,6 +1362,15 @@ impl<'a> Builder<'a> {
                             reason: e.clone(),
                         };
                     }
+                };
+                lw.stored_at = if d.text.starts_with("vmaskmov") || d.text.starts_with("vpmaskmov")
+                {
+                    ops.iter()
+                        .filter(|o| o.opc == pc::STORE)
+                        .map(|o| (o.ins[2], o.ins[1]))
+                        .collect()
+                } else {
+                    HashMap::new()
                 };
                 let next = d.va + d.len as u64;
                 let mut t = None;
@@ -1642,6 +1655,9 @@ struct Lower<'l> {
     /// `FLOAT_NEG`) by output varnode, so the following `FLOAT_ADD`/`FLOAT_SUB` becomes one
     /// `fma` (SLEIGH splits it into two rounded ops).
     fused: Option<HashMap<Varnode, (Arg, Arg)>>,
+    /// In a masked-move store (`vmaskmovps [m], mask, src`): the address varnode of the store
+    /// of each value varnode.
+    stored_at: HashMap<Varnode, Varnode>,
     stubs: Vec<Stub>,
 }
 
@@ -2035,177 +2051,6 @@ impl Lower<'_> {
         true
     }
 
-    /// SSE/AVX float userops SLEIGH leaves opaque, lowered lane by lane: `[v]min*`/`[v]max*`
-    /// (`select(fcmp olt)`, x86's NaN rule), `[v]cmp*` (an all-ones or zero mask from the
-    /// imm8 predicate), `[v]blendv*` (select by each mask lane's sign bit) and `[v]round*`
-    /// (imm8 mode: `froundeven`, `ffloor`, `fceil`, `ftrunc`; bit 2 takes MXCSR, which
-    /// `semantics.float` fixes to nearest even). Scalar forms keep the upper lanes of the first
-    /// source. Returns false for any other userop or operand shape.
-    fn lower_lane_userop(&mut self, name: &str, ins: &[Varnode], out: Varnode, va: u64) -> bool {
-        let base = match name.strip_suffix("_avx") {
-            Some(b) => b.strip_prefix('v').unwrap_or(b),
-            None => name,
-        };
-        let Some((kind, suffix)) = ["min", "max", "cmp", "blendv", "round"]
-            .iter()
-            .find_map(|k| base.strip_prefix(k).map(|s| (*k, s)))
-        else {
-            return false;
-        };
-        let (w, scalar) = match suffix {
-            "ss" => (4, true),
-            "sd" => (8, true),
-            "ps" => (4, false),
-            "pd" => (8, false),
-            _ => return false,
-        };
-        let imm = |v: &Varnode| (v.space == 0).then_some(v.offset);
-        // (sources, imm8): the sources' lanes feed each result lane.
-        let (srcs, imm8): (&[Varnode], Option<u64>) = match (kind, ins) {
-            ("min" | "max", [_, _]) => (ins, None),
-            ("blendv", [_, _, _]) if !scalar => (ins, None),
-            ("cmp", [a, b, i]) => match imm(i) {
-                Some(i) => (&[*a, *b][..], Some(i)),
-                None => return false,
-            },
-            // `roundss`/`roundsd`/`roundps`/`roundpd` and `vroundss`/`vroundsd`: (first, src, imm).
-            ("round", [_, src, i]) => match imm(i) {
-                Some(i) => (std::slice::from_ref(src), Some(i)),
-                None => return false,
-            },
-            // `vroundps`/`vroundpd`: (src, imm).
-            ("round", [src, i]) if !scalar => match imm(i) {
-                Some(i) => (std::slice::from_ref(src), Some(i)),
-                None => return false,
-            },
-            _ => return false,
-        };
-        let lanes = if scalar { 1 } else { out.size / w };
-        if out.size % w != 0
-            || lanes == 0
-            || srcs.iter().any(|v| v.size < lanes * w)
-            || (scalar && ins[0].size != out.size)
-        {
-            return false;
-        }
-        let fty = Ty::float(w).unwrap();
-        let bty = Ty::Bv(w * 8);
-        let vals: Vec<(Arg, u32)> = srcs.iter().map(|v| (self.read(v, va), v.size)).collect();
-        let lane = |lw: &mut Self, (a, size): (Arg, u32), i: u32| -> Arg {
-            if size == w {
-                return a;
-            }
-            Arg::Val(lw.emit_full("extract", bty, vec![a], va, None, Some(i * w * 8), None))
-        };
-        let float = |lw: &mut Self, a: Arg| Arg::Val(lw.emit("bitcast", fty, vec![a], va));
-        let fcmp = |lw: &mut Self, pred: &'static str, x: Arg, y: Arg| {
-            let id = lw.emit("fcmp", Ty::Bv(8), vec![x, y], va);
-            lw.stmts.last_mut().unwrap().pred = Some(pred);
-            Arg::Val(id)
-        };
-        let not = |lw: &mut Self, b: Arg| Arg::Val(lw.emit("bool_not", Ty::Bv(8), vec![b], va));
-        let ones = self.konst(u64::MAX, w);
-        let zero = self.konst(0, w);
-        let mut parts = Vec::with_capacity(lanes as usize);
-        for i in 0..lanes {
-            let ls: Vec<Arg> = vals.iter().map(|&v| lane(self, v, i)).collect();
-            let r = match kind {
-                "min" | "max" => {
-                    let (fa, fb) = (float(self, ls[0]), float(self, ls[1]));
-                    let c = if kind == "min" {
-                        fcmp(self, "olt", fa, fb)
-                    } else {
-                        fcmp(self, "olt", fb, fa)
-                    };
-                    self.emit("select", bty, vec![c, ls[0], ls[1]], va)
-                }
-                "blendv" => {
-                    let neg = self.emit("slt", Ty::Bv(8), vec![ls[2], zero], va);
-                    self.emit("select", bty, vec![Arg::Val(neg), ls[1], ls[0]], va)
-                }
-                "cmp" => {
-                    let (a, b) = (float(self, ls[0]), float(self, ls[1]));
-                    // imm8 & 16 only picks signalling vs quiet, which no flag observes.
-                    let c = match imm8.unwrap() & 15 {
-                        0 => fcmp(self, "oeq", a, b),
-                        1 => fcmp(self, "olt", a, b),
-                        2 => fcmp(self, "ole", a, b),
-                        3 => fcmp(self, "uno", a, b),
-                        4 => fcmp(self, "une", a, b),
-                        5 => {
-                            let c = fcmp(self, "olt", a, b);
-                            not(self, c)
-                        }
-                        6 => {
-                            let c = fcmp(self, "ole", a, b);
-                            not(self, c)
-                        }
-                        7 => {
-                            let c = fcmp(self, "uno", a, b);
-                            not(self, c)
-                        }
-                        8 => {
-                            let (e, u) = (fcmp(self, "oeq", a, b), fcmp(self, "uno", a, b));
-                            Arg::Val(self.emit("bool_or", Ty::Bv(8), vec![e, u], va))
-                        }
-                        9 => {
-                            let c = fcmp(self, "ole", b, a);
-                            not(self, c)
-                        }
-                        10 => {
-                            let c = fcmp(self, "olt", b, a);
-                            not(self, c)
-                        }
-                        11 => self.konst(0, 1),
-                        12 => {
-                            let (n, u) = (fcmp(self, "une", a, b), fcmp(self, "uno", a, b));
-                            let o = not(self, u);
-                            Arg::Val(self.emit("bool_and", Ty::Bv(8), vec![n, o], va))
-                        }
-                        13 => fcmp(self, "ole", b, a),
-                        14 => fcmp(self, "olt", b, a),
-                        _ => self.konst(1, 1),
-                    };
-                    self.emit("select", bty, vec![c, ones, zero], va)
-                }
-                _ => {
-                    let i = imm8.unwrap();
-                    let mode = if i & 4 != 0 {
-                        "froundeven"
-                    } else {
-                        ["froundeven", "ffloor", "fceil", "ftrunc"][(i & 3) as usize]
-                    };
-                    let f = float(self, ls[0]);
-                    let r = self.emit(mode, fty, vec![f], va);
-                    self.emit("bitcast", bty, vec![Arg::Val(r)], va)
-                }
-            };
-            parts.push(Arg::Val(r));
-        }
-        if scalar {
-            let src1 = self.read(&ins[0], va);
-            let hi = self.emit_full(
-                "extract",
-                Ty::Bv((out.size - w) * 8),
-                vec![src1],
-                va,
-                None,
-                Some(w * 8),
-                None,
-            );
-            parts.push(Arg::Val(hi));
-        }
-        let mut acc = parts[0];
-        let mut bits = w * 8;
-        for &p in &parts[1..] {
-            let pw = if scalar { (out.size - w) * 8 } else { w * 8 };
-            bits += pw;
-            acc = Arg::Val(self.emit("concat", Ty::Bv(bits), vec![p, acc], va));
-        }
-        self.write(&out, acc, va);
-        true
-    }
-
     fn lower(&mut self, op: &PcodeOp, va: u64) {
         let out_ty = op.out.map(|o| Ty::Bv(o.size * 8));
         match op.opc {
@@ -2293,7 +2138,7 @@ impl Lower<'_> {
                     return;
                 }
                 if let Some(out) = op.out
-                    && self.lower_lane_userop(&name, &op.ins[1..], out, va)
+                    && self.lower_vector_userop(&name, &op.ins[1..], out, va)
                 {
                     return;
                 }
@@ -3566,6 +3411,7 @@ pub fn to_text(f: &IrFunction) -> String {
     let n = |v: u32| names.get(&v).cloned().unwrap_or_else(|| format!("%{v}"));
     let ty = |t: &Ty| match t {
         Ty::Bv(w) => format!("bv{w}"),
+        Ty::F16 => "f16".into(),
         Ty::F32 => "f32".into(),
         Ty::F64 => "f64".into(),
         Ty::Mem => "mem".into(),
