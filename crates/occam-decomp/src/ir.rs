@@ -7,18 +7,21 @@
 //! not modeled exactly is an explicit opaque node listed in `unsupported`. The JSON schema is
 //! `occam.bin.ir` in `docs/json-schemas.md`.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use anyhow::{Result, bail};
-use iced_x86::{Decoder, DecoderOptions, Formatter, IntelFormatter};
+use iced_x86::{Decoder, DecoderOptions, Formatter, IntelFormatter, Mnemonic, OpKind};
 use serde::Serialize;
 
 use crate::program::{Mapped, Program};
 use crate::sla::calc_mask;
 use crate::sleigh::{Lifter, PcodeOp, Varnode};
 
+mod slice;
+pub use slice::{Criterion, slice};
+
 pub const SCHEMA: &str = "occam.bin.ir";
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// Ghidra `OpCode` numbers of raw p-code.
 mod pc {
@@ -191,6 +194,8 @@ pub struct IrOptions {
     pub max_insns: usize,
     /// Keep pure values nothing uses (flag computations etc.).
     pub keep_dead: bool,
+    /// Inline direct callees up to this call depth (0: the function alone).
+    pub inline_depth: u32,
 }
 
 impl Default for IrOptions {
@@ -198,6 +203,7 @@ impl Default for IrOptions {
         Self {
             max_insns: 50_000,
             keep_dead: false,
+            inline_depth: 0,
         }
     }
 }
@@ -208,14 +214,29 @@ impl Default for IrOptions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     Bv(u32),
+    /// IEEE-754 binary32 / binary64.
+    F32,
+    F64,
     Mem,
     None,
+}
+
+impl Ty {
+    fn float(bytes: u32) -> Option<Ty> {
+        match bytes {
+            4 => Some(Ty::F32),
+            8 => Some(Ty::F64),
+            _ => None,
+        }
+    }
 }
 
 impl Serialize for Ty {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match self {
             Ty::Bv(w) => s.serialize_str(&format!("bv{w}")),
+            Ty::F32 => s.serialize_str("f32"),
+            Ty::F64 => s.serialize_str("f64"),
             Ty::Mem => s.serialize_str("mem"),
             Ty::None => s.serialize_str("none"),
         }
@@ -234,7 +255,68 @@ pub struct IrFunction {
     pub blocks: Vec<Block>,
     pub loops: Vec<Loop>,
     pub unsupported: Vec<Unsupported>,
+    pub inlining: Inlining,
+    /// Present when the function was sliced (`--slice-ret` / `--slice-store`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slice: Option<SliceInfo>,
     pub stats: Stats,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SliceInfo {
+    /// `ret` or `store`.
+    pub criterion: &'static str,
+    /// `store` by instruction: the store instruction whose stores are the criterion.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub store_va: Option<u64>,
+    /// `store` by address: the memory bytes `[lo, hi)` at every exit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub range: Option<[u64; 2]>,
+    pub kept_ops: usize,
+    pub removed_ops: usize,
+    pub removed_phis: usize,
+    /// Branches whose condition cannot affect the criterion, now `choice` terminators.
+    pub choices: usize,
+    /// Every block reaches an exit, so control dependence is exact; otherwise every branch
+    /// condition is kept.
+    pub control_dependence: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Inlining {
+    /// The `--inline-depth` bound.
+    pub depth: u32,
+    /// Context 0 is the function itself; the others are inlined callee instances (a callee
+    /// inlined at two call sites has two contexts).
+    pub contexts: Vec<Context>,
+    /// Every call site that stays a call (or tail call), with the reason.
+    pub not_inlined: Vec<NotInlined>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Context {
+    pub id: u32,
+    pub function: String,
+    pub entry_va: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<u32>,
+    /// The inlined `call` instruction in the parent context.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub call_va: Option<u64>,
+    pub depth: u32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct NotInlined {
+    pub ctx: u32,
+    pub va: u64,
+    /// The `call`/`call_indirect` op (absent for a `tail_call` terminator).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<u32>,
+    pub target: CallTarget,
+    /// `depth_limit`, `recursive`, `indirect`, `import`, `noreturn`, `unknown_target`,
+    /// `insn_budget` or `tail_call`.
+    pub reason: &'static str,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -253,6 +335,23 @@ pub struct Semantics {
     pub language: &'static str,
     pub endian: &'static str,
     pub dead_values_removed: bool,
+    pub float: FloatSemantics,
+}
+
+/// What the `f32`/`f64` ops assume about the SSE environment.
+#[derive(Clone, Debug, Serialize)]
+pub struct FloatSemantics {
+    /// IEEE-754 rounding of every float op: `rne` (MXCSR.RC = 0, the default).
+    pub rounding: &'static str,
+    /// Denormal inputs and results are kept (MXCSR.FTZ = MXCSR.DAZ = 0).
+    pub denormals: &'static str,
+    /// NaN results are some quiet NaN: sign and payload are not modeled.
+    pub nan: &'static str,
+    /// `fptosi` of NaN or an out-of-range value gives the x86 integer indefinite (only the
+    /// sign bit set).
+    pub fptosi_invalid: &'static str,
+    /// MXCSR exception flags are not updated.
+    pub exception_flags: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -296,6 +395,8 @@ pub struct Const {
 #[derive(Clone, Debug, Serialize)]
 pub struct Block {
     pub id: u32,
+    /// Inlining context (`inlining.contexts`).
+    pub ctx: u32,
     pub start_va: u64,
     pub instructions: Vec<Insn>,
     pub preds: Vec<u32>,
@@ -350,6 +451,9 @@ pub struct Op {
     /// `opaque`: the p-code op (and userop name).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// `fcmp`: `oeq`, `une`, `olt`, `ole` or `uno`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pred: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -378,6 +482,13 @@ pub enum Term {
     Branch {
         va: u64,
         cond: u32,
+        then: u32,
+        #[serde(rename = "else")]
+        els: u32,
+    },
+    /// A sliced-away branch: either successor (the criterion does not depend on which).
+    Choice {
+        va: u64,
         then: u32,
         #[serde(rename = "else")]
         els: u32,
@@ -611,6 +722,7 @@ struct Stmt {
     target: Option<CallTarget>,
     class: Option<&'static str>,
     detail: Option<String>,
+    pred: Option<&'static str>,
 }
 
 #[derive(Clone, Debug)]
@@ -654,6 +766,7 @@ enum ValDef {
 }
 
 struct PreBlock {
+    ctx: u32,
     start_va: u64,
     insns: Vec<usize>,
     stmts: Vec<Stmt>,
@@ -664,6 +777,8 @@ struct PreBlock {
 
 /// One decoded instruction.
 struct Decoded {
+    /// Inlining context (0: the function itself).
+    ctx: u32,
     va: u64,
     len: u32,
     text: String,
@@ -671,6 +786,32 @@ struct Decoded {
     /// `cmovcc`-style: a `CBRANCH` to the instruction's end over pure register writes, lowered
     /// as `select` instead of a CFG split.
     select_at: Option<usize>,
+    /// Control can fall through to the next instruction.
+    fall: bool,
+}
+
+/// One instance of a function in the lifted slice: context 0 is the function itself, the
+/// others are inlined callees.
+struct CtxInfo {
+    function: String,
+    entry: u64,
+    parent: Option<u32>,
+    call_va: u64,
+    depth: u32,
+}
+
+enum Plan {
+    Inline(u32),
+    /// Kept as a call, for this reason.
+    Keep(&'static str),
+}
+
+/// A conditional tail jump, lowered into its own block.
+struct Stub {
+    ctx: u32,
+    va: u64,
+    text: String,
+    target: CallTarget,
 }
 
 enum BranchDest {
@@ -748,11 +889,13 @@ impl<'a> Builder<'a> {
             }
         };
         Decoded {
+            ctx: 0,
             va,
             len,
             text,
             ops,
             select_at: None,
+            fall: false,
         }
     }
 
@@ -886,6 +1029,131 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Instructions reachable from `entry` inside `ranges` (as context `ctx`), or `None` past
+    /// `limit`.
+    fn discover(
+        &mut self,
+        ctx: u32,
+        entry: u64,
+        ranges: &[(u64, u64)],
+        limit: usize,
+    ) -> Result<Option<Vec<Decoded>>> {
+        let inside = |t: u64| ranges.iter().any(|&(b, e)| t >= b && t < e);
+        let mut insns: BTreeMap<u64, Decoded> = BTreeMap::new();
+        let mut work = vec![entry];
+        while let Some(va) = work.pop() {
+            if insns.contains_key(&va) {
+                continue;
+            }
+            if insns.len() >= limit {
+                return Ok(None);
+            }
+            let mut d = self.decode(va);
+            d.ctx = ctx;
+            d.select_at = self.select_shape(&d);
+            let (fall, targets) = self.exits(&d)?;
+            d.fall = fall;
+            if fall {
+                work.push(va + d.len as u64);
+            }
+            work.extend(targets.into_iter().filter(|&t| inside(t)));
+            insns.insert(va, d);
+        }
+        Ok(Some(insns.into_values().collect()))
+    }
+
+    /// Direct `CALL` sites: (context, instruction, target).
+    fn call_sites(&self, ds: &[Decoded]) -> Vec<(u32, u64, u64)> {
+        ds.iter()
+            .filter_map(|d| {
+                let ops = d.ops.as_ref().ok()?;
+                let op = ops
+                    .iter()
+                    .find(|o| o.opc == pc::CALL && o.ins[0].space == self.ram)?;
+                Some((d.ctx, d.va, op.ins[0].offset))
+            })
+            .collect()
+    }
+
+    /// Follow `jmp rel` thunks to a function entry; `Err(import)` for a thunk through an
+    /// import slot.
+    fn thunk_target(&self, mut va: u64) -> std::result::Result<u64, String> {
+        for _ in 0..8 {
+            let mut buf = [0u8; 16];
+            let n = self.program.read(va, &mut buf);
+            let ins = Decoder::with_ip(64, &buf[..n], va, DecoderOptions::NONE).decode();
+            if ins.is_invalid() || ins.mnemonic() != Mnemonic::Jmp {
+                break;
+            }
+            if ins.op0_kind() == OpKind::NearBranch64 {
+                let t = ins.near_branch_target();
+                if t == va || self.program.function_at(t).is_none() {
+                    break;
+                }
+                va = t;
+            } else {
+                if ins.op0_kind() == OpKind::Memory
+                    && ins.is_ip_rel_memory_operand()
+                    && let Mapped::Import { name, .. } =
+                        self.program.mapped(ins.ip_rel_memory_address())
+                {
+                    return Err(name);
+                }
+                break;
+            }
+        }
+        Ok(va)
+    }
+
+    /// Decide whether the call at `(c, va)` to `target` is inlined; on success the callee's
+    /// instructions join `all` as a new context.
+    fn plan_call(
+        &mut self,
+        ctxs: &mut Vec<CtxInfo>,
+        all: &mut Vec<Decoded>,
+        (c, va, target): (u32, u64, u64),
+        opts: &IrOptions,
+    ) -> Result<Plan> {
+        let depth = ctxs[c as usize].depth;
+        if self.call_info(target).noreturn {
+            return Ok(Plan::Keep("noreturn"));
+        }
+        if depth >= opts.inline_depth {
+            return Ok(Plan::Keep("depth_limit"));
+        }
+        let Ok(entry) = self.thunk_target(target) else {
+            return Ok(Plan::Keep("import"));
+        };
+        let Some(f) = self.program.function_at(entry) else {
+            return Ok(Plan::Keep("unknown_target"));
+        };
+        let mut up = Some(c);
+        while let Some(x) = up {
+            if ctxs[x as usize].entry == entry {
+                return Ok(Plan::Keep("recursive"));
+            }
+            up = ctxs[x as usize].parent;
+        }
+        let ranges = self.program.function_ranges(entry);
+        if !ranges.iter().any(|&(b, e)| entry >= b && entry < e) {
+            return Ok(Plan::Keep("unknown_target"));
+        }
+        let id = ctxs.len() as u32;
+        let budget = opts.max_insns.saturating_sub(all.len());
+        let Some(body) = self.discover(id, entry, &ranges, budget)? else {
+            return Ok(Plan::Keep("insn_budget"));
+        };
+        all.extend(body);
+        ctxs.push(CtxInfo {
+            function: f.name,
+            entry,
+            parent: Some(c),
+            call_va: va,
+            depth: depth + 1,
+        });
+        Ok(Plan::Inline(id))
+    }
+
     pub fn build(
         &mut self,
         name: &str,
@@ -893,41 +1161,47 @@ impl<'a> Builder<'a> {
         ranges: &[(u64, u64)],
         opts: &IrOptions,
     ) -> Result<IrFunction> {
-        let inside = |t: u64| ranges.iter().any(|&(b, e)| t >= b && t < e);
-        if !inside(entry) {
+        if !ranges.iter().any(|&(b, e)| entry >= b && entry < e) {
             bail!("entry 0x{entry:x} is outside the function ranges");
         }
-        // 1. Recursive descent over p-code control flow.
-        let mut insns: BTreeMap<u64, Decoded> = BTreeMap::new();
-        let mut falls: HashMap<u64, bool> = HashMap::new();
-        let mut work = vec![entry];
-        while let Some(va) = work.pop() {
-            if insns.contains_key(&va) {
-                continue;
-            }
-            if insns.len() >= opts.max_insns {
-                bail!(
-                    "more than {} instructions reachable from 0x{entry:x}; raise --max-insns",
-                    opts.max_insns
-                );
-            }
-            let mut d = self.decode(va);
-            d.select_at = self.select_shape(&d);
-            let (fall, targets) = self.exits(&d)?;
-            falls.insert(va, fall);
-            if fall {
-                work.push(va + d.len as u64);
-            }
-            for t in targets {
-                if inside(t) {
-                    work.push(t);
-                }
-            }
-            insns.insert(va, d);
+        // 1. Recursive descent over p-code control flow; then inline direct callees breadth
+        // first while depth and the instruction budget allow. Context 0 is the function.
+        let Some(mut decoded) = self.discover(0, entry, ranges, opts.max_insns)? else {
+            bail!(
+                "more than {} instructions reachable from 0x{entry:x}; raise --max-insns",
+                opts.max_insns
+            );
+        };
+        let mut ctxs = vec![CtxInfo {
+            function: name.to_string(),
+            entry,
+            parent: None,
+            call_va: 0,
+            depth: 0,
+        }];
+        let mut plans: HashMap<(u32, u64), Plan> = HashMap::new();
+        let mut queue: VecDeque<(u32, u64, u64)> = self.call_sites(&decoded).into();
+        while let Some(site) = queue.pop_front() {
+            let before = decoded.len();
+            let plan = self.plan_call(&mut ctxs, &mut decoded, site, opts)?;
+            queue.extend(self.call_sites(&decoded[before..]));
+            plans.insert((site.0, site.1), plan);
         }
-        let order: Vec<u64> = insns.keys().copied().collect();
-        let index: HashMap<u64, usize> = order.iter().enumerate().map(|(i, &v)| (v, i)).collect();
-        let decoded: Vec<Decoded> = insns.into_values().collect();
+        // Contexts were appended in id order, each sorted by address.
+        let order: Vec<(u32, u64)> = decoded.iter().map(|d| (d.ctx, d.va)).collect();
+        let index: HashMap<(u32, u64), usize> =
+            order.iter().enumerate().map(|(i, &v)| (v, i)).collect();
+        let inlined = |d: &Decoded| match plans.get(&(d.ctx, d.va)) {
+            Some(Plan::Inline(c)) => Some(*c as usize),
+            _ => None,
+        };
+        let mut notes: HashMap<(u32, u64), &'static str> = plans
+            .iter()
+            .filter_map(|(&k, p)| match p {
+                Plan::Keep(r) => Some((k, *r)),
+                Plan::Inline(_) => None,
+            })
+            .collect();
 
         // 2. Locations from every varnode the function touches.
         let mut seen = HashSet::new();
@@ -947,11 +1221,14 @@ impl<'a> Builder<'a> {
         // 3. Basic blocks over (instruction, op) positions.
         // A position is (insn index, op index); op index == ops.len() is the instruction end.
         let nops = |i: usize| decoded[i].ops.as_ref().map_or(0, |o| o.len());
+        let next_of = |i: usize| (decoded[i].ctx, decoded[i].va + decoded[i].len as u64);
         let mut leaders: BTreeSet<(usize, usize)> = BTreeSet::new();
-        leaders.insert((index[&entry], 0));
+        for (c, x) in ctxs.iter().enumerate() {
+            leaders.insert((index[&(c as u32, x.entry)], 0));
+        }
         for (i, d) in decoded.iter().enumerate() {
-            let next = d.va + d.len as u64;
-            if falls[&d.va] && (i + 1 >= decoded.len() || order[i + 1] != next) {
+            let next = next_of(i);
+            if d.fall && (i + 1 >= decoded.len() || order[i + 1] != next) {
                 leaders.insert((index[&next], 0));
             }
             let Ok(ops) = &d.ops else {
@@ -965,11 +1242,11 @@ impl<'a> Builder<'a> {
                 let ends = match op.opc {
                     pc::BRANCH | pc::CBRANCH => {
                         match self.branch_dest(op, k)? {
-                            BranchDest::Va(t) if t == next => {
+                            BranchDest::Va(t) if t == next.1 => {
                                 leaders.insert((index[&next], 0));
                             }
                             BranchDest::Va(t) => {
-                                if let Some(&j) = index.get(&t) {
+                                if let Some(&j) = index.get(&(d.ctx, t)) {
                                     leaders.insert((j, 0));
                                 }
                             }
@@ -984,13 +1261,14 @@ impl<'a> Builder<'a> {
                     }
                     pc::BRANCHIND | pc::RETURN => true,
                     pc::CALL => {
-                        op.ins[0].space == self.ram && self.call_info(op.ins[0].offset).noreturn
+                        op.ins[0].space == self.ram
+                            && (self.call_info(op.ins[0].offset).noreturn || inlined(d).is_some())
                     }
                     _ => false,
                 };
                 if ends && k + 1 < ops.len() {
                     leaders.insert((i, k + 1));
-                } else if ends && falls[&d.va] {
+                } else if ends && d.fall {
                     leaders.insert((index[&next], 0));
                 }
             }
@@ -1004,11 +1282,27 @@ impl<'a> Builder<'a> {
         // A position past an instruction's last op is the next instruction's start.
         let norm = |(i, k): (usize, usize)| -> (usize, usize) {
             if k >= nops(i) && k > 0 {
-                (index[&(decoded[i].va + decoded[i].len as u64)], 0)
+                (index[&next_of(i)], 0)
             } else {
                 (i, k)
             }
         };
+        // Per context: its entry block, and the block its `ret` continues at (after the call).
+        let mut ctx_entry = vec![0usize; ctxs.len()];
+        let mut ctx_cont = vec![usize::MAX; ctxs.len()];
+        for (i, d) in decoded.iter().enumerate() {
+            if let Some(c) = inlined(d) {
+                ctx_entry[c] = block_of[&(index[&(c as u32, ctxs[c].entry)], 0)];
+                let k = d
+                    .ops
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .position(|o| o.opc == pc::CALL)
+                    .unwrap();
+                ctx_cont[c] = block_of[&norm((i, k + 1))];
+            }
+        }
 
         let mut lw = Lower {
             locs: &locs,
@@ -1031,6 +1325,7 @@ impl<'a> Builder<'a> {
             lw.cur_block = b;
             let (mut i, mut k) = (li, lk);
             let mut binsns = Vec::new();
+            let ctx = decoded[li].ctx;
             let term = loop {
                 let d = &decoded[i];
                 if binsns.last() != Some(&i) {
@@ -1069,11 +1364,11 @@ impl<'a> Builder<'a> {
                     let dest = |s: &Self| -> Result<Option<usize>> {
                         Ok(match s.branch_dest(op, k)? {
                             BranchDest::Va(t) if t == next => {
-                                block_of.get(&(index[&next], 0)).copied()
+                                block_of.get(&(index[&(ctx, next)], 0)).copied()
                             }
-                            BranchDest::Va(t) => {
-                                index.get(&t).and_then(|&j| block_of.get(&(j, 0)).copied())
-                            }
+                            BranchDest::Va(t) => index
+                                .get(&(ctx, t))
+                                .and_then(|&j| block_of.get(&(j, 0)).copied()),
                             BranchDest::Op(o) => block_of.get(&norm((i, o))).copied(),
                         })
                     };
@@ -1081,10 +1376,23 @@ impl<'a> Builder<'a> {
                         pc::BRANCH => {
                             t = Some(match dest(self)? {
                                 Some(tb) => PreTerm::Jump(tb),
-                                None => PreTerm::TailCall {
+                                None if ctx == 0 => PreTerm::TailCall {
                                     va: d.va,
                                     target: self.call_info(op.ins[0].offset),
                                 },
+                                // A tail jump out of an inlined callee: a call that returns
+                                // to the inlined call's continuation.
+                                None => {
+                                    notes.insert((ctx, d.va), "tail_call");
+                                    let target = self.call_info(op.ins[0].offset);
+                                    let noreturn = target.noreturn;
+                                    let id = lw.call(None, target, d.va);
+                                    if noreturn {
+                                        PreTerm::Noreturn { va: d.va, call: id }
+                                    } else {
+                                        PreTerm::Jump(ctx_cont[ctx as usize])
+                                    }
+                                }
                             });
                         }
                         pc::CBRANCH => {
@@ -1093,11 +1401,12 @@ impl<'a> Builder<'a> {
                                 Some(tb) => tb,
                                 // Conditional tail jump: a stub block holds the tail call.
                                 None => {
-                                    let stub = PreTerm::TailCall {
+                                    lw.stubs.push(Stub {
+                                        ctx,
                                         va: d.va,
+                                        text: d.text.clone(),
                                         target: self.call_info(op.ins[0].offset),
-                                    };
-                                    lw.stubs.push(stub);
+                                    });
                                     usize::MAX - (lw.stubs.len() - 1)
                                 }
                             };
@@ -1126,7 +1435,13 @@ impl<'a> Builder<'a> {
                                 text: d.text.clone(),
                             });
                         }
-                        pc::RETURN => t = Some(PreTerm::Return { va: d.va }),
+                        pc::RETURN if ctx == 0 => t = Some(PreTerm::Return { va: d.va }),
+                        // An inlined callee returns to its call's continuation (the `ret`
+                        // p-code already popped the return address).
+                        pc::RETURN => t = Some(PreTerm::Jump(ctx_cont[ctx as usize])),
+                        pc::CALL if inlined(d).is_some() => {
+                            t = Some(PreTerm::Jump(ctx_entry[inlined(d).unwrap()]));
+                        }
                         pc::CALL => {
                             let target = self.call_info(op.ins[0].offset);
                             let noreturn = target.noreturn;
@@ -1154,20 +1469,21 @@ impl<'a> Builder<'a> {
                 if k < ops.len() {
                     break PreTerm::Jump(block_of[&(i, k)]);
                 }
-                if !falls[&d.va] {
+                if !d.fall {
                     // Every exit was a branch handled above; unreachable for valid p-code.
                     bail!(
                         "instruction at 0x{:x} neither branches nor falls through",
                         d.va
                     );
                 }
-                let ni = index[&next];
+                let ni = index[&(ctx, next)];
                 if leaders.contains(&(ni, 0)) {
                     break PreTerm::Jump(block_of[&(ni, 0)]);
                 }
                 (i, k) = (ni, 0);
             };
             blocks.push(PreBlock {
+                ctx,
                 start_va: decoded[li].va,
                 insns: binsns,
                 stmts: std::mem::take(&mut lw.stmts),
@@ -1176,14 +1492,11 @@ impl<'a> Builder<'a> {
                 preds: Vec::new(),
             });
         }
-        // Stub blocks for conditional tail jumps.
+        // Stub blocks for conditional tail jumps (in an inlined callee: a call, then the
+        // continuation).
         let stubs = std::mem::take(&mut lw.stubs);
         let nreal = blocks.len();
         for (s, stub) in stubs.into_iter().enumerate() {
-            let va = match &stub {
-                PreTerm::TailCall { va, .. } => *va,
-                _ => 0,
-            };
             for blk in blocks.iter_mut().take(nreal) {
                 if let PreTerm::Branch { then, .. } = &mut blk.term
                     && *then == usize::MAX - s
@@ -1191,11 +1504,32 @@ impl<'a> Builder<'a> {
                     *then = nreal + s;
                 }
             }
+            lw.cur_block = nreal + s;
+            lw.cur_text = stub.text;
+            let term = if stub.ctx == 0 {
+                PreTerm::TailCall {
+                    va: stub.va,
+                    target: stub.target,
+                }
+            } else {
+                notes.insert((stub.ctx, stub.va), "tail_call");
+                let noreturn = stub.target.noreturn;
+                let id = lw.call(None, stub.target, stub.va);
+                if noreturn {
+                    PreTerm::Noreturn {
+                        va: stub.va,
+                        call: id,
+                    }
+                } else {
+                    PreTerm::Jump(ctx_cont[stub.ctx as usize])
+                }
+            };
             blocks.push(PreBlock {
-                start_va: va,
+                ctx: stub.ctx,
+                start_va: stub.va,
                 insns: Vec::new(),
-                stmts: Vec::new(),
-                term: stub,
+                stmts: std::mem::take(&mut lw.stmts),
+                term,
                 succs: Vec::new(),
                 preds: Vec::new(),
             });
@@ -1254,6 +1588,7 @@ impl<'a> Builder<'a> {
         let ranges_out = ranges.iter().map(|&(b, e)| [b, e]).collect();
         let end_va = decoded
             .iter()
+            .filter(|d| d.ctx == 0)
             .map(|d| d.va + d.len as u64)
             .max()
             .unwrap_or(entry);
@@ -1270,6 +1605,8 @@ impl<'a> Builder<'a> {
             },
             pcode_ops,
             opts,
+            &ctxs,
+            &notes,
         );
         Ok(r)
     }
@@ -1292,7 +1629,7 @@ struct Lower<'l> {
     unsupported: Vec<Unsupported>,
     cur_block: usize,
     cur_text: String,
-    stubs: Vec<PreTerm>,
+    stubs: Vec<Stub>,
 }
 
 impl Lower<'_> {
@@ -1336,6 +1673,7 @@ impl Lower<'_> {
             target: None,
             class: None,
             detail: None,
+            pred: None,
         });
         id
     }
@@ -1578,6 +1916,82 @@ impl Lower<'_> {
         id
     }
 
+    /// `FLOAT_*` on binary32/binary64 as typed IEEE-754 ops: operands are `bitcast` from their
+    /// register bits, results `bitcast` back. Returns false for other formats (x87 80-bit).
+    fn lower_float(&mut self, op: &PcodeOp, va: u64) -> bool {
+        const INT2FLOAT: u32 = 54;
+        const FLOAT2FLOAT: u32 = 55;
+        const TRUNC: u32 = 56;
+        let Some(out) = op.out else { return false };
+        let float_ins = op.opc != INT2FLOAT;
+        if float_ins && op.ins.iter().any(|v| Ty::float(v.size).is_none()) {
+            return false;
+        }
+        let out_float = !matches!(op.opc, 41..=46 | TRUNC);
+        if out_float && Ty::float(out.size).is_none() {
+            return false;
+        }
+        let mut fargs = Vec::with_capacity(op.ins.len() + 1);
+        for v in &op.ins {
+            let a = self.read(v, va);
+            fargs.push(if float_ins {
+                Arg::Val(self.emit("bitcast", Ty::float(v.size).unwrap(), vec![a], va))
+            } else {
+                a
+            });
+        }
+        let fty = Ty::float(out.size).unwrap_or(Ty::None);
+        let (name, ty, pred) = match op.opc {
+            41 => ("fcmp", Ty::Bv(8), Some("oeq")),
+            42 => ("fcmp", Ty::Bv(8), Some("une")),
+            43 => ("fcmp", Ty::Bv(8), Some("olt")),
+            44 => ("fcmp", Ty::Bv(8), Some("ole")),
+            46 => {
+                fargs.push(fargs[0]);
+                ("fcmp", Ty::Bv(8), Some("uno"))
+            }
+            47 => ("fadd", fty, None),
+            48 => ("fdiv", fty, None),
+            49 => ("fmul", fty, None),
+            50 => ("fsub", fty, None),
+            51 => ("fneg", fty, None),
+            52 => ("fabs", fty, None),
+            53 => ("fsqrt", fty, None),
+            INT2FLOAT => ("sitofp", fty, None),
+            FLOAT2FLOAT if out.size > op.ins[0].size => ("fpext", fty, None),
+            FLOAT2FLOAT if out.size < op.ins[0].size => ("fptrunc", fty, None),
+            FLOAT2FLOAT => {
+                let back = self.emit("bitcast", Ty::Bv(out.size * 8), vec![fargs[0]], va);
+                self.write(&out, Arg::Val(back), va);
+                return true;
+            }
+            TRUNC => ("fptosi", Ty::Bv(out.size * 8), None),
+            57 => ("fceil", fty, None),
+            58 => ("ffloor", fty, None),
+            _ => ("fround", fty, None),
+        };
+        let id = self.emit(name, ty, fargs, va);
+        self.stmts.last_mut().unwrap().pred = pred;
+        if name == "fround" {
+            // p-code FLOAT_ROUND rounds ties away from zero; cvtss2si/cvtsd2si round by MXCSR.RC.
+            self.unsupported.push(Unsupported {
+                va,
+                text: self.cur_text.clone(),
+                kind: "fp_rounding",
+                detail: "FLOAT_ROUND rounds ties away from zero; the instruction rounds by MXCSR.RC (ties to even by default)".into(),
+                value: Some(id),
+                block: self.cur_block as u32,
+            });
+        }
+        let result = if matches!(ty, Ty::F32 | Ty::F64) {
+            self.emit("bitcast", Ty::Bv(out.size * 8), vec![Arg::Val(id)], va)
+        } else {
+            id
+        };
+        self.write(&out, Arg::Val(result), va);
+        true
+    }
+
     fn lower(&mut self, op: &PcodeOp, va: u64) {
         let out_ty = op.out.map(|o| Ty::Bv(o.size * 8));
         match op.opc {
@@ -1734,6 +2148,8 @@ impl Lower<'_> {
                 let id = self.emit(binary_op(opc).unwrap(), out_ty.unwrap(), vec![a, b], va);
                 self.write(&op.out.unwrap(), Arg::Val(id), va);
             }
+            opc if (pc::FLOAT_EQUAL..=pc::FLOAT_ROUND).contains(&opc)
+                && self.lower_float(op, va) => {}
             opc if (pc::FLOAT_EQUAL..=pc::FLOAT_ROUND).contains(&opc) => {
                 let args: Vec<Arg> = op.ins.iter().map(|v| self.read(v, va)).collect();
                 let id = self.opaque(
@@ -1967,11 +2383,8 @@ impl Ssa {
                 _ => {}
             }
             // Exits read the state locations.
-            if matches!(
-                blk.term,
-                PreTerm::Return { .. } | PreTerm::TailCall { .. } | PreTerm::Indirect { .. }
-            ) {
-                for l in state_locs(lw) {
+            if let Some(params) = exit_params(&blk.term) {
+                for l in state_locs(lw, params) {
                     if !killed[l] {
                         global[l] = true;
                     }
@@ -2018,7 +2431,7 @@ impl Ssa {
             loc_label: IdMap::new(),
         };
         let mut stacks: Vec<Vec<u32>> = vec![Vec::new(); nlocs];
-        let state_set = state_locs(lw);
+        let state_sets = [state_locs(lw, false), state_locs(lw, true)];
         enum Step {
             Enter(usize),
             Leave(Vec<usize>),
@@ -2088,11 +2501,8 @@ impl Ssa {
             if let Some(v) = term_arg {
                 ssa.term_args.insert(b, v);
             }
-            if matches!(
-                blocks[b].term,
-                PreTerm::Return { .. } | PreTerm::TailCall { .. } | PreTerm::Indirect { .. }
-            ) {
-                let st = state_set
+            if let Some(params) = exit_params(&blocks[b].term) {
+                let st = state_sets[params as usize]
                     .iter()
                     .map(|&l| (l, top(l, &stacks, lw, &mut ssa.inputs)))
                     .collect();
@@ -2156,6 +2566,17 @@ impl Ssa {
                             Arg::Loc(_) => unreachable!("renamed"),
                         })
                         .collect();
+                    if s.op == "bitcast"
+                        && let Some(Shape {
+                            op: "bitcast",
+                            args: a,
+                            ..
+                        }) = shapes.get(&args[0])
+                        && lw.vals[a[0] as usize].0 == s.ty
+                    {
+                        self.repl.insert(s.id, a[0]);
+                        break;
+                    }
                     let Ty::Bv(w) = s.ty else { break };
                     if let Some(c) = fold(lw, s.op, w, &args, s.lo) {
                         let k = lw.konst(c, w / 8);
@@ -2245,7 +2666,10 @@ impl Ssa {
                     }
                 }
                 if !self.repl.contains_key(&s.id)
-                    && matches!(s.op, "zext" | "sext" | "extract" | "insert" | "concat")
+                    && matches!(
+                        s.op,
+                        "zext" | "sext" | "extract" | "insert" | "concat" | "bitcast"
+                    )
                 {
                     shapes.insert(
                         s.id,
@@ -2373,6 +2797,8 @@ impl Ssa {
         function: FunctionMeta,
         pcode_ops: usize,
         opts: &IrOptions,
+        ctxs: &[CtxInfo],
+        notes: &HashMap<(u32, u64), &'static str>,
     ) -> IrFunction {
         let locs = lw.locs;
         // Renumber: inputs, consts, then block order (phis, ops).
@@ -2501,6 +2927,7 @@ impl Ssa {
                     target,
                     class: s.class,
                     detail: s.detail.clone(),
+                    pred: s.pred,
                 });
             }
             nops += ops.len();
@@ -2541,6 +2968,7 @@ impl Ssa {
             };
             out_blocks.push(Block {
                 id: block_id[b],
+                ctx: blk.ctx,
                 start_va: blk.start_va,
                 instructions: blk
                     .insns
@@ -2628,6 +3056,53 @@ impl Ssa {
                 width,
             })
         };
+        let mut not_inlined = Vec::new();
+        for b in &out_blocks {
+            for o in &b.ops {
+                let reason = match (o.op, &o.target) {
+                    ("call_indirect", Some(t)) if t.kind == "import" => "import",
+                    ("call_indirect", _) => "indirect",
+                    ("call", _) => notes
+                        .get(&(b.ctx, o.va))
+                        .copied()
+                        .unwrap_or("unknown_target"),
+                    _ => continue,
+                };
+                not_inlined.push(NotInlined {
+                    ctx: b.ctx,
+                    va: o.va,
+                    value: Some(o.id),
+                    target: o.target.clone().expect("calls carry a target"),
+                    reason,
+                });
+            }
+            if let Term::TailCall { va, target, .. } = &b.term {
+                not_inlined.push(NotInlined {
+                    ctx: b.ctx,
+                    va: *va,
+                    value: None,
+                    target: target.clone(),
+                    reason: "tail_call",
+                });
+            }
+        }
+        not_inlined.sort_by_key(|n| (n.ctx, n.va));
+        let inlining = Inlining {
+            depth: opts.inline_depth,
+            contexts: ctxs
+                .iter()
+                .enumerate()
+                .map(|(i, c)| Context {
+                    id: i as u32,
+                    function: c.function.clone(),
+                    entry_va: c.entry,
+                    parent: c.parent,
+                    call_va: c.parent.map(|_| c.call_va),
+                    depth: c.depth,
+                })
+                .collect(),
+            not_inlined,
+        };
         let stats = Stats {
             instructions: decoded.len(),
             pcode_ops,
@@ -2646,6 +3121,13 @@ impl Ssa {
                 language: "x86:LE:64:default",
                 endian: "little",
                 dead_values_removed: !opts.keep_dead,
+                float: FloatSemantics {
+                    rounding: "rne",
+                    denormals: "ieee",
+                    nan: "unspecified_payload",
+                    fptosi_invalid: "integer_indefinite",
+                    exception_flags: false,
+                },
             },
             abi: Abi {
                 convention: "win64",
@@ -2661,6 +3143,8 @@ impl Ssa {
             blocks: out_blocks,
             loops,
             unsupported,
+            inlining,
+            slice: None,
             stats,
         }
     }
@@ -2750,11 +3234,31 @@ fn fold(lw: &Lower, op: &str, w: u32, args: &[u32], lo: Option<u32>) -> Option<u
     Some(r & mask(w))
 }
 
-/// Locations an exit reports: memory, the return registers and the callee-saved registers.
-fn state_locs(lw: &Lower) -> Vec<usize> {
+/// Whether a terminator exits the function, and if so whether its state includes the
+/// parameter registers (a tail call or indirect jump passes them on).
+fn exit_params(t: &PreTerm) -> Option<bool> {
+    match t {
+        PreTerm::Return { .. } => Some(false),
+        PreTerm::TailCall { .. } | PreTerm::Indirect { .. } => Some(true),
+        _ => None,
+    }
+}
+
+/// Locations an exit reports: memory, the return registers and the callee-saved registers,
+/// plus the parameter registers with `params`.
+fn state_locs(lw: &Lower, params: bool) -> Vec<usize> {
     let mut v: BTreeSet<usize> = BTreeSet::new();
     v.insert(MEM);
-    for r in ["RAX", "XMM0"].iter().chain(CALL_PRESERVES.iter()) {
+    let extra: &[&str] = if params {
+        &["RCX", "RDX", "R8", "R9", "XMM1", "XMM2", "XMM3"]
+    } else {
+        &[]
+    };
+    for r in ["RAX", "XMM0"]
+        .iter()
+        .chain(CALL_PRESERVES.iter())
+        .chain(extra.iter())
+    {
         if let Some((l, _, _)) = lw.locs.by_reg(lw.lifter, r) {
             v.insert(l);
         }
@@ -2843,6 +3347,8 @@ pub fn to_text(f: &IrFunction) -> String {
     let n = |v: u32| names.get(&v).cloned().unwrap_or_else(|| format!("%{v}"));
     let ty = |t: &Ty| match t {
         Ty::Bv(w) => format!("bv{w}"),
+        Ty::F32 => "f32".into(),
+        Ty::F64 => "f64".into(),
         Ty::Mem => "mem".into(),
         Ty::None => "none".into(),
     };
@@ -2942,6 +3448,7 @@ pub fn to_text(f: &IrFunction) -> String {
             Term::Branch {
                 cond, then, els, ..
             } => format!("branch {} ? b{then} : b{els}", n(*cond)),
+            Term::Choice { then, els, .. } => format!("choice b{then} | b{els}"),
             Term::Return { state: st, .. } => format!("return {}", state(st)),
             Term::TailCall {
                 target, state: st, ..
@@ -3145,6 +3652,9 @@ pub fn validate(f: &IrFunction) -> Result<()> {
                 if *then >= nb || *els >= nb {
                     bail!("branch out of range");
                 }
+            }
+            Term::Choice { then, els, .. } if *then >= nb || *els >= nb => {
+                bail!("choice out of range")
             }
             Term::Return { state, .. } | Term::TailCall { state, .. } => {
                 for &v in state.values() {

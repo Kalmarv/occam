@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Once;
 
 use occam_bin::{
-    Annotation, BinDb, Direction, Layout, LoadOptions, OpenOptions, PeBinary, StructAccessOptions,
-    parse_field_spec,
+    Annotation, BinDb, Direction, Layout, LayoutOptions, LayoutRoot, LoadOptions, OpenOptions,
+    PeBinary, StructAccessOptions, parse_field_spec,
 };
 
 #[repr(C)]
@@ -40,6 +40,80 @@ pub extern "C" fn occam_test_escape(p: *mut Marked, sink: *mut *mut Marked) {
         *sink = p;
     }
     occam_test_touch(p);
+}
+
+/// A singleton: set by one function, read by two (one passes it on to a storing callee).
+#[unsafe(no_mangle)]
+pub static mut OCCAM_TEST_GLOBAL: *mut Marked = std::ptr::null_mut();
+/// Read by one function only, never written or address-taken: a closed world.
+#[unsafe(no_mangle)]
+pub static mut OCCAM_TEST_CLEAN: *mut Marked = std::ptr::null_mut();
+/// The jump slot of `occam_test_thunk_out` (stands in for an import slot).
+#[unsafe(no_mangle)]
+pub static mut OCCAM_TEST_SLOT: usize = 0;
+
+// Exact code (no debug-build checks): readers and a writer of the global pointers, thunks
+// (one into a function, one through a data slot like an import thunk) and a tail call
+// through the object (`jmp [rcx+0x10]`).
+std::arch::global_asm!(
+    ".globl occam_test_global_set",
+    ".p2align 4",
+    "occam_test_global_set:",
+    "mov qword ptr [rip + OCCAM_TEST_GLOBAL], rcx",
+    "ret",
+    // speed = (*G).speed, or 0.0 for a null G
+    ".globl occam_test_global_read",
+    ".p2align 4",
+    "occam_test_global_read:",
+    "mov rax, qword ptr [rip + OCCAM_TEST_GLOBAL]",
+    "test rax, rax",
+    "je .Lread_null",
+    "movss xmm0, dword ptr [rax + 4]",
+    "ret",
+    ".Lread_null:",
+    "xorps xmm0, xmm0",
+    "ret",
+    // (*G).total = 5; occam_test_escape(G, sink)
+    ".globl occam_test_global_bump",
+    ".p2align 4",
+    "occam_test_global_bump:",
+    "sub rsp, 0x28",
+    "mov rax, qword ptr [rip + OCCAM_TEST_GLOBAL]",
+    "mov qword ptr [rax + 8], 5",
+    "mov rdx, rcx",
+    "mov rcx, rax",
+    "call occam_test_escape",
+    "add rsp, 0x28",
+    "ret",
+    ".globl occam_test_clean_read",
+    ".p2align 4",
+    "occam_test_clean_read:",
+    "mov rax, qword ptr [rip + OCCAM_TEST_CLEAN]",
+    "mov eax, dword ptr [rax]",
+    "ret",
+    ".globl occam_test_thunk",
+    ".p2align 4",
+    "occam_test_thunk:",
+    "jmp occam_test_touch",
+    ".globl occam_test_thunk_out",
+    ".p2align 4",
+    "occam_test_thunk_out:",
+    "jmp qword ptr [rip + OCCAM_TEST_SLOT]",
+    ".globl occam_test_vtail",
+    ".p2align 4",
+    "occam_test_vtail:",
+    "mov eax, dword ptr [rcx]",
+    "jmp qword ptr [rcx + 0x10]",
+);
+
+unsafe extern "C" {
+    fn occam_test_global_set(p: *mut Marked);
+    fn occam_test_global_read() -> f32;
+    fn occam_test_global_bump(sink: *mut *mut Marked);
+    fn occam_test_clean_read() -> u32;
+    fn occam_test_thunk(p: *mut Marked);
+    fn occam_test_thunk_out(p: *mut Marked);
+    fn occam_test_vtail(p: *mut Marked);
 }
 
 #[unsafe(no_mangle)]
@@ -86,6 +160,13 @@ fn self_db() -> BinDb {
     black_box(occam_test_top as extern "C" fn(u64) -> u64);
     black_box(occam_test_touch as extern "C" fn(*mut Marked));
     black_box(occam_test_escape as extern "C" fn(*mut Marked, *mut *mut Marked));
+    black_box(occam_test_global_set as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_global_read as unsafe extern "C" fn() -> f32);
+    black_box(occam_test_global_bump as unsafe extern "C" fn(*mut *mut Marked));
+    black_box(occam_test_clean_read as unsafe extern "C" fn() -> u32);
+    black_box(occam_test_thunk as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_thunk_out as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_vtail as unsafe extern "C" fn(*mut Marked));
     BinDb::open(std::env::current_exe().unwrap(), &opts("self")).unwrap()
 }
 
@@ -247,6 +328,175 @@ fn struct_access_reports_escapes() {
 }
 
 #[test]
+fn struct_access_follows_thunks_or_escapes() {
+    let db = self_db();
+    let touch = db
+        .struct_access(
+            db.resolve("occam_test_touch").unwrap(),
+            &StructAccessOptions::default(),
+        )
+        .unwrap();
+    // A thunk into a function is followed: same fields, same completeness.
+    let thunk = db.resolve("occam_test_thunk").unwrap();
+    assert_eq!(db.function_at(thunk).unwrap().kind, "thunk");
+    let t = db
+        .struct_access(thunk, &StructAccessOptions::default())
+        .unwrap();
+    assert_eq!(t.root_rva, thunk);
+    assert!(
+        t.functions.iter().any(|f| f.ends_with("occam_test_touch")),
+        "{:?}",
+        t.functions
+    );
+    let fields = |sa: &occam_bin::StructAccess| -> Vec<(String, Vec<u32>)> {
+        sa.fields
+            .iter()
+            .map(|f| (f.field.clone(), f.widths.clone()))
+            .collect()
+    };
+    assert_eq!(fields(&t), fields(&touch));
+    assert_eq!(t.complete, touch.complete);
+    // A thunk through a data slot hands the pointer to unknown code.
+    let out = db
+        .struct_access(
+            db.resolve("occam_test_thunk_out").unwrap(),
+            &StructAccessOptions::default(),
+        )
+        .unwrap();
+    assert!(!out.complete);
+    let e = &out.escapes[0];
+    assert_eq!((e.kind.as_str(), e.reg.as_str()), ("tail_jump", "rcx"));
+    assert!(
+        e.target
+            .as_deref()
+            .is_some_and(|t| t.contains("OCCAM_TEST_SLOT")),
+        "{e:?}"
+    );
+    // `jmp [rcx+0x10]` is a tail call through the object, not a switch.
+    let v = db
+        .struct_access(
+            db.resolve("occam_test_vtail").unwrap(),
+            &StructAccessOptions::default(),
+        )
+        .unwrap();
+    assert!(!v.complete);
+    assert!(
+        v.escapes.iter().any(|e| e.kind == "tail_jump"),
+        "{:?}",
+        v.escapes
+    );
+    assert!(v.fields.iter().any(|f| f.field == "+0x0"));
+}
+
+#[test]
+fn struct_layout_of_a_global_merges_every_reader() {
+    let db = self_db();
+    let g = db.resolve("OCCAM_TEST_GLOBAL").unwrap();
+    let l = db
+        .struct_layout(&LayoutRoot::Global(g), &LayoutOptions::default())
+        .unwrap();
+    let walked: Vec<&str> = l.walks.iter().map(|w| w.func.as_str()).collect();
+    assert!(
+        walked.iter().any(|f| f.ends_with("occam_test_global_read")),
+        "{walked:?}"
+    );
+    assert!(
+        walked.iter().any(|f| f.ends_with("occam_test_global_bump")),
+        "{walked:?}"
+    );
+    assert!(
+        l.walks
+            .iter()
+            .all(|w| w.origin == "global_load" && w.reg.is_none())
+    );
+    assert!(
+        l.references
+            .iter()
+            .any(|r| r.kind == "global_write" && r.at.contains("occam_test_global_set")),
+        "{:?}",
+        l.references
+    );
+    let field = |name: &str, width: u32| {
+        l.fields
+            .iter()
+            .find(|f| f.field == name && f.width == width)
+            .unwrap_or_else(|| panic!("no {name}/{width} in {:?}", l.fields))
+    };
+    assert!(
+        field("+0x4", 4)
+            .loads
+            .iter()
+            .any(|f| f.ends_with("occam_test_global_read"))
+    );
+    assert_eq!(field("+0x4", 4).ty, ["float"]);
+    let total = field("+0x8", 8);
+    assert!(
+        total
+            .stores
+            .iter()
+            .any(|f| f.ends_with("occam_test_global_bump"))
+    );
+    assert!(total.const_writes.contains(&5));
+    // The pointer reaches occam_test_escape through the bump call and is stored there.
+    assert!(
+        field("+0x0", 4)
+            .stores
+            .iter()
+            .any(|f| f.ends_with("occam_test_escape")),
+        "{:?}",
+        l.fields
+    );
+    assert!(l.escapes.iter().any(|e| e.kind == "stored"));
+    assert!(!l.complete);
+
+    let clean = db
+        .struct_layout(
+            &LayoutRoot::Global(db.resolve("OCCAM_TEST_CLEAN").unwrap()),
+            &LayoutOptions::default(),
+        )
+        .unwrap();
+    assert!(
+        clean.escapes.is_empty() && clean.unresolved.is_empty(),
+        "{clean:?}"
+    );
+    assert!(clean.complete);
+    assert_eq!(clean.fields.len(), 1);
+    assert_eq!(clean.fields[0].field, "+0x0");
+    assert!(clean.fields[0].loads[0].ends_with("occam_test_clean_read"));
+}
+
+#[test]
+fn struct_layout_of_a_root_function_flags_indirect_callers() {
+    let db = self_db();
+    let f = db.resolve("occam_test_touch").unwrap();
+    let l = db
+        .struct_layout(
+            &LayoutRoot::Function {
+                rva: f,
+                reg: "rcx".into(),
+            },
+            &LayoutOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(l.walks.len(), 1);
+    assert!(l.fields.iter().any(|x| x.field == "+0x8"));
+    // The test takes its address (black_box of a fn pointer): it may be called indirectly.
+    assert!(
+        l.unresolved.iter().any(|u| u.kind == "address_taken"),
+        "{:?}",
+        l.unresolved
+    );
+    assert!(
+        l.references
+            .iter()
+            .any(|r| r.kind == "direct_call" && r.at.contains("occam_test_escape")),
+        "{:?}",
+        l.references
+    );
+    assert!(!l.complete);
+}
+
+#[test]
 fn disasm_uses_index_names() {
     let db = self_db();
     let caller = db.resolve("occam_test_caller").unwrap();
@@ -389,6 +639,23 @@ fn msvc_rtti_and_vtables() {
     assert_eq!(
         db.describe_rva(vt.rva).as_deref(),
         Some("vtable std::bad_alloc::vftable")
+    );
+    // Its layout from every virtual method: never closed-world (virtual callers are unknown).
+    let l = db
+        .struct_layout(
+            &LayoutRoot::Rtti("std::bad_alloc".into()),
+            &LayoutOptions::default(),
+        )
+        .unwrap();
+    assert!(l.walks.len() >= 2 && l.walks.iter().all(|w| w.origin == "vtable_slot"));
+    assert!(l.unresolved.iter().any(|u| u.kind == "virtual_dispatch"));
+    assert!(!l.complete);
+    assert!(
+        l.fields
+            .iter()
+            .any(|f| f.field == "+0x0" && !f.stores.is_empty()),
+        "{:?}",
+        l.fields
     );
 }
 

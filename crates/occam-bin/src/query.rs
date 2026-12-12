@@ -293,18 +293,28 @@ impl BinDb {
             return Ok(first);
         }
         let suffix = format!("%::{}", spec.trim_start_matches("::"));
+        // Thunk aliases (`j_name`) match the suffix of the function they jump to; they only
+        // count when nothing else matches.
         let mut st = self.conn.prepare_cached(
-            "SELECT DISTINCT rva, name FROM (SELECT rva, name FROM user_symbols WHERE name LIKE ?1 ESCAPE '\\' UNION ALL SELECT rva, name FROM symbols WHERE name LIKE ?1 ESCAPE '\\') LIMIT 12",
+            "SELECT DISTINCT rva, name, source='thunk' FROM (SELECT rva, name, 'user' AS source FROM user_symbols WHERE name LIKE ?1 ESCAPE '\\' UNION ALL SELECT rva, name, source FROM symbols WHERE name LIKE ?1 ESCAPE '\\') LIMIT 12",
         )?;
-        let sfx: Vec<(u32, String)> = st
-            .query_map([suffix.replace('_', "\\_")], |r| Ok((r.get(0)?, r.get(1)?)))?
+        let mut sfx: Vec<(u32, String, bool)> = st
+            .query_map([suffix.replace('_', "\\_")], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
             .collect::<rusqlite::Result<_>>()?;
-        let distinct: HashSet<u32> = sfx.iter().map(|(r, _)| *r).collect();
+        if sfx.iter().any(|s| !s.2) {
+            sfx.retain(|s| !s.2);
+        }
+        let distinct: HashSet<u32> = sfx.iter().map(|s| s.0).collect();
         if distinct.len() == 1 {
             return Ok(sfx[0].0);
         }
         if distinct.len() > 1 {
-            let names: Vec<String> = sfx.iter().map(|(r, n)| format!("{n} @0x{r:x}")).collect();
+            let names: Vec<String> = sfx
+                .iter()
+                .map(|(r, n, _)| format!("{n} @0x{r:x}"))
+                .collect();
             bail!("'{spec}' is ambiguous: {}", names.join(", "));
         }
         if spec.chars().all(|c| c.is_ascii_hexdigit()) {

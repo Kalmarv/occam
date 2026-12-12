@@ -84,7 +84,8 @@ pub struct Escape {
     pub rva: u32,
     pub va: u64,
     pub func: String,
-    /// `call_not_followed` (depth limit or non-function target), `indirect_call`, `tail_jump`,
+    /// `call_not_followed` (depth limit or non-function target), `indirect_call`, `tail_jump`
+    /// (including a thunk into an import or a non-function),
     /// `stored` (pointer written to non-stack memory), `indexed_access` (`[ptr+idx*s+d]`),
     /// `function_limit` (the walk stopped at `max_functions`).
     pub kind: String,
@@ -117,10 +118,20 @@ pub struct StructAccess {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct Alias {
+pub(crate) struct Alias {
     /// Offsets of pointer fields loaded on the way here (empty = the root pointer).
     path: Vec<i64>,
     bias: i64,
+}
+
+impl Alias {
+    /// The root pointer, `bias` bytes into the object (a secondary-base `this`).
+    pub(crate) fn root(bias: i64) -> Self {
+        Self {
+            path: Vec::new(),
+            bias,
+        }
+    }
 }
 
 fn path_label(path: &[i64]) -> String {
@@ -185,15 +196,37 @@ fn mem_type(ins: &Instruction) -> &'static str {
     }
 }
 
-struct Walker<'a> {
+pub(crate) struct Walker<'a> {
     db: &'a BinDb,
     opts: &'a StructAccessOptions,
+    /// Layout of a global: `mov r64, [rip+global]` loads the root pointer.
+    global: Option<u64>,
     factory: InstructionInfoFactory,
     fmt: IntelFormatter,
-    visited: HashSet<(u32, Register, Alias)>,
-    functions: Vec<String>,
-    accesses: Vec<Access>,
-    escapes: Vec<Escape>,
+    visited: HashSet<(u32, Option<Register>, Alias)>,
+    pub(crate) functions: Vec<String>,
+    pub(crate) accesses: Vec<Access>,
+    pub(crate) escapes: Vec<Escape>,
+}
+
+impl<'a> Walker<'a> {
+    pub(crate) fn new(db: &'a BinDb, opts: &'a StructAccessOptions, global: Option<u64>) -> Self {
+        let mut fmt = IntelFormatter::new();
+        fmt.options_mut().set_hex_prefix("0x");
+        fmt.options_mut().set_hex_suffix("");
+        fmt.options_mut().set_space_after_operand_separator(true);
+        Self {
+            db,
+            opts,
+            global,
+            factory: InstructionInfoFactory::new(),
+            fmt,
+            visited: HashSet::new(),
+            functions: Vec::new(),
+            accesses: Vec::new(),
+            escapes: Vec::new(),
+        }
+    }
 }
 
 impl BinDb {
@@ -202,33 +235,14 @@ impl BinDb {
         if !self.pe.is_64 {
             bail!("struct-access supports x64 binaries only");
         }
+        // An exact entry wins over an enclosing range (a thunk or chunk ending past it).
         let entry = self
-            .function_containing(func)
+            .function_at(func)
+            .or_else(|| self.function_containing(func))
             .map(|f| f.rva)
             .unwrap_or(func);
-        let mut fmt = IntelFormatter::new();
-        fmt.options_mut().set_hex_prefix("0x");
-        fmt.options_mut().set_hex_suffix("");
-        fmt.options_mut().set_space_after_operand_separator(true);
-        let mut w = Walker {
-            db: self,
-            opts,
-            factory: InstructionInfoFactory::new(),
-            fmt,
-            visited: HashSet::new(),
-            functions: Vec::new(),
-            accesses: Vec::new(),
-            escapes: Vec::new(),
-        };
-        w.walk(
-            entry,
-            reg,
-            Alias {
-                path: Vec::new(),
-                bias: 0,
-            },
-            0,
-        );
+        let mut w = Walker::new(self, opts, None);
+        w.walk(entry, Some(reg), Alias::root(0), 0);
 
         let mut fields: BTreeMap<
             (Vec<i64>, i64),
@@ -307,7 +321,7 @@ impl BinDb {
 }
 
 /// Inverse of the `[+0x40][+0x8]` prefix in a field label.
-fn parse_path(field: &str) -> Vec<i64> {
+pub(crate) fn parse_path(field: &str) -> Vec<i64> {
     let mut out = Vec::new();
     let mut rest = field;
     while let Some(r) = rest.strip_prefix('[') {
@@ -327,18 +341,20 @@ fn parse_path(field: &str) -> Vec<i64> {
 }
 
 impl Walker<'_> {
-    fn walk(&mut self, func: u32, reg: Register, alias: Alias, level: u32) {
+    /// Walk `func` with the pointer in `reg` on entry (`None`: only from loads of the global).
+    pub(crate) fn walk(&mut self, func: u32, reg: Option<Register>, alias: Alias, level: u32) {
         if self.visited.contains(&(func, reg, alias.clone())) {
             return;
         }
         let fname = self.db.func_label(func);
+        let reg_name = reg.map_or(String::new(), |r| format!("{r:?}").to_ascii_lowercase());
         if self.functions.len() >= self.opts.max_functions && !self.functions.contains(&fname) {
             self.escapes.push(Escape {
                 rva: func,
                 va: self.db.pe.image_base + func as u64,
                 func: fname,
                 kind: "function_limit".into(),
-                reg: format!("{reg:?}").to_ascii_lowercase(),
+                reg: reg_name,
                 field: alias_label(&alias),
                 insn: String::new(),
                 target: None,
@@ -350,9 +366,37 @@ impl Walker<'_> {
         if !self.functions.contains(&fname) {
             self.functions.push(fname.clone());
         }
+        let row = self.db.function_at(func);
+        // A thunk passes the pointer on unchanged: follow it to a function, or the pointer
+        // escapes (import, non-function target, thunk chain too long).
+        if let Some(f) = &row
+            && f.kind == "thunk"
+        {
+            let Some(reg) = reg else { return };
+            let fin = self.db.thunk_final(func);
+            if fin != func && self.db.function_at(fin).is_some_and(|t| t.kind != "thunk") {
+                self.walk(fin, Some(reg), alias, level);
+                return;
+            }
+            let bytes = self.db.pe.slice_at_rva(func, 16).unwrap_or(&[]);
+            let mut dec = Decoder::with_ip(
+                64,
+                bytes,
+                self.db.pe.image_base + func as u64,
+                DecoderOptions::NONE,
+            );
+            let ins = dec.decode();
+            self.escape(&ins, func, &fname, "tail_jump", reg, &alias);
+            return;
+        }
         let mut ranges = self.db.function_ranges(func);
         if ranges.is_empty() {
-            ranges.push((func, func + 0x400));
+            // Without ranges, trust the function row's extent; an address that is no function
+            // gets a bounded linear window.
+            ranges.push(match &row {
+                Some(f) => (func, f.end_rva.max(func + 1)),
+                None => (func, func + 0x400),
+            });
         }
         let mut calls: Vec<(u32, Register, Alias)> = Vec::new();
         let all_ranges = ranges.clone();
@@ -360,10 +404,13 @@ impl Walker<'_> {
             let mut aliases: HashMap<Register, Alias> = HashMap::new();
             // Spilled copies in stack slots (`mov [rsp+0x20], rcx` ... `mov rax, [rsp+0x20]`).
             let mut slots: HashMap<(Register, i64), Alias> = HashMap::new();
-            if begin == func {
-                aliases.insert(reg, alias.clone());
-            } else {
-                continue;
+            match reg {
+                Some(r) if begin == func => {
+                    aliases.insert(r, alias.clone());
+                }
+                Some(_) => continue,
+                // Global roots appear wherever the global is loaded, in any chunk.
+                None => {}
             }
             let Some(bytes) = self.db.pe.slice_at_rva(begin, (end - begin) as usize) else {
                 continue;
@@ -391,7 +438,7 @@ impl Walker<'_> {
         }
         if level < self.opts.depth {
             for (target, r, a) in calls {
-                self.walk(target, r, a, level + 1);
+                self.walk(target, Some(r), a, level + 1);
             }
         }
     }
@@ -560,6 +607,15 @@ impl Walker<'_> {
                     loaded = Some((ins.op0_register(), a.clone()));
                 }
             }
+        } else if let Some(g) = self.global
+            && mem_base == Register::RIP
+            && ins.mnemonic() == Mnemonic::Mov
+            && ins.op_count() == 2
+            && ins.op0_kind() == OpKind::Register
+            && ins.op0_register().size() == 8
+            && ins.ip_rel_memory_address() == g
+        {
+            loaded = Some((ins.op0_register(), Alias::root(0)));
         } else if has_mem && ins.memory_index() == Register::None {
             if let Some(a) = aliases.get(&mem_base).cloned() {
                 let off = a.bias + ins.memory_displacement64() as i64;
@@ -634,7 +690,9 @@ impl Walker<'_> {
                 let t = self.db.pe.ptr_to_rva(ins.near_branch_target());
                 t.is_some_and(|t| !ranges.iter().any(|&(b, e)| t >= b && t < e))
             } else {
-                ins.op0_kind() == OpKind::Memory && ins.memory_base() == Register::RIP
+                // `jmp [rip+slot]` (import) and `jmp [reg+disp]` (a pointer or virtual tail
+                // call) leave; `jmp reg` and `jmp [table+idx*s]` dispatch a switch in place.
+                ins.op0_kind() == OpKind::Memory && ins.memory_index() == Register::None
             };
             if leaves {
                 for r in ARG_REGS {

@@ -55,10 +55,14 @@ occam bin const game.exe 0x9E3779B9                        # immediates (32-bit 
 occam bin graph game.exe Player::Tick --depth 2 --dir both --collapse-thunks
 occam bin path game.exe WinMain Player::Tick               # shortest call path
 occam bin struct-access game.exe Player::Tick --reg rcx --depth 2   # [base+off] layout recovery
+occam bin struct-layout game.exe --global g_Player --json  # merged over every reader of a global pointer
+occam bin struct-layout game.exe --rtti Player             # ... every vtable method of a class
+occam bin struct-layout game.exe --root-fn Player::Tick:rcx  # ... one function argument
 occam bin data game.exe 0x1402A0000 --schema "id:u32,name:ptr,fn:ptr" --count 16
 occam bin data game.exe g_Player --schema @Player          # read with a user struct
 occam bin disasm game.exe Player::Tick                     # annotated with names, strings, vtables, comments
-occam bin ir game.exe Player::Tick --json                  # typed bit-vector SSA over the CFG (see occam-decomp)
+occam bin ir game.exe Player::Tick --json                  # typed bit-vector/float SSA over the CFG (see occam-decomp)
+occam bin ir game.exe Player::Tick --inline-depth 2 --slice-store g_Player:8 --json
 occam bin annotate game.exe 0x140123450 --name Player::Tick --sig "void __fastcall Player::Tick(Player *this, float dt)" --comment "per-frame update" --provenance "xrefs+strings" --confidence 0.8
 occam bin rename game.exe FUN_140123450 Player::Tick
 occam bin struct game.exe add Player --size 0x40 --field 0x10:float:health --field "0x18:Weapon *:weapon"
@@ -70,12 +74,17 @@ occam bin sql game.exe "SELECT kind, count(*) FROM xrefs GROUP BY kind"   # read
 ### Command notes
 
 - **Output.** Every query supports `--json` and has a `--limit`. Text output is compact and reports how many results were not shown.
-- **Versioned JSON.** `index`, `xrefs`, `sql`, `struct-access` and `ir` reports start with `schema`, `schema_version` and `binary` (path, SHA-256, size, image base). The fields are pinned in [docs/json-schemas.md](../../docs/json-schemas.md).
+- **Versioned JSON.** `index`, `xrefs`, `sql`, `struct-access`, `struct-layout` and `ir` reports start with `schema`, `schema_version` and `binary` (path, SHA-256, size, image base). The fields are pinned in [docs/json-schemas.md](../../docs/json-schemas.md).
 - **`struct-access`.**
   - Follows the pointer through register copies, stack spills, and nested pointer loads (`--deref`).
   - With `--depth`, it also follows callees the pointer is passed to as an argument.
   - Reports width, int/float/vector, load/store/rmw/addr, compared or stored constants, and virtual-call slots.
-  - Lists every place the pointer escapes the walk: calls beyond `--depth` or into imports, indirect calls, tail jumps, pointer stores, indexed `[ptr+idx*s]` accesses, the 64-function limit. `complete` is true only when there are none.
+  - Follows thunks to the function they jump to.
+  - Lists every place the pointer escapes the walk: calls beyond `--depth` or into imports, indirect calls, tail jumps (including thunks into imports and `jmp [reg+disp]`), pointer stores, indexed `[ptr+idx*s]` accesses, the 64-function limit. `complete` is true only when there are none.
+- **`struct-layout`.**
+  - Runs the struct-access walk from every place an object is reached: each `mov r64, [rip+G]` of a global pointer (`--global`), each vtable method of an RTTI class with `this` adjusted for secondary vtables (`--rtti`), or one function argument (`--root-fn fn:reg`).
+  - Merges them into one field map keyed by offset and width, listing the functions that load, store, modify or take the address of each field, int/float hints, constants written and compared, and virtual-call slots.
+  - Also lists merged escapes, code that may reach the object unwalked (virtual dispatch, address-taken globals or functions), and global writers and direct callers. `complete` is true only with no escapes and nothing unresolved.
 - **`data` schemas.** A schema is `name:type` fields separated by commas, where `@0x10` pins a field's offset. Supported types are `u8`–`u64`, `i8`–`i64`, `f32`, `f64`, `ptr`, `rva`, `char[N]`, `bytes[N]` and `T *`.
 - **`data` pointers.** Pointers resolve to imports, functions, vtables, strings, objects whose first field is a vtable, or labels.
 

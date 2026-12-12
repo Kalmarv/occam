@@ -271,6 +271,22 @@ impl Program for BinProgram<'_> {
         self.db.function_at(rva).map(|f| self.func_info(&f))
     }
 
+    fn function_ranges(&self, entry: u64) -> Vec<(u64, u64)> {
+        let Some(f) = self.rva(entry).and_then(|r| self.db.function_at(r)) else {
+            return Vec::new();
+        };
+        let mut v: Vec<(u64, u64)> = self
+            .db
+            .function_ranges(f.rva)
+            .into_iter()
+            .map(|(b, e)| (self.db.va(b), self.db.va(e)))
+            .collect();
+        if v.is_empty() {
+            v.push((self.db.va(f.rva), self.db.va(f.end_rva.max(f.rva + 1))));
+        }
+        v
+    }
+
     fn comments(&self, entry: u64) -> Vec<(u64, String, bool)> {
         let Some(rva) = self.rva(entry) else {
             return Vec::new();

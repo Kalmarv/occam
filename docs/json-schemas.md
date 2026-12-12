@@ -12,7 +12,8 @@ These `--json` outputs are versioned for tools that pin them, such as fact extra
 | `occam bin xrefs --json` | `occam.bin.xrefs` | 1 |
 | `occam bin sql --json` | `occam.bin.sql` | 1 |
 | `occam bin struct-access --json` | `occam.bin.struct-access` | 1 |
-| `occam bin ir --json` | `occam.bin.ir` | 1 |
+| `occam bin struct-layout --json` | `occam.bin.struct-layout` | 1 |
+| `occam bin ir --json` | `occam.bin.ir` | 2 |
 | `occam spv census --json` | `occam.spv.census` | 1 |
 
 ## The `binary` object (all `occam.bin.*` reports)
@@ -88,6 +89,9 @@ The result is complete only when `has_more` is false. Table definitions are in `
 - register copies and stack spills
 - loaded pointer fields, up to `D` levels deep
 - direct calls that receive the pointer in `rcx`, `rdx`, `r8` or `r9`, up to `N` levels deep
+- thunks: a function that is a single jump is followed to its target function without using a call level. A thunk into an import or a non-function is a `tail_jump` escape.
+
+`fn` names a function entry; an address inside a function walks that function.
 
 ### Report fields
 
@@ -122,16 +126,61 @@ A complete report means that, within the walked functions, every access through 
 
 - `call_not_followed`: a direct call receives the pointer beyond `--depth`, or the call target is not a known function (for example an import).
 - `indirect_call`: an indirect or virtual call receives the pointer.
-- `tail_jump`: a jump to another function while the pointer is in a parameter register.
+- `tail_jump`: control leaves the function while the pointer is in a parameter register: a jump to another function, a thunk into an import or a non-function, or `jmp [reg+disp]` / `jmp [rip+slot]` (a tail call through memory). `jmp reg` and `jmp [table+idx*s]` count as switch dispatch inside the function.
 - `stored`: the pointer is written to memory other than a stack spill slot, or pushed.
 - `indexed_access`: an access through `[ptr+idx*s+d]`, whose offset is not a constant.
 - `function_limit`: the walk stopped at 64 functions.
 
 The walk does not detect pointers passed as stack arguments (the fifth argument and later).
 
+## `occam.bin.struct-layout`
+
+`occam bin struct-layout --json <bin>` runs the struct-access walk from every place an object is reached and merges the results into one field map. Exactly one root is given:
+
+| Root | Walks |
+|---|---|
+| `--global G` | `G` is a pointer variable (a singleton). Every function that reads `G` is walked from each `mov r64, [rip+G]`, in all of its chunks. |
+| `--rtti CLASS` | Every method in the class's vtables, with `this` in `rcx`. A secondary vtable at offset `o` walks with `this` = object + `o`, so offsets are relative to the full object. `CLASS` is an exact demangled or mangled name, or a substring matching one class. |
+| `--root-fn F[:reg]` | The pointer in `reg` (default `rcx`) on entry to `F`. |
+
+`--depth` (default 1), `--deref` (default 1) and `--max-functions` (default 256, per walk) bound each walk as in struct-access.
+
+| Field | Meaning |
+|---|---|
+| `root_kind` | `global`, `rtti` or `root_fn`. |
+| `root`, `root_rva`, `reg` | The global, class (`root_rva` is its type descriptor) or function, and the register for `rtti`/`root_fn`. |
+| `depth`, `deref` | The query. |
+| `walks[]` | One per start: `{func, func_rva, reg?, bias, origin, vtable_rva?, slot?, accesses, escapes}`. `origin` is `global_load`, `vtable_slot` or `root_fn`. `reg` is absent for `global_load`. |
+| `functions[]` | Every function walked. |
+| `fields[]` | One entry per `(path, offset, width)`, sorted. See below. |
+| `total_accesses` | Distinct accesses (the same instruction reached by several walks counts once). |
+| `escapes[]` | The struct-access escapes of every walk, deduplicated. |
+| `unresolved[]` | Code that may reach the object without being walked: `{kind, rva, va, at, detail}`. `kind` is `virtual_dispatch` (every vtable of an `rtti` root, or a vtable holding the `root_fn`) or `address_taken` (a `lea`, data pointer or immediate referencing the global or the root function). |
+| `references[]` | Hand-overs that are not readers: `{kind, rva, va, at}`. `kind` is `global_write` (the stored object comes from the writer) or `direct_call` (a caller of the root function). |
+| `complete` | `escapes` and `unresolved` are both empty: every access to the object from the walked code is in `fields`. An `rtti` root is never complete, because virtual callers are unknown. |
+
+Each `fields[]` entry:
+
+| Field | Meaning |
+|---|---|
+| `field`, `path[]`, `offset` | `+0x10` on the object; `[+0x40]+0x10` through the pointer loaded from `+0x40` (`path` `[64]`, `offset` 16). |
+| `width` | Bytes accessed; 0 for `addr`, 8 for `vcall`. |
+| `ty[]` | `int`, `float`, `vec`. |
+| `loads[]`, `stores[]`, `rmw[]`, `addr[]`, `vcalls[]` | The functions with each kind of access, by name. |
+| `const_writes[]` | Immediates stored to the field. |
+| `const_operands[]` | Immediates compared or combined with it (`cmp`, `test`, `add`, ...). |
+| `vcall_slots[]` | Virtual call slots through a vtable pointer at this field. |
+| `sites[]` | VAs of every access instruction. |
+
 ## `occam.bin.ir`
 
-`occam bin ir --json <bin> <fn>` exports one function as typed bit-vector SSA over its CFG. The output includes the `binary` object described above.
+`occam bin ir --json [--inline-depth N] [--slice-ret | --slice-store ADDR[:BYTES]] <bin> <fn>` exports one function as typed SSA over its CFG: bit vectors, IEEE-754 floats and memory. The output includes the `binary` object described above.
+
+Version 2 changed these meanings from version 1:
+
+- Scalar and packed SSE arithmetic on binary32/binary64 lanes is typed `f32`/`f64` ops instead of opaque `float` nodes.
+- `tail_call` and `indirect` exit states also hold the parameter registers.
+- Blocks carry `ctx`, and the report has `inlining` (and `slice` when sliced).
 
 Instructions are lifted to Ghidra's raw p-code by occam's pure-Rust SLEIGH runtime, so every operation has SLEIGH's x86-64 semantics, flags included. Lifting needs Ghidra's `x86-64.sla` from an install, but no JVM. The IR keeps p-code's definitions:
 
@@ -141,7 +190,7 @@ Instructions are lifted to Ghidra's raw p-code by occam's pure-Rust SLEIGH runti
 
 ### Values
 
-Every value has an integer `id` that is unique in the function and a `ty`: `bvN` (N bits), `mem` (the whole byte-addressed memory, little-endian) or `none`. A value is defined exactly once, by one of the following.
+Every value has an integer `id` that is unique in the function and a `ty`: `bvN` (N bits), `f32`/`f64` (IEEE-754 binary32/binary64), `mem` (the whole byte-addressed memory, little-endian) or `none`. A value is defined exactly once, by one of the following.
 
 | Definer | Meaning |
 |---|---|
@@ -162,7 +211,7 @@ SLEIGH temporaries are named `tmp_<offset>_<bytes>`. Partial reads are `extract`
 
 ### Ops
 
-Every op has `{id, op, ty, args[], va}`, where `va` is the instruction it came from. Some ops also carry `loc`, `lo`, `bytes`, `target`, `class` or `detail`.
+Every op has `{id, op, ty, args[], va}`, where `va` is the instruction it came from. Some ops also carry `loc`, `lo`, `bytes`, `target`, `class`, `detail` or `pred`.
 
 | Op | Args | Meaning |
 |---|---|---|
@@ -186,6 +235,34 @@ Every op has `{id, op, ty, args[], va}`, where `va` is the instruction it came f
 | `opaque` | inputs | An operation that is not modeled (see `class` below). |
 | `opaque_out` | the opaque | The output value of an opaque op that also changes memory. |
 | `marker` | none | A `lock`-prefix marker (`detail`: `LOCK`, `UNLOCK`, `XACQUIRE`, `XRELEASE`). It has no semantics. |
+
+### Float ops
+
+Registers hold bits, so float ops read through `bitcast` and write back through `bitcast`. A `bitcast` of a `bitcast` back to the original type is folded away, so chained float ops take each other's results directly.
+
+| Op | Args | Meaning |
+|---|---|---|
+| `bitcast` | a | Reinterpret: `bv32` and `f32`, or `bv64` and `f64`. |
+| `fadd` `fsub` `fmul` `fdiv` | a, b | IEEE-754 with the rounding in `semantics.float`. |
+| `fsqrt` `fneg` `fabs` | a | |
+| `fcmp` | a, b | Result `bv8` in {0, 1}. `pred` is `oeq`, `une`, `olt`, `ole` (ordered compares are false on NaN, `une` is true), or `uno` (either is NaN; `isnan(a)` is `fcmp uno a, a`). |
+| `sitofp` | a (`bvN`) | Signed integer to `ty`, rounded. |
+| `fptosi` | a | Truncate toward zero to `ty` (`bvN`). NaN or out of range gives the integer indefinite (only the sign bit set), as x86 does. |
+| `fpext` `fptrunc` | a | `f32` to `f64` (exact) and `f64` to `f32` (rounded). |
+| `fceil` `ffloor` | a | Round to an integral value in the same format. |
+| `fround` | a | Round to integral, ties away from zero. This is p-code's `FLOAT_ROUND`; the instruction (`cvtss2si`, `cvtsd2si`) rounds by MXCSR (ties to even by default), so every `fround` is also an `fp_rounding` entry in `unsupported`. |
+
+`ucomiss`/`comiss` set `PF = uno`, `ZF = PF or oeq` and `CF = PF or olt`. `minss`/`maxss`/`minsd`/`maxsd` are `select(fcmp olt, ...)`, which is exactly x86's operand order: a NaN in either operand returns the second operand. There are no `fmin`/`fmax` ops, because IEEE `minNum` differs from x86.
+
+`semantics.float` states the environment every float op assumes:
+
+| Field | Value | Meaning |
+|---|---|---|
+| `rounding` | `rne` | Round to nearest, ties to even (MXCSR.RC = 0). |
+| `denormals` | `ieee` | Denormals are kept (MXCSR.FTZ = DAZ = 0). |
+| `nan` | `unspecified_payload` | A NaN result is some quiet NaN; its sign and payload are not modeled. |
+| `fptosi_invalid` | `integer_indefinite` | See `fptosi`. |
+| `exception_flags` | false | MXCSR exception flags are not updated. |
 
 The p-code `push` of the return address before a call, and the `load` of it at `ret`, are explicit ops.
 
@@ -217,14 +294,14 @@ The call model is the Win64 ABI, and it is an explicit assumption: see `abi` bel
 
 | `class` | Defines | Can change memory |
 |---|---|---|
-| `float` (any `FLOAT_*` p-code op) | its output; a pure function of its inputs | no |
-| `userop` (SLEIGH `CALLOTHER`: SIMD helpers, `cpuid`, `rdtsc`, ...) | new memory; its output via `opaque_out` | yes |
+| `float` (a `FLOAT_*` p-code op on a format other than binary32/binary64, such as x87's 80-bit) | its output; a pure function of its inputs | no |
+| `userop` (SLEIGH `CALLOTHER`: `roundss`, many AVX and SIMD helpers, `cpuid`, `rdtsc`, ...) | new memory; its output via `opaque_out` | yes |
 | `pcode` (other p-code ops) | new memory; its output via `opaque_out` | yes |
 | `space` (access to a non-RAM address space) | | yes |
 
 ### Blocks
 
-Each block is `{id, start_va, instructions[] {va, len, text}, preds[], phis[], ops[], term, succs[] {block, back_edge, irreducible?}}`.
+Each block is `{id, ctx, start_va, instructions[] {va, len, text}, preds[], phis[], ops[], term, succs[] {block, back_edge, irreducible?}}`. `ctx` is the inlining context (0 for the function itself).
 
 - **Order and dominance.** Blocks are in reverse postorder, so block 0 is the entry. Every op argument is defined earlier in the same block or in a block that dominates it. Phi operands are available at the end of their predecessor.
 - **Back edges.** `back_edge` marks an edge whose target dominates its source. `irreducible` marks a retreating edge whose target does not dominate its source.
@@ -236,19 +313,21 @@ Each block is `{id, start_va, instructions[] {va, len, text}, preds[], phis[], o
 |---|---|---|
 | `jump` | `target` | |
 | `branch` | `va`, `cond`, `then`, `else` | Goes to `then` when `cond != 0`. |
+| `choice` | `va`, `then`, `else` | Only in slices: a branch whose condition cannot affect the criterion. Either successor. |
 | `return` | `va`, `state` | |
 | `tail_call` | `va`, `target`, `state` | A jump to another function, including conditional ones through a stub block. |
 | `indirect` | `va`, `target`, `text`, `state` | An unresolved `jmp reg/[mem]` (switch table or tail call). It is listed in `unsupported`. |
 | `noreturn` | `va`, `call` | The block ends in a call that does not return. |
 | `unsupported` | `va`, `text`, `reason` | The instruction could not be decoded or lifted. Nothing after it is modeled. |
 
-`state` maps location names to the values they hold at the exit. It covers `mem`, `RAX`, `ZMM0` and every location in `call_preserves`.
+`state` maps location names to the values they hold at the exit. It covers `mem`, `RAX`, `ZMM0` and every location in `call_preserves`; `tail_call` and `indirect` also cover the parameter registers (`RCX`, `RDX`, `R8`, `R9`, `ZMM1`..`ZMM3`), which the next function reads. A slice keeps only the criterion's entries.
 
 ### `unsupported[]`
 
 Each entry is `{va, text, kind, detail, value?, block}`, where `kind` is one of:
 
 - `float`
+- `fp_rounding` (an `fround`; see the float ops)
 - `userop`
 - `pcode`
 - `space`
@@ -268,7 +347,7 @@ Every operation the IR does not model exactly appears here, with the instruction
   - `returns[]`
   - `call_preserves[]`
   - `call_extrapop`
-- `semantics`: `{lifter: "ghidra-sleigh", language, endian, dead_values_removed}`.
+- `semantics`: `{lifter: "ghidra-sleigh", language, endian, dead_values_removed, float}`.
 - `stats`: counts of instructions, p-code ops, blocks, values, phis, ops and unsupported entries.
 
 ### Simplification and dead values
@@ -280,6 +359,43 @@ Copies are folded into their sources, and trivial phis are removed. The followin
 - `extract` of an `extract`
 
 Pure values that nothing uses are dropped. This includes most flag computations. Pass `--keep-dead` to keep them. Loads, stores, calls, opaque ops and markers are always kept.
+
+### Inlining (`--inline-depth N`)
+
+With `N > 0`, direct callees are inlined breadth first, up to `N` calls deep, while the total stays within `--max-insns`. A `jmp` thunk is followed to the function it jumps to. The inlined `call` becomes a jump into the callee's blocks, and the callee's `ret` a jump back after the call. The push of the return address and its load at `ret` stay explicit, so `RSP` and memory are exact. Inlining assumes the callee returns to its pushed return address.
+
+A tail jump out of an inlined callee becomes a `call` (no push; it pops the return address the inlined call pushed) followed by a jump back to the caller. Indirect jumps in a callee stay `indirect` exits.
+
+`inlining` is `{depth, contexts[], not_inlined[]}`:
+
+- `contexts[]` is `{id, function, entry_va, parent?, call_va?, depth}`. Context 0 is the function. A callee inlined at two sites has two contexts.
+- `not_inlined[]` lists every call that stays a call: `{ctx, va, value?, target, reason}`. `value` is the `call`/`call_indirect` op; it is absent for a `tail_call` terminator. `reason` is one of:
+  - `depth_limit`: the call is `N` deep (with the default `N = 0`, every direct call).
+  - `recursive`: the callee is already on the inlining stack.
+  - `indirect`: an indirect or virtual call.
+  - `import`: a call through an import slot, or to a thunk into one.
+  - `noreturn`: the callee does not return.
+  - `unknown_target`: the target is not a known function entry.
+  - `insn_budget`: inlining it would exceed `--max-insns`.
+  - `tail_call`: a tail jump (of the function, or out of an inlined callee).
+
+### Slicing (`--slice-ret`, `--slice-store ADDR[:BYTES]`)
+
+A slice keeps the whole CFG and removes the values, phis and memory operations that cannot affect the criterion:
+
+- `--slice-ret`: the return registers (`abi.returns`) at every `return`, and the whole state at `tail_call` and `indirect` exits.
+- `--slice-store ADDR`, when ADDR is a store instruction of the function: what its `store` ops write, and where.
+- `--slice-store ADDR[:BYTES]` otherwise: the `BYTES` (default 8) bytes at ADDR in memory at every exit. ADDR is an RVA/VA or symbol.
+
+The slice follows data dependences, memory through loads, stores, calls and phis, and control dependences (post-dominator based):
+
+- A store to a constant address that cannot overlap the bytes still needed is bypassed: kept ops read the memory from before it. Stores through other addresses are kept whenever any byte is needed, because they may alias. Calls read and write all memory, so they are kept whenever any byte is needed.
+- A memory phi whose incoming values all resolve to the same kept value is removed.
+- Opaque ops, `call_indirect`, markers, `indirect` exits and every value in `unsupported[]` are always kept, together with their dependences and control. Nothing that is not modeled exactly is sliced away.
+- A `noreturn` call is kept with its register arguments and control. It never returns, so the memory it reads cannot reach an exit: its `mem` argument may point past stores it would have seen.
+- A branch whose condition cannot affect the criterion becomes `choice`. Every path of the original is a path of the slice that computes the same criterion values, so a property proved for every path of the slice holds for the function.
+
+Ids are not renumbered. `slice` is `{criterion, store_va?, range?, kept_ops, removed_ops, removed_phis, choices, control_dependence}`. `criterion` is `ret` or `store`; `range` is `[lo, hi)` for an address criterion. `control_dependence` is false when some block cannot reach an exit; every branch condition is then kept.
 
 ## `occam.spv.census`
 

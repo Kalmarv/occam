@@ -4,7 +4,9 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
 
-use occam_decomp::ir::{IrFunction, IrOptions, Op, Term, Ty, lift_function, validate};
+use occam_decomp::ir::{
+    Criterion, IrFunction, IrOptions, Op, Term, Ty, lift_function, slice, validate,
+};
 use occam_decomp::sleigh::Lifter;
 use occam_decomp::{CType, DataSym, FuncInfo, GhidraInstall, Mapped, Program, x86_64_lifter};
 
@@ -22,7 +24,8 @@ fn lifter() -> Option<&'static Lifter> {
 /// Code at `BASE`, plus named functions and import slots elsewhere.
 struct Raw {
     code: Vec<u8>,
-    funcs: HashMap<u64, (&'static str, bool)>,
+    /// Entry -> (name, noreturn, size in bytes).
+    funcs: HashMap<u64, (&'static str, bool, u64)>,
     imports: HashMap<u64, &'static str>,
 }
 
@@ -53,9 +56,9 @@ impl Program for Raw {
         }
     }
     fn function_at(&self, va: u64) -> Option<FuncInfo> {
-        self.funcs.get(&va).map(|&(name, noreturn)| FuncInfo {
+        self.funcs.get(&va).map(|&(name, noreturn, size)| FuncInfo {
             entry: va,
-            size: 1,
+            size,
             name: name.into(),
             prototype: None,
             noreturn,
@@ -77,25 +80,36 @@ fn lift_raw(
     funcs: &[(u64, &'static str, bool)],
     imports: &[(u64, &'static str)],
 ) -> Option<IrFunction> {
+    let funcs: Vec<_> = funcs.iter().map(|&(v, n, r)| (v, n, r, 1)).collect();
+    lift_with(
+        code,
+        code.len() as u64,
+        &funcs,
+        imports,
+        &IrOptions::default(),
+    )
+}
+
+/// Lift the function at `BASE` (`size` bytes) of a program with sized functions.
+fn lift_with(
+    code: &[u8],
+    size: u64,
+    funcs: &[(u64, &'static str, bool, u64)],
+    imports: &[(u64, &'static str)],
+    opts: &IrOptions,
+) -> Option<IrFunction> {
     let l = lifter().or_else(|| {
         eprintln!("skipping: no Ghidra install found");
         None
     })?;
     let raw = Raw {
         code: code.to_vec(),
-        funcs: funcs.iter().map(|&(v, n, r)| (v, (n, r))).collect(),
+        funcs: funcs.iter().map(|&(v, n, r, z)| (v, (n, r, z))).collect(),
         imports: imports.iter().copied().collect(),
     };
-    let f = lift_function(
-        l,
-        &raw,
-        "fixture",
-        BASE,
-        &[(BASE, BASE + code.len() as u64)],
-        &IrOptions::default(),
-    )
-    .expect("lift");
+    let f = lift_function(l, &raw, "fixture", BASE, &[(BASE, BASE + size)], opts).expect("lift");
     validate(&f).expect("valid SSA");
+    check_schema(&f);
     Some(f)
 }
 
@@ -267,23 +281,23 @@ fn struct_fields_are_explicit_loads_and_stores() {
 
 #[test]
 fn unmodeled_ops_are_explicit() {
-    // addss xmm0,xmm1; cpuid; call rax; ret
-    let code = [0xf3, 0x0f, 0x58, 0xc1, 0x0f, 0xa2, 0xff, 0xd0, 0xc3];
+    // fld dword [rcx] (x87); cpuid; call rax; ret
+    let code = [0xd9, 0x01, 0x0f, 0xa2, 0xff, 0xd0, 0xc3];
     let Some(f) = lift_raw(&code, &[], &[]) else {
         return;
     };
     dump(&f);
     let kinds: Vec<(u64, &str)> = f.unsupported.iter().map(|u| (u.va, u.kind)).collect();
     assert!(kinds.contains(&(BASE, "float")), "{kinds:?}");
-    assert!(kinds.contains(&(BASE + 4, "userop")), "{kinds:?}");
-    assert!(kinds.contains(&(BASE + 6, "indirect_call")), "{kinds:?}");
+    assert!(kinds.contains(&(BASE + 2, "userop")), "{kinds:?}");
+    assert!(kinds.contains(&(BASE + 4, "indirect_call")), "{kinds:?}");
     for u in &f.unsupported {
         assert!(!u.text.is_empty());
         let o = def_of(&f, u.value.expect("opaque value")).expect("unsupported value is emitted");
         assert!(matches!(o.op, "opaque" | "call_indirect"), "{}", o.op);
         assert_eq!(o.va, u.va);
     }
-    assert!(ops(&f).any(|o| o.op == "opaque" && o.detail.as_deref() == Some("FLOAT_ADD")));
+    assert!(ops(&f).any(|o| o.op == "opaque" && o.detail.as_deref() == Some("FLOAT_FLOAT2FLOAT")));
 }
 
 #[test]
@@ -411,27 +425,48 @@ fn check_schema(f: &IrFunction) {
     let v = serde_json::to_value(f).unwrap();
     let keys = |o: &Value| -> BTreeSet<String> { o.as_object().unwrap().keys().cloned().collect() };
     let set = |xs: &[&str]| -> BTreeSet<String> { xs.iter().map(|s| s.to_string()).collect() };
+    let mut top = set(&[
+        "schema",
+        "schema_version",
+        "function",
+        "semantics",
+        "abi",
+        "inputs",
+        "consts",
+        "blocks",
+        "loops",
+        "unsupported",
+        "inlining",
+        "stats",
+    ]);
+    if f.slice.is_some() {
+        top.insert("slice".into());
+    }
+    assert_eq!(keys(&v), top);
     assert_eq!(
-        keys(&v),
-        set(&[
-            "schema",
-            "schema_version",
-            "function",
-            "semantics",
-            "abi",
-            "inputs",
-            "consts",
-            "blocks",
-            "loops",
-            "unsupported",
-            "stats",
-        ])
+        keys(&v["inlining"]),
+        set(&["depth", "contexts", "not_inlined"])
     );
+    for n in v["inlining"]["not_inlined"].as_array().unwrap() {
+        assert!(
+            [
+                "depth_limit",
+                "recursive",
+                "indirect",
+                "import",
+                "noreturn",
+                "unknown_target",
+                "insn_budget",
+                "tail_call"
+            ]
+            .contains(&n["reason"].as_str().unwrap())
+        );
+    }
     assert_eq!(v["schema"], "occam.bin.ir");
-    assert_eq!(v["schema_version"], 1);
+    assert_eq!(v["schema_version"], 2);
     let ty_ok = |t: &Value| {
         let t = t.as_str().unwrap();
-        t == "mem"
+        matches!(t, "mem" | "f32" | "f64")
             || t == "none"
             || t.strip_prefix("bv")
                 .is_some_and(|w| w.parse::<u32>().is_ok_and(|w| w > 0 && w % 8 == 0))
@@ -441,6 +476,7 @@ fn check_schema(f: &IrFunction) {
             keys(b),
             set(&[
                 "id",
+                "ctx",
                 "start_va",
                 "instructions",
                 "preds",
@@ -470,6 +506,7 @@ fn check_schema(f: &IrFunction) {
             [
                 "jump",
                 "branch",
+                "choice",
                 "return",
                 "tail_call",
                 "indirect",
@@ -530,7 +567,123 @@ const OPS: &[&str] = &[
     "opaque",
     "opaque_out",
     "marker",
+    "bitcast",
+    "fadd",
+    "fsub",
+    "fmul",
+    "fdiv",
+    "fneg",
+    "fabs",
+    "fsqrt",
+    "fcmp",
+    "sitofp",
+    "fptosi",
+    "fpext",
+    "fptrunc",
+    "fceil",
+    "ffloor",
+    "fround",
 ];
+
+#[test]
+fn sse_f32_math_and_compares_are_typed() {
+    let code = [
+        0xf3, 0x0f, 0x58, 0xc1, // addss xmm0,xmm1
+        0xf3, 0x0f, 0x51, 0xc0, // sqrtss xmm0,xmm0
+        0x0f, 0x2e, 0xc1, // ucomiss xmm0,xmm1
+        0x7a, 0x07, // jp +7 (unordered)
+        0x76, 0x05, // jbe +5
+        0xf3, 0x0f, 0x2c, 0xc0, // cvttss2si eax,xmm0
+        0xc3, // ret
+        0xf3, 0x0f, 0x5d, 0xc1, // minss xmm0,xmm1
+        0xf3, 0x0f, 0x5a, 0xc0, // cvtss2sd xmm0,xmm0
+        0xc3, // ret
+    ];
+    let Some(f) = lift_raw(&code, &[], &[]) else {
+        return;
+    };
+    dump(&f);
+    check_schema(&f);
+    assert!(f.unsupported.is_empty(), "{:?}", f.unsupported);
+    let fadd = ops(&f).find(|o| o.op == "fadd").unwrap();
+    assert_eq!(fadd.ty, Ty::F32);
+    for &a in &fadd.args {
+        let b = def_of(&f, a).unwrap();
+        assert_eq!((b.op, b.ty), ("bitcast", Ty::F32));
+    }
+    // The sum flows into sqrt without bit surgery: bitcast(bitcast(x)) folds to x.
+    let sqrt = ops(&f).find(|o| o.op == "fsqrt").unwrap();
+    assert_eq!((sqrt.ty, sqrt.args.clone()), (Ty::F32, vec![fadd.id]));
+    let preds: BTreeSet<&str> = ops(&f)
+        .filter(|o| o.op == "fcmp")
+        .filter_map(|o| o.pred)
+        .collect();
+    assert!(
+        preds.contains("uno") && preds.contains("oeq") && preds.contains("olt"),
+        "{preds:?}"
+    );
+    let jp = &f.blocks[0];
+    let Term::Branch { cond, .. } = jp.term else {
+        panic!()
+    };
+    let c = def_of(&f, cond).unwrap();
+    // jp: PF = isnan(a) || isnan(b).
+    assert_eq!(c.op, "bool_or");
+    for &a in &c.args {
+        let u = def_of(&f, a).unwrap();
+        assert_eq!((u.op, u.pred), ("fcmp", Some("uno")));
+    }
+    let cvt = ops(&f).find(|o| o.op == "fptosi").unwrap();
+    assert_eq!(cvt.ty, Ty::Bv(32));
+    // minss: x86 semantics `a < b ? a : b`, a select on an ordered less-than.
+    let sel = ops(&f).find(|o| o.op == "select").expect("minss select");
+    let c = def_of(&f, sel.args[0]).unwrap();
+    assert_eq!((c.op, c.pred), ("fcmp", Some("olt")));
+    assert_eq!(ops(&f).find(|o| o.op == "fpext").unwrap().ty, Ty::F64);
+}
+
+#[test]
+fn sse_f64_conversions_and_unmodeled_fp() {
+    let code = [
+        0xf2, 0x48, 0x0f, 0x2a, 0xc1, // cvtsi2sd xmm0,rcx
+        0xf2, 0x0f, 0x5e, 0xc1, // divsd xmm0,xmm1
+        0xf2, 0x48, 0x0f, 0x2d, 0xc0, // cvtsd2si rax,xmm0
+        0x0f, 0x58, 0xc3, // addps xmm0,xmm3 (four exact f32 lanes)
+        0x66, 0x0f, 0x3a, 0x0a, 0xc1, 0x01, // roundss xmm0,xmm1,1 (userop)
+        0xd9, 0x01, // fld dword [rcx] (x87)
+        0xc3,
+    ];
+    let Some(f) = lift_raw(&code, &[], &[]) else {
+        return;
+    };
+    dump(&f);
+    check_schema(&f);
+    let sitofp = ops(&f).find(|o| o.op == "sitofp").unwrap();
+    assert_eq!(sitofp.ty, Ty::F64);
+    assert_eq!(
+        def_of(&f, sitofp.args[0]).map(|o| o.ty),
+        None,
+        "the integer is the RCX input"
+    );
+    assert_eq!(sitofp.args[0], input_id(&f, "RCX"));
+    let div = ops(&f).find(|o| o.op == "fdiv").unwrap();
+    assert_eq!((div.ty, div.args[0]), (Ty::F64, sitofp.id));
+    assert_eq!(
+        ops(&f)
+            .filter(|o| o.op == "fadd" && o.ty == Ty::F32)
+            .count(),
+        4
+    );
+    let kinds: Vec<(u64, &str)> = f.unsupported.iter().map(|u| (u.va, u.kind)).collect();
+    assert!(kinds.contains(&(BASE + 9, "fp_rounding")), "{kinds:?}");
+    assert!(kinds.contains(&(BASE + 17, "userop")), "{kinds:?}");
+    assert!(
+        kinds.contains(&(BASE + 23, "float")),
+        "x87 stays opaque: {kinds:?}"
+    );
+    let rax = def_of(&f, return_state(&f, "RAX")).unwrap();
+    assert_eq!((rax.op, rax.ty), ("fptosi", Ty::Bv(64)));
+}
 
 /// Lift the non-thunk functions of this test binary from its index: all must lift, validate
 /// and match the schema; unmodeled operations are counted, never dropped.
@@ -592,6 +745,53 @@ fn smoke_every_function_of_this_binary() {
             Err(e) => errors.push(format!("{}: {e:#}", db.func_label(rva))),
         }
     }
+    // Inlining two levels deep, then both slice criteria, on every 4th of those functions.
+    let (mut contexts, mut sliced) = (0usize, 0usize);
+    let deep = IrOptions {
+        inline_depth: 2,
+        max_insns: 20_000,
+        ..Default::default()
+    };
+    let (mut t_lift, mut t_slice) = (0f64, 0f64);
+    for &rva in funcs.iter().step_by(4) {
+        let tl = std::time::Instant::now();
+        let r = builder.build_indexed(&db, rva, &deep);
+        t_lift += tl.elapsed().as_secs_f64();
+        let f = match r {
+            Ok(f) => f,
+            Err(e) => {
+                errors.push(format!("{} (inlined): {e:#}", db.func_label(rva)));
+                continue;
+            }
+        };
+        validate(&f).unwrap_or_else(|e| panic!("{} (inlined): {e:#}", f.function.name));
+        check_schema(&f);
+        contexts += f.inlining.contexts.len() - 1;
+        let first_store = ops(&f).find(|o| o.op == "store").map(|o| o.va);
+        let mut crits = vec![
+            Criterion::Ret,
+            Criterion::Store {
+                addr: 0x1000,
+                bytes: 8,
+            },
+        ];
+        crits.extend(first_store.map(|addr| Criterion::Store { addr, bytes: 8 }));
+        for crit in &crits {
+            let ts = std::time::Instant::now();
+            let r = slice(&f, crit);
+            t_slice += ts.elapsed().as_secs_f64();
+            match r {
+                Ok(s) => {
+                    check_slice(&s);
+                    sliced += 1;
+                }
+                Err(e) => panic!("{}: slice {crit:?}: {e:#}", f.function.name),
+            }
+        }
+    }
+    eprintln!(
+        "inlined {contexts} callee contexts in {t_lift:.1} s; {sliced} slices in {t_slice:.1} s"
+    );
     eprintln!(
         "lifted {} functions ({insns} instructions, {blocks} blocks, {loops} loops) in {} ms; unsupported {kinds:?}; errors {}",
         funcs.len() - errors.len(),
@@ -622,4 +822,410 @@ fn schema_is_stable() {
         return;
     };
     check_schema(&f);
+}
+
+/// `rel32` from the end of an instruction at `BASE + end` to `BASE + to`.
+fn rel(end: u64, to: u64) -> [u8; 4] {
+    ((to as i64 - end as i64) as i32).to_le_bytes()
+}
+
+/// Assemble `(offset, bytes)` pieces into one code buffer.
+fn place(parts: &[(u64, &[u8])]) -> Vec<u8> {
+    let len = parts
+        .iter()
+        .map(|(o, b)| *o as usize + b.len())
+        .max()
+        .unwrap();
+    let mut code = vec![0xccu8; len];
+    for (o, b) in parts {
+        code[*o as usize..*o as usize + b.len()].copy_from_slice(b);
+    }
+    code
+}
+
+fn depth(n: u32) -> IrOptions {
+    IrOptions {
+        inline_depth: n,
+        ..Default::default()
+    }
+}
+
+fn not_inlined(f: &IrFunction) -> Vec<(u32, u64, &'static str, Option<&str>)> {
+    f.inlining
+        .not_inlined
+        .iter()
+        .map(|n| (n.ctx, n.va - BASE, n.reason, n.target.name.as_deref()))
+        .collect()
+}
+
+#[test]
+fn inlining_folds_through_two_levels_and_notes_the_bound() {
+    let code = place(&[
+        // main: mov ecx,5; call f1; add eax,1; ret
+        (0, &[0xb9, 5, 0, 0, 0, 0xe8]),
+        (6, &rel(10, 0x20)),
+        (10, &[0x83, 0xc0, 0x01, 0xc3]),
+        // f1: lea eax,[rcx+rcx]; call f2; ret
+        (0x20, &[0x8d, 0x04, 0x09, 0xe8]),
+        (0x24, &rel(0x28, 0x40)),
+        (0x28, &[0xc3]),
+        // f2: add eax,3; ret
+        (0x40, &[0x83, 0xc0, 0x03, 0xc3]),
+    ]);
+    let funcs = [
+        (BASE, "main", false, 14),
+        (BASE + 0x20, "f1", false, 9),
+        (BASE + 0x40, "f2", false, 4),
+    ];
+    let Some(f) = lift_with(&code, 14, &funcs, &[], &depth(2)) else {
+        return;
+    };
+    dump(&f);
+    let ctxs: Vec<_> = f
+        .inlining
+        .contexts
+        .iter()
+        .map(|c| {
+            (
+                c.id,
+                c.function.as_str(),
+                c.parent,
+                c.call_va.map(|v| v - BASE),
+                c.depth,
+            )
+        })
+        .collect();
+    assert_eq!(
+        ctxs,
+        [
+            (0, "fixture", None, None, 0),
+            (1, "f1", Some(0), Some(5), 1),
+            (2, "f2", Some(1), Some(0x23), 2)
+        ]
+    );
+    assert!(not_inlined(&f).is_empty());
+    assert!(!op_names(&f).contains("call"));
+    // ((5 + 5) + 3) + 1, folded across both inlined bodies.
+    assert_eq!(const_value(&f, return_state(&f, "RAX")), Some("0xe"));
+    assert!(f.blocks.iter().any(|b| b.ctx == 2));
+
+    let Some(f1) = lift_with(&code, 14, &funcs, &[], &depth(1)) else {
+        return;
+    };
+    assert_eq!(not_inlined(&f1), [(1, 0x23, "depth_limit", Some("f2"))]);
+    let call = ops(&f1).find(|o| o.op == "call").unwrap();
+    assert_eq!(f1.inlining.not_inlined[0].value, Some(call.id));
+
+    let Some(f0) = lift_with(&code, 14, &funcs, &[], &IrOptions::default()) else {
+        return;
+    };
+    assert_eq!(not_inlined(&f0), [(0, 5, "depth_limit", Some("f1"))]);
+    assert_eq!(f0.inlining.contexts.len(), 1);
+
+    // f1 needs 3 more instructions than main's 4.
+    let tight = IrOptions {
+        max_insns: 6,
+        ..depth(2)
+    };
+    let Some(fb) = lift_with(&code, 14, &funcs, &[], &tight) else {
+        return;
+    };
+    assert_eq!(not_inlined(&fb), [(0, 5, "insn_budget", Some("f1"))]);
+}
+
+#[test]
+fn recursive_import_and_indirect_calls_are_not_inlined() {
+    let code = place(&[
+        // main: call main; call thunk; call rax; call jthunk; ret
+        (0, &[0xe8]),
+        (1, &rel(5, 0)),
+        (5, &[0xe8]),
+        (6, &rel(10, 0x20)),
+        (10, &[0xff, 0xd0, 0xe8]),
+        (13, &rel(17, 0x30)),
+        (17, &[0xc3]),
+        // thunk: jmp [rip -> import slot]
+        (0x20, &[0xff, 0x25]),
+        (0x22, &rel(0x26, 0x100)),
+        // jthunk: jmp f
+        (0x30, &[0xe9]),
+        (0x31, &rel(0x35, 0x40)),
+        // f: mov eax,9; ret
+        (0x40, &[0xb8, 9, 0, 0, 0, 0xc3]),
+        (0x100, &[0; 8]),
+    ]);
+    let funcs = [
+        (BASE, "main", false, 18),
+        (BASE + 0x20, "thunk", false, 6),
+        (BASE + 0x30, "jthunk", false, 5),
+        (BASE + 0x40, "f", false, 6),
+    ];
+    let imports = [(BASE + 0x100, "ext_fn")];
+    let Some(f) = lift_with(&code, 18, &funcs, &imports, &depth(3)) else {
+        return;
+    };
+    dump(&f);
+    let reasons: Vec<_> = not_inlined(&f).iter().map(|n| (n.0, n.1, n.2)).collect();
+    assert_eq!(
+        reasons,
+        [(0, 0, "recursive"), (0, 5, "import"), (0, 10, "indirect")]
+    );
+    // The `jmp` thunk is followed: its target is the inlined body.
+    let c = &f.inlining.contexts[1];
+    assert_eq!(
+        (c.function.as_str(), c.entry_va, c.call_va),
+        ("f", BASE + 0x40, Some(BASE + 12))
+    );
+    assert_eq!(const_value(&f, return_state(&f, "RAX")), Some("0x9"));
+    assert!(f.unsupported.iter().any(|u| u.kind == "indirect_call"));
+}
+
+#[test]
+fn tail_jumps_out_of_an_inlined_callee_become_calls() {
+    let code = place(&[
+        // main: call g; ret
+        (0, &[0xe8]),
+        (1, &rel(5, 0x20)),
+        (5, &[0xc3]),
+        // g: test ecx,ecx; je h; jmp k
+        (0x20, &[0x85, 0xc9, 0x74, 0x3c, 0xe9]),
+        (0x25, &rel(0x29, 0x70)),
+        (0x60, &[0xc3]),
+        (0x70, &[0xc3]),
+    ]);
+    let funcs = [
+        (BASE, "main", false, 6),
+        (BASE + 0x20, "g", false, 9),
+        (BASE + 0x60, "h", false, 1),
+        (BASE + 0x70, "k", false, 1),
+    ];
+    let Some(f) = lift_with(&code, 6, &funcs, &[], &depth(1)) else {
+        return;
+    };
+    dump(&f);
+    assert_eq!(
+        not_inlined(&f),
+        [
+            (1, 0x22, "tail_call", Some("h")),
+            (1, 0x24, "tail_call", Some("k"))
+        ]
+    );
+    for n in &f.inlining.not_inlined {
+        assert_eq!(def_of(&f, n.value.unwrap()).unwrap().op, "call");
+    }
+    let ret = f
+        .blocks
+        .iter()
+        .find(|b| matches!(b.term, Term::Return { .. }))
+        .unwrap();
+    assert_eq!((ret.ctx, ret.preds.len()), (0, 2));
+    assert!(
+        f.blocks
+            .iter()
+            .all(|b| !matches!(b.term, Term::TailCall { .. }))
+    );
+}
+
+/// A slice validates, matches the schema and keeps every unsupported value.
+fn check_slice(f: &IrFunction) {
+    validate(f).unwrap();
+    check_schema(f);
+    for u in &f.unsupported {
+        if let Some(v) = u.value {
+            assert!(def_of(f, v).is_some(), "unsupported value {v} sliced away");
+        }
+    }
+}
+
+fn slicing_fixture() -> Vec<u8> {
+    place(&[
+        (0, &[0x89, 0xc8]), // mov eax,ecx
+        (2, &[0x89, 0x15]), // mov [rip -> G],edx
+        (4, &rel(8, 0x100)),
+        (8, &[0x45, 0x85, 0xc0]),  // test r8d,r8d
+        (11, &[0x74, 0x03]),       // je 16
+        (13, &[0x83, 0xc0, 0x07]), // add eax,7
+        (16, &[0x45, 0x85, 0xc9]), // test r9d,r9d
+        (19, &[0x74, 0x06]),       // je 27
+        (21, &[0x89, 0x15]),       // mov [rip -> H],edx
+        (23, &rel(27, 0x108)),
+        (27, &[0xc3]),
+    ])
+}
+
+fn choices(f: &IrFunction) -> Vec<u64> {
+    let mut v: Vec<u64> = f
+        .blocks
+        .iter()
+        .filter_map(|b| match b.term {
+            Term::Choice { va, .. } => Some(va - BASE),
+            _ => None,
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+fn ret_state(f: &IrFunction) -> &std::collections::BTreeMap<String, u32> {
+    f.blocks
+        .iter()
+        .find_map(|b| match &b.term {
+            Term::Return { state, .. } => Some(state),
+            _ => None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn slice_ret_drops_stores_and_unrelated_branches() {
+    let code = slicing_fixture();
+    let Some(f) = lift_with(&code, 28, &[], &[], &IrOptions::default()) else {
+        return;
+    };
+    let s = slice(&f, &Criterion::Ret).unwrap();
+    dump(&s);
+    check_slice(&s);
+    assert_eq!(s.blocks.len(), f.blocks.len());
+    assert!(!op_names(&s).contains("store"));
+    assert_eq!(choices(&s), [19]);
+    assert!(s.inputs.iter().all(|i| i.loc != "RDX" && i.loc != "R9"));
+    let info = s.slice.as_ref().unwrap();
+    assert_eq!(
+        (info.criterion, info.choices, info.control_dependence),
+        ("ret", 1, true)
+    );
+    let state = ret_state(&s);
+    assert!(state.keys().all(|k| k == "RAX" || k == "ZMM0"));
+    // RAX is the phi of ecx and ecx+7, selected by the kept r8d branch.
+    assert!(
+        s.blocks
+            .iter()
+            .any(|b| b.phis.iter().any(|p| p.id == state["RAX"]))
+    );
+}
+
+#[test]
+fn slice_store_by_address_and_by_instruction() {
+    let code = slicing_fixture();
+    let Some(f) = lift_with(&code, 28, &[], &[], &IrOptions::default()) else {
+        return;
+    };
+    let g = slice(
+        &f,
+        &Criterion::Store {
+            addr: BASE + 0x100,
+            bytes: 4,
+        },
+    )
+    .unwrap();
+    dump(&g);
+    check_slice(&g);
+    let stores: Vec<&Op> = ops(&g).filter(|o| o.op == "store").collect();
+    assert_eq!(stores.len(), 1);
+    assert_eq!(stores[0].va, BASE + 2);
+    // The store to H is disjoint, so neither branch matters.
+    assert_eq!(choices(&g), [11, 19]);
+    let state = ret_state(&g);
+    assert_eq!(state.keys().collect::<Vec<_>>(), ["mem"]);
+    assert_eq!(state["mem"], stores[0].id);
+    assert_eq!(
+        g.slice.as_ref().unwrap().range,
+        Some([BASE + 0x100, BASE + 0x104])
+    );
+
+    let h = slice(
+        &f,
+        &Criterion::Store {
+            addr: BASE + 21,
+            bytes: 8,
+        },
+    )
+    .unwrap();
+    dump(&h);
+    check_slice(&h);
+    let stores: Vec<u64> = ops(&h)
+        .filter(|o| o.op == "store")
+        .map(|o| o.va - BASE)
+        .collect();
+    assert_eq!(stores, [21]);
+    // Whether the store runs depends on r9d only.
+    assert_eq!(choices(&h), [11]);
+    assert_eq!(h.slice.as_ref().unwrap().store_va, Some(BASE + 21));
+
+    // A store through an unknown pointer may alias the range: it stays.
+    let code = place(&[
+        (0, &[0x89, 0x15]), // mov [rip -> G],edx
+        (2, &rel(6, 0x100)),
+        (6, &[0x89, 0x11, 0xc3]), // mov [rcx],edx; ret
+    ]);
+    let Some(f) = lift_with(&code, 9, &[], &[], &IrOptions::default()) else {
+        return;
+    };
+    let a = slice(
+        &f,
+        &Criterion::Store {
+            addr: BASE + 0x100,
+            bytes: 4,
+        },
+    )
+    .unwrap();
+    check_slice(&a);
+    let stores: Vec<u64> = ops(&a)
+        .filter(|o| o.op == "store")
+        .map(|o| o.va - BASE)
+        .collect();
+    assert_eq!(stores, [0, 6]);
+}
+
+#[test]
+fn slices_keep_unsupported_ops() {
+    // roundss (userop) and fld (x87) feed nothing either criterion reads; both stay.
+    let code = [
+        0x66, 0x0f, 0x3a, 0x0a, 0xc1, 0x01, // roundss xmm0,xmm1,1
+        0xd9, 0x01, // fld dword [rcx]
+        0x31, 0xc0, // xor eax,eax
+        0xc3,
+    ];
+    let Some(f) = lift_raw(&code, &[], &[]) else {
+        return;
+    };
+    for crit in [
+        Criterion::Ret,
+        Criterion::Store {
+            addr: BASE + 0x100,
+            bytes: 4,
+        },
+    ] {
+        let s = slice(&f, &crit).unwrap();
+        check_slice(&s);
+        assert_eq!(ops(&s).filter(|o| o.op == "opaque").count(), 2, "{crit:?}");
+    }
+}
+
+#[test]
+fn slice_ret_drops_stores_only_a_noreturn_call_sees() {
+    let code = place(&[
+        (0, &[0x89, 0x0d]), // mov [rip -> G],ecx
+        (2, &rel(6, 0x100)),
+        (6, &[0x85, 0xd2, 0x74, 0x05, 0xe8]), // test edx,edx; je 15; call abort
+        (11, &rel(15, 0x40)),
+        (15, &[0xb8, 0, 0, 0, 0, 0xc3]), // mov eax,0; ret
+        (0x40, &[0xc3]),
+    ]);
+    let Some(f) = lift_with(
+        &code,
+        21,
+        &[(BASE + 0x40, "abort", true, 1)],
+        &[],
+        &IrOptions::default(),
+    ) else {
+        return;
+    };
+    assert!(op_names(&f).contains("store"));
+    let s = slice(&f, &Criterion::Ret).unwrap();
+    dump(&s);
+    check_slice(&s);
+    assert!(!op_names(&s).contains("store"));
+    assert!(ops(&s).any(|o| o.op == "call"));
+    assert_eq!(const_value(&s, ret_state(&s)["RAX"]), Some("0x0"));
 }

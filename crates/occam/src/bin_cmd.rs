@@ -8,9 +8,9 @@ use std::path::PathBuf;
 use anyhow::{Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use occam_bin::{
-    Annotation, AobPattern, BinDb, Direction, DisasmOptions, Layout, LoadOptions, OpenOptions,
-    PeBinary, StructAccessOptions, SymbolIndex, disassemble, parse_field_spec,
-    parse_hex_or_dec_u64, scan_aob,
+    Annotation, AobPattern, BinDb, Direction, DisasmOptions, Layout, LayoutOptions, LayoutRoot,
+    LoadOptions, OpenOptions, PeBinary, StructAccessOptions, SymbolIndex, disassemble,
+    parse_field_spec, parse_hex_or_dec_u64, scan_aob,
 };
 use occam_decomp::{
     BinProgram, Decompiler, GhidraInstall, decompile_set, parse_signature, parse_type_decl,
@@ -244,6 +244,32 @@ pub enum BinCommand {
         #[arg(long)]
         json: bool,
     },
+    /// One struct layout merged across every function reaching the object: each reader of a global pointer, each virtual method of an RTTI class, or one function argument.
+    #[command(group(clap::ArgGroup::new("root").required(true).args(["global", "rtti", "root_fn"])))]
+    StructLayout {
+        #[command(flatten)]
+        db: DbArgs,
+        /// A global pointer variable (RVA/VA or symbol); the object is what it points to.
+        #[arg(long)]
+        global: Option<String>,
+        /// An MSVC RTTI class (exact or unique substring): `this` in every vtable method.
+        #[arg(long)]
+        rtti: Option<String>,
+        /// `function[:reg]`: the pointer in `reg` (default rcx) on entry to the function.
+        #[arg(long)]
+        root_fn: Option<String>,
+        /// Call levels to follow from each walked function.
+        #[arg(long, default_value_t = 1)]
+        depth: u32,
+        /// Levels of loaded pointer fields to follow.
+        #[arg(long, default_value_t = 1)]
+        deref: u32,
+        /// Functions one walk may visit before the pointer counts as escaped.
+        #[arg(long, default_value_t = 256)]
+        max_functions: usize,
+        #[arg(long)]
+        json: bool,
+    },
     /// Read typed records: `--schema "id:u32,name:ptr,cb:ptr"` or `--schema @UserStruct`.
     Data {
         #[command(flatten)]
@@ -307,6 +333,16 @@ pub enum BinCommand {
         /// Keep pure values nothing uses (flag computations etc.).
         #[arg(long)]
         keep_dead: bool,
+        /// Inline direct callees up to this call depth (0: the function alone).
+        #[arg(long, default_value_t = 0)]
+        inline_depth: u32,
+        /// Keep only what can affect the return registers (and tail-call state).
+        #[arg(long, conflicts_with = "slice_store")]
+        slice_ret: bool,
+        /// Keep only what can affect `ADDR[:BYTES]` (default 8 bytes) in memory at every exit,
+        /// or, when ADDR is a store instruction of the function, what that store writes.
+        #[arg(long, value_name = "ADDR[:BYTES]")]
+        slice_store: Option<String>,
         /// Ghidra install root holding `x86-64.sla` (else GHIDRA_INSTALL_DIR, %USERPROFILE%\tools\ghidra*, PATH).
         #[arg(long)]
         ghidra_dir: Option<PathBuf>,
@@ -908,6 +944,9 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             target,
             max_insns,
             keep_dead,
+            inline_depth,
+            slice_ret,
+            slice_store,
             ghidra_dir,
             json,
         } => {
@@ -921,12 +960,118 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             let opts = occam_decomp::ir::IrOptions {
                 max_insns,
                 keep_dead,
+                inline_depth,
             };
-            let f = occam_decomp::ir::lift_indexed(&lifter, &db, rva, &opts)?;
+            let crit = match (slice_ret, slice_store) {
+                (true, _) => Some(occam_decomp::ir::Criterion::Ret),
+                (false, Some(spec)) => {
+                    let (addr, bytes) = match spec.rsplit_once(':') {
+                        Some((a, b)) => (a, parse_hex_or_dec_u64(b)?),
+                        None => (spec.as_str(), 8),
+                    };
+                    let addr = db.va(db.resolve(addr)?);
+                    Some(occam_decomp::ir::Criterion::Store { addr, bytes })
+                }
+                (false, None) => None,
+            };
+            let mut f = occam_decomp::ir::lift_indexed(&lifter, &db, rva, &opts)?;
+            if let Some(c) = &crit {
+                f = occam_decomp::ir::slice(&f, c)?;
+            }
             if json {
                 return json_out(out, &report(&db, "ir", f.schema_version, json!(f)));
             }
             write!(out, "{}", occam_decomp::ir::to_text(&f))?;
+        }
+        BinCommand::StructLayout {
+            db,
+            global,
+            rtti,
+            root_fn,
+            depth,
+            deref,
+            max_functions,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let root = match (global, rtti, root_fn) {
+                (Some(g), _, _) => LayoutRoot::Global(db.resolve(&g)?),
+                (_, Some(c), _) => LayoutRoot::Rtti(c),
+                (_, _, Some(spec)) => {
+                    let (f, reg) = match spec.rsplit_once(':') {
+                        Some((f, r)) if occam_bin::struct_access::parse_gpr(r).is_ok() => {
+                            (f.to_string(), r.to_string())
+                        }
+                        _ => (spec.clone(), "rcx".to_string()),
+                    };
+                    LayoutRoot::Function {
+                        rva: db.resolve(&f)?,
+                        reg,
+                    }
+                }
+                _ => bail!("one of --global, --rtti or --root-fn is required"),
+            };
+            let opts = LayoutOptions {
+                depth,
+                deref,
+                max_functions,
+            };
+            let l = db.struct_layout(&root, &opts)?;
+            if json {
+                return json_out(out, &report(&db, "struct-layout", 1, json!(l)));
+            }
+            writeln!(
+                out,
+                "STRUCT-LAYOUT {} {} ({} walks, {} functions, {} accesses){}",
+                l.root_kind,
+                l.root,
+                l.walks.len(),
+                l.functions.len(),
+                l.total_accesses,
+                if l.complete { " complete" } else { "" }
+            )?;
+            for f in &l.fields {
+                let mut kinds = Vec::new();
+                for (k, v) in [
+                    ("load", &f.loads),
+                    ("store", &f.stores),
+                    ("rmw", &f.rmw),
+                    ("addr", &f.addr),
+                    ("vcall", &f.vcalls),
+                ] {
+                    if !v.is_empty() {
+                        kinds.push(format!("{k}: {}", v.join(", ")));
+                    }
+                }
+                let mut extra = String::new();
+                if !f.const_writes.is_empty() {
+                    let v: Vec<String> =
+                        f.const_writes.iter().map(|v| format!("0x{v:x}")).collect();
+                    extra.push_str(&format!(" writes={}", v.join(",")));
+                }
+                if !f.vcall_slots.is_empty() {
+                    let v: Vec<String> = f.vcall_slots.iter().map(|s| s.to_string()).collect();
+                    extra.push_str(&format!(" vcall_slots={}", v.join(",")));
+                }
+                writeln!(
+                    out,
+                    "  {:<18} w={:<2} {:<9}{extra}  {}",
+                    f.field,
+                    f.width,
+                    f.ty.join(","),
+                    kinds.join("; ")
+                )?;
+            }
+            for e in &l.escapes {
+                writeln!(
+                    out,
+                    "  ESCAPE 0x{:08x} {:<18} {:<17} {} {}  ({})",
+                    e.rva, e.field, e.kind, e.reg, e.insn, e.func
+                )?;
+            }
+            for u in &l.unresolved {
+                writeln!(out, "  UNRESOLVED {} {}: {}", u.kind, u.at, u.detail)?;
+            }
         }
         BinCommand::Data {
             db,

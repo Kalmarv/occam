@@ -50,6 +50,12 @@ pub trait Program {
     fn mapped(&self, va: u64) -> Mapped;
     /// The function whose entry is exactly `va`.
     fn function_at(&self, va: u64) -> Option<FuncInfo>;
+    /// Address ranges (`[start, end)`) of the function whose entry is `entry`.
+    fn function_ranges(&self, entry: u64) -> Vec<(u64, u64)> {
+        self.function_at(entry)
+            .map(|f| vec![(f.entry, f.entry + f.size)])
+            .unwrap_or_default()
+    }
     /// User comments inside the function starting at `entry`: `(address, text, is_header)`.
     fn comments(&self, entry: u64) -> Vec<(u64, String, bool)>;
     /// A named type the decompiler asks for by name.

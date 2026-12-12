@@ -34,12 +34,15 @@ occam bin decompile game.exe Player::Tick --depth 2 --max-tokens 6000   # callee
 
 ### Typed SSA for SMT tools
 
-`occam bin ir game.exe Player::Tick --json` exports one function as typed bit-vector SSA over its CFG, from the same p-code. It needs only `x86-64.sla` from the Ghidra install; no decompiler process is started.
+`occam bin ir game.exe Player::Tick --json` exports one function as typed SSA over its CFG, from the same p-code. It needs only `x86-64.sla` from the Ghidra install; no decompiler process is started.
 
 - **Locations.** Registers become SSA locations; partial accesses are `extract`/`insert`. Memory is one array value threaded through loads, stores and calls.
 - **Control flow.** Blocks carry explicit terminators, phis, back-edge tags and natural loops. `cmovcc` becomes `select`.
 - **Calls.** Calls are resolved to direct, import or vtable-slot targets, and follow an explicit Win64 clobber model.
-- **Unsupported.** Float ops, SLEIGH userops, indirect calls and jumps, and undecodable bytes become explicit opaque nodes listed with their address and instruction.
+- **Floats.** SSE binary32/binary64 arithmetic, compares, conversions and casts are typed `f32`/`f64` ops with IEEE-754 semantics (round to nearest even, assumptions stated in `semantics.float`).
+- **Inlining.** `--inline-depth N` inlines direct callees (following `jmp` thunks) up to `N` deep within `--max-insns`; every call left as a call is listed with its reason (depth limit, recursive, indirect, import, ...).
+- **Slicing.** `--slice-ret` and `--slice-store ADDR[:BYTES]` remove what cannot affect the return registers or a memory range (or one store instruction), bypassing provably disjoint constant-address stores. Irrelevant branches become `choice` terminators; unsupported and opaque operations are always kept.
+- **Unsupported.** x87 and other non-IEEE float formats, SLEIGH userops (`roundss`, many AVX helpers), p-code's ties-away `FLOAT_ROUND`, indirect calls and jumps, and undecodable bytes become explicit nodes listed with their address and instruction.
 
 The schema is in [docs/json-schemas.md](../../docs/json-schemas.md).
 
