@@ -167,7 +167,7 @@ mod tests {
     }
 
     #[test]
-    fn self_pe_parses_disassembles_and_scans() {
+    fn self_pe_parses_and_scans() {
         let exe = std::env::current_exe().unwrap();
         let pe = PeBinary::load(&exe).unwrap();
         assert!(pe.is_64);
@@ -176,8 +176,6 @@ mod tests {
 
         let syms = SymbolIndex::load(&pe, None).unwrap();
         let entry = pe.entry_rva;
-        let dis = crate::disasm::disassemble(&pe, &syms, entry, &crate::DisasmOptions::default()).unwrap();
-        assert!(!dis.instructions.is_empty());
 
         // Scan for the exact first 8 bytes of entry point.
         let slice = pe.slice_at_rva(entry, 8).unwrap();

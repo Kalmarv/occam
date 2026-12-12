@@ -1,15 +1,17 @@
-//! `.pdata`-bounded x64/x86 disassembly via `iced-x86` with symbol, import, and string annotations.
+//! Function-bounded x64/x86 disassembly via `iced-x86`, annotated from the index: names (user
+//! overlay > PDB > RTTI > exports/imports), strings, vtables and user comments.
+
+use std::collections::HashMap;
 
 use anyhow::{Result, bail};
-use iced_x86::{Decoder, DecoderOptions, Formatter, IntelFormatter, OpKind, Register};
+use iced_x86::{Decoder, DecoderOptions, FlowControl, Formatter, IntelFormatter, OpKind, Register};
 use serde::{Deserialize, Serialize};
 
-use crate::pe::PeBinary;
-use crate::sym::SymbolIndex;
+use crate::db::BinDb;
 
 #[derive(Clone, Debug)]
 pub struct DisasmOptions {
-    /// Override byte length instead of using `.pdata` `RUNTIME_FUNCTION` end.
+    /// Override byte length instead of using the indexed function end.
     pub max_bytes: Option<usize>,
     /// Maximum number of instructions to emit.
     pub max_instructions: usize,
@@ -39,44 +41,60 @@ pub struct DisasmResult {
     pub path: String,
     pub start_rva: u32,
     pub end_rva: u32,
-    pub bounded_by_pdata: bool,
+    /// The range came from the index (function or chunk bounds).
+    pub bounded_by_function: bool,
     pub symbol: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
     pub instructions: Vec<DisasmInstruction>,
 }
 
-pub fn disassemble(
-    pe: &PeBinary,
-    syms: &SymbolIndex,
-    start_rva: u32,
-    opts: &DisasmOptions,
-) -> Result<DisasmResult> {
-    let pdata_fn = pe.find_pdata(start_rva);
-    let (decode_rva, byte_len, bounded_by_pdata) = if let Some(max_b) = opts.max_bytes {
-        (start_rva, max_b, false)
-    } else if let Some(rf) = pdata_fn {
-        let begin = if start_rva == rf.begin_rva {
-            rf.begin_rva
-        } else {
-            start_rva
-        };
-        let len = rf.end_rva.saturating_sub(begin) as usize;
-        (begin, len.clamp(1, 64 * 1024), true)
+pub fn disassemble(db: &BinDb, start_rva: u32, opts: &DisasmOptions) -> Result<DisasmResult> {
+    let pe = &db.pe;
+    let func = db.function_containing(start_rva).map(|f| f.rva);
+    let range = db
+        .function_ranges(func.unwrap_or(start_rva))
+        .into_iter()
+        .find(|&(b, e)| start_rva >= b && start_rva < e);
+    let (byte_len, bounded) = if let Some(max_b) = opts.max_bytes {
+        (max_b, false)
+    } else if let Some((_, end)) = range {
+        ((end - start_rva).clamp(1, 256 * 1024) as usize, true)
     } else {
-        (start_rva, 256, false)
+        (256, false)
     };
 
-    let Some(bytes) = pe.slice_at_rva(decode_rva, byte_len) else {
-        bail!("RVA 0x{decode_rva:x} does not map to raw bytes in {}", pe.path.display());
+    let Some(bytes) = pe.slice_at_rva(start_rva, byte_len) else {
+        bail!(
+            "RVA 0x{start_rva:x} does not map to raw bytes in {}",
+            pe.path.display()
+        );
     };
 
     let bitness = if pe.is_64 { 64 } else { 32 };
-    let start_va = pe.image_base.saturating_add(decode_rva as u64);
-    let mut decoder = Decoder::with_ip(bitness, bytes, start_va, DecoderOptions::NONE);
+    let mut decoder = Decoder::with_ip(bitness, bytes, db.va(start_rva), DecoderOptions::NONE);
     let mut formatter = IntelFormatter::new();
     formatter.options_mut().set_hex_prefix("0x");
     formatter.options_mut().set_hex_suffix("");
     formatter.options_mut().set_uppercase_hex(false);
-    formatter.options_mut().set_space_after_operand_separator(true);
+    formatter
+        .options_mut()
+        .set_space_after_operand_separator(true);
+
+    // User comments on instructions after the start (the start's own comment is the header).
+    let end_bound = start_rva.saturating_add(byte_len as u32);
+    let comments: HashMap<u32, String> = db
+        .conn
+        .prepare_cached(
+            "SELECT rva, comment FROM user_symbols WHERE rva>?1 AND rva<?2 AND comment IS NOT NULL",
+        )
+        .and_then(|mut st| {
+            st.query_map([start_rva, end_bound], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map(|it| it.flatten().collect())
+        })
+        .unwrap_or_default();
 
     let mut instructions = Vec::new();
     let mut text = String::new();
@@ -93,7 +111,13 @@ pub fn disassemble(
         text.clear();
         formatter.format(&instr, &mut text);
 
-        let annotation = annotate_instruction(pe, syms, &instr);
+        let mut annotation = annotate_instruction(db, &instr, func);
+        if let Some(c) = comments.get(&instr_rva) {
+            annotation = Some(match annotation {
+                Some(a) => format!("{a} // {c}"),
+                None => format!("// {c}"),
+            });
+        }
 
         instructions.push(DisasmInstruction {
             rva: instr_rva,
@@ -104,57 +128,66 @@ pub fn disassemble(
         });
     }
 
-    let end_rva = decode_rva.saturating_add(cur_off as u32);
-    let symbol = syms.resolve_rva(decode_rva, false).map(|s| {
-        if s.offset == 0 {
-            s.name
-        } else {
-            format!("{}+0x{:x}", s.name, s.offset)
-        }
-    });
-
+    let end_rva = start_rva.saturating_add(cur_off as u32);
+    let user = db.user_symbol(func.unwrap_or(start_rva));
     Ok(DisasmResult {
         path: pe.path.display().to_string(),
-        start_rva: decode_rva,
+        start_rva,
         end_rva,
-        bounded_by_pdata,
-        symbol,
+        bounded_by_function: bounded,
+        symbol: Some(db.label(start_rva)),
+        signature: user.as_ref().and_then(|u| u.signature.clone()),
+        comment: user.and_then(|u| u.comment),
         instructions,
     })
 }
 
 fn annotate_instruction(
-    pe: &PeBinary,
-    syms: &SymbolIndex,
+    db: &BinDb,
     instr: &iced_x86::Instruction,
+    func: Option<u32>,
 ) -> Option<String> {
+    let pe = &db.pe;
     let mut notes = Vec::new();
-
-    // 1. Direct near branch/call targets.
     for op in 0..instr.op_count() {
         match instr.op_kind(op) {
             OpKind::NearBranch64 | OpKind::NearBranch32 | OpKind::NearBranch16 => {
-                let target_va = instr.near_branch_target();
-                if let Some(target_rva) = va_to_rva(pe, target_va) {
-                    if let Some(note) = describe_target(pe, syms, target_rva, true) {
-                        notes.push(note);
-                    }
+                let Some(t) = pe.ptr_to_rva(instr.near_branch_target()) else {
+                    continue;
+                };
+                // Name calls and jumps that leave the function; local jumps are noise.
+                let local = func.is_some() && db.function_containing(t).map(|f| f.rva) == func;
+                if instr.flow_control() == FlowControl::Call || !local {
+                    notes.push(describe_target(db, t, true));
                 }
             }
             OpKind::Memory => {
-                if instr.memory_base() == Register::RIP {
-                    let target_va = instr.memory_displacement64();
-                    if let Some(target_rva) = va_to_rva(pe, target_va) {
-                        if let Some(note) = describe_target(pe, syms, target_rva, false) {
-                            notes.push(note);
-                        }
+                let target = if instr.is_ip_rel_memory_operand() {
+                    Some(instr.ip_rel_memory_address())
+                } else if !pe.is_64
+                    && instr.memory_base() == Register::None
+                    && instr.memory_index() == Register::None
+                {
+                    Some(instr.memory_displacement64())
+                } else {
+                    None
+                };
+                if let Some(t) = target.and_then(|v| pe.ptr_to_rva(v)) {
+                    notes.push(describe_target(db, t, false));
+                }
+            }
+            OpKind::Immediate64 | OpKind::Immediate32 => {
+                if let Some(t) = pe.ptr_to_rva(instr.immediate(op)) {
+                    if pe.section_for_rva(t).is_some()
+                        && (!pe.is_64 || instr.op_kind(op) == OpKind::Immediate64)
+                    {
+                        notes.push(describe_target(db, t, false));
                     }
                 }
             }
             _ => {}
         }
     }
-
     if notes.is_empty() {
         None
     } else {
@@ -162,35 +195,14 @@ fn annotate_instruction(
     }
 }
 
-fn describe_target(pe: &PeBinary, syms: &SymbolIndex, rva: u32, is_branch: bool) -> Option<String> {
-    if let Some(imp) = pe.iat_by_rva.get(&rva) {
-        return Some(format!("[IAT] {imp}"));
+fn describe_target(db: &BinDb, rva: u32, is_branch: bool) -> String {
+    if let Some(imp) = db.pe.iat_by_rva.get(&rva) {
+        return format!("[IAT] {imp}");
     }
-    if let Some(s) = syms.resolve_rva(rva, false) {
-        if is_branch || s.offset == 0 {
-            let label = if s.offset == 0 {
-                s.name
-            } else {
-                format!("{}+0x{:x}", s.name, s.offset)
-            };
-            return Some(label);
-        }
+    if is_branch {
+        return db.label(rva);
     }
-    if !is_branch {
-        if let Some(lit) = pe.read_string_at_rva(rva, 64) {
-            return Some(lit);
-        }
-    }
-    None
-}
-
-fn va_to_rva(pe: &PeBinary, va: u64) -> Option<u32> {
-    let rel = va.checked_sub(pe.image_base)?;
-    if rel < pe.size_of_image as u64 {
-        Some(rel as u32)
-    } else {
-        None
-    }
+    db.describe_rva(rva).unwrap_or_else(|| db.label(rva))
 }
 
 fn encode_hex_bytes(bytes: &[u8]) -> String {

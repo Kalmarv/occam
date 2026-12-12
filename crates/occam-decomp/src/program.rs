@@ -1,0 +1,57 @@
+//! What the decompiler needs to know about a binary, independent of where it comes from.
+
+use crate::types::{CType, Prototype};
+
+/// A function the decompiler may call into or decompile.
+#[derive(Clone, Debug)]
+pub struct FuncInfo {
+    pub entry: u64,
+    /// Body size in bytes (from `.pdata` or the index); at least 1.
+    pub size: u64,
+    pub name: String,
+    /// A locked prototype (from a user signature), if any.
+    pub prototype: Option<Prototype>,
+    /// Calls never return (exit, abort, throw helpers, or a `noreturn` user signature).
+    pub noreturn: bool,
+}
+
+/// A named non-function address (global, vtable, string, RTTI record, ...).
+#[derive(Clone, Debug)]
+pub struct DataSym {
+    pub addr: u64,
+    pub name: String,
+    pub ty: Option<CType>,
+}
+
+/// Everything at an address, as seen by `getMappedSymbols`.
+#[derive(Clone, Debug)]
+pub enum Mapped {
+    Function(FuncInfo),
+    /// An import address table slot: calls through it resolve to the named external function.
+    Import {
+        slot: u64,
+        name: String,
+        noreturn: bool,
+    },
+    Data(DataSym),
+    /// Nothing known; `readonly` marks constant memory so loads from it fold.
+    Hole {
+        first: u64,
+        last: u64,
+        readonly: bool,
+    },
+}
+
+/// Read-only view of a program for the decompiler. Addresses are full virtual addresses.
+pub trait Program {
+    /// Fill `buf` with bytes at `va`; returns how many bytes were available.
+    fn read(&self, va: u64, buf: &mut [u8]) -> usize;
+    /// What lives at `va`.
+    fn mapped(&self, va: u64) -> Mapped;
+    /// The function whose entry is exactly `va`.
+    fn function_at(&self, va: u64) -> Option<FuncInfo>;
+    /// User comments inside the function starting at `entry`: `(address, text, is_header)`.
+    fn comments(&self, entry: u64) -> Vec<(u64, String, bool)>;
+    /// A named type the decompiler asks for by name.
+    fn type_named(&self, name: &str) -> Option<CType>;
+}

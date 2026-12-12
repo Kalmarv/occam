@@ -5,7 +5,49 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use goblin::pe::PE;
+use goblin::pe::options::{ParseMode, ParseOptions};
 use serde::{Deserialize, Serialize};
+
+/// How section data is laid out in the file being analyzed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Layout {
+    /// Normal on-disk PE: sections live at `PointerToRawData`.
+    File,
+    /// Memory-dumped image (`.pe.bin`, `_dump.exe`): file offset == RVA.
+    Virtual,
+}
+
+impl Layout {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Layout::File => "file",
+            Layout::Virtual => "virtual",
+        }
+    }
+
+    /// `auto` -> `None`.
+    pub fn parse(s: &str) -> Result<Option<Self>> {
+        Ok(match s {
+            "auto" => None,
+            "file" | "disk" => Some(Layout::File),
+            "virtual" | "memory" | "dump" => Some(Layout::Virtual),
+            other => bail!("unknown layout '{other}' (expected auto|file|virtual)"),
+        })
+    }
+}
+
+/// Options for loading clean PEs as well as memory-dumped or rebased images.
+#[derive(Clone, Debug, Default)]
+pub struct LoadOptions {
+    /// Force a layout instead of auto-detecting it.
+    pub layout: Option<Layout>,
+    /// Runtime base used to interpret absolute pointers (e.g. the base a dump was taken at).
+    pub image_base: Option<u64>,
+    /// Detect the runtime base from absolute pointers when the header base does not fit
+    /// (always on for virtual-layout images).
+    pub rebased: bool,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SectionInfo {
@@ -71,7 +113,11 @@ pub struct PeBinary {
     pub data: Vec<u8>,
     pub is_64: bool,
     pub machine: u16,
+    /// Base for VA<->RVA conversion: the header base unless overridden or detected as rebased.
     pub image_base: u64,
+    /// `ImageBase` from the optional header.
+    pub header_image_base: u64,
+    pub layout: Layout,
     pub size_of_image: u32,
     pub entry_rva: u32,
     pub timestamp: u32,
@@ -85,14 +131,27 @@ pub struct PeBinary {
 
 impl PeBinary {
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
+        Self::load_with(path, &LoadOptions::default())
+    }
+
+    pub fn load_with(path: impl AsRef<Path>, opts: &LoadOptions) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
         let data = std::fs::read(&path)
             .with_context(|| format!("failed to read PE file {}", path.display()))?;
-        Self::parse(path, data)
+        Self::parse_with(path, data, opts)
     }
 
     pub fn parse(path: PathBuf, data: Vec<u8>) -> Result<Self> {
-        let pe = PE::parse(&data)
+        Self::parse_with(path, data, &LoadOptions::default())
+    }
+
+    pub fn parse_with(path: PathBuf, data: Vec<u8>, opts: &LoadOptions) -> Result<Self> {
+        let layout = opts.layout.unwrap_or_else(|| detect_layout(&data));
+        let mut po = ParseOptions::default();
+        po.resolve_rva = layout == Layout::File;
+        po.parse_attribute_certificates = layout == Layout::File;
+        po.parse_mode = ParseMode::Permissive;
+        let pe = PE::parse_with_opts(&data, &po)
             .with_context(|| format!("failed to parse PE binary {}", path.display()))?;
 
         let is_64 = pe.is_64;
@@ -113,12 +172,20 @@ impl PeBinary {
                 let name = String::from_utf8_lossy(&s.name)
                     .trim_end_matches('\0')
                     .to_string();
+                let (raw_offset, raw_size) = match layout {
+                    Layout::File => (s.pointer_to_raw_data, s.size_of_raw_data),
+                    Layout::Virtual => {
+                        let span = s.virtual_size.max(s.size_of_raw_data) as u64;
+                        let avail = (data.len() as u64).saturating_sub(s.virtual_address as u64);
+                        (s.virtual_address, span.min(avail) as u32)
+                    }
+                };
                 SectionInfo {
                     name,
                     virtual_address: s.virtual_address,
                     virtual_size: s.virtual_size,
-                    raw_offset: s.pointer_to_raw_data,
-                    raw_size: s.size_of_raw_data,
+                    raw_offset,
+                    raw_size,
                     characteristics: s.characteristics,
                     flags: format_section_flags(s.characteristics),
                 }
@@ -172,12 +239,14 @@ impl PeBinary {
 
         let pdata = parse_pdata(&pe, &data, &sections);
 
-        Ok(Self {
+        let mut bin = Self {
             path,
             data,
             is_64,
             machine,
-            image_base,
+            image_base: opts.image_base.unwrap_or(image_base),
+            header_image_base: image_base,
+            layout,
             size_of_image,
             entry_rva,
             timestamp,
@@ -187,7 +256,101 @@ impl PeBinary {
             imports,
             iat_by_rva,
             pdata,
-        })
+        };
+        if opts.image_base.is_none() && (opts.rebased || layout == Layout::Virtual) {
+            if let Some(base) = bin.detect_runtime_base() {
+                bin.image_base = base;
+            }
+        }
+        Ok(bin)
+    }
+
+    pub fn is_exec(sec: &SectionInfo) -> bool {
+        sec.characteristics & 0x2000_0000 != 0
+    }
+
+    /// Initialized, readable, non-executable sections (`.rdata`, `.data`, ...).
+    pub fn is_data(sec: &SectionInfo) -> bool {
+        sec.characteristics & 0x2000_0000 == 0 && sec.characteristics & 0x4000_0000 != 0
+    }
+
+    pub fn is_exec_rva(&self, rva: u32) -> bool {
+        self.section_for_rva(rva).is_some_and(Self::is_exec)
+    }
+
+    /// Bytes of a section as present in this file (may be shorter than its virtual size).
+    pub fn section_bytes(&self, sec: &SectionInfo) -> &[u8] {
+        let start = (sec.raw_offset as usize).min(self.data.len());
+        let end = start.saturating_add(sec.raw_size as usize).min(self.data.len());
+        &self.data[start..end]
+    }
+
+    pub fn read_u32(&self, rva: u32) -> Option<u32> {
+        let b = self.slice_at_rva(rva, 4)?;
+        Some(u32::from_le_bytes(b.try_into().ok()?))
+    }
+
+    pub fn read_u64(&self, rva: u32) -> Option<u64> {
+        let b = self.slice_at_rva(rva, 8)?;
+        Some(u64::from_le_bytes(b.try_into().ok()?))
+    }
+
+    /// NUL-terminated byte string at `rva` (without the NUL), up to `max` bytes.
+    pub fn read_cstr(&self, rva: u32, max: usize) -> Option<&[u8]> {
+        let b = self.slice_at_rva(rva, max)?;
+        let n = b.iter().position(|&c| c == 0)?;
+        Some(&b[..n])
+    }
+
+    /// Absolute VA of an RVA under the effective base.
+    pub fn va(&self, rva: u32) -> u64 {
+        self.image_base + rva as u64
+    }
+
+    /// RVA of an absolute pointer if it lands inside the image under the effective base.
+    pub fn ptr_to_rva(&self, ptr: u64) -> Option<u32> {
+        let rel = ptr.checked_sub(self.image_base)?;
+        (rel < self.size_of_image as u64).then_some(rel as u32)
+    }
+
+    /// Guess the runtime base of a rebased dump: vote over aligned qwords in data sections that
+    /// would point at a `.pdata` function start, and keep the header base unless another base
+    /// clearly wins.
+    pub fn detect_runtime_base(&self) -> Option<u64> {
+        if self.pdata.is_empty() || !self.is_64 {
+            return None;
+        }
+        let mut by_low: std::collections::HashMap<u16, Vec<u32>> = std::collections::HashMap::new();
+        for f in &self.pdata {
+            by_low.entry(f.begin_rva as u16).or_default().push(f.begin_rva);
+        }
+        let mut votes: std::collections::HashMap<u64, u32> = std::collections::HashMap::new();
+        let mut considered = 0usize;
+        'outer: for sec in self.sections.iter().filter(|s| Self::is_data(s)) {
+            for chunk in self.section_bytes(sec).chunks_exact(8) {
+                let v = u64::from_le_bytes(chunk.try_into().unwrap());
+                if v < 0x10000 || v >> 48 != 0 {
+                    continue;
+                }
+                let Some(cands) = by_low.get(&(v as u16)) else { continue };
+                if cands.len() > 4 {
+                    continue;
+                }
+                for &rva in cands {
+                    let base = v.wrapping_sub(rva as u64);
+                    if base & 0xffff == 0 && base != 0 {
+                        *votes.entry(base).or_default() += 1;
+                    }
+                }
+                considered += 1;
+                if considered > 500_000 {
+                    break 'outer;
+                }
+            }
+        }
+        let header_votes = votes.get(&self.header_image_base).copied().unwrap_or(0);
+        let (best, n) = votes.into_iter().max_by_key(|&(b, n)| (n, b))?;
+        (best != self.header_image_base && n >= 16 && n > header_votes * 2).then_some(best)
     }
 
     pub fn summary(&self, include_tables: bool) -> PeSummary {
@@ -388,6 +551,64 @@ impl PeBinary {
             }
         }
         None
+    }
+}
+
+/// Pick file vs virtual layout: raw section data past EOF means a memory image; otherwise
+/// compare how sane the `.pdata` table looks under each interpretation.
+fn detect_layout(data: &[u8]) -> Layout {
+    let mut po = ParseOptions::default();
+    po.resolve_rva = false;
+    po.parse_attribute_certificates = false;
+    po.parse_imports = false;
+    po.parse_mode = ParseMode::Permissive;
+    let Ok(pe) = PE::parse_with_opts(data, &po) else {
+        return Layout::File;
+    };
+    let Some(opt) = pe.header.optional_header else {
+        return Layout::File;
+    };
+    let size_of_image = opt.windows_fields.size_of_image;
+    let len = data.len() as u64;
+    let file_fits = pe
+        .sections
+        .iter()
+        .all(|s| s.pointer_to_raw_data as u64 + s.size_of_raw_data as u64 <= len);
+    let virt_fits = pe.sections.iter().all(|s| (s.virtual_address as u64) < len);
+    if !file_fits && virt_fits {
+        return Layout::Virtual;
+    }
+    if !virt_fits {
+        return Layout::File;
+    }
+    let Some(exc) = opt.data_directories.get_exception_table().copied() else {
+        return Layout::File;
+    };
+    let score = |off: Option<usize>| -> usize {
+        let Some(off) = off else { return 0 };
+        let end = off.saturating_add((exc.size as usize).min(12 * 256)).min(data.len());
+        if off >= end {
+            return 0;
+        }
+        data[off..end]
+            .chunks_exact(12)
+            .filter(|c| {
+                let b = u32::from_le_bytes(c[0..4].try_into().unwrap());
+                let e = u32::from_le_bytes(c[4..8].try_into().unwrap());
+                let u = u32::from_le_bytes(c[8..12].try_into().unwrap());
+                b != 0 && b < e && e <= size_of_image && u < size_of_image && e - b < 0x100_0000
+            })
+            .count()
+    };
+    let file_off = pe.sections.iter().find_map(|s| {
+        let span = s.virtual_size.max(s.size_of_raw_data);
+        (exc.virtual_address >= s.virtual_address && exc.virtual_address < s.virtual_address + span)
+            .then(|| (s.pointer_to_raw_data + (exc.virtual_address - s.virtual_address)) as usize)
+    });
+    if score(Some(exc.virtual_address as usize)) > score(file_off) {
+        Layout::Virtual
+    } else {
+        Layout::File
     }
 }
 

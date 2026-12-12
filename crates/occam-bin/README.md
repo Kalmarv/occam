@@ -1,19 +1,87 @@
 # occam-bin
 
-Pure-Rust Windows PE/PDB symbolizer, `.pdata`-bounded x64/x86 disassembler, PE inspector, and wildcard AOB pattern scanner.
+Pure-Rust binary reverse engineering for Windows PE images: a persistent SQLite index with budget-bounded queries, a user knowledge overlay, PDB symbolization, function-bounded x64/x86 disassembly, PE inspection, and wildcard AOB scanning. [`occam-decomp`](../occam-decomp/README.md) decompiles from the same index.
 
-## Modules
+## The index
 
-- `sym` — Resolves RVAs/VAs to `symbol+offset` and `file:line` using PDBs (`rustc-demangle` + PE export fallback) or searches symbols by substring (`--find`).
-- `disasm` — `iced-x86` disassembly bounded by `.pdata` `RUNTIME_FUNCTION` ranges, annotated with symbols, IAT imports, and referenced string literals.
-- `pe` — PE headers, sections, CodeView PDB GUID/path, `.pdata` count, exports, and imports.
-- `scan` — Fast wildcard byte-pattern scanner (`"48 8B 05 ?? ?? ?? ?? 48 85 C0"`) with section and symbol attribution.
+`occam bin <command> <binary>` indexes the binary on first use and reuses the result afterwards.
 
-## Quickstart
+- **Where it lives.** The index is stored at `%LOCALAPPDATA%\occam\bin-db\<sha256>.sqlite`, keyed by the SHA-256 of the file's contents. To store it elsewhere, use `--db` or `OCCAM_BIN_DB`; either takes a `.sqlite` file or a directory.
+- **Concurrency.** The database uses WAL mode, so any number of readers can query it while annotations are written.
+- **Building.** A build runs on all cores into a temp file, which is then moved into place. If two processes index the same binary at once, one result is kept.
+- **Rebuilding.** `--force` rebuilds the index and keeps the user overlay.
+
+### Memory dumps and rebased images
+
+- **Layout.** `--layout auto` (the default) detects memory-dumped images, whose raw offsets equal RVAs, from the section table and `.pdata` sanity.
+- **Image base.** For dumps, the runtime image base is detected by voting over absolute pointers to `.pdata` function starts.
+- **Rebased images.** For a rebased image in normal file layout, pass `--rebased` to run the same detection.
+- **Explicit overrides.** `--image-base` and `--layout file|virtual` set these directly.
+
+### What is indexed
+
+| Table | Contents |
+|---|---|
+| `functions`, `ranges` | `.pdata` functions, with chained unwind chunks folded into their parent. Also leaf functions and `jmp` thunks found from calls, tail jumps, `lea` callbacks, data pointers, exports, the entry point and vtable slots. Thunks record their target, which is an IAT slot for import thunks. |
+| `xrefs` | `call`, tail `jmp`, `icall`/`ijmp` through RIP slots, RIP-relative `read`/`write`/`lea`, absolute `imm`, and aligned `ptr` data pointers. Each is attributed to its enclosing function (`from_func`). |
+| `strings` | ASCII and UTF-16LE strings, including Rust's unterminated literals and its `format_args!` length-prefixed template pieces, so they are linked to their references. Tail-merged literals referenced mid-string get their own entries. |
+| `consts` | Instruction immediates, attributed to functions. Small values (−16..16) and stack adjustments are skipped. |
+| `symbols`, `imports`, `exports` | PDB procedures and publics, exports, IAT imports, RTTI names (`Class::vftable`, `Class::vfN`, type descriptors, COLs), and thunk names. |
+| `rtti_types`, `rtti_cols`, `rtti_bases`, `vtables`, `vtable_slots` | MSVC x64 RTTI: demangled `.?AV`/`.?AU` names, complete object locators, class hierarchies, and vtables with their slot functions. |
+| `user_symbols`, `user_structs`, `user_struct_fields` | The overlay: names, C signatures, comments, provenance and confidence, plus struct layouts. |
+
+### Name priority
+
+Names resolve in this order: user overlay > PDB > RTTI/vtable > exports > imports > thunks.
+
+Anywhere a target is expected, you can use any of these forms:
+
+- `0x…` (VA or RVA), or a decimal number
+- `FUN_<va>`
+- an exact name
+- a `Class::method` suffix
+- any of the above with `+0xoff` appended
+
+## Commands
 
 ```powershell
-occam bin sym app.exe 0x14002a310 --pdb app.pdb
-occam bin disasm app.exe HotFunction --max-insns 128
+occam bin index game.exe                                   # build or report (counts, timings, DB path)
+occam bin xrefs game.exe 0x140123450                       # refs to an address/symbol (incl. via thunks)
+occam bin xrefs game.exe Player::Tick --from               # what a function references
+occam bin xrefs game.exe "failed to load"                  # string literal -> referencing code
+occam bin strings game.exe --filter "shader" --with-xrefs  # substring (or --regex) search
+occam bin rtti game.exe --filter Weapon --vtables --slots  # classes, bases, vtables, slot methods
+occam bin const game.exe 0x9E3779B9                        # immediates (32-bit sign/zero extensions too)
+occam bin graph game.exe Player::Tick --depth 2 --dir both --collapse-thunks
+occam bin path game.exe WinMain Player::Tick               # shortest call path
+occam bin struct-access game.exe Player::Tick --reg rcx --depth 2   # [base+off] layout recovery
+occam bin data game.exe 0x1402A0000 --schema "id:u32,name:ptr,fn:ptr" --count 16
+occam bin data game.exe g_Player --schema @Player          # read with a user struct
+occam bin disasm game.exe Player::Tick                     # annotated with names, strings, vtables, comments
+occam bin annotate game.exe 0x140123450 --name Player::Tick --sig "void __fastcall Player::Tick(Player *this, float dt)" --comment "per-frame update" --provenance "xrefs+strings" --confidence 0.8
+occam bin rename game.exe FUN_140123450 Player::Tick
+occam bin struct game.exe add Player --size 0x40 --field 0x10:float:health --field "0x18:Weapon *:weapon"
+occam bin struct game.exe update Player --field 0x20:u32:flags --remove-field 0x18
+occam bin struct game.exe show Player
+occam bin sql game.exe "SELECT kind, count(*) FROM xrefs GROUP BY kind"   # read-only, bounded
+```
+
+### Command notes
+
+- **Output.** Every query supports `--json` and has a `--limit`. Text output is compact and reports how many results were not shown.
+- **`struct-access`.**
+  - Follows the pointer through register copies, stack spills, and nested pointer loads (`--deref`).
+  - With `--depth`, it also follows callees the pointer is passed to as an argument.
+  - Reports width, int/float/vector, load/store/rmw/addr, compared or stored constants, and virtual-call slots.
+- **`data` schemas.** A schema is `name:type` fields separated by commas, where `@0x10` pins a field's offset. Supported types are `u8`–`u64`, `i8`–`i64`, `f32`, `f64`, `ptr`, `rva`, `char[N]`, `bytes[N]` and `T *`.
+- **`data` pointers.** Pointers resolve to imports, functions, vtables, strings, objects whose first field is a vtable, or labels.
+
+### Index-free commands
+
+These commands do not build or read the index:
+
+```powershell
+occam bin sym app.exe 0x14002a310 --pdb app.pdb            # PDB fn+off and file:line
 occam bin pe app.exe --exports --filter Create
 occam bin scan app.exe "48 8B 05 ?? ?? ?? ??" --section .text
 ```

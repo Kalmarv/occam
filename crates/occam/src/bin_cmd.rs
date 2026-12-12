@@ -1,14 +1,356 @@
-//! `occam bin` CLI subcommands (`sym`, `disasm`, `pe`, `scan`).
+//! `occam bin` CLI: binary reverse engineering over a persistent SQLite index (`index`, `xrefs`,
+//! `strings`, `rtti`, `const`, `graph`, `path`, `struct-access`, `data`, `disasm`, `decompile`,
+//! `annotate`, `rename`, `struct`, `sql`) plus index-free `sym`, `pe` and `scan`.
 
 use std::io::Write;
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
-use clap::Subcommand;
-use occam_bin::{AobPattern, DisasmOptions, PeBinary, SymbolIndex, disassemble, parse_hex_or_dec_u64, scan_aob};
+use clap::{Args, Subcommand, ValueEnum};
+use occam_bin::{
+    Annotation, AobPattern, BinDb, Direction, DisasmOptions, Layout, LoadOptions, OpenOptions,
+    PeBinary, StructAccessOptions, SymbolIndex, disassemble, parse_field_spec,
+    parse_hex_or_dec_u64, scan_aob,
+};
+use occam_decomp::{
+    BinProgram, Decompiler, GhidraInstall, decompile_set, parse_signature, parse_type_decl,
+};
+use serde_json::json;
+
+use crate::sql_cmd;
+
+/// Which binary, where its index lives, and how to load it.
+#[derive(Args, Clone)]
+pub struct DbArgs {
+    /// Path to the PE binary (`.exe`/`.dll`, or a memory-dumped image).
+    pub binary: PathBuf,
+    /// Index DB: a `.sqlite` file or a directory for `<sha256>.sqlite`
+    /// (default `OCCAM_BIN_DB`, else `%LOCALAPPDATA%\occam\bin-db`).
+    #[arg(long)]
+    pub db: Option<PathBuf>,
+    /// Explicit PDB path (auto-discovers adjacent/CodeView PDB if omitted).
+    #[arg(long)]
+    pub pdb: Option<PathBuf>,
+    /// Section layout: `auto` detects memory dumps (raw offset == RVA).
+    #[arg(long, value_enum, default_value_t = LayoutArg::Auto)]
+    pub layout: LayoutArg,
+    /// Runtime image base for absolute pointers (a dump's load address).
+    #[arg(long, value_parser = parse_u64)]
+    pub image_base: Option<u64>,
+    /// Detect the runtime base of a rebased image from its absolute pointers.
+    #[arg(long)]
+    pub rebased: bool,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum LayoutArg {
+    Auto,
+    File,
+    Virtual,
+}
+
+fn parse_u64(s: &str) -> Result<u64, String> {
+    parse_hex_or_dec_u64(s).map_err(|e| e.to_string())
+}
+
+impl DbArgs {
+    fn open(&self, force: bool) -> Result<BinDb> {
+        let layout = match self.layout {
+            LayoutArg::Auto => None,
+            LayoutArg::File => Some(Layout::File),
+            LayoutArg::Virtual => Some(Layout::Virtual),
+        };
+        BinDb::open(
+            &self.binary,
+            &OpenOptions {
+                db: self.db.clone(),
+                load: LoadOptions {
+                    layout,
+                    image_base: self.image_base,
+                    rebased: self.rebased,
+                },
+                pdb: self.pdb.clone(),
+                force,
+            },
+        )
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum DirArg {
+    Callers,
+    Callees,
+    Both,
+}
+
+#[derive(Subcommand)]
+pub enum StructOp {
+    /// Create or replace a struct: `--field 0x10:float:health --field "0x18:Player *:owner"`.
+    Add {
+        name: String,
+        #[arg(long, value_parser = parse_u64)]
+        size: Option<u64>,
+        #[arg(long)]
+        comment: Option<String>,
+        #[arg(long)]
+        provenance: Option<String>,
+        /// `OFFSET:TYPE:NAME[:COMMENT]` (repeatable).
+        #[arg(long = "field")]
+        fields: Vec<String>,
+    },
+    /// Change size/comment and add, replace (`--field`) or drop (`--remove-field OFFSET`) fields.
+    Update {
+        name: String,
+        #[arg(long, value_parser = parse_u64)]
+        size: Option<u64>,
+        #[arg(long)]
+        comment: Option<String>,
+        #[arg(long)]
+        provenance: Option<String>,
+        #[arg(long = "field")]
+        fields: Vec<String>,
+        #[arg(long = "remove-field", value_parser = parse_u64)]
+        remove: Vec<u64>,
+    },
+    /// List user structs.
+    List,
+    /// Show one struct's fields.
+    Show { name: String },
+    /// Delete a struct.
+    Rm { name: String },
+}
 
 #[derive(Subcommand)]
 pub enum BinCommand {
+    /// Build (or report) the persistent index: functions, thunks, xrefs, strings, constants, imports/exports, PDB symbols, RTTI/vtables.
+    Index {
+        #[command(flatten)]
+        db: DbArgs,
+        /// Rebuild even if the index is current (user annotations and structs are kept).
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Cross-references to an address, symbol or string (`--from` lists what a function references).
+    Xrefs {
+        #[command(flatten)]
+        db: DbArgs,
+        /// RVA/VA, symbol name, or a string literal substring.
+        target: String,
+        /// Treat the target as a string literal substring.
+        #[arg(long)]
+        string: bool,
+        /// References made by the function containing the target instead of references to it.
+        #[arg(long)]
+        from: bool,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Indexed ASCII/UTF-16 strings by substring or regex, optionally with who references them.
+    Strings {
+        #[command(flatten)]
+        db: DbArgs,
+        /// Case-insensitive substring (or a regex with `--regex`).
+        #[arg(long)]
+        filter: Option<String>,
+        #[arg(long)]
+        regex: bool,
+        /// Include up to N references per string.
+        #[arg(long, num_args = 0..=1, default_missing_value = "5")]
+        with_xrefs: Option<usize>,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// MSVC RTTI classes with base classes, and with `--vtables` their vtables (`--slots` for slot methods).
+    Rtti {
+        #[command(flatten)]
+        db: DbArgs,
+        #[arg(long)]
+        filter: Option<String>,
+        #[arg(long)]
+        vtables: bool,
+        #[arg(long)]
+        slots: bool,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Instructions using an immediate value, attributed to functions.
+    Const {
+        #[command(flatten)]
+        db: DbArgs,
+        /// Value (hex `0x...` or decimal, negative allowed).
+        value: String,
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Call graph around a function.
+    Graph {
+        #[command(flatten)]
+        db: DbArgs,
+        target: String,
+        #[arg(long, default_value_t = 2)]
+        depth: u32,
+        #[arg(long, value_enum, default_value_t = DirArg::Callees)]
+        dir: DirArg,
+        /// Fold `jmp` thunks into their targets.
+        #[arg(long)]
+        collapse_thunks: bool,
+        #[arg(long, default_value_t = 200)]
+        max_nodes: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Shortest call path between two functions.
+    Path {
+        #[command(flatten)]
+        db: DbArgs,
+        from: String,
+        to: String,
+        #[arg(long, default_value_t = 10)]
+        max_depth: u32,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Struct layout from how a function uses a pointer register: offsets, widths, int/float, load/store, constants, vcalls.
+    StructAccess {
+        #[command(flatten)]
+        db: DbArgs,
+        target: String,
+        /// Register holding the pointer on entry.
+        #[arg(long, default_value = "rcx")]
+        reg: String,
+        /// Call levels to follow when the pointer is passed on as an argument.
+        #[arg(long, default_value_t = 1)]
+        depth: u32,
+        /// Levels of loaded pointer fields to follow.
+        #[arg(long, default_value_t = 1)]
+        deref: u32,
+        /// Also list individual accesses (up to --limit).
+        #[arg(long)]
+        all: bool,
+        #[arg(long, default_value_t = 200)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Read typed records: `--schema "id:u32,name:ptr,cb:ptr"` or `--schema @UserStruct`.
+    Data {
+        #[command(flatten)]
+        db: DbArgs,
+        target: String,
+        #[arg(long)]
+        schema: String,
+        #[arg(long, default_value_t = 1)]
+        count: u32,
+        /// Record stride (defaults to the schema size).
+        #[arg(long, value_parser = parse_u64)]
+        stride: Option<u64>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Index-annotated disassembly of a function (or from an address).
+    Disasm {
+        #[command(flatten)]
+        db: DbArgs,
+        /// RVA/VA or symbol.
+        target: String,
+        /// Override max bytes to disassemble instead of using function bounds.
+        #[arg(long)]
+        len: Option<usize>,
+        #[arg(long, default_value_t = 256)]
+        max_insns: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Decompile with Ghidra's native decompiler (no JVM, no project), using index names, user signatures and structs.
+    Decompile {
+        #[command(flatten)]
+        db: DbArgs,
+        /// One or more RVAs/VAs or symbols.
+        #[arg(required = true)]
+        targets: Vec<String>,
+        /// Also decompile callees up to this depth.
+        #[arg(long, default_value_t = 0)]
+        depth: u32,
+        /// Stop after this many characters of C.
+        #[arg(long)]
+        max_chars: Option<usize>,
+        /// Stop after roughly this many tokens of C (4 chars each).
+        #[arg(long, conflicts_with = "max_chars")]
+        max_tokens: Option<usize>,
+        /// Ghidra install root (else GHIDRA_INSTALL_DIR, %USERPROFILE%\tools\ghidra*, PATH).
+        #[arg(long)]
+        ghidra_dir: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Record a name, C signature and/or comment at an address (persisted in the index's overlay).
+    Annotate {
+        #[command(flatten)]
+        db: DbArgs,
+        target: String,
+        #[arg(long)]
+        name: Option<String>,
+        /// C prototype, e.g. `float __fastcall Player::Tick(Player *this, float dt)`; for data, a type like `Player *`.
+        #[arg(long)]
+        sig: Option<String>,
+        #[arg(long)]
+        comment: Option<String>,
+        #[arg(long)]
+        provenance: Option<String>,
+        #[arg(long)]
+        confidence: Option<f64>,
+        /// Delete the annotation at the target.
+        #[arg(long, conflicts_with_all = ["name", "sig", "comment"])]
+        remove: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Rename an address (shorthand for `annotate --name`).
+    Rename {
+        #[command(flatten)]
+        db: DbArgs,
+        target: String,
+        name: String,
+        #[arg(long)]
+        provenance: Option<String>,
+        #[arg(long)]
+        confidence: Option<f64>,
+    },
+    /// User struct definitions used by `decompile` and `data`.
+    Struct {
+        #[command(flatten)]
+        db: DbArgs,
+        #[command(subcommand)]
+        op: StructOp,
+        #[arg(long, global = true)]
+        json: bool,
+    },
+    /// Read-only SQL over the binary's index (tables: functions, ranges, symbols, imports, exports, xrefs, strings, consts, rtti_*, vtables, vtable_slots, user_*).
+    Sql {
+        #[command(flatten)]
+        db: DbArgs,
+        query: String,
+        #[arg(long, default_value_t = occam_timeline::DEFAULT_SQL_LIMIT)]
+        limit: usize,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+        #[arg(long, conflicts_with = "jsonl")]
+        json: bool,
+        #[arg(long, conflicts_with = "json")]
+        jsonl: bool,
+    },
     /// Resolve one or more RVAs/VAs to `fn+off` + `file:line` (PDB with PE export fallback), or search symbols by `--find`.
     Sym {
         /// Path to PE binary (`.exe`/`.dll`) or standalone `.pdb`.
@@ -30,25 +372,6 @@ pub enum BinCommand {
         json: bool,
         /// One or more RVAs or VAs (hex like `0x1234` or decimal).
         addrs: Vec<String>,
-    },
-    /// `.pdata`-bounded x64/x86 disassembly with symbol, IAT import, and string literal annotations.
-    Disasm {
-        /// Path to PE binary (`.exe`/`.dll`).
-        binary: PathBuf,
-        /// Start RVA/VA (hex) OR symbol name substring (resolves first matching symbol).
-        target: String,
-        /// Explicit PDB path.
-        #[arg(long)]
-        pdb: Option<PathBuf>,
-        /// Override max bytes to disassemble instead of using `.pdata` function bounds.
-        #[arg(long)]
-        len: Option<usize>,
-        /// Maximum instructions to decode.
-        #[arg(long, default_value_t = 256)]
-        max_insns: usize,
-        /// Emit structured JSON.
-        #[arg(long)]
-        json: bool,
     },
     /// Inspect PE headers, sections, CodeView PDB GUID, `.pdata` count, exports, and imports.
     Pe {
@@ -88,8 +411,734 @@ pub enum BinCommand {
     },
 }
 
+fn json_out(out: &mut impl Write, v: &impl serde::Serialize) -> Result<()> {
+    writeln!(out, "{}", serde_json::to_string_pretty(v)?)?;
+    Ok(())
+}
+
+fn more(out: &mut impl Write, shown: usize, total: usize) -> Result<()> {
+    if total > shown {
+        writeln!(out, "  ... {} more (raise --limit)", total - shown)?;
+    }
+    Ok(())
+}
+
+fn parse_value(s: &str) -> Result<u64> {
+    let s = s.trim();
+    match s.strip_prefix('-') {
+        Some(rest) => Ok((parse_hex_or_dec_u64(rest)? as i64).wrapping_neg() as u64),
+        None => parse_hex_or_dec_u64(s),
+    }
+}
+
+/// Validate a signature or data type against the overlay's structs before storing it.
+fn check_signature(db: &BinDb, sig: &str) -> Result<()> {
+    let program = BinProgram::new(db);
+    let resolve = |n: &str| program.user_type(n);
+    if sig.contains('(') {
+        parse_signature(sig, &resolve)?;
+    } else {
+        parse_type_decl(sig, &resolve)?;
+    }
+    Ok(())
+}
+
 pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
     match cmd {
+        BinCommand::Index { db, force, json } => {
+            let t = std::time::Instant::now();
+            let db = db.open(force)?;
+            let info = db.info()?;
+            if json {
+                return json_out(
+                    out,
+                    &json!({ "info": info, "ms": t.elapsed().as_secs_f64() * 1e3 }),
+                );
+            }
+            writeln!(
+                out,
+                "INDEX {} | sha256={} | layout={} base=0x{:x}{} | {:.0} ms{}",
+                info.binary,
+                &info.sha256[..16],
+                info.layout,
+                info.image_base,
+                if info.image_base != info.header_image_base {
+                    format!(" (header 0x{:x})", info.header_image_base)
+                } else {
+                    String::new()
+                },
+                t.elapsed().as_secs_f64() * 1e3,
+                if info.built.is_some() {
+                    " (built)"
+                } else {
+                    " (cached)"
+                }
+            )?;
+            writeln!(out, "DB {}", info.db)?;
+            let counts: Vec<String> = info
+                .counts
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect();
+            writeln!(out, "{}", counts.join(" "))?;
+            if let Some(s) = &info.built {
+                writeln!(
+                    out,
+                    "build: rtti+ptrs {:.0} ms, decode {:.0} ms ({} insns, {} threads), strings {:.0} ms, symbols {:.0} ms, insert {:.0} ms, indexes {:.0} ms",
+                    s.ms_rtti_ptrs,
+                    s.ms_decode,
+                    s.instructions,
+                    s.threads,
+                    s.ms_strings,
+                    s.ms_symbols,
+                    s.ms_insert,
+                    s.ms_indexes
+                )?;
+                if let Some(p) = &s.pdb {
+                    writeln!(out, "pdb: {p}")?;
+                }
+            }
+        }
+        BinCommand::Xrefs {
+            db,
+            target,
+            string,
+            from,
+            limit,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let resolved = if string {
+                None
+            } else {
+                db.resolve(&target).ok()
+            };
+            match resolved {
+                Some(rva) => {
+                    let (hits, total) = if from {
+                        db.xrefs_from(rva, limit)?
+                    } else {
+                        db.xrefs_to(rva, limit)?
+                    };
+                    if json {
+                        return json_out(
+                            out,
+                            &json!({ "target": db.label(rva), "rva": rva, "direction": if from { "from" } else { "to" }, "total": total, "xrefs": hits }),
+                        );
+                    }
+                    writeln!(
+                        out,
+                        "XREFS {} {} (0x{rva:x}): {total}",
+                        if from { "from" } else { "to" },
+                        db.label(rva)
+                    )?;
+                    for h in &hits {
+                        let what = if from { &h.to } else { &h.from };
+                        writeln!(
+                            out,
+                            "  0x{:08x} {:<6} {}",
+                            if from { h.to_rva } else { h.from_rva },
+                            h.kind,
+                            what
+                        )?;
+                    }
+                    more(out, hits.len(), total)?;
+                }
+                None => {
+                    let (strs, total) = db.strings(Some(&target), false, limit, 20, 0)?;
+                    if strs.is_empty() {
+                        bail!("'{target}' is not an address, symbol or indexed string");
+                    }
+                    if json {
+                        return json_out(
+                            out,
+                            &json!({ "string": target, "total_strings": total, "strings": strs }),
+                        );
+                    }
+                    for s in &strs {
+                        writeln!(out, "STRING 0x{:08x} {:?}", s.rva, s.text)?;
+                        for h in &s.xrefs {
+                            writeln!(out, "  0x{:08x} {:<6} {}", h.from_rva, h.kind, h.from)?;
+                        }
+                        if s.xrefs.is_empty() {
+                            writeln!(out, "  (no references)")?;
+                        }
+                    }
+                    more(out, strs.len(), total)?;
+                }
+            }
+        }
+        BinCommand::Strings {
+            db,
+            filter,
+            regex,
+            with_xrefs,
+            limit,
+            offset,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let (hits, total) = db.strings(
+                filter.as_deref(),
+                regex,
+                with_xrefs.unwrap_or(0),
+                limit,
+                offset,
+            )?;
+            if json {
+                return json_out(
+                    out,
+                    &json!({ "total": total, "offset": offset, "strings": hits }),
+                );
+            }
+            writeln!(out, "STRINGS {total} match")?;
+            for s in &hits {
+                let text: String = s.text.chars().take(160).collect();
+                writeln!(
+                    out,
+                    "  0x{:08x} {} {:?}",
+                    s.rva,
+                    if s.enc == "utf16" { "W" } else { " " },
+                    text
+                )?;
+                for h in &s.xrefs {
+                    writeln!(
+                        out,
+                        "      <- 0x{:08x} {:<5} {}",
+                        h.from_rva, h.kind, h.from
+                    )?;
+                }
+            }
+            more(out, hits.len() + offset, total)?;
+        }
+        BinCommand::Rtti {
+            db,
+            filter,
+            vtables,
+            slots,
+            limit,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let (classes, total) = db.rtti(filter.as_deref(), vtables || slots, slots, limit)?;
+            if json {
+                return json_out(out, &json!({ "total": total, "classes": classes }));
+            }
+            writeln!(out, "RTTI {total} classes")?;
+            for c in &classes {
+                let bases: Vec<String> = c
+                    .bases
+                    .iter()
+                    .map(|b| {
+                        if b.mdisp != 0 {
+                            format!("{}@0x{:x}", b.name, b.mdisp)
+                        } else {
+                            b.name.clone()
+                        }
+                    })
+                    .collect();
+                writeln!(
+                    out,
+                    "  {}{}  td=0x{:x}",
+                    c.name,
+                    if bases.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" : {}", bases.join(", "))
+                    },
+                    c.td_rva
+                )?;
+                for v in &c.vtables {
+                    writeln!(
+                        out,
+                        "    vtable 0x{:08x} off=0x{:x} slots={} {}",
+                        v.rva, v.offset, v.slot_count, v.name
+                    )?;
+                    for s in &v.slots {
+                        writeln!(out, "      [{:>3}] 0x{:08x} {}", s.slot, s.rva, s.name)?;
+                    }
+                }
+            }
+            more(out, classes.len(), total)?;
+        }
+        BinCommand::Const {
+            db,
+            value,
+            limit,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let v = parse_value(&value)?;
+            let (hits, total) = db.consts(v, limit)?;
+            if json {
+                return json_out(out, &json!({ "value": v, "total": total, "hits": hits }));
+            }
+            writeln!(out, "CONST 0x{v:x}: {total}")?;
+            for h in &hits {
+                writeln!(out, "  0x{:08x} w={} {}", h.rva, h.width, h.func)?;
+            }
+            more(out, hits.len(), total)?;
+        }
+        BinCommand::Graph {
+            db,
+            target,
+            depth,
+            dir,
+            collapse_thunks,
+            max_nodes,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let root = db.resolve(&target)?;
+            let root = db.function_containing(root).map(|f| f.rva).unwrap_or(root);
+            let dir = match dir {
+                DirArg::Callers => Direction::Callers,
+                DirArg::Callees => Direction::Callees,
+                DirArg::Both => Direction::Both,
+            };
+            let g = db.graph(root, depth, dir, collapse_thunks, max_nodes)?;
+            if json {
+                return json_out(out, &g);
+            }
+            let name = |r: u32| {
+                g.nodes
+                    .iter()
+                    .find(|n| n.rva == r)
+                    .map(|n| n.name.clone())
+                    .unwrap_or_else(|| format!("0x{r:x}"))
+            };
+            writeln!(
+                out,
+                "GRAPH {} nodes={} edges={}{}",
+                name(g.root),
+                g.nodes.len(),
+                g.edges.len(),
+                if g.truncated {
+                    " (truncated: raise --max-nodes)"
+                } else {
+                    ""
+                }
+            )?;
+            for n in &g.nodes {
+                let outs: Vec<String> = g
+                    .edges
+                    .iter()
+                    .filter(|e| e.from == n.rva)
+                    .map(|e| name(e.to))
+                    .collect();
+                if outs.is_empty() {
+                    continue;
+                }
+                writeln!(out, "  [{}] {} -> {}", n.depth, n.name, outs.join(", "))?;
+            }
+        }
+        BinCommand::Path {
+            db,
+            from,
+            to,
+            max_depth,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let (a, b) = (db.resolve(&from)?, db.resolve(&to)?);
+            let p = db.path(a, b, max_depth, 200_000)?;
+            if json {
+                return json_out(out, &json!({ "from": a, "to": b, "path": p }));
+            }
+            match p {
+                Some(nodes) => {
+                    let names: Vec<String> = nodes.iter().map(|n| n.name.clone()).collect();
+                    writeln!(
+                        out,
+                        "PATH ({} hops) {}",
+                        nodes.len() - 1,
+                        names.join(" -> ")
+                    )?;
+                }
+                None => writeln!(out, "PATH none within {max_depth} calls")?,
+            }
+        }
+        BinCommand::StructAccess {
+            db,
+            target,
+            reg,
+            depth,
+            deref,
+            all,
+            limit,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let rva = db.resolve(&target)?;
+            let opts = StructAccessOptions {
+                reg,
+                depth,
+                deref,
+                max_accesses: if all || json { limit } else { 0 },
+                ..Default::default()
+            };
+            let sa = db.struct_access(rva, &opts)?;
+            if json {
+                return json_out(out, &sa);
+            }
+            writeln!(
+                out,
+                "STRUCT-ACCESS {} via {} ({} accesses in {} functions: {})",
+                sa.root,
+                sa.reg,
+                sa.total_accesses,
+                sa.functions.len(),
+                sa.functions.join(", ")
+            )?;
+            for f in &sa.fields {
+                let widths: Vec<String> = f.widths.iter().map(|w| w.to_string()).collect();
+                let mut extra = String::new();
+                if !f.values.is_empty() {
+                    let v: Vec<String> = f.values.iter().map(|v| format!("0x{v:x}")).collect();
+                    extra.push_str(&format!(" vals={}", v.join(",")));
+                }
+                if !f.vcall_slots.is_empty() {
+                    let v: Vec<String> = f.vcall_slots.iter().map(|s| s.to_string()).collect();
+                    extra.push_str(&format!(" vcall_slots={}", v.join(",")));
+                }
+                writeln!(
+                    out,
+                    "  {:<18} w={:<5} {:<14} {:<9} n={:<3}{extra}",
+                    f.field,
+                    widths.join("/"),
+                    f.access.join(","),
+                    f.ty.join(","),
+                    f.count
+                )?;
+            }
+            for a in &sa.accesses {
+                writeln!(
+                    out,
+                    "    0x{:08x} {:<18} {:<6} {}  ({})",
+                    a.rva, a.field, a.access, a.insn, a.func
+                )?;
+            }
+        }
+        BinCommand::Data {
+            db,
+            target,
+            schema,
+            count,
+            stride,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let rva = db.resolve(&target)?;
+            let sch = db.parse_schema(&schema)?;
+            let recs = db.read_data(rva, &sch, count.min(10_000), stride.map(|s| s as u32))?;
+            if json {
+                return json_out(
+                    out,
+                    &json!({ "rva": rva, "record_size": sch.size, "records": recs }),
+                );
+            }
+            writeln!(
+                out,
+                "DATA {} (0x{rva:x}) record_size=0x{:x} count={}",
+                db.label(rva),
+                sch.size,
+                recs.len()
+            )?;
+            for r in &recs {
+                let fields: Vec<String> = r
+                    .fields
+                    .iter()
+                    .map(|f| {
+                        let v = match &f.value {
+                            serde_json::Value::String(s) => s.clone(),
+                            v => v.to_string(),
+                        };
+                        match &f.desc {
+                            Some(d) => format!("{}={v} ({d})", f.name),
+                            None => format!("{}={v}", f.name),
+                        }
+                    })
+                    .collect();
+                writeln!(out, "  [{}] 0x{:08x} {}", r.index, r.rva, fields.join(", "))?;
+            }
+        }
+        BinCommand::Disasm {
+            db,
+            target,
+            len,
+            max_insns,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let rva = db.resolve(&target)?;
+            let res = disassemble(
+                &db,
+                rva,
+                &DisasmOptions {
+                    max_bytes: len,
+                    max_instructions: max_insns,
+                },
+            )?;
+            if json {
+                return json_out(out, &res);
+            }
+            writeln!(
+                out,
+                "DISASM {} | 0x{:08x}..0x{:08x}{} | {}",
+                res.path,
+                res.start_rva,
+                res.end_rva,
+                if res.bounded_by_function {
+                    ""
+                } else {
+                    " (unbounded)"
+                },
+                res.symbol.as_deref().unwrap_or("<unknown>")
+            )?;
+            if let Some(s) = &res.signature {
+                writeln!(out, "  // {s}")?;
+            }
+            if let Some(c) = &res.comment {
+                writeln!(out, "  // {c}")?;
+            }
+            for ins in &res.instructions {
+                match &ins.annotation {
+                    Some(note) => writeln!(
+                        out,
+                        "  0x{:08x}  {:<26}  {:<36} ; {}",
+                        ins.rva, ins.bytes, ins.text, note
+                    )?,
+                    None => writeln!(out, "  0x{:08x}  {:<26}  {}", ins.rva, ins.bytes, ins.text)?,
+                }
+            }
+        }
+        BinCommand::Decompile {
+            db,
+            targets,
+            depth,
+            max_chars,
+            max_tokens,
+            ghidra_dir,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let mut roots = Vec::new();
+            for t in &targets {
+                roots.push(db.resolve(t)?);
+            }
+            let g = GhidraInstall::discover(ghidra_dir.as_deref())?;
+            let t = std::time::Instant::now();
+            let mut dec = Decompiler::start(&g)?;
+            let start_ms = t.elapsed().as_secs_f64() * 1e3;
+            let set = decompile_set(
+                &mut dec,
+                &db,
+                &roots,
+                depth,
+                max_chars.or(max_tokens.map(|n| n * 4)),
+            )?;
+            if json {
+                return json_out(
+                    out,
+                    &json!({ "ghidra": g.root, "ghidra_version": g.version(), "start_ms": start_ms, "result": set }),
+                );
+            }
+            for f in &set.functions {
+                writeln!(
+                    out,
+                    "// {} @ 0x{:x} (rva 0x{:x}) depth={} {:.1} ms",
+                    f.name, f.va, f.rva, f.depth, f.ms
+                )?;
+                if let Some(e) = &f.error {
+                    writeln!(out, "// error: {e}")?;
+                }
+                for w in &f.warnings {
+                    writeln!(out, "// warning: {w}")?;
+                }
+                writeln!(out, "{}", f.c.trim_end())?;
+                writeln!(out)?;
+            }
+            if !set.skipped.is_empty() {
+                writeln!(
+                    out,
+                    "// budget reached; not decompiled: {}",
+                    set.skipped.join(", ")
+                )?;
+            }
+        }
+        BinCommand::Annotate {
+            db,
+            target,
+            name,
+            sig,
+            comment,
+            provenance,
+            confidence,
+            remove,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let rva = db.resolve(&target)?;
+            if remove {
+                let removed = db.remove_annotation(rva)?;
+                if json {
+                    return json_out(out, &json!({ "rva": rva, "removed": removed }));
+                }
+                writeln!(
+                    out,
+                    "{} annotation at 0x{rva:x}",
+                    if removed { "removed" } else { "no" }
+                )?;
+                return Ok(());
+            }
+            if name.is_none()
+                && sig.is_none()
+                && comment.is_none()
+                && provenance.is_none()
+                && confidence.is_none()
+            {
+                bail!("nothing to annotate: pass --name, --sig and/or --comment");
+            }
+            if let Some(s) = &sig {
+                check_signature(&db, s)?;
+            }
+            db.annotate(
+                rva,
+                &Annotation {
+                    name,
+                    signature: sig,
+                    comment,
+                    provenance,
+                    confidence,
+                },
+            )?;
+            let u = db.user_symbol(rva);
+            if json {
+                return json_out(out, &u);
+            }
+            writeln!(out, "annotated 0x{rva:x}: {}", serde_json::to_string(&u)?)?;
+        }
+        BinCommand::Rename {
+            db,
+            target,
+            name,
+            provenance,
+            confidence,
+        } => {
+            let db = db.open(false)?;
+            let rva = db.resolve(&target)?;
+            let old = db.label(rva);
+            db.annotate(
+                rva,
+                &Annotation {
+                    name: Some(name.clone()),
+                    provenance,
+                    confidence,
+                    ..Default::default()
+                },
+            )?;
+            writeln!(out, "renamed 0x{rva:x}: {old} -> {name}")?;
+        }
+        BinCommand::Struct { db, op, json } => {
+            let db = db.open(false)?;
+            match op {
+                StructOp::Add {
+                    name,
+                    size,
+                    comment,
+                    provenance,
+                    fields,
+                } => {
+                    let fields = fields
+                        .iter()
+                        .map(|f| parse_field_spec(f))
+                        .collect::<Result<Vec<_>>>()?;
+                    db.struct_add(
+                        &name,
+                        size.map(|s| s as u32),
+                        comment.as_deref(),
+                        provenance.as_deref(),
+                        &fields,
+                    )?;
+                    check_struct_types(&db, &name)?;
+                    show_struct(&db, &name, json, out)?;
+                }
+                StructOp::Update {
+                    name,
+                    size,
+                    comment,
+                    provenance,
+                    fields,
+                    remove,
+                } => {
+                    let fields = fields
+                        .iter()
+                        .map(|f| parse_field_spec(f))
+                        .collect::<Result<Vec<_>>>()?;
+                    let remove: Vec<u32> = remove.iter().map(|&r| r as u32).collect();
+                    db.struct_update(
+                        &name,
+                        size.map(|s| s as u32),
+                        comment.as_deref(),
+                        provenance.as_deref(),
+                        &fields,
+                        &remove,
+                    )?;
+                    check_struct_types(&db, &name)?;
+                    show_struct(&db, &name, json, out)?;
+                }
+                StructOp::List => {
+                    let all = db.struct_list()?;
+                    if json {
+                        return json_out(out, &all);
+                    }
+                    writeln!(out, "STRUCTS {}", all.len())?;
+                    for s in &all {
+                        writeln!(
+                            out,
+                            "  {} size={} fields={}",
+                            s.name,
+                            s.size
+                                .map(|v| format!("0x{v:x}"))
+                                .unwrap_or_else(|| "?".into()),
+                            s.fields.len()
+                        )?;
+                    }
+                }
+                StructOp::Show { name } => show_struct(&db, &name, json, out)?,
+                StructOp::Rm { name } => {
+                    let removed = db.struct_remove(&name)?;
+                    writeln!(
+                        out,
+                        "{} struct {name}",
+                        if removed { "removed" } else { "no" }
+                    )?;
+                }
+            }
+        }
+        BinCommand::Sql {
+            db,
+            query,
+            limit,
+            offset,
+            json,
+            jsonl,
+        } => {
+            let opened = db.open(false)?;
+            let store = opened.path.clone();
+            drop(opened);
+            sql_cmd::run_sql(
+                sql_cmd::SqlArgs {
+                    store,
+                    query,
+                    limit,
+                    offset,
+                    json,
+                    jsonl,
+                },
+                out,
+            )?;
+        }
         BinCommand::Sym {
             binary,
             pdb,
@@ -161,59 +1210,6 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 }
             }
         }
-        BinCommand::Disasm {
-            binary,
-            target,
-            pdb,
-            len,
-            max_insns,
-            json,
-        } => {
-            let pe = PeBinary::load(&binary)?;
-            let syms = SymbolIndex::load(&pe, pdb.as_deref())?;
-            let start_rva = match parse_hex_or_dec_u64(&target) {
-                Ok(raw) => pe.normalize_to_rva(raw)?,
-                Err(_) => {
-                    let found = syms.find_by_name(&target, 5);
-                    let Some(first) = found.first() else {
-                        bail!("target '{target}' is neither a hex RVA/VA nor a matching symbol");
-                    };
-                    first.rva
-                }
-            };
-            let res = disassemble(
-                &pe,
-                &syms,
-                start_rva,
-                &DisasmOptions {
-                    max_bytes: len,
-                    max_instructions: max_insns,
-                },
-            )?;
-            if json {
-                writeln!(out, "{}", serde_json::to_string_pretty(&res)?)?;
-            } else {
-                writeln!(
-                    out,
-                    "DISASM {} | 0x{:08x}..0x{:08x} (pdata={}) | {}",
-                    res.path,
-                    res.start_rva,
-                    res.end_rva,
-                    res.bounded_by_pdata,
-                    res.symbol.as_deref().unwrap_or("<unknown>")
-                )?;
-                for ins in &res.instructions {
-                    match &ins.annotation {
-                        Some(note) => writeln!(
-                            out,
-                            "  0x{:08x}  {:<26}  {:<36} ; {}",
-                            ins.rva, ins.bytes, ins.text, note
-                        )?,
-                        None => writeln!(out, "  0x{:08x}  {:<26}  {}", ins.rva, ins.bytes, ins.text)?,
-                    }
-                }
-            }
-        }
         BinCommand::Pe {
             binary,
             exports,
@@ -237,7 +1233,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             } else {
                 writeln!(
                     out,
-                    "PE {} | {} | base=0x{:x} size=0x{:x} entry=0x{:x} pdata={} exports={} imports={}",
+                    "PE {} | {} | base=0x{:x} size=0x{:x} entry=0x{:x} pdata={} exports={} imports={} layout={}",
                     sum.path,
                     sum.machine,
                     sum.image_base,
@@ -245,7 +1241,8 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     sum.entry_rva,
                     sum.pdata_count,
                     sum.export_count,
-                    sum.import_count
+                    sum.import_count,
+                    pe.layout.as_str()
                 )?;
                 if let Some(ref p) = sum.pdb {
                     writeln!(out, "PDB: guid={} age={} path={}", p.guid, p.age, p.path)?;
@@ -255,7 +1252,12 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     writeln!(
                         out,
                         "  {:<10} va=0x{:08x} vsz=0x{:08x} raw=0x{:08x} rsz=0x{:08x} {}",
-                        s.name, s.virtual_address, s.virtual_size, s.raw_offset, s.raw_size, s.flags
+                        s.name,
+                        s.virtual_address,
+                        s.virtual_size,
+                        s.raw_offset,
+                        s.raw_size,
+                        s.flags
                     )?;
                 }
                 if exports || filter.is_some() {
@@ -305,5 +1307,65 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// Every field type of a struct must parse (other user structs, pointers to anything, arrays).
+fn check_struct_types(db: &BinDb, name: &str) -> Result<()> {
+    let program = BinProgram::new(db);
+    let resolve = |n: &str| {
+        if n == name {
+            None
+        } else {
+            program.user_type(n)
+        }
+    };
+    if let Some(s) = db.struct_get(name)? {
+        for f in &s.fields {
+            if let Err(e) = parse_type_decl(&f.field_type, &resolve) {
+                bail!(
+                    "field {} at 0x{:x}: {e} (the struct was saved; fix it with `struct update`)",
+                    f.field_name,
+                    f.offset
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn show_struct(db: &BinDb, name: &str, json: bool, out: &mut impl Write) -> Result<()> {
+    let Some(s) = db.struct_get(name)? else {
+        bail!("no user struct named '{name}'")
+    };
+    if json {
+        return json_out(out, &s);
+    }
+    writeln!(
+        out,
+        "struct {} {{ // size {}{}",
+        s.name,
+        s.size
+            .map(|v| format!("0x{v:x}"))
+            .unwrap_or_else(|| "?".into()),
+        s.comment
+            .as_deref()
+            .map(|c| format!(", {c}"))
+            .unwrap_or_default()
+    )?;
+    for f in &s.fields {
+        writeln!(
+            out,
+            "  /* 0x{:04x} */ {} {};{}",
+            f.offset,
+            f.field_type,
+            f.field_name,
+            f.comment
+                .as_deref()
+                .map(|c| format!(" // {c}"))
+                .unwrap_or_default()
+        )?;
+    }
+    writeln!(out, "}};")?;
     Ok(())
 }

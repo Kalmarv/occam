@@ -1,0 +1,901 @@
+//! Budget-bounded queries over a [`BinDb`]: names, xrefs, strings, RTTI, constants, call graphs
+//! and paths.
+
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+
+use anyhow::{Result, bail};
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+
+use crate::db::BinDb;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FuncRow {
+    pub rva: u32,
+    pub end_rva: u32,
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thunk_target: Option<u32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UserSymbol {
+    pub rva: u32,
+    pub name: Option<String>,
+    pub signature: Option<String>,
+    pub comment: Option<String>,
+    pub provenance: Option<String>,
+    pub confidence: Option<f64>,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct XrefHit {
+    pub from_rva: u32,
+    pub from_va: u64,
+    pub kind: String,
+    pub to_rva: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub func_rva: Option<u32>,
+    /// Enclosing function (`name` or `name+0xoff`) for code refs, nearest symbol for data refs.
+    pub from: String,
+    /// Target label.
+    pub to: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StringHit {
+    pub rva: u32,
+    pub va: u64,
+    pub enc: String,
+    pub len: u32,
+    pub text: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub xrefs: Vec<XrefHit>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ConstHit {
+    pub value: u64,
+    pub rva: u32,
+    pub va: u64,
+    pub width: u8,
+    pub func: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RttiBase {
+    pub name: String,
+    pub td_rva: u32,
+    pub mdisp: i32,
+    pub pdisp: i32,
+    pub vdisp: i32,
+    pub attributes: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VtableSlot {
+    pub slot: u32,
+    pub rva: u32,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VtableInfo {
+    pub rva: u32,
+    pub va: u64,
+    pub name: String,
+    pub offset: u32,
+    pub slot_count: u32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub slots: Vec<VtableSlot>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RttiClass {
+    pub name: String,
+    pub mangled: String,
+    pub td_rva: u32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bases: Vec<RttiBase>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub vtables: Vec<VtableInfo>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    Callers,
+    Callees,
+    Both,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GraphNode {
+    pub rva: u32,
+    pub va: u64,
+    pub name: String,
+    /// function | thunk | import
+    pub kind: String,
+    pub depth: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GraphEdge {
+    pub from: u32,
+    pub to: u32,
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Graph {
+    pub root: u32,
+    pub nodes: Vec<GraphNode>,
+    pub edges: Vec<GraphEdge>,
+    /// The node budget was hit before the requested depth was fully explored.
+    pub truncated: bool,
+}
+
+pub(crate) fn like_escape(s: &str) -> String {
+    let mut o = String::with_capacity(s.len() + 2);
+    o.push('%');
+    for c in s.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            o.push('\\');
+        }
+        o.push(c);
+    }
+    o.push('%');
+    o
+}
+
+impl BinDb {
+    pub fn va(&self, rva: u32) -> u64 {
+        self.pe.image_base + rva as u64
+    }
+
+    /// Best name at exactly `rva`: user overlay > PDB > RTTI > exports > imports > thunks.
+    pub fn name_at(&self, rva: u32) -> Option<(String, String)> {
+        let user: Option<String> = self
+            .conn
+            .prepare_cached(
+                "SELECT name FROM user_symbols WHERE rva=?1 AND name IS NOT NULL AND name<>''",
+            )
+            .ok()?
+            .query_row([rva], |r| r.get(0))
+            .optional()
+            .ok()?;
+        if let Some(n) = user {
+            return Some((n, "user".to_string()));
+        }
+        self.conn
+            .prepare_cached("SELECT name, source FROM symbols WHERE rva=?1 ORDER BY prio LIMIT 1")
+            .ok()?
+            .query_row([rva], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+            .ok()?
+    }
+
+    pub fn function_at(&self, rva: u32) -> Option<FuncRow> {
+        self.conn
+            .prepare_cached("SELECT rva, end_rva, kind, thunk_target FROM functions WHERE rva=?1")
+            .ok()?
+            .query_row([rva], |r| {
+                Ok(FuncRow {
+                    rva: r.get(0)?,
+                    end_rva: r.get(1)?,
+                    kind: r.get(2)?,
+                    thunk_target: r.get(3)?,
+                })
+            })
+            .optional()
+            .ok()?
+    }
+
+    /// The function owning `rva` (including chained `.pdata` chunks).
+    pub fn function_containing(&self, rva: u32) -> Option<FuncRow> {
+        let (end, func): (u32, u32) = self
+            .conn
+            .prepare_cached(
+                "SELECT end_rva, func_rva FROM ranges WHERE rva<=?1 ORDER BY rva DESC LIMIT 1",
+            )
+            .ok()?
+            .query_row([rva], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+            .ok()??;
+        if rva >= end {
+            return None;
+        }
+        self.function_at(func)
+    }
+
+    /// Code ranges `[begin, end)` of a function, its entry range first.
+    pub fn function_ranges(&self, func: u32) -> Vec<(u32, u32)> {
+        let Ok(mut st) = self.conn.prepare_cached(
+            "SELECT rva, end_rva FROM ranges WHERE func_rva=?1 ORDER BY rva<>?1, rva",
+        ) else {
+            return Vec::new();
+        };
+        st.query_map([func], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map(|it| it.flatten().collect())
+            .unwrap_or_default()
+    }
+
+    /// `name`, `name+0x10`, `FUN_<va>` or `DAT_<va>`.
+    pub fn label(&self, rva: u32) -> String {
+        if let Some((n, _)) = self.name_at(rva) {
+            return n;
+        }
+        if let Some(f) = self.function_containing(rva) {
+            let base = self
+                .name_at(f.rva)
+                .map(|(n, _)| n)
+                .unwrap_or_else(|| format!("FUN_{:x}", self.va(f.rva)));
+            return if f.rva == rva {
+                base
+            } else {
+                format!("{base}+0x{:x}", rva - f.rva)
+            };
+        }
+        if self.pe.is_exec_rva(rva) {
+            format!("LAB_{:x}", self.va(rva))
+        } else {
+            format!("DAT_{:x}", self.va(rva))
+        }
+    }
+
+    pub fn func_label(&self, rva: u32) -> String {
+        self.name_at(rva)
+            .map(|(n, _)| n)
+            .unwrap_or_else(|| format!("FUN_{:x}", self.va(rva)))
+    }
+
+    /// Resolve an address or name: `0x...`/decimal (VA or RVA), `FUN_/sub_/DAT_/LAB_<hex>`,
+    /// `name`, `Class::name`, `::suffix` matches, `entry` (the entry point), optionally `+0xoff`.
+    pub fn resolve(&self, spec: &str) -> Result<u32> {
+        let spec = spec.trim();
+        if let Some((base, off)) = spec.rsplit_once('+') {
+            if let Ok(o) = crate::parse_hex_or_dec_u64(off) {
+                if !base.is_empty() {
+                    return Ok(self.resolve(base)?.wrapping_add(o as u32));
+                }
+            }
+        }
+        let numeric = spec.starts_with("0x")
+            || spec.starts_with("0X")
+            || spec.chars().all(|c| c.is_ascii_digit());
+        if numeric {
+            return self.pe.normalize_to_rva(crate::parse_hex_or_dec_u64(spec)?);
+        }
+        for p in ["FUN_", "sub_", "DAT_", "LAB_", "fn_", "vt_"] {
+            if let Some(h) = spec.strip_prefix(p) {
+                if let Ok(v) = u64::from_str_radix(h, 16) {
+                    return self.pe.normalize_to_rva(v);
+                }
+            }
+        }
+        let user: Vec<u32> = self
+            .conn
+            .prepare_cached("SELECT rva FROM user_symbols WHERE name=?1")?
+            .query_map([spec], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        if let [one] = user[..] {
+            return Ok(one);
+        }
+        let exact: Vec<u32> = self
+            .conn
+            .prepare_cached(
+                "SELECT DISTINCT rva FROM symbols WHERE name=?1 OR raw_name=?1 ORDER BY prio",
+            )?
+            .query_map([spec], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        if let Some(&first) = exact.first() {
+            return Ok(first);
+        }
+        let suffix = format!("%::{}", spec.trim_start_matches("::"));
+        let mut st = self.conn.prepare_cached(
+            "SELECT DISTINCT rva, name FROM (SELECT rva, name FROM user_symbols WHERE name LIKE ?1 ESCAPE '\\' UNION ALL SELECT rva, name FROM symbols WHERE name LIKE ?1 ESCAPE '\\') LIMIT 12",
+        )?;
+        let sfx: Vec<(u32, String)> = st
+            .query_map([suffix.replace('_', "\\_")], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let distinct: HashSet<u32> = sfx.iter().map(|(r, _)| *r).collect();
+        if distinct.len() == 1 {
+            return Ok(sfx[0].0);
+        }
+        if distinct.len() > 1 {
+            let names: Vec<String> = sfx.iter().map(|(r, n)| format!("{n} @0x{r:x}")).collect();
+            bail!("'{spec}' is ambiguous: {}", names.join(", "));
+        }
+        if spec.chars().all(|c| c.is_ascii_hexdigit()) {
+            return self.pe.normalize_to_rva(u64::from_str_radix(spec, 16)?);
+        }
+        if spec == "entry" {
+            return Ok(self.pe.entry_rva);
+        }
+        bail!("no symbol or address matches '{spec}'")
+    }
+
+    pub fn user_symbol(&self, rva: u32) -> Option<UserSymbol> {
+        self.conn
+            .prepare_cached("SELECT rva, name, signature, comment, provenance, confidence, updated_at FROM user_symbols WHERE rva=?1")
+            .ok()?
+            .query_row([rva], user_symbol_row)
+            .optional()
+            .ok()?
+    }
+
+    pub fn user_symbols(&self) -> Result<Vec<UserSymbol>> {
+        let mut st = self.conn.prepare(
+            "SELECT rva, name, signature, comment, provenance, confidence, updated_at FROM user_symbols ORDER BY rva",
+        )?;
+        let rows = st
+            .query_map([], user_symbol_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    /// Thunks whose jump target is `rva` (transitively).
+    pub fn thunks_to(&self, rva: u32) -> Vec<u32> {
+        let mut out = Vec::new();
+        let mut q = vec![rva];
+        while let Some(t) = q.pop() {
+            let Ok(mut st) = self
+                .conn
+                .prepare_cached("SELECT rva FROM functions WHERE thunk_target=?1 AND kind='thunk'")
+            else {
+                break;
+            };
+            let found: Vec<u32> = st
+                .query_map([t], |r| r.get(0))
+                .map(|i| i.flatten().collect())
+                .unwrap_or_default();
+            for f in found {
+                if !out.contains(&f) && out.len() < 64 {
+                    out.push(f);
+                    q.push(f);
+                }
+            }
+        }
+        out
+    }
+
+    /// Follow thunks to their final target.
+    pub fn thunk_final(&self, rva: u32) -> u32 {
+        let mut cur = rva;
+        for _ in 0..8 {
+            match self.function_at(cur) {
+                Some(FuncRow {
+                    kind,
+                    thunk_target: Some(t),
+                    ..
+                }) if kind == "thunk" => cur = t,
+                _ => break,
+            }
+        }
+        cur
+    }
+
+    fn xref_hit(&self, from: u32, to: u32, kind: String, func: Option<u32>) -> XrefHit {
+        let from_label = match func {
+            Some(f) => {
+                let n = self.func_label(f);
+                if from == f {
+                    n
+                } else {
+                    format!("{n}+0x{:x}", from - f)
+                }
+            }
+            None => self.data_label(from),
+        };
+        XrefHit {
+            from_rva: from,
+            from_va: self.va(from),
+            kind,
+            to_rva: to,
+            func_rva: func,
+            from: from_label,
+            to: self.label(to),
+        }
+    }
+
+    /// Label for a data location: the nearest preceding symbol within 4 KiB (vtable, global, ...).
+    pub fn data_label(&self, rva: u32) -> String {
+        let near: Option<(u32, String)> = self
+            .conn
+            .prepare_cached(
+                "SELECT rva, name FROM (SELECT rva, name FROM user_symbols WHERE rva<=?1 AND name IS NOT NULL UNION ALL SELECT rva, name FROM symbols WHERE rva<=?1 AND source<>'import') ORDER BY rva DESC LIMIT 1",
+            )
+            .ok()
+            .and_then(|mut s| s.query_row([rva], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten());
+        match near {
+            Some((r, n)) if r == rva => n,
+            Some((r, n))
+                if rva - r < 0x1000
+                    && self.pe.section_for_rva(r).map(|s| s.virtual_address)
+                        == self.pe.section_for_rva(rva).map(|s| s.virtual_address) =>
+            {
+                format!("{n}+0x{:x}", rva - r)
+            }
+            _ => format!("DAT_{:x}", self.va(rva)),
+        }
+    }
+
+    /// References to `rva` (and to thunks that jump to it). Returns `(hits, total)`.
+    pub fn xrefs_to(&self, rva: u32, limit: usize) -> Result<(Vec<XrefHit>, usize)> {
+        let mut targets = vec![rva];
+        targets.extend(self.thunks_to(rva));
+        let mut hits = Vec::new();
+        let mut total = 0usize;
+        let mut st = self.conn.prepare_cached(
+            "SELECT from_rva, kind, from_func FROM xrefs WHERE to_rva=?1 ORDER BY from_rva",
+        )?;
+        for t in targets {
+            let rows: Vec<(u32, String, Option<u32>)> = st
+                .query_map([t], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            for (from, kind, func) in rows {
+                total += 1;
+                if hits.len() < limit {
+                    let mut h = self.xref_hit(from, t, kind, func);
+                    if t != rva {
+                        h.kind = format!("{}(thunk)", h.kind);
+                    }
+                    hits.push(h);
+                }
+            }
+        }
+        Ok((hits, total))
+    }
+
+    /// References made by the function containing `rva`.
+    pub fn xrefs_from(&self, rva: u32, limit: usize) -> Result<(Vec<XrefHit>, usize)> {
+        let func = self.function_containing(rva).map(|f| f.rva).unwrap_or(rva);
+        let mut st = self.conn.prepare_cached(
+            "SELECT from_rva, to_rva, kind FROM xrefs WHERE from_func=?1 ORDER BY from_rva",
+        )?;
+        let rows: Vec<(u32, u32, String)> = st
+            .query_map([func], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let total = rows.len();
+        let hits = rows
+            .into_iter()
+            .take(limit)
+            .map(|(f, t, k)| self.xref_hit(f, t, k, Some(func)))
+            .collect();
+        Ok((hits, total))
+    }
+
+    /// Strings matching a substring (case-insensitive) or regex. Returns `(hits, total_matches)`.
+    pub fn strings(
+        &self,
+        filter: Option<&str>,
+        regex: bool,
+        with_xrefs: usize,
+        limit: usize,
+        offset: usize,
+    ) -> Result<(Vec<StringHit>, usize)> {
+        let re = match (filter, regex) {
+            (Some(f), true) => Some(regex::Regex::new(f)?),
+            _ => None,
+        };
+        let mut st;
+        let mut rows = if let (Some(f), false) = (filter, regex) {
+            st = self.conn.prepare("SELECT rva, enc, len, text FROM strings WHERE text LIKE ?1 ESCAPE '\\' ORDER BY rva")?;
+            st.query(params![like_escape(f)])?
+        } else {
+            st = self
+                .conn
+                .prepare("SELECT rva, enc, len, text FROM strings ORDER BY rva")?;
+            st.query([])?
+        };
+        let mut out = Vec::new();
+        let mut total = 0usize;
+        while let Some(r) = rows.next()? {
+            let text: String = r.get(3)?;
+            if let Some(re) = &re {
+                if !re.is_match(&text) {
+                    continue;
+                }
+            }
+            total += 1;
+            if total <= offset || out.len() >= limit {
+                continue;
+            }
+            let rva: u32 = r.get(0)?;
+            out.push(StringHit {
+                rva,
+                va: self.va(rva),
+                enc: r.get(1)?,
+                len: r.get(2)?,
+                text,
+                xrefs: Vec::new(),
+            });
+        }
+        drop(rows);
+        if with_xrefs > 0 {
+            for s in &mut out {
+                s.xrefs = self.xrefs_to(s.rva, with_xrefs)?.0;
+            }
+        }
+        Ok((out, total))
+    }
+
+    /// Instructions using `value` as an immediate (also matching its 32-bit sign/zero extensions).
+    pub fn consts(&self, value: u64, limit: usize) -> Result<(Vec<ConstHit>, usize)> {
+        let mut vals = vec![value];
+        if value <= u32::MAX as u64 {
+            vals.push(value as u32 as i32 as i64 as u64);
+        } else if value >> 32 == 0xffff_ffff {
+            vals.push(value & 0xffff_ffff);
+        }
+        if value <= u16::MAX as u64 {
+            vals.push(value as u16 as i16 as i64 as u64);
+        }
+        if value <= u8::MAX as u64 {
+            vals.push(value as u8 as i8 as i64 as u64);
+        }
+        vals.sort_unstable();
+        vals.dedup();
+        let mut out = Vec::new();
+        let mut total = 0;
+        let mut st = self.conn.prepare_cached(
+            "SELECT value, rva, func_rva, width FROM consts WHERE value=?1 ORDER BY rva",
+        )?;
+        for v in vals {
+            let rows: Vec<(i64, u32, Option<u32>, u8)> = st
+                .query_map([v as i64], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            for (val, rva, func, width) in rows {
+                // A sign-extended small immediate only counts when it was encoded that narrow.
+                if val as u64 != value && width as u32 * 8 >= 64 {
+                    continue;
+                }
+                total += 1;
+                if out.len() < limit {
+                    let f = func.map(|f| {
+                        let n = self.func_label(f);
+                        if f == rva {
+                            n
+                        } else {
+                            format!("{n}+0x{:x}", rva - f)
+                        }
+                    });
+                    out.push(ConstHit {
+                        value: val as u64,
+                        rva,
+                        va: self.va(rva),
+                        width,
+                        func: f.unwrap_or_else(|| self.label(rva)),
+                    });
+                }
+            }
+        }
+        out.sort_by_key(|c| c.rva);
+        Ok((out, total))
+    }
+
+    /// RTTI classes whose demangled or mangled name contains `filter` (case-insensitive).
+    pub fn rtti(
+        &self,
+        filter: Option<&str>,
+        vtables: bool,
+        slots: bool,
+        limit: usize,
+    ) -> Result<(Vec<RttiClass>, usize)> {
+        let pat = like_escape(filter.unwrap_or(""));
+        let mut st = self.conn.prepare(
+            "SELECT td_rva, mangled, name FROM rtti_types WHERE name LIKE ?1 ESCAPE '\\' OR mangled LIKE ?1 ESCAPE '\\' ORDER BY name",
+        )?;
+        let all: Vec<(u32, String, String)> = st
+            .query_map([pat], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let total = all.len();
+        let mut out = Vec::new();
+        for (td, mangled, name) in all.into_iter().take(limit) {
+            let mut bst = self.conn.prepare_cached(
+                "SELECT b.base_td_rva, coalesce(t.name, printf('td_%x', b.base_td_rva)), b.mdisp, b.pdisp, b.vdisp, b.attributes FROM rtti_bases b LEFT JOIN rtti_types t ON t.td_rva=b.base_td_rva WHERE b.td_rva=?1 AND b.idx>0 ORDER BY b.idx",
+            )?;
+            let bases = bst
+                .query_map([td], |r| {
+                    Ok(RttiBase {
+                        td_rva: r.get(0)?,
+                        name: r.get(1)?,
+                        mdisp: r.get(2)?,
+                        pdisp: r.get(3)?,
+                        vdisp: r.get(4)?,
+                        attributes: r.get(5)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            let vts = if vtables {
+                self.vtables_of(td, slots)?
+            } else {
+                Vec::new()
+            };
+            out.push(RttiClass {
+                name,
+                mangled,
+                td_rva: td,
+                bases,
+                vtables: vts,
+            });
+        }
+        Ok((out, total))
+    }
+
+    pub fn vtables_of(&self, td: u32, slots: bool) -> Result<Vec<VtableInfo>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT rva, offset, slots FROM vtables WHERE td_rva=?1 ORDER BY offset, rva",
+        )?;
+        let rows: Vec<(u32, u32, u32)> = st
+            .query_map([td], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut out = Vec::new();
+        for (rva, offset, n) in rows {
+            out.push(self.vtable_info(rva, offset, n, slots)?);
+        }
+        Ok(out)
+    }
+
+    fn vtable_info(&self, rva: u32, offset: u32, n: u32, slots: bool) -> Result<VtableInfo> {
+        let mut sl = Vec::new();
+        if slots {
+            let mut st = self.conn.prepare_cached(
+                "SELECT slot, func_rva FROM vtable_slots WHERE vtable_rva=?1 ORDER BY slot",
+            )?;
+            let rows: Vec<(u32, u32)> = st
+                .query_map([rva], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            for (slot, f) in rows {
+                sl.push(VtableSlot {
+                    slot,
+                    rva: f,
+                    name: self.func_label(f),
+                });
+            }
+        }
+        Ok(VtableInfo {
+            rva,
+            va: self.va(rva),
+            name: self.label(rva),
+            offset,
+            slot_count: n,
+            slots: sl,
+        })
+    }
+
+    /// The vtable starting at `rva`, if any.
+    pub fn vtable_at(&self, rva: u32, slots: bool) -> Result<Option<VtableInfo>> {
+        let row: Option<(u32, u32)> = self
+            .conn
+            .prepare_cached("SELECT offset, slots FROM vtables WHERE rva=?1")?
+            .query_row([rva], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        row.map(|(o, n)| self.vtable_info(rva, o, n, slots))
+            .transpose()
+    }
+
+    fn node_kind(&self, rva: u32) -> &'static str {
+        if self.pe.iat_by_rva.contains_key(&rva) {
+            "import"
+        } else if self.function_at(rva).is_some_and(|f| f.kind == "thunk") {
+            "thunk"
+        } else {
+            "function"
+        }
+    }
+
+    /// Direct callees of a function: called/tail-jumped functions and imports called through the IAT.
+    pub fn callees(&self, func: u32, collapse_thunks: bool) -> Result<Vec<(u32, String)>> {
+        if let Some(FuncRow {
+            kind,
+            thunk_target: Some(t),
+            ..
+        }) = self.function_at(func)
+        {
+            if kind == "thunk" {
+                return Ok(vec![(t, "jmp".to_string())]);
+            }
+        }
+        let mut st = self.conn.prepare_cached(
+            "SELECT to_rva, kind FROM xrefs WHERE from_func=?1 AND kind IN ('call','jmp','icall','ijmp') ORDER BY from_rva",
+        )?;
+        let rows: Vec<(u32, String)> = st
+            .query_map([func], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for (to, kind) in rows {
+            let target = match kind.as_str() {
+                "icall" | "ijmp" => {
+                    if !self.pe.iat_by_rva.contains_key(&to) {
+                        continue;
+                    }
+                    to
+                }
+                _ => {
+                    if self.function_at(to).is_none() || to == func {
+                        continue;
+                    }
+                    if collapse_thunks {
+                        self.thunk_final(to)
+                    } else {
+                        to
+                    }
+                }
+            };
+            if seen.insert(target) {
+                out.push((target, kind));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Functions that call or tail-jump to `rva` (through thunks too when collapsing).
+    pub fn callers(&self, rva: u32, collapse_thunks: bool) -> Result<Vec<(u32, String)>> {
+        let mut targets = vec![rva];
+        if collapse_thunks {
+            targets.extend(self.thunks_to(rva));
+        }
+        let mut st = self.conn.prepare_cached(
+            "SELECT DISTINCT from_func, kind FROM xrefs WHERE to_rva=?1 AND kind IN ('call','jmp','icall','ijmp') AND from_func IS NOT NULL",
+        )?;
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for t in &targets {
+            let rows: Vec<(u32, String)> = st
+                .query_map([t], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            for (f, k) in rows {
+                if collapse_thunks && targets.contains(&f) {
+                    continue;
+                }
+                if seen.insert(f) {
+                    out.push((f, k));
+                }
+            }
+        }
+        // Thunk functions themselves are callers when not collapsing.
+        if !collapse_thunks {
+            let mut ts = self.conn.prepare_cached(
+                "SELECT rva FROM functions WHERE thunk_target=?1 AND kind='thunk'",
+            )?;
+            let thunks: Vec<u32> = ts
+                .query_map([rva], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for t in thunks {
+                if seen.insert(t) {
+                    out.push((t, "jmp".to_string()));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Breadth-first call graph around `root` up to `depth`, capped at `max_nodes`.
+    pub fn graph(
+        &self,
+        root: u32,
+        depth: u32,
+        dir: Direction,
+        collapse_thunks: bool,
+        max_nodes: usize,
+    ) -> Result<Graph> {
+        let root = if collapse_thunks {
+            self.thunk_final(root)
+        } else {
+            root
+        };
+        let mut nodes: BTreeMap<u32, GraphNode> = BTreeMap::new();
+        let mut edges: Vec<GraphEdge> = Vec::new();
+        let mut edge_set = HashSet::new();
+        let mut q = VecDeque::new();
+        nodes.insert(root, self.graph_node(root, 0));
+        q.push_back((root, 0u32));
+        let mut truncated = false;
+        while let Some((n, d)) = q.pop_front() {
+            if d >= depth || self.pe.iat_by_rva.contains_key(&n) {
+                continue;
+            }
+            let mut next: Vec<(u32, u32, u32, String)> = Vec::new();
+            if matches!(dir, Direction::Callees | Direction::Both) {
+                for (t, k) in self.callees(n, collapse_thunks)? {
+                    next.push((t, n, t, k));
+                }
+            }
+            if matches!(dir, Direction::Callers | Direction::Both) {
+                for (f, k) in self.callers(n, collapse_thunks)? {
+                    next.push((f, f, n, k));
+                }
+            }
+            for (other, from, to, kind) in next {
+                if !nodes.contains_key(&other) {
+                    if nodes.len() >= max_nodes {
+                        truncated = true;
+                        continue;
+                    }
+                    nodes.insert(other, self.graph_node(other, d + 1));
+                    q.push_back((other, d + 1));
+                }
+                if edge_set.insert((from, to)) {
+                    edges.push(GraphEdge { from, to, kind });
+                }
+            }
+        }
+        Ok(Graph {
+            root,
+            nodes: nodes.into_values().collect(),
+            edges,
+            truncated,
+        })
+    }
+
+    fn graph_node(&self, rva: u32, depth: u32) -> GraphNode {
+        GraphNode {
+            rva,
+            va: self.va(rva),
+            name: self.func_label(rva),
+            kind: self.node_kind(rva).to_string(),
+            depth,
+        }
+    }
+
+    /// Shortest call path `from -> ... -> to` over callees (thunks collapsed), up to `max_depth`.
+    pub fn path(
+        &self,
+        from: u32,
+        to: u32,
+        max_depth: u32,
+        max_visit: usize,
+    ) -> Result<Option<Vec<GraphNode>>> {
+        let from = self.thunk_final(from);
+        let to = self.thunk_final(to);
+        let mut prev: HashMap<u32, u32> = HashMap::new();
+        let mut q = VecDeque::new();
+        q.push_back((from, 0u32));
+        prev.insert(from, from);
+        while let Some((n, d)) = q.pop_front() {
+            if n == to {
+                let mut chain = vec![n];
+                let mut cur = n;
+                while cur != from {
+                    cur = prev[&cur];
+                    chain.push(cur);
+                }
+                chain.reverse();
+                return Ok(Some(
+                    chain
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &r)| self.graph_node(r, i as u32))
+                        .collect(),
+                ));
+            }
+            if d >= max_depth || prev.len() > max_visit {
+                continue;
+            }
+            for (c, _) in self.callees(n, true)? {
+                if let std::collections::hash_map::Entry::Vacant(e) = prev.entry(c) {
+                    e.insert(n);
+                    q.push_back((c, d + 1));
+                }
+            }
+        }
+        Ok(None)
+    }
+}
+
+fn user_symbol_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<UserSymbol> {
+    Ok(UserSymbol {
+        rva: r.get(0)?,
+        name: r.get(1)?,
+        signature: r.get(2)?,
+        comment: r.get(3)?,
+        provenance: r.get(4)?,
+        confidence: r.get(5)?,
+        updated_at: r.get(6)?,
+    })
+}

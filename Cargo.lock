@@ -1059,6 +1059,7 @@ dependencies = [
  "occam-bin",
  "occam-d3d-capture",
  "occam-d3d-cli",
+ "occam-decomp",
  "occam-dump",
  "occam-fault",
  "occam-gpu",
@@ -1086,10 +1087,14 @@ dependencies = [
  "anyhow",
  "goblin",
  "iced-x86",
+ "occam-timeline",
  "pdb",
+ "regex",
+ "rusqlite",
  "rustc-demangle",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -1178,6 +1183,18 @@ version = "0.1.0"
 dependencies = [
  "occam-d3d-capture",
  "windows",
+]
+
+[[package]]
+name = "occam-decomp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "iced-x86",
+ "occam-bin",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

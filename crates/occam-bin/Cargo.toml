@@ -6,8 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "Pure-Rust PE/PDB symbolization, .pdata-bounded x64 disassembly with string/import annotations, PE inspection, and AOB pattern scanning."
-keywords = ["pe", "pdb", "disassembler", "symbols", "aob"]
+description = "Pure-Rust binary reverse engineering for PE images: persistent SQLite index (xrefs, strings, constants, RTTI/vtables, call graphs, struct access) with a user overlay, PDB symbolization, annotated x64 disassembly, PE inspection and AOB scanning."
+keywords = ["pe", "pdb", "disassembler", "reverse-engineering", "rtti"]
 categories = ["development-tools::debugging"]
 
 [dependencies]
@@ -15,6 +15,12 @@ anyhow.workspace = true
 goblin.workspace = true
 iced-x86.workspace = true
 pdb.workspace = true
+regex.workspace = true
+rusqlite.workspace = true
 rustc-demangle.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+occam-timeline.workspace = true

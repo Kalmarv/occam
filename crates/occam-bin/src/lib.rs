@@ -1,18 +1,35 @@
 //! Pure-Rust PE/PDB binary analysis (`occam-bin`).
 //!
-//! - [`pe`]: PE header, sections, exports, imports, IAT map, CodeView PDB GUID/path, `.pdata` `RUNTIME_FUNCTION` table, and string readers.
+//! - [`pe`]: PE header, sections, exports, imports, IAT map, CodeView PDB GUID/path, `.pdata` `RUNTIME_FUNCTION` table, string readers, and memory-dump (virtual layout) / rebased loading.
 //! - [`sym`]: PDB symbol + `file:line` resolver (with `rustc-demangle` and PE export fallback).
-//! - [`disasm`]: `.pdata`-bounded x64/x86 disassembly via `iced-x86` with string, symbol, and IAT import annotations.
+//! - [`db`] / [`index`]: persistent SHA-256-keyed SQLite index (functions, thunks, xrefs, strings, immediates, imports/exports, PDB symbols, RTTI/vtables) plus the user overlay.
+//! - [`query`], [`struct_access`], [`data`], [`overlay`]: budget-bounded queries, struct-layout recovery, typed data reads, annotations and user structs.
+//! - [`rtti`] / [`msvc`]: MSVC x64 RTTI scanning and type-name demangling.
+//! - [`disasm`]: function-bounded x64/x86 disassembly via `iced-x86` annotated from the index.
 //! - [`scan`]: Fast wildcard AOB byte-pattern scanner with section and function/symbol attribution.
 
+pub mod data;
+pub mod db;
 pub mod disasm;
+pub mod index;
+pub mod msvc;
+pub mod overlay;
 pub mod pe;
+pub mod query;
+pub mod rtti;
 pub mod scan;
+pub mod struct_access;
 pub mod sym;
 
+pub use data::{DataField, DataRecord, Schema};
+pub use db::{BinDb, IndexInfo, OpenOptions};
 pub use disasm::{DisasmInstruction, DisasmOptions, DisasmResult, disassemble};
-pub use pe::{ExportEntry, ImportEntry, PdbInfo, PeBinary, PeSummary, RuntimeFunction, SectionInfo};
+pub use index::IndexStats;
+pub use overlay::{Annotation, StructField, UserStruct, parse_field_spec};
+pub use pe::{ExportEntry, ImportEntry, Layout, LoadOptions, PdbInfo, PeBinary, PeSummary, RuntimeFunction, SectionInfo};
+pub use query::{Direction, FuncRow, Graph, GraphEdge, GraphNode, RttiClass, StringHit, UserSymbol, XrefHit};
 pub use scan::{AobPattern, ScanHit, scan_aob};
+pub use struct_access::{StructAccess, StructAccessOptions};
 pub use sym::{ResolvedSymbol, SymbolEntry, SymbolIndex, SymbolSource, demangle_name};
 
 /// Parse a hex (`0x...`) or decimal `u64` address/RVA string.

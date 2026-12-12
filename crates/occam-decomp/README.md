@@ -1,0 +1,55 @@
+# occam-decomp
+
+Standalone driver for Ghidra's native decompiler (`decompile.exe`). It needs no JVM, no `analyzeHeadless` and no `.gpr` project.
+
+- **Lifting.** A pure-Rust SLEIGH runtime loads the installed `x86-64.sla` and lifts instructions to the same raw p-code Ghidra's Java side would produce.
+- **Protocol.** The decompiler's stdio protocol is implemented in Rust. One process stays warm and answers every callback query: bytes, p-code, symbols, comments, types, strings and registers.
+- **Data source.** All answers come from an [`occam-bin`](../occam-bin/README.md) index.
+
+## What the decompiler sees
+
+| Query | Answered from |
+|---|---|
+| Functions | `.pdata`, leaf and thunk bounds, named by priority: user > PDB > RTTI > exports/imports. |
+| Imports | IAT slots appear as external functions. Known noreturn functions (CRT exit/abort/fastfail, `_CxxThrowException`, Rust panic and unwrap-failure helpers, and thunks to them) end control flow. |
+| Signatures | A user `--sig` becomes a locked prototype (Win64 `__fastcall` storage). `noreturn` in the signature is honored. A signature without parentheses on a data address becomes the global's type. |
+| Types | `user_structs` become decompiler structs, so field names appear as `p->field`. Unknown names used behind a pointer become opaque structs. |
+| Comments | User comments inside the function. A comment at the entry point becomes the header comment. |
+| Memory | Read-only sections are marked constant, so string and constant loads fold. |
+
+## Use
+
+```powershell
+occam bin decompile game.exe Player::Tick                         # one function
+occam bin decompile game.exe Player::Tick Enemy::Tick --json      # batch
+occam bin decompile game.exe Player::Tick --depth 2 --max-tokens 6000   # callee subgraph, budgeted
+```
+
+### Budget
+
+- `--depth N` decompiles callees breadth-first. Thunks are collapsed and imports are skipped.
+- Output stops at the `--max-chars` or `--max-tokens` budget (4 characters per token).
+  - The root is always included, and is truncated if it alone exceeds the budget.
+  - Functions that do not fit are listed as skipped.
+
+### Finding Ghidra
+
+The install is searched in this order:
+
+1. `--ghidra-dir`
+2. `GHIDRA_INSTALL_DIR`
+3. `%USERPROFILE%\tools\ghidra` or `ghidra_*`
+4. `PATH` (a `decompile.exe` or `ghidraRun`)
+
+Without a Ghidra install, `decompile` fails with that search list. It never falls back to `analyzeHeadless`.
+
+## Crate layout
+
+- `sla`, `sleigh`: the `.sla` v4 loader and SLEIGH runtime (constructor matching, context, operand evaluation, p-code templates).
+- `process`: the `decompile.exe` protocol and query answers.
+- `packed`, `ids`: Ghidra's packed binary encoding and its element and attribute ids.
+- `markup`: renders the decompiler's token markup to C text.
+- `types`: C types, signature parsing, and Win64 parameter storage.
+- `program`, `bin_program`: the `Program` trait and its `occam-bin` implementation, plus `decompile_set`.
+
+Part of the [occam](../../README.md) workspace. MIT licensed.

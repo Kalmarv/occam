@@ -29,6 +29,7 @@ occam-fault.workspace = true
 occam-spv.workspace = true
 occam-mem.workspace = true
 occam-bin.workspace = true
+occam-decomp.workspace = true
 occam-dump.workspace = true
 occam-profile.workspace = true
 occam-nsys.workspace = true

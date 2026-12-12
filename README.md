@@ -28,7 +28,7 @@ flowchart LR
     CLI --> PMU["occam-pmu / occam-gpu<br/>Hardware PMU & Telemetry"]
     CLI --> VK["occam-fault / occam-vk-*<br/>Fault-Guard, Aftermath & Frame-Dump"]
     CLI --> SPV["occam-spv<br/>SPIR-V Census & SASS"]
-    CLI --> SYS["occam-bin / dump / profile / mem<br/>PE/PDB, Crashes, CPU & VidMm"]
+    CLI --> SYS["occam-bin / decomp / dump / profile / mem<br/>PE/PDB/RE index, Decompiler, Crashes, CPU & VidMm"]
     CLI --> D3D["occam-d3d-*<br/>D3D11/12 Capture, Trace & Replay"]
 
     TL --> HW0["CUPTI QPC · ETW Flows · WAL Flush"]
@@ -87,7 +87,10 @@ occam spv census .\shaders\                              # opcode census & spill
 occam spv stats .\shader.spv --sass                      # regs/LMEM/SMEM/SASS + compile ms
 occam spv vram-scan .\shaders\                           # per-shader VRAM & host-heap delta
 occam bin sym app.exe 0x14002a310 --pdb app.pdb          # PDB + file:line + rustc-demangle
-occam bin disasm app.exe MyHotFunc                       # .pdata-bounded x64 disasm
+occam bin disasm app.exe MyHotFunc                       # index-annotated x64 disasm
+occam bin xrefs game.exe "failed to load"                # who references a string / symbol / address
+occam bin struct-access game.exe Player::Tick --depth 2  # struct layout from [rcx+off] accesses
+occam bin decompile game.exe Player::Tick --depth 1 --max-tokens 4000  # Ghidra decompile.exe, no JVM
 occam dump stacks 12345 --lines                          # live ~*k stacks, zero debugger attach
 occam profile --pid 12345 --duration 5 --folded out.folded
 occam mem inspect --at-s 30,90 -- myapp.exe              # timed Win32 + D3DKMT VRAM snapshots
@@ -108,7 +111,7 @@ occam nsys trace.sqlite --json                           # Nsight Systems SQLite
 | `occam fault-watch`<br>`occam fault` | [`occam-fault`](crates/occam-fault/README.md), [`occam-vk-layer`](crates/occam-vk-layer/README.md) | No | Yes | Bounded Vulkan fault-guard (`VK_NV_device_diagnostic_checkpoints`, `VK_EXT_device_fault`, live BDA/sparse ring, OOM reports, native Aftermath capture & `.nv-gpudmp` `decode`). |
 | `occam vk` | [`occam-vk-*`](crates/occam-vk-store/README.md) | No | SQL/JSON | Vulkan SQLite/BLAKE3 capture/inspect/address/replay/verify, plus zero-bloat single-frame `frame-dump` (per-pass stats, NaN/Inf, pixel history, PNGs) and `frame-summary`. |
 | `occam spv` | [`occam-spv`](crates/occam-spv/README.md) | No | Yes | SPIR-V static `census`, live GPU `stats` (registers/LMEM/stack/SMEM/SASS + compile ms), and `vram-scan`. |
-| `occam bin` | [`occam-bin`](crates/occam-bin/README.md) | No | Yes | Pure-Rust PDB/export `sym` (`file:line`, `rustc-demangle`), `.pdata`-bounded x64 `disasm`, `pe` inspection, and wildcard AOB `scan`. |
+| `occam bin` | [`occam-bin`](crates/occam-bin/README.md), [`occam-decomp`](crates/occam-decomp/README.md) | No | Yes | Agent-native reverse engineering over a persistent SHA-256-keyed SQLite index (functions/thunks, xrefs, strings, constants, imports/exports, PDB, MSVC RTTI/vtables; memory dumps and rebased images): `index`, `xrefs`, `strings`, `rtti`, `const`, `graph`, `path`, `struct-access`, `data`, `disasm`, `sql`, a persistent `annotate`/`rename`/`struct` overlay, and `decompile` through Ghidra's native `decompile.exe` (no JVM/project). Plus PDB `sym`, `pe` and AOB `scan`. |
 | `occam dump`<br>`occam crash` | [`occam-dump`](crates/occam-dump/README.md) | No | Yes | `.dmp` `inspect`, out-of-process `snapshot` (`0x21004`), live `stacks`, and second-chance exception `catch`. |
 | `occam profile` | [`occam-profile`](crates/occam-profile/README.md) | No | Yes | Non-admin Windows CPU sampling (`QueryThreadCycleTime` + `StackWalkEx` + PDB), folded stacks, `--module`, `--raw-rva`. |
 | `occam mem` | [`occam-mem`](crates/occam-mem/README.md) | `map`/`peek`/`inspect`: No<br>ETW `trace`/`flight`: Yes | Yes | Zero-suspend `map`/`peek`/`inspect` (`--at-s`, `--follow-child`), D3DKMT + DxgKrnl ETW `trace`/`etl`/`diff`/`timeline`/`flight`/`etw-caps`. |
@@ -156,7 +159,7 @@ cargo xtask gen           # regenerate D3D COM vtables after updating `windows`
 | **GPU PMU & Telemetry** | [`occam-pmu`](crates/occam-pmu/README.md), [`occam-gpu`](crates/occam-gpu/README.md), [`occam-nsys`](crates/occam-nsys/README.md) |
 | **Vulkan Fault & Shaders** | [`occam-fault`](crates/occam-fault/README.md), [`occam-spv`](crates/occam-spv/README.md), [`occam-vk-layer`](crates/occam-vk-layer/README.md) |
 | **Vulkan Capture & Replay** | [`occam-vk-store`](crates/occam-vk-store/README.md), [`occam-vk-probe`](crates/occam-vk-probe/README.md), [`occam-vk-replay`](crates/occam-vk-replay/README.md), [`occam-vk-descriptors`](crates/occam-vk-descriptors/README.md), [`occam-vk-graphics`](crates/occam-vk-graphics/README.md), [`occam-vk-present`](crates/occam-vk-present/README.md), [`occam-vk-frame`](crates/occam-vk-frame/README.md) |
-| **Windows Systems & Crashes** | [`occam-bin`](crates/occam-bin/README.md), [`occam-dump`](crates/occam-dump/README.md), [`occam-profile`](crates/occam-profile/README.md), [`occam-mem`](crates/occam-mem/README.md) |
+| **Windows Systems & Crashes** | [`occam-bin`](crates/occam-bin/README.md), [`occam-decomp`](crates/occam-decomp/README.md), [`occam-dump`](crates/occam-dump/README.md), [`occam-profile`](crates/occam-profile/README.md), [`occam-mem`](crates/occam-mem/README.md) |
 | **Direct3D 11/12** | [`occam-d3d-cli`](crates/occam-d3d-cli/README.md), [`occam-d3d-capture`](crates/occam-d3d-capture/README.md), [`occam-d3d-hook`](crates/occam-d3d-hook/README.md), [`occam-d3d11`](crates/occam-d3d11/README.md) |
 | **Internal Shims & Codegen** (`publish = false`) | [`d3d11`](crates/occam-d3d-shims/d3d11/README.md), [`d3d12`](crates/occam-d3d-shims/d3d12/README.md), [`dxgi`](crates/occam-d3d-shims/dxgi/README.md), [`nvapi64`](crates/occam-d3d-shims/nvapi64/README.md), [`xtask`](xtask/README.md) |
 

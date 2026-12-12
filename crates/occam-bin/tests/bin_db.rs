@@ -1,0 +1,461 @@
+//! End-to-end tests of the index and its queries, on this test binary (whose marker functions
+//! below give known calls, strings, constants and struct layouts) and, for MSVC RTTI, on the
+//! system's `msvcp140.dll` (read-only).
+
+use std::hint::black_box;
+use std::path::{Path, PathBuf};
+use std::sync::Once;
+
+use occam_bin::{
+    Annotation, BinDb, Direction, Layout, LoadOptions, OpenOptions, PeBinary, StructAccessOptions,
+    parse_field_spec,
+};
+
+#[repr(C)]
+pub struct Marked {
+    pub id: u32,
+    pub speed: f32,
+    pub total: u64,
+}
+
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn occam_test_touch(p: *mut Marked) {
+    unsafe {
+        (*p).id = black_box(7);
+        (*p).speed = black_box((*p).speed * 2.0);
+        if (*p).id == 0x1234 {
+            (*p).total = 0;
+        }
+        (*p).total += black_box(1);
+    }
+}
+
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn occam_test_callee(x: u64) -> u64 {
+    black_box(x.wrapping_mul(0x5EED_1234_ABCD))
+}
+
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn occam_test_caller(x: u64) -> u64 {
+    let s: &'static str = black_box("occam-bin-test-marker-string");
+    occam_test_callee(x) + s.len() as u64
+}
+
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn occam_test_top(x: u64) -> u64 {
+    occam_test_caller(x ^ 3)
+}
+
+fn tmp() -> PathBuf {
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("occam-bin-tests")
+}
+
+fn opts(sub: &str) -> OpenOptions {
+    OpenOptions {
+        db: Some(tmp().join(sub)),
+        ..Default::default()
+    }
+}
+
+static BUILD: Once = Once::new();
+
+/// The index of this test binary, built once per run.
+fn self_db() -> BinDb {
+    BUILD.call_once(|| {
+        let _ = std::fs::remove_dir_all(tmp().join("self"));
+        let t = std::time::Instant::now();
+        BinDb::open(std::env::current_exe().unwrap(), &opts("self")).unwrap();
+        eprintln!("cold index of test binary: {:?}", t.elapsed());
+    });
+    // Keep the markers alive in the binary.
+    black_box(occam_test_top as extern "C" fn(u64) -> u64);
+    black_box(occam_test_touch as extern "C" fn(*mut Marked));
+    BinDb::open(std::env::current_exe().unwrap(), &opts("self")).unwrap()
+}
+
+fn msvcp() -> Option<PathBuf> {
+    let p = PathBuf::from(std::env::var_os("SystemRoot")?)
+        .join("System32")
+        .join("msvcp140.dll");
+    p.is_file().then_some(p)
+}
+
+#[test]
+fn indexes_functions_symbols_and_xrefs() {
+    let db = self_db();
+    assert!(db.built.is_none(), "second open must reuse the index");
+    let info = db.info().unwrap();
+    let count = |t: &str| info.counts.iter().find(|(k, _)| k == t).unwrap().1;
+    assert!(count("functions") > 1000);
+    assert!(count("xrefs") > 1000);
+    let callee = db.resolve("occam_test_callee").unwrap();
+    let caller = db.resolve("occam_test_caller").unwrap();
+    assert!(db.function_at(callee).is_some());
+    let (hits, _) = db.xrefs_to(callee, 50).unwrap();
+    assert!(
+        hits.iter()
+            .any(|h| h.func_rva == Some(caller) && h.kind == "call"),
+        "{hits:?}"
+    );
+    let (outs, _) = db.xrefs_from(caller, 50).unwrap();
+    assert!(outs.iter().any(|h| h.to_rva == callee));
+    // Name resolution: exact, `+off`, hex VA and FUN_ forms agree.
+    assert_eq!(
+        db.resolve(&format!("0x{:x}", db.va(callee))).unwrap(),
+        callee
+    );
+    assert_eq!(
+        db.resolve(&format!("FUN_{:x}", db.va(callee))).unwrap(),
+        callee
+    );
+    assert_eq!(db.resolve("occam_test_callee+0x2").unwrap(), callee + 2);
+    assert!(db.label(callee + 2).ends_with("occam_test_callee+0x2"));
+}
+
+#[test]
+fn strings_link_to_code() {
+    let db = self_db();
+    let (hits, total) = db
+        .strings(Some("occam-bin-test-marker"), false, 5, 10, 0)
+        .unwrap();
+    assert!(total >= 1, "marker string not indexed");
+    let caller = db.resolve("occam_test_caller").unwrap();
+    assert!(
+        hits.iter()
+            .any(|s| s.xrefs.iter().any(|x| x.func_rva == Some(caller))),
+        "{hits:?}"
+    );
+    let (re, _) = db
+        .strings(Some(r"^occam-bin-test-mark\w+"), true, 0, 10, 0)
+        .unwrap();
+    assert!(!re.is_empty());
+}
+
+#[test]
+fn constants_are_attributed() {
+    let db = self_db();
+    let callee = db.resolve("occam_test_callee").unwrap();
+    let (hits, _) = db.consts(0x5EED_1234_ABCD, 20).unwrap();
+    assert!(
+        hits.iter()
+            .any(|h| h.func.contains("occam_test_callee+") && h.rva > callee),
+        "{hits:?}"
+    );
+}
+
+#[test]
+fn graph_and_path() {
+    let db = self_db();
+    let top = db.resolve("occam_test_top").unwrap();
+    let caller = db.resolve("occam_test_caller").unwrap();
+    let callee = db.resolve("occam_test_callee").unwrap();
+    let g = db.graph(top, 2, Direction::Callees, true, 100).unwrap();
+    assert!(g.nodes.iter().any(|n| n.rva == callee && n.depth == 2));
+    assert!(g.edges.iter().any(|e| e.from == caller && e.to == callee));
+    let up = db.graph(callee, 1, Direction::Callers, true, 100).unwrap();
+    assert!(up.nodes.iter().any(|n| n.rva == caller));
+    let p = db.path(top, callee, 5, 10_000).unwrap().expect("path");
+    let rvas: Vec<u32> = p.iter().map(|n| n.rva).collect();
+    assert_eq!(rvas, vec![top, caller, callee]);
+}
+
+#[test]
+fn struct_access_recovers_layout() {
+    let db = self_db();
+    let f = db.resolve("occam_test_touch").unwrap();
+    let sa = db
+        .struct_access(f, &StructAccessOptions::default())
+        .unwrap();
+    let field = |off: i64| {
+        sa.fields
+            .iter()
+            .find(|x| x.field == format!("+0x{off:x}"))
+            .unwrap_or_else(|| panic!("no +0x{off:x} in {:?}", sa.fields))
+    };
+    assert_eq!(field(0).widths, vec![4]);
+    assert!(field(0).access.contains(&"store".to_string()));
+    assert!(
+        field(0).values.contains(&0x1234) || field(0).values.contains(&7),
+        "{:?}",
+        field(0)
+    );
+    assert!(field(4).ty.contains(&"float".to_string()), "{:?}", field(4));
+    assert_eq!(field(8).widths, vec![8]);
+}
+
+#[test]
+fn disasm_uses_index_names() {
+    let db = self_db();
+    let caller = db.resolve("occam_test_caller").unwrap();
+    let d = occam_bin::disassemble(&db, caller, &Default::default()).unwrap();
+    assert!(
+        d.symbol
+            .as_deref()
+            .is_some_and(|s| s.ends_with("occam_test_caller"))
+    );
+    assert!(
+        d.instructions.iter().any(|i| i
+            .annotation
+            .as_deref()
+            .is_some_and(|a| a.ends_with("occam_test_callee"))),
+        "{:#?}",
+        d.instructions
+    );
+    assert!(d.instructions.iter().any(|i| {
+        i.annotation
+            .as_deref()
+            .is_some_and(|a| a.contains("occam-bin-test-marker"))
+    }));
+}
+
+#[test]
+fn overlay_persists_across_reindex_and_wins_names() {
+    let exe = std::env::current_exe().unwrap();
+    let o = opts("overlay");
+    let _ = std::fs::remove_dir_all(tmp().join("overlay"));
+    let db = BinDb::open(&exe, &o).unwrap();
+    let callee = db.resolve("occam_test_callee").unwrap();
+    db.annotate(
+        callee,
+        &Annotation {
+            name: Some("seed_hash".into()),
+            signature: Some("ulonglong seed_hash(ulonglong x)".into()),
+            comment: Some("multiplies by a seed".into()),
+            provenance: Some("test".into()),
+            confidence: Some(0.9),
+        },
+    )
+    .unwrap();
+    db.annotate(
+        callee,
+        &Annotation {
+            comment: Some("updated".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    db.struct_add(
+        "Marked",
+        Some(16),
+        Some("test struct"),
+        None,
+        &[
+            parse_field_spec("0:u32:id").unwrap(),
+            parse_field_spec("4:float:speed").unwrap(),
+        ],
+    )
+    .unwrap();
+    db.struct_update(
+        "Marked",
+        None,
+        None,
+        None,
+        &[parse_field_spec("8:u64:total:running sum").unwrap()],
+        &[],
+    )
+    .unwrap();
+    drop(db);
+
+    let db = BinDb::open(
+        &exe,
+        &OpenOptions {
+            force: true,
+            ..o.clone()
+        },
+    )
+    .unwrap();
+    assert!(db.built.is_some());
+    assert_eq!(db.resolve("seed_hash").unwrap(), callee);
+    assert_eq!(db.label(callee), "seed_hash");
+    let u = db.user_symbol(callee).unwrap();
+    assert_eq!(
+        u.signature.as_deref(),
+        Some("ulonglong seed_hash(ulonglong x)")
+    );
+    assert_eq!(u.comment.as_deref(), Some("updated"));
+    let s = db.struct_get("Marked").unwrap().unwrap();
+    assert_eq!(s.fields.len(), 3);
+    assert_eq!(s.fields[2].comment.as_deref(), Some("running sum"));
+    // Typed data reads use user structs.
+    let sch = db.parse_schema("@Marked").unwrap();
+    assert_eq!(sch.size, 16);
+    drop(db);
+    let _ = std::fs::remove_dir_all(tmp().join("overlay"));
+}
+
+#[test]
+fn sql_is_read_only_and_bounded() {
+    let db = self_db();
+    let conn = occam_timeline::open_readonly(&db.path).unwrap();
+    let page =
+        occam_timeline::query_bounded(&conn, "SELECT rva, kind FROM functions ORDER BY rva", 5, 0)
+            .unwrap();
+    assert_eq!(page.returned, 5);
+    assert!(page.has_more);
+    assert!(occam_timeline::query_bounded(&conn, "DELETE FROM functions", 5, 0).is_err());
+}
+
+#[test]
+fn msvc_rtti_and_vtables() {
+    let Some(dll) = msvcp() else {
+        eprintln!("skipping: no msvcp140.dll");
+        return;
+    };
+    let db = BinDb::open(&dll, &opts("msvcp")).unwrap();
+    let (classes, _) = db.rtti(Some("bad_alloc"), true, true, 10).unwrap();
+    let c = classes
+        .iter()
+        .find(|c| c.name == "std::bad_alloc")
+        .expect("std::bad_alloc");
+    assert_eq!(c.mangled, ".?AVbad_alloc@std@@");
+    assert!(c.bases.iter().any(|b| b.name == "std::exception"));
+    let vt = &c.vtables[0];
+    assert!(vt.slot_count >= 2 && vt.slots.len() as u32 == vt.slot_count);
+    assert_eq!(db.label(vt.rva), "std::bad_alloc::vftable");
+    // A pointer to the vtable reads back as the vtable; its slots as functions.
+    let recs = db
+        .read_data(vt.rva, &db.parse_schema("a:ptr,b:ptr").unwrap(), 1, None)
+        .unwrap();
+    assert!(
+        recs[0].fields[0]
+            .desc
+            .as_deref()
+            .is_some_and(|d| d.starts_with("fn ")),
+        "{recs:?}"
+    );
+    assert_eq!(
+        db.describe_rva(vt.rva).as_deref(),
+        Some("vtable std::bad_alloc::vftable")
+    );
+}
+
+/// Map a PE into a memory image (raw == RVA) relocated to `new_base`, like a process dump,
+/// keeping the header's original `ImageBase`.
+fn dump_image(pe: &PeBinary, new_base: u64) -> Vec<u8> {
+    let mut img = vec![0u8; pe.size_of_image as usize];
+    let hdr = pe
+        .sections
+        .iter()
+        .map(|s| s.raw_offset)
+        .filter(|&o| o > 0)
+        .min()
+        .unwrap() as usize;
+    img[..hdr].copy_from_slice(&pe.data[..hdr]);
+    for s in &pe.sections {
+        let b = pe.section_bytes(s);
+        let n = b.len().min(img.len() - s.virtual_address as usize);
+        img[s.virtual_address as usize..s.virtual_address as usize + n].copy_from_slice(&b[..n]);
+    }
+    let delta = new_base.wrapping_sub(pe.image_base);
+    let reloc = pe
+        .sections
+        .iter()
+        .find(|s| s.name == ".reloc")
+        .expect(".reloc");
+    let r = pe.section_bytes(reloc);
+    let mut at = 0;
+    while at + 8 <= r.len() {
+        let page = u32::from_le_bytes(r[at..at + 4].try_into().unwrap()) as usize;
+        let size = u32::from_le_bytes(r[at + 4..at + 8].try_into().unwrap()) as usize;
+        if size < 8 {
+            break;
+        }
+        for e in r[at + 8..at + size].as_chunks::<2>().0 {
+            let e = u16::from_le_bytes([e[0], e[1]]);
+            if e >> 12 == 10 {
+                let o = page + (e & 0xfff) as usize;
+                let v = u64::from_le_bytes(img[o..o + 8].try_into().unwrap()).wrapping_add(delta);
+                img[o..o + 8].copy_from_slice(&v.to_le_bytes());
+            }
+        }
+        at += size;
+    }
+    img
+}
+
+fn write_dump(name: &str, src: &Path, base: u64) -> PathBuf {
+    let pe = PeBinary::load(src).unwrap();
+    let dir = tmp().join("dumps");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    std::fs::write(&path, dump_image(&pe, base)).unwrap();
+    path
+}
+
+#[test]
+fn rebased_memory_dump_loads_like_the_file() {
+    let exe = std::env::current_exe().unwrap();
+    let base = 0x7ff6_1234_0000u64;
+    let dump = write_dump("self_dump.bin", &exe, base);
+    let pe = PeBinary::load_with(&dump, &LoadOptions::default()).unwrap();
+    assert_eq!(pe.layout, Layout::Virtual);
+    assert_eq!(pe.image_base, base, "runtime base not detected");
+    let file = PeBinary::load(&exe).unwrap();
+    assert_eq!(pe.pdata.len(), file.pdata.len());
+    assert_eq!(pe.imports.len(), file.imports.len());
+
+    let dbd = BinDb::open(
+        &dump,
+        &OpenOptions {
+            pdb: Some(exe.with_extension("pdb")),
+            ..opts("dump")
+        },
+    )
+    .unwrap();
+    let callee = dbd.resolve("occam_test_callee").unwrap();
+    let caller = dbd.resolve("occam_test_caller").unwrap();
+    assert!(
+        dbd.xrefs_to(callee, 10)
+            .unwrap()
+            .0
+            .iter()
+            .any(|h| h.func_rva == Some(caller))
+    );
+    assert!(
+        dbd.strings(Some("occam-bin-test-marker"), false, 5, 5, 0)
+            .unwrap()
+            .0
+            .iter()
+            .any(|s| !s.xrefs.is_empty())
+    );
+    // Data pointers are interpreted against the runtime base: same count as the file layout.
+    let ptrs = |db: &BinDb| -> i64 {
+        db.conn
+            .query_row("SELECT count(*) FROM xrefs WHERE kind='ptr'", [], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    };
+    let dbf = self_db();
+    assert!(
+        (ptrs(&dbd) - ptrs(&dbf)).abs() * 100 <= ptrs(&dbf),
+        "ptr xrefs {} vs {}",
+        ptrs(&dbd),
+        ptrs(&dbf)
+    );
+
+    // Explicit overrides win over detection.
+    let forced = PeBinary::load_with(
+        &dump,
+        &LoadOptions {
+            layout: Some(Layout::Virtual),
+            image_base: Some(0x1_8000_0000),
+            rebased: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(forced.image_base, 0x1_8000_0000);
+
+    if let Some(dll) = msvcp() {
+        let d = write_dump("msvcp_dump.bin", &dll, 0x7ffd_5000_0000);
+        let db = BinDb::open(&d, &opts("dump")).unwrap();
+        assert_eq!(db.pe.image_base, 0x7ffd_5000_0000);
+        let (classes, _) = db.rtti(Some("bad_alloc"), true, true, 10).unwrap();
+        let c = classes.iter().find(|c| c.name == "std::bad_alloc").unwrap();
+        assert!(c.vtables[0].slot_count >= 2);
+    }
+}

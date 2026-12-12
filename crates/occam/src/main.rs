@@ -80,7 +80,7 @@ enum Action {
         #[command(subcommand)]
         command: spv_cmd::SpvCommand,
     },
-    /// Pure-Rust PE/PDB symbolization, `.pdata`-bounded x64 disassembly, PE inspection, and AOB pattern scanning.
+    /// Binary reverse engineering: persistent SQLite index (xrefs, strings, RTTI, constants, call graphs, struct access), annotations, and native Ghidra decompilation; plus PDB symbolization, PE inspection and AOB scans.
     Bin {
         #[command(subcommand)]
         command: bin_cmd::BinCommand,
