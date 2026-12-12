@@ -364,7 +364,7 @@ impl VulkanShaderProfiler {
             .context("VK_KHR_pipeline_executable_properties not enabled")?;
         let words = census::bytes_to_words(bytes)?;
         let hash = blake3::hash(bytes).to_hex().to_string();
-        let meta = census::analyze_words(&words, hash.clone(), bytes.len(), path.clone())?;
+        let meta = census::analyze_words(&words, census::sha256_hex(bytes), bytes.len(), path.clone())?;
 
         let (stage_name, stage_flag, entry_name) =
             resolve_stage_and_entry(&meta, opts.stage_override.as_deref(), opts.entry_override.as_deref())?;
@@ -475,7 +475,7 @@ impl VulkanShaderProfiler {
 
             let outcome: Result<(String, String)> = if is_spirv {
                 let words = census::bytes_to_words(&bytes)?;
-                let meta = census::analyze_words(&words, hash.clone(), bytes.len(), Some(path_str.clone()))?;
+                let meta = census::analyze_words(&words, census::sha256_hex(&bytes), bytes.len(), Some(path_str.clone()))?;
                 let (stage_name, stage_flag, entry_name) = resolve_stage_and_entry(&meta, None, None)?;
                 let (set_layouts, layout) = self.build_layout(&meta)?;
 

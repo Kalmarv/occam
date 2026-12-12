@@ -90,7 +90,12 @@ pub fn run(cmd: SpvCommand, out: &mut impl Write) -> Result<()> {
                 results.push(c);
             }
             if args.json {
-                writeln!(out, "{}", serde_json::to_string_pretty(&results)?)?;
+                let v = serde_json::json!({
+                    "schema": "occam.spv.census",
+                    "schema_version": 1,
+                    "shaders": results,
+                });
+                writeln!(out, "{}", serde_json::to_string_pretty(&v)?)?;
             } else {
                 for c in &results {
                     write!(out, "{}", census::format_census_text(c, args.top))?;
@@ -113,7 +118,8 @@ pub fn run(cmd: SpvCommand, out: &mut impl Write) -> Result<()> {
             let mut reports = Vec::with_capacity(files.len());
             for f in &files {
                 let bytes = fs::read(f).with_context(|| format!("read {}", f.display()))?;
-                let rep = profiler.inspect_spirv_bytes(&bytes, Some(f.display().to_string()), &opts)?;
+                let rep =
+                    profiler.inspect_spirv_bytes(&bytes, Some(f.display().to_string()), &opts)?;
                 reports.push(rep);
             }
             if args.json {

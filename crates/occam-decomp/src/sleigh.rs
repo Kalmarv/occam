@@ -18,7 +18,7 @@ const MAX_INSTRUCTION_LEN: usize = 16;
 const NONE: u32 = u32::MAX;
 
 /// A raw p-code varnode. `space` is a `.sla` space index (0 = const).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Varnode {
     pub space: u32,
     pub offset: u64,

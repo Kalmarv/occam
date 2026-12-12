@@ -325,6 +325,9 @@ impl PeBinary {
             by_low.entry(f.begin_rva as u16).or_default().push(f.begin_rva);
         }
         let mut votes: std::collections::HashMap<u64, u32> = std::collections::HashMap::new();
+        // Each distinct pointer votes once: a data address referenced many times (a shared
+        // panic location, an empty string) must not outvote the function pointers.
+        let mut distinct: std::collections::HashSet<u64> = std::collections::HashSet::new();
         let mut considered = 0usize;
         'outer: for sec in self.sections.iter().filter(|s| Self::is_data(s)) {
             for chunk in self.section_bytes(sec).chunks_exact(8) {
@@ -333,7 +336,7 @@ impl PeBinary {
                     continue;
                 }
                 let Some(cands) = by_low.get(&(v as u16)) else { continue };
-                if cands.len() > 4 {
+                if cands.len() > 4 || !distinct.insert(v) {
                     continue;
                 }
                 for &rva in cands {

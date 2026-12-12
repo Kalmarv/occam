@@ -24,6 +24,7 @@ occam fault-watch --out .\fault -- myapp.exe     # Bounded Vulkan GPU fault-guar
 occam spv stats .\shader.spv --sass              # SPIR-V registers, LMEM, SASS & compile ms
 occam bin disasm app.exe HotFunc                 # Index-annotated x64 disasm (names, strings, RTTI, comments)
 occam bin decompile app.exe HotFunc --depth 1    # Ghidra native decompiler fed from the SQLite RE index
+occam bin ir app.exe HotFunc --json              # Typed bit-vector SSA/CFG (docs/json-schemas.md)
 occam dump stacks 12345 --lines                  # Live ~*k all-thread stacks (no debugger attach)
 occam profile --pid 12345 --duration 5           # Non-admin Windows CPU sampling profiler
 occam mem inspect --pid 12345                    # Zero-suspend Win32 VA + D3DKMT VRAM inspection

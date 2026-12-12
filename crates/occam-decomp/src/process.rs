@@ -102,16 +102,24 @@ fn tspec_xml(sla: &Sla) -> String {
     s
 }
 
+/// The x86-64 SLEIGH lifter from a Ghidra install's `.sla` and `.pspec` (no JVM).
+pub fn x86_64_lifter(ghidra: &GhidraInstall) -> Result<Lifter> {
+    let langs = ghidra.languages_dir(PROCESSOR);
+    let sla = Sla::load(&langs.join(SLA))?;
+    let pspec = std::fs::read_to_string(langs.join(PSPEC))
+        .with_context(|| format!("read {}", langs.join(PSPEC).display()))?;
+    Ok(Lifter::new(sla, &context_defaults(&pspec)))
+}
+
 impl Decompiler {
     /// Start `decompile.exe` and register an x86-64 Windows program.
     pub fn start(ghidra: &GhidraInstall) -> Result<Self> {
         let langs = ghidra.languages_dir(PROCESSOR);
-        let sla = Sla::load(&langs.join(SLA))?;
         let pspec = std::fs::read_to_string(langs.join(PSPEC))
             .with_context(|| format!("read {}", langs.join(PSPEC).display()))?;
         let cspec = std::fs::read_to_string(langs.join(CSPEC))
             .with_context(|| format!("read {}", langs.join(CSPEC).display()))?;
-        let lifter = Lifter::new(sla, &context_defaults(&pspec));
+        let lifter = x86_64_lifter(ghidra)?;
         let tspec = tspec_xml(&lifter.sla);
         let ram = lifter.sla.default_space;
         let register = lifter

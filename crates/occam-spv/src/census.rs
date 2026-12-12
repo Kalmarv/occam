@@ -53,7 +53,8 @@ pub struct OpcodeCount {
 pub struct SpirvCensus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    pub blake3: String,
+    /// SHA-256 of the module bytes.
+    pub sha256: String,
     pub size_bytes: usize,
     pub word_count: usize,
     pub instruction_count: u32,
@@ -97,13 +98,20 @@ pub fn bytes_to_words(bytes: &[u8]) -> Result<Vec<u32>> {
 
 pub fn analyze_bytes(bytes: &[u8], path: Option<String>) -> Result<SpirvCensus> {
     let words = bytes_to_words(bytes)?;
-    let hash = blake3::hash(bytes).to_hex().to_string();
-    analyze_words(&words, hash, bytes.len(), path)
+    analyze_words(&words, sha256_hex(bytes), bytes.len(), path)
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 pub fn analyze_words(
     words: &[u32],
-    blake3_hex: String,
+    sha256_hex: String,
     size_bytes: usize,
     path: Option<String>,
 ) -> Result<SpirvCensus> {
@@ -273,7 +281,7 @@ pub fn analyze_words(
 
     Ok(SpirvCensus {
         path,
-        blake3: blake3_hex,
+        sha256: sha256_hex,
         size_bytes,
         word_count: words.len(),
         instruction_count,
@@ -301,9 +309,9 @@ pub fn format_census_text(c: &SpirvCensus, top_opcodes: usize) -> String {
         .collect();
     let _ = writeln!(
         out,
-        "SPV CENSUS | {} | blake3={}.. | SPIR-V {}.{} | {}B ({} words, {} insts)",
+        "SPV CENSUS | {} | sha256={}.. | SPIR-V {}.{} | {}B ({} words, {} insts)",
         label,
-        &c.blake3[..c.blake3.len().min(12)],
+        &c.sha256[..c.sha256.len().min(12)],
         c.version_major,
         c.version_minor,
         c.size_bytes,

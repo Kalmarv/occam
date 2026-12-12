@@ -32,6 +32,17 @@ occam bin decompile game.exe Player::Tick --depth 2 --max-tokens 6000   # callee
   - The root is always included, and is truncated if it alone exceeds the budget.
   - Functions that do not fit are listed as skipped.
 
+### Typed SSA for SMT tools
+
+`occam bin ir game.exe Player::Tick --json` exports one function as typed bit-vector SSA over its CFG, from the same p-code. It needs only `x86-64.sla` from the Ghidra install; no decompiler process is started.
+
+- **Locations.** Registers become SSA locations; partial accesses are `extract`/`insert`. Memory is one array value threaded through loads, stores and calls.
+- **Control flow.** Blocks carry explicit terminators, phis, back-edge tags and natural loops. `cmovcc` becomes `select`.
+- **Calls.** Calls are resolved to direct, import or vtable-slot targets, and follow an explicit Win64 clobber model.
+- **Unsupported.** Float ops, SLEIGH userops, indirect calls and jumps, and undecodable bytes become explicit opaque nodes listed with their address and instruction.
+
+The schema is in [docs/json-schemas.md](../../docs/json-schemas.md).
+
 ### Finding Ghidra
 
 The install is searched in this order:
@@ -51,5 +62,6 @@ Without a Ghidra install, `decompile` fails with that search list. It never fall
 - `markup`: renders the decompiler's token markup to C text.
 - `types`: C types, signature parsing, and Win64 parameter storage.
 - `program`, `bin_program`: the `Program` trait and its `occam-bin` implementation, plus `decompile_set`.
+- `ir`: the typed SSA/CFG exporter behind `occam bin ir`.
 
 Part of the [occam](../../README.md) workspace. MIT licensed.

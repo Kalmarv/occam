@@ -31,6 +31,17 @@ pub extern "C" fn occam_test_touch(p: *mut Marked) {
     }
 }
 
+/// Stores the pointer and passes it on: both make a shallow walk incomplete.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn occam_test_escape(p: *mut Marked, sink: *mut *mut Marked) {
+    unsafe {
+        (*p).id = black_box(1);
+        *sink = p;
+    }
+    occam_test_touch(p);
+}
+
 #[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn occam_test_callee(x: u64) -> u64 {
@@ -74,6 +85,7 @@ fn self_db() -> BinDb {
     // Keep the markers alive in the binary.
     black_box(occam_test_top as extern "C" fn(u64) -> u64);
     black_box(occam_test_touch as extern "C" fn(*mut Marked));
+    black_box(occam_test_escape as extern "C" fn(*mut Marked, *mut *mut Marked));
     BinDb::open(std::env::current_exe().unwrap(), &opts("self")).unwrap()
 }
 
@@ -185,6 +197,53 @@ fn struct_access_recovers_layout() {
     );
     assert!(field(4).ty.contains(&"float".to_string()), "{:?}", field(4));
     assert_eq!(field(8).widths, vec![8]);
+}
+
+#[test]
+fn struct_access_reports_escapes() {
+    let db = self_db();
+    let f = db.resolve("occam_test_escape").unwrap();
+    let shallow = db
+        .struct_access(
+            f,
+            &StructAccessOptions {
+                depth: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(!shallow.complete);
+    let kinds: Vec<&str> = shallow.escapes.iter().map(|e| e.kind.as_str()).collect();
+    assert!(kinds.contains(&"stored"), "{:?}", shallow.escapes);
+    let call = shallow
+        .escapes
+        .iter()
+        .find(|e| {
+            matches!(e.kind.as_str(), "call_not_followed" | "tail_jump")
+                && e.target.as_deref().is_some_and(|t| t.ends_with("occam_test_touch"))
+        })
+        .unwrap_or_else(|| panic!("no call escape in {:?}", shallow.escapes));
+    assert_eq!(call.field, "+0x0");
+    // Following the call walks the callee; the stored pointer still escapes.
+    let deep = db
+        .struct_access(f, &StructAccessOptions::default())
+        .unwrap();
+    assert!(
+        deep.functions.iter().any(|n| n.ends_with("occam_test_touch")),
+        "{:?}",
+        deep.functions
+    );
+    let own = |e: &&occam_bin::Escape| e.func.contains("occam_test_escape+");
+    assert!(
+        deep.escapes
+            .iter()
+            .filter(own)
+            .all(|e| e.kind != "call_not_followed" || e.target.as_deref().is_some_and(|t| !t.ends_with("occam_test_touch"))),
+        "{:?}",
+        deep.escapes
+    );
+    assert!(deep.escapes.iter().filter(own).any(|e| e.kind == "stored"));
+    assert!(!deep.complete);
 }
 
 #[test]

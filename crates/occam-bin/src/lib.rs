@@ -22,14 +22,14 @@ pub mod struct_access;
 pub mod sym;
 
 pub use data::{DataField, DataRecord, Schema};
-pub use db::{BinDb, IndexInfo, OpenOptions};
+pub use db::{BinDb, BinaryMeta, IndexInfo, OpenOptions};
 pub use disasm::{DisasmInstruction, DisasmOptions, DisasmResult, disassemble};
 pub use index::IndexStats;
 pub use overlay::{Annotation, StructField, UserStruct, parse_field_spec};
 pub use pe::{ExportEntry, ImportEntry, Layout, LoadOptions, PdbInfo, PeBinary, PeSummary, RuntimeFunction, SectionInfo};
 pub use query::{Direction, FuncRow, Graph, GraphEdge, GraphNode, RttiClass, StringHit, UserSymbol, XrefHit};
 pub use scan::{AobPattern, ScanHit, scan_aob};
-pub use struct_access::{StructAccess, StructAccessOptions};
+pub use struct_access::{Escape, StructAccess, StructAccessOptions};
 pub use sym::{ResolvedSymbol, SymbolEntry, SymbolIndex, SymbolSource, demangle_name};
 
 /// Parse a hex (`0x...`) or decimal `u64` address/RVA string.

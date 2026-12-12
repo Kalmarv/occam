@@ -14,10 +14,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::index::{self, IndexStats};
-use crate::pe::{LoadOptions, PeBinary};
+use crate::pe::{Layout, LoadOptions, PeBinary};
 
 /// Bump when the index schema or its contents change; older databases are rebuilt.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// Name priority (lower wins): user overlay, PDB, RTTI/vtable, exports, imports, thunks.
 pub const PRIO_PDB: i64 = 1;
@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS vtable_slots(vtable_rva INTEGER NOT NULL, slot INTEGE
 "#;
 
 pub(crate) const INDEX_INDEXES: &str = r#"
+CREATE INDEX IF NOT EXISTS ranges_func ON ranges(func_rva);
 CREATE INDEX IF NOT EXISTS symbols_rva ON symbols(rva, prio);
 CREATE INDEX IF NOT EXISTS symbols_name ON symbols(name);
 CREATE INDEX IF NOT EXISTS xrefs_to ON xrefs(to_rva);
@@ -87,6 +88,18 @@ pub struct BinDb {
     pub sha256: String,
     /// Set when this open built the index.
     pub built: Option<IndexStats>,
+}
+
+/// Identity of the analyzed binary, carried by every versioned `--json` report.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BinaryMeta {
+    pub path: String,
+    /// SHA-256 of the file's bytes (the index key).
+    pub sha256: String,
+    pub size: u64,
+    /// Base used for every `va` in the report.
+    pub image_base: u64,
+    pub layout: Layout,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -157,6 +170,16 @@ impl BinDb {
     pub fn open(binary: impl AsRef<Path>, opts: &OpenOptions) -> Result<Self> {
         let pe = PeBinary::load_with(binary.as_ref(), &opts.load)?;
         Self::open_loaded(pe, opts)
+    }
+
+    pub fn binary_meta(&self) -> BinaryMeta {
+        BinaryMeta {
+            path: self.pe.path.display().to_string(),
+            sha256: self.sha256.clone(),
+            size: self.pe.data.len() as u64,
+            image_base: self.pe.image_base,
+            layout: self.pe.layout,
+        }
     }
 
     pub fn open_loaded(pe: PeBinary, opts: &OpenOptions) -> Result<Self> {

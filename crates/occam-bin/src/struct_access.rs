@@ -41,7 +41,12 @@ impl Default for StructAccessOptions {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Access {
     pub rva: u32,
+    pub va: u64,
+    /// `name+0xoff` of the instruction.
     pub func: String,
+    /// Enclosing function name and RVA.
+    pub func_name: String,
+    pub func_rva: u32,
     /// `+0x10` on the root pointer, `[+0x40]+0x10` through a loaded pointer field.
     pub field: String,
     pub offset: i64,
@@ -72,14 +77,43 @@ pub struct FieldSummary {
     pub first_rva: u32,
 }
 
+/// A place where the tracked pointer leaves the analysis, so accesses through it there are not
+/// in the report.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Escape {
+    pub rva: u32,
+    pub va: u64,
+    pub func: String,
+    /// `call_not_followed` (depth limit or non-function target), `indirect_call`, `tail_jump`,
+    /// `stored` (pointer written to non-stack memory), `indexed_access` (`[ptr+idx*s+d]`),
+    /// `function_limit` (the walk stopped at `max_functions`).
+    pub kind: String,
+    /// Register holding the pointer, and the tracked field path (`+0x0`, `[+0x40]+0x8`).
+    pub reg: String,
+    pub field: String,
+    pub insn: String,
+    /// Where a call or jump goes, when it names a function or import slot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_rva: Option<u32>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StructAccess {
     pub root: String,
+    pub root_rva: u32,
     pub reg: String,
+    pub depth: u32,
+    pub deref: u32,
     pub functions: Vec<String>,
     pub fields: Vec<FieldSummary>,
     pub accesses: Vec<Access>,
     pub total_accesses: usize,
+    pub escapes: Vec<Escape>,
+    /// No escapes: every access through the pointer in the walked functions is listed in
+    /// `fields` (and in `accesses` when `accesses.len() == total_accesses`).
+    pub complete: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -93,6 +127,10 @@ fn path_label(path: &[i64]) -> String {
     path.iter()
         .map(|o| format!("[{}]", signed_hex(*o)))
         .collect()
+}
+
+fn alias_label(a: &Alias) -> String {
+    format!("{}{}", path_label(&a.path), signed_hex(a.bias))
 }
 
 fn signed_hex(v: i64) -> String {
@@ -155,6 +193,7 @@ struct Walker<'a> {
     visited: HashSet<(u32, Register, Alias)>,
     functions: Vec<String>,
     accesses: Vec<Access>,
+    escapes: Vec<Escape>,
 }
 
 impl BinDb {
@@ -179,6 +218,7 @@ impl BinDb {
             visited: HashSet::new(),
             functions: Vec::new(),
             accesses: Vec::new(),
+            escapes: Vec::new(),
         };
         w.walk(
             entry,
@@ -252,11 +292,16 @@ impl BinDb {
         accesses.truncate(opts.max_accesses);
         Ok(StructAccess {
             root: self.func_label(entry),
+            root_rva: entry,
             reg: opts.reg.to_ascii_lowercase(),
+            depth: opts.depth,
+            deref: opts.deref,
             functions: w.functions,
             fields,
             accesses,
             total_accesses: total,
+            complete: w.escapes.is_empty(),
+            escapes: w.escapes,
         })
     }
 }
@@ -283,12 +328,25 @@ fn parse_path(field: &str) -> Vec<i64> {
 
 impl Walker<'_> {
     fn walk(&mut self, func: u32, reg: Register, alias: Alias, level: u32) {
-        if self.functions.len() >= self.opts.max_functions
-            || !self.visited.insert((func, reg, alias.clone()))
-        {
+        if self.visited.contains(&(func, reg, alias.clone())) {
             return;
         }
         let fname = self.db.func_label(func);
+        if self.functions.len() >= self.opts.max_functions && !self.functions.contains(&fname) {
+            self.escapes.push(Escape {
+                rva: func,
+                va: self.db.pe.image_base + func as u64,
+                func: fname,
+                kind: "function_limit".into(),
+                reg: format!("{reg:?}").to_ascii_lowercase(),
+                field: alias_label(&alias),
+                insn: String::new(),
+                target: None,
+                target_rva: None,
+            });
+            return;
+        }
+        self.visited.insert((func, reg, alias.clone()));
         if !self.functions.contains(&fname) {
             self.functions.push(fname.clone());
         }
@@ -297,6 +355,7 @@ impl Walker<'_> {
             ranges.push((func, func + 0x400));
         }
         let mut calls: Vec<(u32, Register, Alias)> = Vec::new();
+        let all_ranges = ranges.clone();
         for (begin, end) in ranges {
             let mut aliases: HashMap<Register, Alias> = HashMap::new();
             // Spilled copies in stack slots (`mov [rsp+0x20], rcx` ... `mov rax, [rsp+0x20]`).
@@ -322,6 +381,7 @@ impl Walker<'_> {
                     &ins,
                     rva,
                     &fname,
+                    &all_ranges,
                     &mut aliases,
                     &mut slots,
                     &mut calls,
@@ -358,17 +418,17 @@ impl Walker<'_> {
                 ins.memory_size().size() as u32,
             )
         };
+        let func_rva = self
+            .db
+            .function_containing(rva)
+            .map(|f| f.rva)
+            .unwrap_or(rva);
         self.accesses.push(Access {
             rva,
-            func: format!(
-                "{fname}+0x{:x}",
-                rva.saturating_sub(
-                    self.db
-                        .function_containing(rva)
-                        .map(|f| f.rva)
-                        .unwrap_or(rva)
-                )
-            ),
+            va: self.db.pe.image_base + rva as u64,
+            func: format!("{fname}+0x{:x}", rva.saturating_sub(func_rva)),
+            func_name: fname.to_string(),
+            func_rva,
             field: format!(
                 "{}{}",
                 path_label(&field_path),
@@ -385,11 +445,54 @@ impl Walker<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn escape(
+        &mut self,
+        ins: &Instruction,
+        rva: u32,
+        fname: &str,
+        kind: &str,
+        reg: Register,
+        a: &Alias,
+    ) {
+        let mut text = String::new();
+        self.fmt.format(ins, &mut text);
+        let func_rva = self
+            .db
+            .function_containing(rva)
+            .map(|f| f.rva)
+            .unwrap_or(rva);
+        let target_rva = match ins.op0_kind() {
+            OpKind::NearBranch64 | OpKind::NearBranch32 => self
+                .db
+                .pe
+                .ptr_to_rva(ins.near_branch_target())
+                .map(|t| self.db.thunk_final(t)),
+            OpKind::Memory if ins.is_ip_rel_memory_operand() => {
+                self.db.pe.ptr_to_rva(ins.ip_rel_memory_address())
+            }
+            _ => None,
+        }
+        .filter(|_| ins.flow_control() != FlowControl::Next);
+        self.escapes.push(Escape {
+            rva,
+            va: self.db.pe.image_base + rva as u64,
+            func: format!("{fname}+0x{:x}", rva.saturating_sub(func_rva)),
+            kind: kind.to_string(),
+            reg: format!("{reg:?}").to_ascii_lowercase(),
+            field: alias_label(a),
+            insn: text,
+            target: target_rva.map(|t| self.db.label(t)),
+            target_rva,
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn step(
         &mut self,
         ins: &Instruction,
         rva: u32,
         fname: &str,
+        ranges: &[(u32, u32)],
         aliases: &mut HashMap<Register, Alias>,
         slots: &mut HashMap<(Register, i64), Alias>,
         calls: &mut Vec<(u32, Register, Alias)>,
@@ -400,11 +503,41 @@ impl Walker<'_> {
         let mut loaded: Option<(Register, Alias)> = None;
         let mem_base = ins.memory_base().full_register();
         let has_mem = (0..ins.op_count()).any(|i| ins.op_kind(i) == OpKind::Memory);
-        if has_mem
+        let spill_slot = has_mem
             && ins.memory_index() == Register::None
             && matches!(mem_base, Register::RSP | Register::RBP)
-            && !aliases.contains_key(&mem_base)
-        {
+            && !aliases.contains_key(&mem_base);
+        // The pointer written anywhere but a spill slot (`mov [rsp+0x20], rcx`) leaves the walk.
+        let writes_mem = has_mem
+            && self.factory.info(ins).used_memory().iter().any(|m| {
+                matches!(
+                    m.access(),
+                    OpAccess::Write
+                        | OpAccess::ReadWrite
+                        | OpAccess::CondWrite
+                        | OpAccess::ReadCondWrite
+                )
+            });
+        let stores_ptr = (writes_mem && !spill_slot) || ins.mnemonic() == Mnemonic::Push;
+        if stores_ptr {
+            for i in 0..ins.op_count() {
+                if ins.op_kind(i) == OpKind::Register && ins.op_register(i).size() == 8 {
+                    let r = ins.op_register(i);
+                    if let Some(a) = aliases.get(&r).cloned() {
+                        self.escape(ins, rva, fname, "stored", r, &a);
+                    }
+                }
+            }
+        }
+        // `[ptr+idx*s+d]`: the offset is not a constant.
+        if has_mem && ins.memory_index() != Register::None {
+            for r in [mem_base, ins.memory_index().full_register()] {
+                if let Some(a) = aliases.get(&r).cloned() {
+                    self.escape(ins, rva, fname, "indexed_access", r, &a);
+                }
+            }
+        }
+        if spill_slot {
             let key = (mem_base, ins.memory_displacement64() as i64);
             let is_mov = ins.mnemonic() == Mnemonic::Mov && ins.op_count() == 2;
             if is_mov && ins.op0_kind() == OpKind::Memory && ins.op1_kind() == OpKind::Register {
@@ -488,19 +621,45 @@ impl Walker<'_> {
             }
         }
         // 2. Register copies and kills.
-        if fc == FlowControl::Call || fc == FlowControl::IndirectCall {
-            if fc == FlowControl::Call && level < self.opts.depth {
-                if let Some(t) = self.db.pe.ptr_to_rva(ins.near_branch_target()) {
-                    let t = self.db.thunk_final(t);
-                    if self.db.function_at(t).is_some() {
-                        for r in ARG_REGS {
-                            if let Some(a) = aliases.get(&r) {
-                                if a.bias == 0 {
-                                    calls.push((t, r, a.clone()));
-                                }
-                            }
-                        }
+        let direct_target = || {
+            self.db
+                .pe
+                .ptr_to_rva(ins.near_branch_target())
+                .map(|t| self.db.thunk_final(t))
+                .filter(|t| self.db.function_at(*t).is_some())
+        };
+        if fc == FlowControl::UnconditionalBranch || fc == FlowControl::IndirectBranch {
+            // A tail jump hands the pointer to another function without a call.
+            let leaves = if fc == FlowControl::UnconditionalBranch {
+                let t = self.db.pe.ptr_to_rva(ins.near_branch_target());
+                t.is_some_and(|t| !ranges.iter().any(|&(b, e)| t >= b && t < e))
+            } else {
+                ins.op0_kind() == OpKind::Memory && ins.memory_base() == Register::RIP
+            };
+            if leaves {
+                for r in ARG_REGS {
+                    if let Some(a) = aliases.get(&r).cloned() {
+                        self.escape(ins, rva, fname, "tail_jump", r, &a);
                     }
+                }
+            }
+        }
+        if fc == FlowControl::Call || fc == FlowControl::IndirectCall {
+            let target = if fc == FlowControl::Call {
+                direct_target()
+            } else {
+                None
+            };
+            for r in ARG_REGS {
+                let Some(a) = aliases.get(&r).cloned() else {
+                    continue;
+                };
+                match target {
+                    Some(t) if level < self.opts.depth && a.bias == 0 => calls.push((t, r, a)),
+                    _ if fc == FlowControl::IndirectCall => {
+                        self.escape(ins, rva, fname, "indirect_call", r, &a)
+                    }
+                    _ => self.escape(ins, rva, fname, "call_not_followed", r, &a),
                 }
             }
             for r in VOLATILE {

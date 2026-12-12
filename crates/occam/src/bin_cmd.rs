@@ -1,6 +1,6 @@
 //! `occam bin` CLI: binary reverse engineering over a persistent SQLite index (`index`, `xrefs`,
 //! `strings`, `rtti`, `const`, `graph`, `path`, `struct-access`, `data`, `disasm`, `decompile`,
-//! `annotate`, `rename`, `struct`, `sql`) plus index-free `sym`, `pe` and `scan`.
+//! `ir`, `annotate`, `rename`, `struct`, `sql`) plus index-free `sym`, `pe` and `scan`.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -295,6 +295,24 @@ pub enum BinCommand {
         #[arg(long)]
         json: bool,
     },
+    /// A function as typed bit-vector SSA over its CFG, from Ghidra's SLEIGH p-code (no JVM), for SMT and Verus tools (`docs/json-schemas.md`).
+    Ir {
+        #[command(flatten)]
+        db: DbArgs,
+        /// Function: RVA/VA or symbol.
+        target: String,
+        /// Fail beyond this many reachable instructions.
+        #[arg(long, default_value_t = 50_000)]
+        max_insns: usize,
+        /// Keep pure values nothing uses (flag computations etc.).
+        #[arg(long)]
+        keep_dead: bool,
+        /// Ghidra install root holding `x86-64.sla` (else GHIDRA_INSTALL_DIR, %USERPROFILE%\tools\ghidra*, PATH).
+        #[arg(long)]
+        ghidra_dir: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Record a name, C signature and/or comment at an address (persisted in the index's overlay).
     Annotate {
         #[command(flatten)]
@@ -411,6 +429,19 @@ pub enum BinCommand {
     },
 }
 
+/// A versioned report (`docs/json-schemas.md`): `schema`, `schema_version` and `binary` lead,
+/// followed by the payload's fields.
+fn report(db: &BinDb, schema: &str, version: u32, body: serde_json::Value) -> serde_json::Value {
+    let mut m = serde_json::Map::new();
+    m.insert("schema".into(), json!(format!("occam.bin.{schema}")));
+    m.insert("schema_version".into(), json!(version));
+    m.insert("binary".into(), json!(db.binary_meta()));
+    if let serde_json::Value::Object(o) = body {
+        m.extend(o);
+    }
+    serde_json::Value::Object(m)
+}
+
 fn json_out(out: &mut impl Write, v: &impl serde::Serialize) -> Result<()> {
     writeln!(out, "{}", serde_json::to_string_pretty(v)?)?;
     Ok(())
@@ -452,7 +483,12 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             if json {
                 return json_out(
                     out,
-                    &json!({ "info": info, "ms": t.elapsed().as_secs_f64() * 1e3 }),
+                    &report(
+                        &db,
+                        "index",
+                        1,
+                        json!({ "info": info, "ms": t.elapsed().as_secs_f64() * 1e3 }),
+                    ),
                 );
             }
             writeln!(
@@ -521,9 +557,37 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                         db.xrefs_to(rva, limit)?
                     };
                     if json {
+                        // Distinct functions holding the listed references (code refs only).
+                        let mut callers: Vec<(String, u32)> = hits
+                            .iter()
+                            .filter_map(|h| h.func_rva)
+                            .collect::<std::collections::BTreeSet<_>>()
+                            .into_iter()
+                            .map(|f| (db.func_label(f), f))
+                            .collect();
+                        callers.sort();
+                        let callers: Vec<_> = callers
+                            .into_iter()
+                            .map(|(name, rva)| json!({ "name": name, "rva": rva, "va": db.pe.image_base + rva as u64 }))
+                            .collect();
                         return json_out(
                             out,
-                            &json!({ "target": db.label(rva), "rva": rva, "direction": if from { "from" } else { "to" }, "total": total, "xrefs": hits }),
+                            &report(
+                                &db,
+                                "xrefs",
+                                1,
+                                json!({
+                                    "target_kind": "address",
+                                    "target": db.label(rva),
+                                    "rva": rva,
+                                    "va": db.pe.image_base + rva as u64,
+                                    "direction": if from { "from" } else { "to" },
+                                    "total": total,
+                                    "complete": hits.len() == total,
+                                    "xrefs": hits,
+                                    "functions": callers,
+                                }),
+                            ),
                         );
                     }
                     writeln!(
@@ -552,7 +616,12 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     if json {
                         return json_out(
                             out,
-                            &json!({ "string": target, "total_strings": total, "strings": strs }),
+                            &report(
+                                &db,
+                                "xrefs",
+                                1,
+                                json!({ "target_kind": "string", "string": target, "total_strings": total, "strings": strs }),
+                            ),
                         );
                     }
                     for s in &strs {
@@ -779,7 +848,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             };
             let sa = db.struct_access(rva, &opts)?;
             if json {
-                return json_out(out, &sa);
+                return json_out(out, &report(&db, "struct-access", 1, json!(sa)));
             }
             writeln!(
                 out,
@@ -818,6 +887,46 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     a.rva, a.field, a.access, a.insn, a.func
                 )?;
             }
+            if !sa.complete {
+                writeln!(
+                    out,
+                    "  INCOMPLETE: the pointer escapes at {} sites",
+                    sa.escapes.len()
+                )?;
+                for e in sa.escapes.iter().take(limit) {
+                    writeln!(
+                        out,
+                        "    0x{:08x} {:<18} {:<17} {} {}  ({})",
+                        e.rva, e.field, e.kind, e.reg, e.insn, e.func
+                    )?;
+                }
+                more(out, sa.escapes.len().min(limit), sa.escapes.len())?;
+            }
+        }
+        BinCommand::Ir {
+            db,
+            target,
+            max_insns,
+            keep_dead,
+            ghidra_dir,
+            json,
+        } => {
+            let db = db.open(false)?;
+            if !db.pe.is_64 {
+                bail!("ir supports x86-64 binaries only");
+            }
+            let rva = db.resolve(&target)?;
+            let g = GhidraInstall::discover(ghidra_dir.as_deref())?;
+            let lifter = occam_decomp::x86_64_lifter(&g)?;
+            let opts = occam_decomp::ir::IrOptions {
+                max_insns,
+                keep_dead,
+            };
+            let f = occam_decomp::ir::lift_indexed(&lifter, &db, rva, &opts)?;
+            if json {
+                return json_out(out, &report(&db, "ir", f.schema_version, json!(f)));
+            }
+            write!(out, "{}", occam_decomp::ir::to_text(&f))?;
         }
         BinCommand::Data {
             db,
@@ -1126,6 +1235,11 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
         } => {
             let opened = db.open(false)?;
             let store = opened.path.clone();
+            if json {
+                let conn = occam_timeline::open_readonly(&store)?;
+                let page = occam_timeline::query_bounded(&conn, &query, limit.max(1), offset)?;
+                return json_out(out, &report(&opened, "sql", 1, json!(page)));
+            }
             drop(opened);
             sql_cmd::run_sql(
                 sql_cmd::SqlArgs {
