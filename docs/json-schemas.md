@@ -256,10 +256,19 @@ Registers hold bits, so float ops read through `bitcast` and write back through 
 | `sitofp` | a (`bvN`) | Signed integer to `ty`, rounded. |
 | `fptosi` | a | Truncate toward zero to `ty` (`bvN`). NaN or out of range gives the integer indefinite (only the sign bit set), as x86 does. |
 | `fpext` `fptrunc` | a | `f32` to `f64` (exact) and `f64` to `f32` (rounded). |
-| `fceil` `ffloor` | a | Round to an integral value in the same format. |
+| `fceil` `ffloor` `ftrunc` `froundeven` | a | Round to an integral value in the same format: toward +inf, toward -inf, toward zero, to nearest with ties to even. |
 | `fround` | a | Round to integral, ties away from zero. This is p-code's `FLOAT_ROUND`; the instruction (`cvtss2si`, `cvtsd2si`) rounds by MXCSR (ties to even by default), so every `fround` is also an `fp_rounding` entry in `unsupported`. |
 
 `ucomiss`/`comiss` set `PF = uno`, `ZF = PF or oeq` and `CF = PF or olt`. `minss`/`maxss`/`minsd`/`maxsd` are `select(fcmp olt, ...)`, which is exactly x86's operand order: a NaN in either operand returns the second operand. There are no `fmin`/`fmax` ops, because IEEE `minNum` differs from x86.
+
+SLEIGH leaves these SSE/AVX forms as userops. They are lowered lane by lane, `bitcast` per lane, and the scalar forms keep the first source's upper lanes:
+
+- `vminss`/`vmaxss`/`vminsd`/`vmaxsd` and the packed `[v]minps`/`[v]maxps`/`[v]minpd`/`[v]maxpd`: `select(fcmp olt, ...)` as above.
+- `vcmpss`/`vcmpsd`/`vcmpps`/`vcmppd` (SSE `cmp*` with a valid imm8 is already plain p-code): each lane is all ones or zero by `select` on the imm8 predicate (bits 0-3), built from `fcmp` and the `bool_*` ops. Bit 4 only chooses a signalling or quiet compare, which nothing observes.
+- `[v]blendvps`/`[v]blendvpd`: `select(slt(mask lane, 0), second, first)`.
+- `[v]roundss`/`[v]roundsd`/`[v]roundps`/`[v]roundpd`: imm8 bits 0-1 pick `froundeven`, `ffloor`, `fceil` or `ftrunc`; with bit 2 set the mode is MXCSR's, which `semantics.float` fixes to `froundeven`. Bit 3 (suppress inexact) changes no result.
+
+Other userops stay `opaque` with a `userop` entry in `unsupported`.
 
 The FMA instructions (`vfmadd*`, `vfmsub*`, `vfnmadd*`, `vfnmsub*`, scalar and packed) are one `fma` per lane, not `fmul` then `fadd`: the product is not rounded. The subtracting and negated forms negate an operand with `fneg` first, which is exact (`a*b - c` is `fma(a, b, fneg c)`, `-(a*b) + c` is `fma(fneg a, b, c)`).
 

@@ -582,6 +582,8 @@ const OPS: &[&str] = &[
     "fptrunc",
     "fceil",
     "ffloor",
+    "ftrunc",
+    "froundeven",
     "fround",
     "fma",
 ];
@@ -650,7 +652,7 @@ fn sse_f64_conversions_and_unmodeled_fp() {
         0xf2, 0x0f, 0x5e, 0xc1, // divsd xmm0,xmm1
         0xf2, 0x48, 0x0f, 0x2d, 0xc0, // cvtsd2si rax,xmm0
         0x0f, 0x58, 0xc3, // addps xmm0,xmm3 (four exact f32 lanes)
-        0x66, 0x0f, 0x3a, 0x0a, 0xc1, 0x01, // roundss xmm0,xmm1,1 (userop)
+        0x66, 0x0f, 0x38, 0xdc, 0xc1, 0x90, // aesenc xmm0,xmm1 (userop); nop
         0xd9, 0x01, // fld dword [rcx] (x87)
         0xc3,
     ];
@@ -1180,9 +1182,9 @@ fn slice_store_by_address_and_by_instruction() {
 
 #[test]
 fn slices_keep_unsupported_ops() {
-    // roundss (userop) and fld (x87) feed nothing either criterion reads; both stay.
+    // aesenc (userop) and fld (x87) feed nothing either criterion reads; both stay.
     let code = [
-        0x66, 0x0f, 0x3a, 0x0a, 0xc1, 0x01, // roundss xmm0,xmm1,1
+        0x66, 0x0f, 0x38, 0xdc, 0xc1, // aesenc xmm0,xmm1
         0xd9, 0x01, // fld dword [rcx]
         0x31, 0xc0, // xor eax,eax
         0xc3,
@@ -1276,5 +1278,123 @@ fn fma_is_one_fused_op() {
         assert_eq!(n.op, "fneg");
         assert_eq!(lane(n.args[0]), ("ZMM1".into(), 32 * k as u32));
         assert_eq!(lane(m.args[1]), ("ZMM2".into(), 32 * k as u32));
+    }
+}
+
+#[test]
+fn avx_min_cmp_blend_round_are_typed() {
+    let code = [
+        0xc5, 0xe2, 0x5d, 0xc1, // vminss xmm0,xmm3,xmm1
+        0xc5, 0xe3, 0x5f, 0xe9, // vmaxsd xmm5,xmm3,xmm1
+        0xc5, 0xe0, 0x5d, 0xf9, // vminps xmm7,xmm3,xmm1
+        0xc5, 0xf2, 0xc2, 0xcc, 0x01, // vcmpltss xmm1,xmm1,xmm4
+        0xc5, 0xea, 0xc2, 0xd4, 0x0d, // vcmpgess xmm2,xmm2,xmm4
+        0xc4, 0xe3, 0x79, 0x4a, 0xc4, 0x10, // vblendvps xmm0,xmm0,xmm4,xmm1
+        0xc4, 0xe3, 0x71, 0x0a, 0xd9, 0x0b, // vroundss xmm3,xmm1,xmm1,0xb (truncate)
+        0x66, 0x0f, 0x3a, 0x0b, 0xf2, 0x09, // roundsd xmm6,xmm2,9 (floor)
+        0xc3,
+    ];
+    // Only ZMM0 is returned: keep the other results.
+    let opts = IrOptions {
+        keep_dead: true,
+        ..Default::default()
+    };
+    let Some(f) = lift_with(&code, code.len() as u64, &[], &[], &opts) else {
+        return;
+    };
+    dump(&f);
+    assert!(f.unsupported.is_empty(), "{:?}", f.unsupported);
+    // An input register's lane `(loc, lo)`, read directly or through `bitcast`.
+    let try_lane = |v: u32| -> Option<(String, u32)> {
+        let mut x = def_of(&f, v)?;
+        if x.op == "bitcast" {
+            x = def_of(&f, x.args[0])?;
+        }
+        let src = f.inputs.iter().find(|i| i.id == x.args[0])?;
+        (x.op == "extract").then(|| (src.loc.clone(), x.lo.unwrap()))
+    };
+    let lane = |v: u32| try_lane(v).unwrap_or_else(|| panic!("{:?}", def_of(&f, v)));
+    let l = |r: &str, lo: u32| (r.to_string(), lo);
+    let fcmps = |pred: &str, ty: Ty| -> Vec<(String, u32, String, u32)> {
+        ops(&f)
+            .filter(|o| o.op == "fcmp" && o.pred == Some(pred))
+            .filter(|o| def_of(&f, o.args[0]).is_some_and(|b| b.ty == ty))
+            .map(|o| {
+                let (a, b) = (lane(o.args[0]), lane(o.args[1]));
+                (a.0, a.1, b.0, b.1)
+            })
+            .collect()
+    };
+    let olt32 = fcmps("olt", Ty::F32);
+    // vminss: ZMM3 < ZMM1 ? ZMM3 : ZMM1.
+    assert!(olt32.contains(&("ZMM3".into(), 0, "ZMM1".into(), 0)));
+    let min = ops(&f)
+        .find(|o| {
+            o.op == "select"
+                && o.ty == Ty::Bv(32)
+                && def_of(&f, o.args[0]).is_some_and(|c| c.op == "fcmp")
+                && try_lane(o.args[1]) == Some(l("ZMM3", 0))
+        })
+        .expect("vminss select");
+    assert_eq!(lane(min.args[2]), l("ZMM1", 0));
+    // vmaxsd: ZMM1 < ZMM3, as f64.
+    assert_eq!(
+        fcmps("olt", Ty::F64),
+        [("ZMM1".into(), 0, "ZMM3".into(), 0)]
+    );
+    // vcmpltss: ZMM1 < ZMM4; vcmpgess: ZMM4 <= ZMM2.
+    assert!(olt32.contains(&("ZMM1".into(), 0, "ZMM4".into(), 0)));
+    assert_eq!(
+        fcmps("ole", Ty::F32),
+        [("ZMM4".into(), 0, "ZMM2".into(), 0)]
+    );
+    // vminps: one compare per lane.
+    for lo in [0, 32, 64, 96] {
+        assert!(
+            olt32.contains(&("ZMM3".into(), lo, "ZMM1".into(), lo)),
+            "lane {lo}"
+        );
+    }
+    // vblendvps: select by each lane's sign bit. Lane 1 of its inputs is the upper lanes the
+    // scalar vminss (from ZMM3) and vcmpltss (from ZMM1) pass through.
+    let slts: Vec<&Op> = ops(&f).filter(|o| o.op == "slt").collect();
+    assert_eq!(slts.len(), 4);
+    let blend = ops(&f)
+        .find(|o| {
+            o.op == "select"
+                && def_of(&f, o.args[0])
+                    .is_some_and(|c| c.op == "slt" && try_lane(c.args[0]) == Some(l("ZMM1", 32)))
+        })
+        .expect("blend lane 1");
+    assert_eq!(
+        (lane(blend.args[1]), lane(blend.args[2])),
+        (l("ZMM4", 32), l("ZMM3", 32))
+    );
+    let rounds: Vec<(&str, Ty)> = ops(&f)
+        .filter(|o| ["froundeven", "ffloor", "fceil", "ftrunc"].contains(&o.op))
+        .map(|o| (o.op, o.ty))
+        .collect();
+    assert_eq!(rounds, [("ftrunc", Ty::F32), ("ffloor", Ty::F64)]);
+    // The SSE, packed and 256-bit forms, each into xmm0/ymm0: (insn, lane selects).
+    let forms: &[(&[u8], usize)] = &[
+        (&[0x0f, 0x5d, 0xc1], 4),                   // minps xmm0,xmm1
+        (&[0x66, 0x0f, 0x5f, 0xc1], 2),             // maxpd xmm0,xmm1
+        (&[0x0f, 0xc2, 0xc1, 0x05], 0),             // cmpnltps xmm0,xmm1 (SLEIGH lifts it inline)
+        (&[0x66, 0x0f, 0x38, 0x15, 0xc1], 2),       // blendvpd xmm0,xmm1,xmm0
+        (&[0x66, 0x0f, 0x3a, 0x08, 0xc1, 0x02], 0), // roundps xmm0,xmm1,2 (ceil)
+        (&[0xc5, 0xe4, 0x5d, 0xc1], 8),             // vminps ymm0,ymm3,ymm1
+        (&[0xc5, 0xf5, 0xc2, 0xc2, 0x0c], 4),       // vcmpneq_oqpd ymm0,ymm1,ymm2
+        (&[0xc4, 0xe3, 0x7d, 0x4a, 0xc4, 0x10], 8), // vblendvps ymm0,ymm0,ymm4,ymm1
+        (&[0xc4, 0xe3, 0x7d, 0x09, 0xc1, 0x04], 0), // vroundpd ymm0,ymm1,4 (MXCSR)
+    ];
+    for &(insn, selects) in forms {
+        let code = [insn, &[0xc3]].concat();
+        let f = lift_raw(&code, &[], &[]).unwrap();
+        assert!(f.unsupported.is_empty(), "{insn:02x?}: {:?}", f.unsupported);
+        assert_eq!(
+            ops(&f).filter(|o| o.op == "select").count(),
+            selects,
+            "{insn:02x?}"
+        );
     }
 }
