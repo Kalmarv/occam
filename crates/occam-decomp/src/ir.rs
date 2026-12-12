@@ -798,6 +798,12 @@ impl Decoded {
     fn fused_multiply_add(&self) -> bool {
         self.text.starts_with("vfm") || self.text.starts_with("vfnm")
     }
+
+    /// `cvtss2si`, `cvtps2dq`, ... (not `cvtt*`): float to integer rounds by MXCSR.RC.
+    fn rounds_by_mxcsr(&self) -> bool {
+        let t = self.text.strip_prefix('v').unwrap_or(&self.text);
+        t.starts_with("cvt") && !t.starts_with("cvtt")
+    }
 }
 
 /// One instance of a function in the lifted slice: context 0 is the function itself, the
@@ -1328,6 +1334,7 @@ impl<'a> Builder<'a> {
             cur_block: 0,
             cur_text: String::new(),
             fused: None,
+            mxcsr_cvt: None,
             stored_at: HashMap::new(),
             stubs: Vec::new(),
         };
@@ -1345,6 +1352,7 @@ impl<'a> Builder<'a> {
                 }
                 lw.cur_text = d.text.clone();
                 lw.fused = d.fused_multiply_add().then(HashMap::new);
+                lw.mxcsr_cvt = d.rounds_by_mxcsr().then(HashSet::new);
                 let ops = match &d.ops {
                     Ok(o) => o,
                     Err(e) => {
@@ -1655,6 +1663,9 @@ struct Lower<'l> {
     /// `FLOAT_NEG`) by output varnode, so the following `FLOAT_ADD`/`FLOAT_SUB` becomes one
     /// `fma` (SLEIGH splits it into two rounded ops).
     fused: Option<HashMap<Varnode, (Arg, Arg)>>,
+    /// In a converting instruction that rounds by MXCSR: the `FLOAT_ROUND` outputs so far.
+    /// SLEIGH writes `FLOAT_ROUND` (ties away from zero) or a bare `TRUNC` there.
+    mxcsr_cvt: Option<HashSet<Varnode>>,
     /// In a masked-move store (`vmaskmovps [m], mask, src`): the address varnode of the store
     /// of each value varnode.
     stored_at: HashMap<Varnode, Varnode>,
@@ -2000,6 +2011,17 @@ impl Lower<'_> {
                 _ => {}
             }
         }
+        // MXCSR rounding is `froundeven` under `semantics.float`; a `TRUNC` not fed by a
+        // `FLOAT_ROUND` rounds first.
+        if let Some(rounded) = &self.mxcsr_cvt {
+            let unrounded = op.opc == TRUNC && !rounded.contains(&op.ins[0]);
+            if op.opc == 59 {
+                self.mxcsr_cvt.as_mut().unwrap().insert(out);
+            } else if unrounded {
+                let fin = Ty::float(op.ins[0].size).unwrap();
+                fargs[0] = Arg::Val(self.emit("froundeven", fin, vec![fargs[0]], va));
+            }
+        }
         let (name, ty, pred) = match op.opc {
             41 => ("fcmp", Ty::Bv(8), Some("oeq")),
             42 => ("fcmp", Ty::Bv(8), Some("une")),
@@ -2027,17 +2049,19 @@ impl Lower<'_> {
             TRUNC => ("fptosi", Ty::Bv(out.size * 8), None),
             57 => ("fceil", fty, None),
             58 => ("ffloor", fty, None),
+            _ if self.mxcsr_cvt.is_some() => ("froundeven", fty, None),
             _ => ("fround", fty, None),
         };
         let id = self.emit(name, ty, fargs, va);
         self.stmts.last_mut().unwrap().pred = pred;
         if name == "fround" {
-            // p-code FLOAT_ROUND rounds ties away from zero; cvtss2si/cvtsd2si round by MXCSR.RC.
+            // p-code FLOAT_ROUND rounds ties away from zero; outside the MXCSR converts no
+            // instruction is known to mean that.
             self.unsupported.push(Unsupported {
                 va,
                 text: self.cur_text.clone(),
                 kind: "fp_rounding",
-                detail: "FLOAT_ROUND rounds ties away from zero; the instruction rounds by MXCSR.RC (ties to even by default)".into(),
+                detail: "FLOAT_ROUND rounds ties away from zero, which may not be what the instruction does".into(),
                 value: Some(id),
                 block: self.cur_block as u32,
             });

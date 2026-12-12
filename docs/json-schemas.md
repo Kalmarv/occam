@@ -258,7 +258,9 @@ Registers hold bits, so float ops read through `bitcast` and write back through 
 | `fptosi` | a | Truncate toward zero to `ty` (`bvN`). NaN or out of range gives the integer indefinite (only the sign bit set), as x86 does. |
 | `fpext` `fptrunc` | a | Widen (exact) or narrow (rounded) between `f16`, `f32` and `f64`. A `fptrunc` may carry `pred`, its rounding mode: `rne`, `rtn` (toward -inf), `rtp` (toward +inf) or `rtz` (toward zero); without `pred` it rounds as `semantics.float` says. |
 | `fceil` `ffloor` `ftrunc` `froundeven` | a | Round to an integral value in the same format: toward +inf, toward -inf, toward zero, to nearest with ties to even. |
-| `fround` | a | Round to integral, ties away from zero. This is p-code's `FLOAT_ROUND`; the instruction (`cvtss2si`, `cvtsd2si`) rounds by MXCSR (ties to even by default), so every `fround` is also an `fp_rounding` entry in `unsupported`. |
+| `fround` | a | Round to integral, ties away from zero (p-code's `FLOAT_ROUND`). No x86-64 SSE instruction is known to round this way, so every `fround` is also an `fp_rounding` entry in `unsupported`. |
+
+Converts that round by MXCSR (`cvtss2si`, `cvtsd2si`, `cvtps2dq`, `cvtpd2dq` and their VEX forms) are `fptosi(froundeven(x))`. SLEIGH writes either `FLOAT_ROUND` (ties away from zero) or a bare truncation for these instructions. The `cvtt*` forms are `fptosi`.
 
 `ucomiss`/`comiss` set `PF = uno`, `ZF = PF or oeq` and `CF = PF or olt`. `minss`/`maxss`/`minsd`/`maxsd` are `select(fcmp olt, ...)`, which is exactly x86's operand order: a NaN in either operand returns the second operand. There are no `fmin`/`fmax` ops, because IEEE `minNum` differs from x86.
 
@@ -292,7 +294,7 @@ SLEIGH lifts many SSE/AVX/AVX2/F16C/AES instructions as userops (`CALLOTHER`). T
 | `maskmovps`, `maskmovpd`, `pmaskmovd`, `pmaskmovq` | Load form: masked-off lanes are zero. Store form: SLEIGH stores every lane, so a masked-off lane stores a `load` of its old bytes. The stored values are equal, but the IR reads bytes that the instruction does not touch, and it does not model the instruction's fault suppression. |
 | `cvtdq2ps`, `cvtdq2pd` | `sitofp`. |
 | `cvtps2pd`, `cvtpd2ps` | `fpext`, `fptrunc`. |
-| `cvtps2dq`, `cvttps2dq` | `fptosi(froundeven(x))` (rounding by MXCSR), `fptosi`. |
+| `cvtps2dq`, `cvtpd2dq`, `cvttps2dq`, `cvttpd2dq` | `fptosi(froundeven(x))` (rounding by MXCSR), `fptosi`. |
 | `cvtph2ps`, `cvtps2ph` | `fpext` from `f16`; `fptrunc` to `f16`, with `pred` from imm8 bits 0-1 unless bit 2 picks MXCSR. |
 | `aesenc`, `aesenclast`, `aesdec`, `aesdeclast`, `aesimc`, `aeskeygenassist` | One op each, named after the instruction (see below). |
 

@@ -852,12 +852,12 @@ impl Lower<'_> {
                 self.join_lanes(&[min, idx], 16, ob, va)
             }
             "cvtdq2ps" | "cvtdq2pd" | "cvtps2pd" | "cvtpd2ps" | "cvtps2dq" | "cvttps2dq"
-            | "cvtph2ps" | "cvtps2ph" => {
+            | "cvtpd2dq" | "cvttpd2dq" | "cvtph2ps" | "cvtps2ph" => {
                 let s = src?;
                 let (from, to) = match base {
                     "cvtdq2ps" | "cvtps2dq" | "cvttps2dq" => (32, 32),
                     "cvtdq2pd" | "cvtps2pd" => (32, 64),
-                    "cvtpd2ps" => (64, 32),
+                    "cvtpd2ps" | "cvtpd2dq" | "cvttpd2dq" => (64, 32),
                     "cvtph2ps" => (16, 32),
                     _ => (32, 16),
                 };
@@ -871,10 +871,11 @@ impl Lower<'_> {
                             let f = Arg::Val(self.emit("sitofp", Self::float_ty(to)?, vec![x], va));
                             self.as_bits(f, to, va)
                         }
-                        "cvtps2dq" | "cvttps2dq" => {
-                            let mut f = self.as_float(x, 32, va);
-                            if base == "cvtps2dq" {
-                                f = Arg::Val(self.emit("froundeven", Ty::F32, vec![f], va));
+                        "cvtps2dq" | "cvttps2dq" | "cvtpd2dq" | "cvttpd2dq" => {
+                            let mut f = self.as_float(x, from, va);
+                            if !base.starts_with("cvtt") {
+                                let fty = Self::float_ty(from)?;
+                                f = Arg::Val(self.emit("froundeven", fty, vec![f], va));
                             }
                             self.bv("fptosi", 32, vec![f], va)
                         }

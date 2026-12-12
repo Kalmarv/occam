@@ -621,14 +621,17 @@ fn sse_f64_conversions_and_unmodeled_fp() {
         4
     );
     let kinds: Vec<(u64, &str)> = f.unsupported.iter().map(|u| (u.va, u.kind)).collect();
-    assert!(kinds.contains(&(BASE + 9, "fp_rounding")), "{kinds:?}");
+    assert!(!kinds.iter().any(|k| k.1 == "fp_rounding"), "{kinds:?}");
     assert!(kinds.contains(&(BASE + 17, "userop")), "{kinds:?}");
     assert!(
         kinds.contains(&(BASE + 23, "float")),
         "x87 stays opaque: {kinds:?}"
     );
+    // cvtsd2si rounds by MXCSR: to nearest even, then the conversion is exact.
     let rax = def_of(&f, return_state(&f, "RAX")).unwrap();
     assert_eq!((rax.op, rax.ty), ("fptosi", Ty::Bv(64)));
+    let round = def_of(&f, rax.args[0]).unwrap();
+    assert_eq!((round.op, round.ty), ("froundeven", Ty::F64));
 }
 
 /// Lift the non-thunk functions of this test binary from its index: all must lift, validate
