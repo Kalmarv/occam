@@ -325,6 +325,8 @@ The differential test also runs instructions that SLEIGH lifts inline, and these
 | legacy `psrad xmm, xmm/m128` | Shifts by the count's low dword instead of its low qword. |
 | `cvtss2si`, `cvtsd2si`, `cvtps2dq`, `cvtpd2dq` | Rounds ties away from zero, or truncates (see the float ops). |
 
+The replacements take memory operands in every form, including a constant address (`[rip + d]`), which SLEIGH reads as a `ram` varnode rather than through a `LOAD`.
+
 `semantics.float` states the environment every float op assumes:
 
 | Field | Value | Meaning |

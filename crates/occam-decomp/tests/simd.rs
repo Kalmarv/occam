@@ -29,7 +29,8 @@ const R8: u64 = 0x10000;
 macro_rules! cases {
     ($($name:ident: $asm:literal, $nan:literal;)*) => {
         global_asm!(concat!(
-            ".data\n.p2align 3\n.globl occam_simd_table\noccam_simd_table:\n",
+            ".data\n.p2align 6\n.globl occam_simd_rip\noccam_simd_rip:\n.zero 64\n",
+            ".p2align 3\n.globl occam_simd_table\noccam_simd_table:\n",
             $(".quad occam_simd_", stringify!($name), ", occam_simd_", stringify!($name),
               "_insn, occam_simd_", stringify!($name), "_end\n",)*
             ".text\n",
@@ -457,6 +458,24 @@ cases! {
     i_addss_m: "vaddss xmm0, xmm1, dword ptr [r8 + 228]", 32;
     i_sqrtss_m: "vsqrtss xmm0, xmm1, dword ptr [r8 + 224]", 32;
     i_mulsd_m: "vmulsd xmm0, xmm1, qword ptr [r8 + 232]", 64;
+    // Constant-address memory operands are `ram` varnodes in SLEIGH's p-code, not loads.
+    rip_addss: "vaddss xmm0, xmm1, dword ptr [rip + occam_simd_rip + 4]", 32;
+    rip_subss: "vsubss xmm0, xmm1, dword ptr [rip + occam_simd_rip + 8]", 32;
+    rip_mulss: "vmulss xmm0, xmm1, dword ptr [rip + occam_simd_rip]", 32;
+    rip_sqrtss: "vsqrtss xmm0, xmm1, dword ptr [rip + occam_simd_rip + 12]", 32;
+    rip_addsd: "vaddsd xmm0, xmm1, qword ptr [rip + occam_simd_rip + 8]", 64;
+    rip_subsd: "vsubsd xmm0, xmm1, qword ptr [rip + occam_simd_rip + 16]", 64;
+    rip_mulsd: "vmulsd xmm0, xmm1, qword ptr [rip + occam_simd_rip]", 64;
+    rip_sqrtsd: "vsqrtsd xmm0, xmm1, qword ptr [rip + occam_simd_rip + 24]", 64;
+    rip_divss: "vdivss xmm0, xmm1, dword ptr [rip + occam_simd_rip + 4]", 32;
+    rip_pinsrd: "vpinsrd xmm0, xmm1, dword ptr [rip + occam_simd_rip + 4], 2", 0;
+    rip_psrad: "psrad xmm0, xmmword ptr [rip + occam_simd_rip]", 0;
+    rip_movss_st: "vmovss dword ptr [rip + occam_simd_rip + 20], xmm1", 0;
+    vex_subsd_m: "vsubsd xmm0, xmm1, qword ptr [r8 + 240]", 64;
+    vex_sqrtsd_m: "vsqrtsd xmm0, xmm1, qword ptr [r8 + 224]", 64;
+    vex_mulss_m: "vmulss xmm0, xmm1, dword ptr [r8 + 236]", 32;
+    vex_subss_m: "vsubss xmm0, xmm1, dword ptr [r8 + 228]", 32;
+    vex_addsd_m: "vaddsd xmm0, xmm1, qword ptr [r8 + 224]", 64;
     i_addss_same: "vaddss xmm0, xmm0, xmm1", 32;
     sse_psllw_x: "psllw xmm0, xmm1", 0;
     sse_pslld_x: "pslld xmm0, xmm1", 0;
@@ -488,6 +507,8 @@ cases! {
 
 unsafe extern "C" {
     static occam_simd_table: [[usize; 3]; CASES.len()];
+    /// `[rip + occam_simd_rip + d]` operands' memory; holds the same bytes as `State::mem`.
+    static mut occam_simd_rip: [u8; 64];
 }
 
 // ---- A bit-vector value up to 512 bits.
@@ -1097,6 +1118,9 @@ fn vector_userops_match_the_cpu() {
             continue;
         }
         let run: unsafe extern "C" fn(*mut State) = unsafe { std::mem::transmute(run) };
+        let rip = &raw mut occam_simd_rip;
+        // Where `occam_simd_rip` lands relative to the lifted copy at `BASE`.
+        let rip_ir = BASE.wrapping_add((rip as u64).wrapping_sub(start as u64));
         for iter in 0..300 {
             let mut st = State {
                 ymm: [[0; 32]; 6],
@@ -1114,7 +1138,11 @@ fn vector_userops_match_the_cpu() {
             st.rdx = u64::from_le_bytes(gp[8..].try_into().unwrap());
             fill(&mut rng, &mut st.mem);
             let before = st;
-            unsafe { run(&mut st) };
+            unsafe {
+                *rip = st.mem;
+                run(&mut st);
+            }
+            let rip_after = unsafe { *rip };
 
             let zmm: Vec<String> = (0..6).map(|i| format!("ZMM{i}")).collect();
             let mut regs: HashMap<&str, B> = HashMap::new();
@@ -1126,7 +1154,12 @@ fn vector_userops_match_the_cpu() {
             regs.insert("R8", B::new(64, R8));
             regs.insert("RCX", B::new(64, R8));
             let mut mem: HashMap<u64, u8> = (0..64)
-                .map(|i| (R8 + MEM_OFF + i as u64, before.mem[i]))
+                .flat_map(|i| {
+                    [
+                        (R8 + MEM_OFF + i as u64, before.mem[i]),
+                        (rip_ir + i as u64, before.mem[i]),
+                    ]
+                })
                 .collect();
             let state = match eval(&f, &regs, &mut mem) {
                 Ok(s) => s,
@@ -1162,11 +1195,13 @@ fn vector_userops_match_the_cpu() {
             if rax != st.rax {
                 diffs.push(format!("RAX: ir {rax:x} cpu {:x}", st.rax));
             }
-            for i in 0..64 {
-                let got = mem[&(R8 + MEM_OFF + i as u64)];
-                if got != st.mem[i] {
-                    diffs.push(format!("mem[{i}]: ir {got:02x} cpu {:02x}", st.mem[i]));
-                    break;
+            for (at, want, what) in [(R8 + MEM_OFF, &st.mem, "mem"), (rip_ir, &rip_after, "rip")] {
+                for i in 0..64 {
+                    let got = mem[&(at + i as u64)];
+                    if got != want[i] {
+                        diffs.push(format!("{what}[{i}]: ir {got:02x} cpu {:02x}", want[i]));
+                        break;
+                    }
                 }
             }
             if !diffs.is_empty() {

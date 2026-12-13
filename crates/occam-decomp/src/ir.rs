@@ -949,10 +949,35 @@ impl<'a> Builder<'a> {
             Some((ops[..=k].to_vec(), ops[k].out?))
         };
         let load = |o: &PcodeOp| o.opc == pc::LOAD;
+        // A constant address (`[rip + d]`, `[d]`) is a `ram` varnode, not a `LOAD`.
+        let fixed_address = || {
+            use iced_x86::Register as R;
+            if matches!(ins.memory_segment(), R::FS | R::GS) {
+                return None;
+            }
+            let at = if ins.is_ip_rel_memory_operand() {
+                ins.ip_rel_memory_address()
+            } else if ins.memory_base() == R::None && ins.memory_index() == R::None {
+                ins.memory_displacement64()
+            } else {
+                return None;
+            };
+            Some(at)
+        };
         let operand = |n: u32, size: u32| -> Option<(Vec<PcodeOp>, Varnode)> {
             match ins.op_kind(n) {
                 OpKind::Register => Some((Vec::new(), part(reg(ins.op_register(n))?, 0, size))),
-                OpKind::Memory => loaded(&load).map(|(p, v)| (p, part(v, 0, size))),
+                OpKind::Memory => match fixed_address() {
+                    Some(offset) => Some((
+                        Vec::new(),
+                        Varnode {
+                            space: self.ram,
+                            offset,
+                            size,
+                        },
+                    )),
+                    None => loaded(&load).map(|(p, v)| (p, part(v, 0, size))),
+                },
                 _ => None,
             }
         };
