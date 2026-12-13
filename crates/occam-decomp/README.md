@@ -41,8 +41,9 @@ occam bin decompile game.exe Player::Tick --depth 2 --max-tokens 6000   # callee
 - **Calls.** Calls are resolved to direct, import or vtable-slot targets, and follow an explicit Win64 clobber model.
 - **Floats.** SSE binary32/binary64 arithmetic, compares, conversions and casts are typed `f32`/`f64` ops with IEEE-754 semantics (round to nearest even, assumptions stated in `semantics.float`). FMA instructions are one fused `fma` op (one rounding); the SSE/AVX/AVX2/F16C and AES instructions SLEIGH leaves as userops are lowered lane by lane, checked against the CPU by a differential test.
 - **Inlining.** `--inline-depth N` inlines direct callees (following `jmp` thunks) up to `N` deep within `--max-insns`; every call left as a call is listed with its reason (depth limit, recursive, indirect, import, ...).
+- **Unrolling.** `--unroll-loops N` copies every natural loop to `N` iterations per entry, leaving an acyclic CFG; the back edge that would start one more iteration ends in an explicit `loop_bound_exceeded` exit, so a proof that it is unreachable shows the bound holds.
 - **Slicing.** `--slice-ret` and `--slice-store ADDR[:BYTES]` remove what cannot affect the return registers or a memory range (or one store instruction), bypassing provably disjoint constant-address stores. Irrelevant branches become `choice` terminators; unsupported and opaque operations are always kept.
-- **Unsupported.** x87 and other non-IEEE float formats, SLEIGH userops (`roundss`, many AVX helpers), p-code's ties-away `FLOAT_ROUND`, indirect calls and jumps, and undecodable bytes become explicit nodes listed with their address and instruction.
+- **Unsupported.** x87 and other non-IEEE float formats, SLEIGH userops outside the SSE/AVX/AVX2/F16C/AES set (AVX-512, string compares, system instructions), p-code's ties-away `FLOAT_ROUND` outside the MXCSR converts, indirect calls and jumps, and undecodable bytes become explicit nodes listed with their address and instruction.
 
 The schema is in [docs/json-schemas.md](../../docs/json-schemas.md).
 

@@ -336,6 +336,10 @@ pub enum BinCommand {
         /// Inline direct callees up to this call depth (0: the function alone).
         #[arg(long, default_value_t = 0)]
         inline_depth: u32,
+        /// Unroll every loop to N iterations; a `loop_bound_exceeded` exit marks where
+        /// iteration N+1 would start (0: keep loops).
+        #[arg(long, default_value_t = 0, value_name = "N")]
+        unroll_loops: u32,
         /// Keep only what can affect the return registers (and tail-call state).
         #[arg(long, conflicts_with = "slice_store")]
         slice_ret: bool,
@@ -945,6 +949,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             max_insns,
             keep_dead,
             inline_depth,
+            unroll_loops,
             slice_ret,
             slice_store,
             ghidra_dir,
@@ -961,6 +966,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 max_insns,
                 keep_dead,
                 inline_depth,
+                unroll_loops,
             };
             let crit = match (slice_ret, slice_store) {
                 (true, _) => Some(occam_decomp::ir::Criterion::Ret),

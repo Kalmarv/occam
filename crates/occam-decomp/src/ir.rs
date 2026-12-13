@@ -197,6 +197,9 @@ pub struct IrOptions {
     pub keep_dead: bool,
     /// Inline direct callees up to this call depth (0: the function alone).
     pub inline_depth: u32,
+    /// Unroll every natural loop to this many iterations, with a `loop_bound_exceeded` exit
+    /// where one more would start (0: keep loops).
+    pub unroll_loops: u32,
 }
 
 impl Default for IrOptions {
@@ -205,6 +208,7 @@ impl Default for IrOptions {
             max_insns: 50_000,
             keep_dead: false,
             inline_depth: 0,
+            unroll_loops: 0,
         }
     }
 }
@@ -262,7 +266,28 @@ pub struct IrFunction {
     /// Present when the function was sliced (`--slice-ret` / `--slice-store`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slice: Option<SliceInfo>,
+    /// Present when loops were unrolled (`--unroll-loops N`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unrolling: Option<Unrolling>,
     pub stats: Stats,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Unrolling {
+    /// Iterations kept per loop entry.
+    pub bound: u32,
+    /// The loops found before unrolling (outermost first per nest).
+    pub loops: Vec<UnrolledLoop>,
+    /// Number of `loop_bound_exceeded` exits.
+    pub exits: u32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct UnrolledLoop {
+    pub ctx: u32,
+    pub header_va: u64,
+    /// Enclosing loops.
+    pub depth: u32,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -407,6 +432,9 @@ pub struct Block {
     pub ops: Vec<Op>,
     pub term: Term,
     pub succs: Vec<Edge>,
+    /// In an unrolled loop: the iteration of each enclosing loop, outermost first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub iteration: Vec<u32>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -516,6 +544,13 @@ pub enum Term {
     Noreturn {
         va: u64,
         call: u32,
+    },
+    /// `--unroll-loops`: the back edge at `va` would start iteration `bound + 1` of the loop
+    /// at `header_va`. Reaching it means the unrolled function does not cover the execution.
+    LoopBoundExceeded {
+        va: u64,
+        header_va: u64,
+        bound: u32,
     },
     /// Decoding or lifting failed here; nothing past this point is modeled.
     Unsupported {
@@ -758,6 +793,11 @@ enum PreTerm {
         text: String,
         reason: String,
     },
+    LoopBound {
+        va: u64,
+        header_va: u64,
+        bound: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -768,6 +808,7 @@ enum ValDef {
     Phi,
 }
 
+#[derive(Clone)]
 struct PreBlock {
     ctx: u32,
     start_va: u64,
@@ -776,6 +817,7 @@ struct PreBlock {
     term: PreTerm,
     succs: Vec<usize>,
     preds: Vec<usize>,
+    iteration: Vec<u32>,
 }
 
 /// One decoded instruction.
@@ -1647,6 +1689,7 @@ impl<'a> Builder<'a> {
                 term,
                 succs: Vec::new(),
                 preds: Vec::new(),
+                iteration: Vec::new(),
             });
         }
         // Stub blocks for conditional tail jumps (in an inlined callee: a call, then the
@@ -1689,6 +1732,7 @@ impl<'a> Builder<'a> {
                 term,
                 succs: Vec::new(),
                 preds: Vec::new(),
+                iteration: Vec::new(),
             });
         }
         for blk in blocks.iter_mut() {
@@ -1734,6 +1778,13 @@ impl<'a> Builder<'a> {
             }
             blk.succs.iter_mut().for_each(fix);
         }
+        let unrolling = if opts.unroll_loops > 0 {
+            let (b, u) = unroll(blocks, opts.unroll_loops, &mut lw, &decoded, opts.max_insns)?;
+            blocks = b;
+            Some(u)
+        } else {
+            None
+        };
         for b in 0..blocks.len() {
             for i in 0..blocks[b].succs.len() {
                 let s = blocks[b].succs[i];
@@ -1749,7 +1800,7 @@ impl<'a> Builder<'a> {
             .map(|d| d.va + d.len as u64)
             .max()
             .unwrap_or(entry);
-        let r = ssa.emit(
+        let mut r = ssa.emit(
             self,
             &lw,
             &blocks,
@@ -1765,6 +1816,7 @@ impl<'a> Builder<'a> {
             &ctxs,
             &notes,
         );
+        r.unrolling = unrolling;
         Ok(r)
     }
 }
@@ -3180,6 +3232,15 @@ impl Ssa {
                     text: text.clone(),
                     reason: reason.clone(),
                 },
+                &PreTerm::LoopBound {
+                    va,
+                    header_va,
+                    bound,
+                } => Term::LoopBoundExceeded {
+                    va,
+                    header_va,
+                    bound,
+                },
             };
             out_blocks.push(Block {
                 id: block_id[b],
@@ -3207,6 +3268,7 @@ impl Ssa {
                         irreducible: self.irreducible.contains(&(b, s)),
                     })
                     .collect(),
+                iteration: blk.iteration.clone(),
             });
         }
         // Natural loops, merged per header.
@@ -3360,6 +3422,7 @@ impl Ssa {
             unsupported,
             inlining,
             slice: None,
+            unrolling: None,
             stats,
         }
     }
@@ -3451,6 +3514,286 @@ fn fold(lw: &Lower, op: &str, w: u32, args: &[u32], lo: Option<u32>) -> Option<u
 
 /// Whether a terminator exits the function, and if so whether its state includes the
 /// parameter registers (a tail call or indirect jump passes them on).
+/// Immediate dominators over `succs` from block 0 (every block reachable).
+fn idoms(succs: &[Vec<usize>]) -> Vec<usize> {
+    let n = succs.len();
+    let mut preds = vec![Vec::new(); n];
+    for (b, ss) in succs.iter().enumerate() {
+        for &s in ss {
+            preds[s].push(b);
+        }
+    }
+    let mut order = Vec::with_capacity(n);
+    let mut seen = vec![false; n];
+    let mut stack = vec![(0usize, 0usize)];
+    seen[0] = true;
+    while let Some((b, i)) = stack.pop() {
+        if i < succs[b].len() {
+            stack.push((b, i + 1));
+            let s = succs[b][i];
+            if !std::mem::replace(&mut seen[s], true) {
+                stack.push((s, 0));
+            }
+        } else {
+            order.push(b);
+        }
+    }
+    order.reverse();
+    let mut rpo = vec![0usize; n];
+    for (i, &b) in order.iter().enumerate() {
+        rpo[b] = i;
+    }
+    let mut idom = vec![usize::MAX; n];
+    idom[0] = 0;
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &b in order.iter().skip(1) {
+            let mut new = usize::MAX;
+            for &p in &preds[b] {
+                if idom[p] == usize::MAX {
+                    continue;
+                }
+                new = if new == usize::MAX {
+                    p
+                } else {
+                    let (mut x, mut y) = (p, new);
+                    while x != y {
+                        while rpo[x] > rpo[y] {
+                            x = idom[x];
+                        }
+                        while rpo[y] > rpo[x] {
+                            y = idom[y];
+                        }
+                    }
+                    x
+                };
+            }
+            if idom[b] != new {
+                idom[b] = new;
+                changed = true;
+            }
+        }
+    }
+    idom
+}
+
+/// `--unroll-loops N`, on the pre-SSA CFG (so SSA construction does the renaming). Each
+/// block is copied once per combination of iteration counts of the natural loops around it:
+/// entering a loop at its header starts at 0, a back edge adds 1, and the back edge that
+/// would reach `n` goes to a `loop_bound_exceeded` block instead. Paths with at most `n`
+/// iterations per loop entry are kept exactly; every longer execution reaches such an exit.
+/// Retreating edges into a non-header (irreducible cycles) are not loops here and stay.
+fn unroll(
+    blocks: Vec<PreBlock>,
+    n: u32,
+    lw: &mut Lower,
+    decoded: &[Decoded],
+    max_insns: usize,
+) -> Result<(Vec<PreBlock>, Unrolling)> {
+    let succs: Vec<Vec<usize>> = blocks.iter().map(|b| b.succs.clone()).collect();
+    let idom = idoms(&succs);
+    let dominates = |a: usize, mut b: usize| loop {
+        if a == b {
+            return true;
+        }
+        if b == 0 {
+            return false;
+        }
+        b = idom[b];
+    };
+    let mut preds = vec![Vec::new(); blocks.len()];
+    for (b, ss) in succs.iter().enumerate() {
+        for &s in ss {
+            preds[s].push(b);
+        }
+    }
+    // Natural loops, merged per header.
+    let mut bodies: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    for (u, ss) in succs.iter().enumerate() {
+        for &h in ss {
+            if dominates(h, u) {
+                let body = bodies.entry(h).or_insert_with(|| BTreeSet::from([h]));
+                let mut work = vec![u];
+                while let Some(x) = work.pop() {
+                    if body.insert(x) {
+                        work.extend(preds[x].iter().copied());
+                    }
+                }
+            }
+        }
+    }
+    let headers: Vec<usize> = bodies.keys().copied().collect();
+    // The loops around each block, outermost (largest) first.
+    let mut around: Vec<Vec<usize>> = vec![Vec::new(); blocks.len()];
+    for (l, h) in headers.iter().enumerate() {
+        for &b in &bodies[h] {
+            around[b].push(l);
+        }
+    }
+    for a in around.iter_mut() {
+        a.sort_by_key(|&l| std::cmp::Reverse(bodies[&headers[l]].len()));
+    }
+    let info = Unrolling {
+        bound: n,
+        loops: headers
+            .iter()
+            .map(|&h| UnrolledLoop {
+                ctx: blocks[h].ctx,
+                header_va: blocks[h].start_va,
+                depth: around[h].len() as u32 - 1,
+            })
+            .collect(),
+        exits: 0,
+    };
+    if headers.is_empty() {
+        return Ok((blocks, info));
+    }
+    enum Next {
+        Copy(usize, Vec<u32>),
+        Exceeded(usize),
+    }
+    let step = |b: usize, cb: &[u32], s: usize| -> Next {
+        let mut cs = Vec::with_capacity(around[s].len());
+        for &l in &around[s] {
+            match around[b].iter().position(|&x| x == l) {
+                Some(p) if headers[l] == s => {
+                    if cb[p] + 1 >= n {
+                        return Next::Exceeded(l);
+                    }
+                    cs.push(cb[p] + 1);
+                }
+                Some(p) => cs.push(cb[p]),
+                None => cs.push(0),
+            }
+        }
+        Next::Copy(s, cs)
+    };
+    let mut unsupported: HashMap<usize, Vec<Unsupported>> = HashMap::new();
+    for u in std::mem::take(&mut lw.unsupported) {
+        unsupported.entry(u.block as usize).or_default().push(u);
+    }
+    let mut index: HashMap<(usize, Vec<u32>), usize> = HashMap::new();
+    let mut out: Vec<PreBlock> = Vec::new();
+    let mut work = VecDeque::new();
+    let mut used = vec![false; blocks.len()];
+    let (mut insns, mut exits) = (0usize, 0u32);
+    let entry = (0usize, vec![0u32; around[0].len()]);
+    index.insert(entry.clone(), 0);
+    out.push(blocks[0].clone());
+    work.push_back(entry);
+    while let Some((b, cb)) = work.pop_front() {
+        let me = index[&(b, cb.clone())];
+        let blk = &blocks[b];
+        insns += blk.insns.len();
+        if insns > max_insns {
+            bail!("--unroll-loops {n}: the unrolled function exceeds {max_insns} instructions");
+        }
+        // The first copy keeps the block's value ids; later copies get fresh ones.
+        let mut ids: HashMap<u32, u32> = HashMap::new();
+        if std::mem::replace(&mut used[b], true) {
+            for st in &blk.stmts {
+                ids.insert(st.id, lw.new_val(st.ty, ValDef::Stmt));
+            }
+        }
+        let arg = |a: Arg| match a {
+            Arg::Val(v) => Arg::Val(ids.get(&v).copied().unwrap_or(v)),
+            a => a,
+        };
+        let stmts: Vec<Stmt> = blk
+            .stmts
+            .iter()
+            .map(|st| Stmt {
+                id: ids.get(&st.id).copied().unwrap_or(st.id),
+                args: st.args.iter().map(|&a| arg(a)).collect(),
+                ..st.clone()
+            })
+            .collect();
+        for u in unsupported.get(&b).into_iter().flatten() {
+            lw.unsupported.push(Unsupported {
+                block: me as u32,
+                value: u.value.map(|v| ids.get(&v).copied().unwrap_or(v)),
+                ..u.clone()
+            });
+        }
+        let latch_va = blk.insns.last().map_or(blk.start_va, |&i| decoded[i].va);
+        let mut target = |s: usize, out: &mut Vec<PreBlock>, work: &mut VecDeque<_>| -> usize {
+            match step(b, &cb, s) {
+                Next::Copy(s, cs) => *index.entry((s, cs.clone())).or_insert_with(|| {
+                    out.push(blocks[s].clone());
+                    work.push_back((s, cs));
+                    out.len() - 1
+                }),
+                Next::Exceeded(l) => {
+                    exits += 1;
+                    let h = headers[l];
+                    out.push(PreBlock {
+                        ctx: blk.ctx,
+                        start_va: blocks[h].start_va,
+                        insns: Vec::new(),
+                        stmts: Vec::new(),
+                        term: PreTerm::LoopBound {
+                            va: latch_va,
+                            header_va: blocks[h].start_va,
+                            bound: n,
+                        },
+                        succs: Vec::new(),
+                        preds: Vec::new(),
+                        iteration: cb.clone(),
+                    });
+                    out.len() - 1
+                }
+            }
+        };
+        let term = match &blk.term {
+            &PreTerm::Jump(t) => PreTerm::Jump(target(t, &mut out, &mut work)),
+            PreTerm::Branch {
+                va,
+                cond,
+                then,
+                els,
+            } => {
+                let t = target(*then, &mut out, &mut work);
+                let e = if els == then {
+                    t
+                } else {
+                    target(*els, &mut out, &mut work)
+                };
+                PreTerm::Branch {
+                    va: *va,
+                    cond: arg(*cond),
+                    then: t,
+                    els: e,
+                }
+            }
+            PreTerm::Indirect { va, target, text } => PreTerm::Indirect {
+                va: *va,
+                target: arg(*target),
+                text: text.clone(),
+            },
+            &PreTerm::Noreturn { va, call } => PreTerm::Noreturn {
+                va,
+                call: ids.get(&call).copied().unwrap_or(call),
+            },
+            t => t.clone(),
+        };
+        let o = &mut out[me];
+        o.stmts = stmts;
+        o.term = term;
+        o.iteration = cb.clone();
+    }
+    for blk in out.iter_mut() {
+        blk.succs = match &blk.term {
+            PreTerm::Jump(t) => vec![*t],
+            PreTerm::Branch { then, els, .. } if then == els => vec![*then],
+            PreTerm::Branch { then, els, .. } => vec![*then, *els],
+            _ => Vec::new(),
+        };
+        blk.preds.clear();
+    }
+    Ok((out, Unrolling { exits, ..info }))
+}
+
 fn exit_params(t: &PreTerm) -> Option<bool> {
     match t {
         PreTerm::Return { .. } => Some(false),
@@ -3678,6 +4021,9 @@ pub fn to_text(f: &IrFunction) -> String {
             ),
             Term::Indirect { target, text, .. } => format!("indirect {} ({text})", n(*target)),
             Term::Noreturn { call, .. } => format!("noreturn after %{call}"),
+            Term::LoopBoundExceeded {
+                header_va, bound, ..
+            } => format!("loop_bound_exceeded (loop 0x{header_va:x}, bound {bound})"),
             Term::Unsupported { va, text, reason } => {
                 format!("unsupported at 0x{va:x} ({text}): {reason}")
             }

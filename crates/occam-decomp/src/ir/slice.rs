@@ -497,7 +497,8 @@ pub fn slice(f: &IrFunction, crit: &Criterion) -> Result<IrFunction> {
                 s.work.push(Work::Control(b));
                 (None, false)
             }
-            Term::Unsupported { .. } => {
+            // Reaching the exit is the question it asks: its conditions stay.
+            Term::Unsupported { .. } | Term::LoopBoundExceeded { .. } => {
                 s.work.push(Work::Control(b));
                 (None, false)
             }

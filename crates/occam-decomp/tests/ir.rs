@@ -377,6 +377,14 @@ fn check_schema(f: &IrFunction) {
     if f.slice.is_some() {
         top.insert("slice".into());
     }
+    if let Some(u) = &f.unrolling {
+        top.insert("unrolling".into());
+        assert_eq!(keys(&v["unrolling"]), set(&["bound", "loops", "exits"]));
+        for l in v["unrolling"]["loops"].as_array().unwrap() {
+            assert_eq!(keys(l), set(&["ctx", "header_va", "depth"]));
+        }
+        assert!(u.bound > 0);
+    }
     assert_eq!(keys(&v), top);
     assert_eq!(
         keys(&v["inlining"]),
@@ -407,20 +415,22 @@ fn check_schema(f: &IrFunction) {
                 .is_some_and(|w| w.parse::<u32>().is_ok_and(|w| w > 0 && w % 8 == 0))
     };
     for b in v["blocks"].as_array().unwrap() {
-        assert_eq!(
-            keys(b),
-            set(&[
-                "id",
-                "ctx",
-                "start_va",
-                "instructions",
-                "preds",
-                "phis",
-                "ops",
-                "term",
-                "succs"
-            ])
-        );
+        let mut want = set(&[
+            "id",
+            "ctx",
+            "start_va",
+            "instructions",
+            "preds",
+            "phis",
+            "ops",
+            "term",
+            "succs",
+        ]);
+        if b.get("iteration").is_some() {
+            assert!(f.unrolling.is_some());
+            want.insert("iteration".into());
+        }
+        assert_eq!(keys(b), want);
         for p in b["phis"].as_array().unwrap() {
             assert!(ty_ok(&p["ty"]));
         }
@@ -446,7 +456,8 @@ fn check_schema(f: &IrFunction) {
                 "tail_call",
                 "indirect",
                 "noreturn",
-                "unsupported"
+                "unsupported",
+                "loop_bound_exceeded"
             ]
             .contains(&kind),
             "{kind}"
@@ -671,6 +682,7 @@ fn smoke_every_function_of_this_binary() {
     let mut builder = occam_decomp::ir::Builder::new(l, &program).unwrap();
     let mut slowest = (0u128, String::new());
     let mut lift_ms = 0f64;
+    let mut looped = Vec::new();
     for &rva in &funcs {
         let tf = std::time::Instant::now();
         let r = builder.build_indexed(&db, rva, &IrOptions::default());
@@ -687,6 +699,9 @@ fn smoke_every_function_of_this_binary() {
                 insns += f.stats.instructions;
                 blocks += f.stats.blocks;
                 loops += f.loops.len();
+                if !f.loops.is_empty() {
+                    looped.push(rva);
+                }
                 for u in &f.unsupported {
                     *kinds.entry(u.kind).or_default() += 1;
                 }
@@ -740,6 +755,46 @@ fn smoke_every_function_of_this_binary() {
     }
     eprintln!(
         "inlined {contexts} callee contexts in {t_lift:.1} s; {sliced} slices in {t_slice:.1} s"
+    );
+    // Every function with a loop, unrolled three deep and sliced.
+    let unroll = IrOptions {
+        unroll_loops: 3,
+        max_insns: 20_000,
+        ..Default::default()
+    };
+    let (mut unrolled, mut over_budget, mut exits) = (0usize, 0usize, 0u32);
+    for &rva in &looped {
+        let f = match builder.build_indexed(&db, rva, &unroll) {
+            Ok(f) => f,
+            Err(e) if format!("{e:#}").contains("--unroll-loops") => {
+                over_budget += 1;
+                continue;
+            }
+            Err(e) => {
+                errors.push(format!("{} (unrolled): {e:#}", db.func_label(rva)));
+                continue;
+            }
+        };
+        validate(&f).unwrap_or_else(|e| panic!("{} (unrolled): {e:#}", f.function.name));
+        check_schema(&f);
+        let u = f.unrolling.as_ref().unwrap();
+        assert!(
+            !u.loops.is_empty() && f.loops.is_empty(),
+            "{}",
+            f.function.name
+        );
+        assert!(
+            f.blocks.iter().flat_map(|b| &b.succs).all(|e| !e.back_edge),
+            "{}",
+            f.function.name
+        );
+        exits += u.exits;
+        check_slice(&slice(&f, &Criterion::Ret).unwrap());
+        unrolled += 1;
+    }
+    eprintln!(
+        "unrolled {unrolled} of {} looping functions ({exits} bound exits; {over_budget} over --max-insns)",
+        looped.len()
     );
     eprintln!(
         "lifted {} functions ({insns} instructions, {blocks} blocks, {loops} loops) in {} ms; unsupported {kinds:?}; errors {}",
@@ -1343,4 +1398,130 @@ fn avx_min_cmp_blend_round_are_typed() {
             "{insn:02x?}"
         );
     }
+}
+
+fn unrolled(code: &[u8], n: u32) -> Option<IrFunction> {
+    lift_with(
+        code,
+        code.len() as u64,
+        &[],
+        &[],
+        &IrOptions {
+            unroll_loops: n,
+            ..IrOptions::default()
+        },
+    )
+}
+
+/// The `loop_bound_exceeded` exits as (header va, iteration of the latch block).
+fn bound_exits(f: &IrFunction) -> Vec<(u64, Vec<u32>)> {
+    f.blocks
+        .iter()
+        .filter_map(|b| match b.term {
+            Term::LoopBoundExceeded { header_va, .. } => Some((header_va, b.iteration.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn unrolled_counted_loop_has_no_back_edge_and_one_bound_exit() {
+    // xor eax,eax; L: add eax,ecx; dec ecx; jnz L; ret
+    let code = [0x31, 0xc0, 0x01, 0xc8, 0xff, 0xc9, 0x75, 0xfa, 0xc3];
+    let Some(f) = unrolled(&code, 3) else {
+        return;
+    };
+    dump(&f);
+    assert!(f.loops.is_empty());
+    assert!(f.blocks.iter().flat_map(|b| &b.succs).all(|e| !e.back_edge));
+    let copies: Vec<&Vec<u32>> = f
+        .blocks
+        .iter()
+        .filter(|b| b.start_va == BASE + 2 && !b.instructions.is_empty())
+        .map(|b| &b.iteration)
+        .collect();
+    assert_eq!(copies, [&vec![0], &vec![1], &vec![2]]);
+    assert_eq!(bound_exits(&f), [(BASE + 2, vec![2])]);
+    let u = f.unrolling.as_ref().unwrap();
+    assert_eq!((u.bound, u.exits, u.loops.len()), (3, 1, 1));
+    assert_eq!(u.loops[0].header_va, BASE + 2);
+    // Each copy's add reads the previous copy's: three adds, and RAX at the return is
+    // one of them per exit iteration.
+    let adds = ops(&f)
+        .filter(|o| o.op == "add" && o.ty == Ty::Bv(32))
+        .count();
+    assert_eq!(adds, 3);
+    let rax = return_state(&f, "RAX");
+    let phi = f
+        .blocks
+        .iter()
+        .flat_map(|b| &b.phis)
+        .find(|p| p.id == rax)
+        .expect("RAX merges the three exits");
+    assert_eq!(phi.incoming.len(), 3);
+}
+
+#[test]
+fn unroll_bound_one_keeps_a_single_iteration() {
+    let code = [0x31, 0xc0, 0x01, 0xc8, 0xff, 0xc9, 0x75, 0xfa, 0xc3];
+    let Some(f) = unrolled(&code, 1) else {
+        return;
+    };
+    assert!(f.loops.is_empty());
+    assert_eq!(bound_exits(&f), [(BASE + 2, vec![0])]);
+}
+
+#[test]
+fn unrolled_nested_loops_bound_each_entry() {
+    // xor eax,eax; L1: mov r8d,edx; L2: add eax,r8d; dec r8d; jnz L2; dec ecx; jnz L1; ret
+    let code = [
+        0x31, 0xc0, 0x41, 0x89, 0xd0, 0x44, 0x01, 0xc0, 0x41, 0xff, 0xc8, 0x75, 0xf8, 0xff, 0xc9,
+        0x75, 0xf1, 0xc3,
+    ];
+    let Some(f) = unrolled(&code, 2) else {
+        return;
+    };
+    dump(&f);
+    assert!(f.loops.is_empty());
+    let mut inner: Vec<&Vec<u32>> = f
+        .blocks
+        .iter()
+        .filter(|b| b.start_va == BASE + 5 && !b.instructions.is_empty())
+        .map(|b| &b.iteration)
+        .collect();
+    inner.sort();
+    assert_eq!(inner, [&vec![0, 0], &vec![0, 1], &vec![1, 0], &vec![1, 1]]);
+    let mut exits = bound_exits(&f);
+    exits.sort();
+    assert_eq!(
+        exits,
+        [
+            (BASE + 2, vec![1]),
+            (BASE + 5, vec![0, 1]),
+            (BASE + 5, vec![1, 1])
+        ]
+    );
+    let u = f.unrolling.as_ref().unwrap();
+    let depths: Vec<(u64, u32)> = u.loops.iter().map(|l| (l.header_va, l.depth)).collect();
+    assert_eq!(depths, [(BASE + 2, 0), (BASE + 5, 1)]);
+}
+
+#[test]
+fn unroll_keeps_irreducible_cycles() {
+    // test ecx,ecx; jz B; A: inc eax; B: dec edx; jnz A; ret
+    let code = [
+        0x85, 0xc9, 0x74, 0x02, 0xff, 0xc0, 0xff, 0xca, 0x75, 0xfa, 0xc3,
+    ];
+    let Some(f) = unrolled(&code, 3) else {
+        return;
+    };
+    let u = f.unrolling.as_ref().unwrap();
+    assert!(u.loops.is_empty() && u.exits == 0);
+    assert!(bound_exits(&f).is_empty());
+    assert!(
+        f.blocks
+            .iter()
+            .flat_map(|b| &b.succs)
+            .any(|e| e.irreducible)
+    );
 }

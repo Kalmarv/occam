@@ -180,7 +180,7 @@ Each `fields[]` entry:
 
 ## `occam.bin.ir`
 
-`occam bin ir --json [--inline-depth N] [--slice-ret | --slice-store ADDR[:BYTES]] <bin> <fn>` exports one function as typed SSA over its CFG: bit vectors, IEEE-754 floats and memory. The output includes the `binary` object described above.
+`occam bin ir --json [--inline-depth N] [--unroll-loops N] [--slice-ret | --slice-store ADDR[:BYTES]] <bin> <fn>` exports one function as typed SSA over its CFG: bit vectors, IEEE-754 floats and memory. The output includes the `binary` object described above.
 
 Version 2 changed these meanings from version 1:
 
@@ -374,7 +374,7 @@ The call model is the Win64 ABI, and it is an explicit assumption: see `abi` bel
 
 ### Blocks
 
-Each block is `{id, ctx, start_va, instructions[] {va, len, text}, preds[], phis[], ops[], term, succs[] {block, back_edge, irreducible?}}`. `ctx` is the inlining context (0 for the function itself).
+Each block is `{id, ctx, start_va, instructions[] {va, len, text}, preds[], phis[], ops[], term, succs[] {block, back_edge, irreducible?}, iteration?}`. `ctx` is the inlining context (0 for the function itself). `iteration` is only present with `--unroll-loops`.
 
 - **Order and dominance.** Blocks are in reverse postorder, so block 0 is the entry. Every op argument is defined earlier in the same block or in a block that dominates it. Phi operands are available at the end of their predecessor.
 - **Back edges.** `back_edge` marks an edge whose target dominates its source. `irreducible` marks a retreating edge whose target does not dominate its source.
@@ -392,6 +392,7 @@ Each block is `{id, ctx, start_va, instructions[] {va, len, text}, preds[], phis
 | `indirect` | `va`, `target`, `text`, `state` | An unresolved `jmp reg/[mem]` (switch table or tail call). It is listed in `unsupported`. |
 | `noreturn` | `va`, `call` | The block ends in a call that does not return. |
 | `unsupported` | `va`, `text`, `reason` | The instruction could not be decoded or lifted. Nothing after it is modeled. |
+| `loop_bound_exceeded` | `va`, `header_va`, `bound` | Only with `--unroll-loops`: the back edge at `va` would start iteration `bound + 1` of the loop at `header_va`. |
 
 `state` maps location names to the values they hold at the exit. It covers `mem`, `RAX`, `ZMM0` and every location in `call_preserves`; `tail_call` and `indirect` also cover the parameter registers (`RCX`, `RDX`, `R8`, `R9`, `ZMM1`..`ZMM3`), which the next function reads. A slice keeps only the criterion's entries.
 
@@ -453,6 +454,19 @@ A tail jump out of an inlined callee becomes a `call` (no push; it pops the retu
   - `insn_budget`: inlining it would exceed `--max-insns`.
   - `tail_call`: a tail jump (of the function, or out of an inlined callee).
 
+### Loop unrolling (`--unroll-loops N`)
+
+With `N > 0`, every natural loop is unrolled before SSA construction, so the CFG has no back edges. Each block is copied once for each combination of iteration counts of the loops around it, and `iteration` lists those counts, outermost loop first. Entering a loop at its header starts at iteration 0, and each back edge adds 1. The back edge that would start iteration `N` goes to a `loop_bound_exceeded` block instead. The header then runs at most `N` times per entry into its loop; for nested loops the bound applies again on each entry into the inner loop.
+
+The unrolled function is exact for every execution in which no loop runs more than `N` times per entry. Any other execution reaches a `loop_bound_exceeded` exit, which has no state and is not a return. A proof about the returns therefore covers only the bounded executions, so it should also show that no `loop_bound_exceeded` block is reachable. That obligation fails exactly when some loop can run past `N`.
+
+- Inlining runs first, so loops in inlined callees are unrolled too.
+- Retreating edges into a block that does not dominate their source (`irreducible`) are not natural loops, so they stay as cycles.
+- `--max-insns` bounds the unrolled function: the run fails when the copies exceed it.
+- A slice (`--slice-ret`, `--slice-store`) keeps every `loop_bound_exceeded` block and the conditions that lead to it.
+
+`unrolling` is `{bound, loops[] {ctx, header_va, depth}, exits}`. `loops[]` lists the natural loops of the CFG before unrolling, and `depth` counts the loops around each one. `exits` is the number of `loop_bound_exceeded` blocks.
+
 ### Slicing (`--slice-ret`, `--slice-store ADDR[:BYTES]`)
 
 A slice keeps the whole CFG and removes the values, phis and memory operations that cannot affect the criterion:
@@ -465,7 +479,7 @@ The slice follows data dependences, memory through loads, stores, calls and phis
 
 - A store to a constant address that cannot overlap the bytes still needed is bypassed: kept ops read the memory from before it. Stores through other addresses are kept whenever any byte is needed, because they may alias. Calls read and write all memory, so they are kept whenever any byte is needed.
 - A memory phi whose incoming values all resolve to the same kept value is removed.
-- Opaque ops, `call_indirect`, markers, `indirect` exits and every value in `unsupported[]` are always kept, together with their dependences and control. Nothing that is not modeled exactly is sliced away.
+- Opaque ops, `call_indirect`, markers, `indirect` and `loop_bound_exceeded` exits and every value in `unsupported[]` are always kept, together with their dependences and control. Nothing that is not modeled exactly is sliced away.
 - A `noreturn` call is kept with its register arguments and control. It never returns, so the memory it reads cannot reach an exit: its `mem` argument may point past stores it would have seen.
 - A branch whose condition cannot affect the criterion becomes `choice`. Every path of the original is a path of the slice that computes the same criterion values, so a property proved for every path of the slice holds for the function.
 
