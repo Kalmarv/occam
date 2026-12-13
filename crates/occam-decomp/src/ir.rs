@@ -3537,6 +3537,14 @@ impl Ssa {
         let unsupported: Vec<Unsupported> = lw
             .unsupported
             .iter()
+            // An approximation nothing uses was removed with its op.
+            .filter(|u| {
+                u.kind != "fp_approx"
+                    || u.value.is_some_and(|v| {
+                        let v = find(&self.repl, v);
+                        self.live.contains_key(&v) && !self.repl.contains_key(&v)
+                    })
+            })
             .map(|u| {
                 let value = u.value.map(map);
                 let detail = match value.and_then(|v| targets.get(&v)) {

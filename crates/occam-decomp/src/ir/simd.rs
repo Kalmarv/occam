@@ -298,18 +298,9 @@ impl Lower<'_> {
                 continue;
             };
             let unary = matches!(stem, "sqrt" | "rsqrt" | "rcp");
-            if matches!(stem, "rsqrt" | "rcp") {
-                if w != 32 {
-                    return None;
-                }
-                self.unsupported.push(Unsupported {
-                    va,
-                    text: self.cur_text.clone(),
-                    kind: "fp_approx",
-                    detail: format!("{op}: an approximation whose exact bits are implementation-defined (relative error at most 1.5*2^-12)"),
-                    value: None,
-                    block: self.cur_block as u32,
-                });
+            let approx = matches!(stem, "rsqrt" | "rcp");
+            if approx && w != 32 {
+                return None;
             }
             // Packed unary forms take only the source.
             let (a, b) = match (unary && !scalar, vs) {
@@ -331,6 +322,20 @@ impl Lower<'_> {
                             self.fcmp_pred("olt", fy, fx, va)
                         };
                         self.sel(c, x, y, w, va)
+                    }
+                    // Each lane's estimate is an `fp_approx` entry naming its op.
+                    _ if approx => {
+                        let f = self.as_float(y, w, va);
+                        let id = self.emit(op, Ty::F32, vec![f], va);
+                        self.unsupported.push(Unsupported {
+                            va,
+                            text: self.cur_text.clone(),
+                            kind: "fp_approx",
+                            detail: format!("{op}: an approximation whose exact bits are implementation-defined (relative error at most 1.5*2^-12)"),
+                            value: Some(id),
+                            block: self.cur_block as u32,
+                        });
+                        self.as_bits(Arg::Val(id), w, va)
                     }
                     _ if unary => self.flane(op, w, &[y], va),
                     _ => self.flane(op, w, &[x, y], va),

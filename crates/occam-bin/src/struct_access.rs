@@ -224,7 +224,15 @@ fn mem_type(ins: &Instruction) -> &'static str {
 
 /// Pointer copies in registers, and spilled copies in stack slots
 /// (`mov [rsp+0x20], rcx` ... `mov rax, [rsp+0x20]`).
-type State = (HashMap<Register, Alias>, HashMap<(Register, i64), Alias>);
+#[derive(Clone, Default)]
+struct State {
+    regs: HashMap<Register, Alias>,
+    /// Spilled copies by offset from RSP at the function's entry.
+    slots: HashMap<i64, Alias>,
+    /// RSP, and RBP while it is a frame pointer, as offsets from RSP at the entry.
+    sp: Option<i64>,
+    fp: Option<i64>,
+}
 
 pub(crate) struct Walker<'a> {
     db: &'a BinDb,
@@ -456,13 +464,15 @@ impl Walker<'_> {
             let mut entry: State = Default::default();
             let scan = match reg {
                 Some(r) if begin <= start && start < end => {
-                    entry.0.insert(r, alias.clone());
+                    entry.regs.insert(r, alias.clone());
                     start
                 }
                 Some(_) => continue,
                 // Global roots appear wherever the global is loaded, in any chunk.
                 None => begin,
             };
+            // RSP is known from the function's entry; a walk from inside starts without it.
+            entry.sp = (scan == func).then_some(0);
             let Some(bytes) = self.db.pe.slice_at_rva(scan, (end - scan) as usize) else {
                 continue;
             };
@@ -489,12 +499,15 @@ impl Walker<'_> {
                 .flatten()
                 .and_then(|t| index.get(&t).copied())
             };
-            // `jmp reg` / `jmp [table+idx*s]`: a switch whose cases may be any block.
+            // `jmp reg` / `jmp [table+idx*s]`: a switch whose cases may be any instruction.
+            let db = self.db;
             let switch = |x: &Instruction| {
                 x.flow_control() == FlowControl::IndirectBranch
                     && !(x.op0_kind() == OpKind::Memory && x.memory_index() == Register::None)
+                    && !rex_w_jmp(db, x, (x.ip() - base) as u32)
             };
-            let mut leader = vec![false; insns.len()];
+            let has_switch = insns.iter().any(switch);
+            let mut leader = vec![has_switch; insns.len()];
             leader[0] = true;
             for (i, x) in insns.iter().enumerate() {
                 if let Some(j) = target_of(x) {
@@ -514,14 +527,14 @@ impl Walker<'_> {
             state_in.insert(0, entry);
             let mut work: BTreeSet<usize> = leaders.iter().copied().collect();
             while let Some(b) = work.pop_first() {
-                let (mut aliases, mut slots) = state_in.get(&b).cloned().unwrap_or_default();
+                let mut st = state_in.get(&b).cloned().unwrap_or_default();
                 let mut i = b;
                 loop {
                     let ins = &insns[i];
                     let rva = (ins.ip() - base) as u32;
                     // The scan covers [scan, end): a branch elsewhere in the function while
                     // the pointer is live reaches code this walk does not see with it.
-                    if (!aliases.is_empty() || !slots.is_empty())
+                    if (!st.regs.is_empty() || !st.slots.is_empty())
                         && matches!(
                             ins.flow_control(),
                             FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch
@@ -536,25 +549,21 @@ impl Walker<'_> {
                             "chunk_not_walked"
                         };
                         let mut live: Vec<(Register, Alias)> =
-                            aliases.iter().map(|(r, a)| (*r, a.clone())).collect();
+                            st.regs.iter().map(|(r, a)| (*r, a.clone())).collect();
                         if live.is_empty() {
-                            live.extend(slots.iter().map(|((r, _), a)| (*r, a.clone())).take(1));
+                            live.extend(
+                                st.slots
+                                    .values()
+                                    .map(|a| (Register::RSP, a.clone()))
+                                    .take(1),
+                            );
                         }
                         live.sort_by_key(|(r, _)| *r as u32);
                         for (r, a) in live {
                             self.escape(ins, rva, &fname, kind, r, &a);
                         }
                     }
-                    self.step(
-                        ins,
-                        rva,
-                        &fname,
-                        &all_ranges,
-                        &mut aliases,
-                        &mut slots,
-                        &mut calls,
-                        level,
-                    );
+                    self.step(ins, rva, &fname, &all_ranges, &mut st, &mut calls, level);
                     let fc = ins.flow_control();
                     let mut succs: Vec<usize> = target_of(ins).into_iter().collect();
                     if switch(ins) {
@@ -562,8 +571,13 @@ impl Walker<'_> {
                             // Nothing of the function follows: the cases are code this walk
                             // does not see.
                             let mut live: Vec<(Register, Alias)> =
-                                aliases.iter().map(|(r, a)| (*r, a.clone())).collect();
-                            live.extend(slots.iter().map(|((r, _), a)| (*r, a.clone())).take(1));
+                                st.regs.iter().map(|(r, a)| (*r, a.clone())).collect();
+                            live.extend(
+                                st.slots
+                                    .values()
+                                    .map(|a| (Register::RSP, a.clone()))
+                                    .take(1),
+                            );
                             live.sort_by_key(|(r, _)| *r as u32);
                             for (r, a) in live {
                                 self.escape(ins, rva, &fname, "indirect_jump", r, &a);
@@ -586,22 +600,53 @@ impl Walker<'_> {
                         succs.push(i + 1);
                     }
                     for t in succs {
-                        let st = state_in.entry(t).or_default();
+                        let Some(to) = state_in.get_mut(&t) else {
+                            state_in.insert(t, st.clone());
+                            work.insert(t);
+                            continue;
+                        };
+                        // The union of the states on the edges in; a register or slot that holds
+                        // different pointers on two edges keeps one and reports the other.
                         let mut grew = false;
-                        for (r, a) in &aliases {
-                            if !st.0.contains_key(r) {
-                                st.0.insert(*r, a.clone());
-                                grew = true;
+                        let mut merged = Vec::new();
+                        for (r, a) in &st.regs {
+                            match to.regs.get(r) {
+                                None => {
+                                    to.regs.insert(*r, a.clone());
+                                    grew = true;
+                                }
+                                Some(b) if b != a => merged.push((*r, a.clone())),
+                                Some(_) => {}
                             }
                         }
-                        for (k, a) in &slots {
-                            if !st.1.contains_key(k) {
-                                st.1.insert(*k, a.clone());
-                                grew = true;
+                        for (k, a) in &st.slots {
+                            match to.slots.get(k) {
+                                None => {
+                                    to.slots.insert(*k, a.clone());
+                                    grew = true;
+                                }
+                                Some(b) if b != a => merged.push((Register::RSP, a.clone())),
+                                Some(_) => {}
                             }
                         }
+                        let lost_sp = to.sp.is_some() && to.sp != st.sp;
+                        if lost_sp {
+                            to.sp = None;
+                            grew = true;
+                        }
+                        if to.fp.is_some() && to.fp != st.fp {
+                            to.fp = None;
+                            grew = true;
+                        }
+                        let unknown = lost_sp.then(|| to.clone());
                         if grew {
                             work.insert(t);
+                        }
+                        for (r, a) in merged {
+                            self.escape(ins, rva, &fname, "alias_merge", r, &a);
+                        }
+                        if let Some(to) = unknown {
+                            self.stack_unknown(ins, rva, &fname, &to);
                         }
                     }
                     break;
@@ -728,23 +773,60 @@ impl Walker<'_> {
         rva: u32,
         fname: &str,
         ranges: &[(u32, u32)],
-        aliases: &mut HashMap<Register, Alias>,
-        slots: &mut HashMap<(Register, i64), Alias>,
+        st: &mut State,
         calls: &mut Vec<(u32, Register, Alias)>,
         level: u32,
     ) {
+        use Mnemonic as M;
         let fc = ins.flow_control();
+        let m = ins.mnemonic();
+        let info = self.factory.info(ins).clone();
+        let written = |r: Register| {
+            info.used_registers().iter().any(|u| {
+                u.register().full_register() == r
+                    && matches!(
+                        u.access(),
+                        OpAccess::Write
+                            | OpAccess::ReadWrite
+                            | OpAccess::CondWrite
+                            | OpAccess::ReadCondWrite
+                    )
+            })
+        };
+        let r0 =
+            (ins.op_count() > 0 && ins.op0_kind() == OpKind::Register).then(|| ins.op0_register());
+        let imm1 = (ins.op_count() == 2)
+            .then(|| match ins.op1_kind() {
+                OpKind::Immediate8
+                | OpKind::Immediate16
+                | OpKind::Immediate32
+                | OpKind::Immediate64
+                | OpKind::Immediate8to16
+                | OpKind::Immediate8to32
+                | OpKind::Immediate8to64
+                | OpKind::Immediate32to64 => Some(ins.immediate(1) as i64),
+                _ => None,
+            })
+            .flatten();
         // 1. Memory operand through a tracked register.
         let mut loaded: Option<(Register, Alias)> = None;
         let mem_base = ins.memory_base().full_register();
+        let mem_index = ins.memory_index().full_register();
         let has_mem = (0..ins.op_count()).any(|i| ins.op_kind(i) == OpKind::Memory);
-        let spill_slot = has_mem
-            && ins.memory_index() == Register::None
-            && matches!(mem_base, Register::RSP | Register::RBP)
-            && !aliases.contains_key(&mem_base);
-        // The pointer written anywhere but a spill slot (`mov [rsp+0x20], rcx`) leaves the walk.
+        // A stack slot, by its offset from RSP at the function's entry: `[rsp+d]` while RSP is
+        // known, or `[rbp+d]` while RBP is a frame pointer.
+        let slot = if has_mem && mem_index == Register::None && !st.regs.contains_key(&mem_base) {
+            let d = ins.memory_displacement64() as i64;
+            match mem_base {
+                Register::RSP => st.sp.map(|s| s + d),
+                Register::RBP => st.fp.map(|f| f + d),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let writes_mem = has_mem
-            && self.factory.info(ins).used_memory().iter().any(|m| {
+            && info.used_memory().iter().any(|m| {
                 matches!(
                     m.access(),
                     OpAccess::Write
@@ -753,40 +835,64 @@ impl Walker<'_> {
                         | OpAccess::ReadCondWrite
                 )
             });
-        let stores_ptr = (writes_mem && !spill_slot) || ins.mnemonic() == Mnemonic::Push;
-        if stores_ptr {
+        // `push`/`pop` of a register: the slot at the new (old) RSP.
+        if m == M::Push {
+            let pushed = r0
+                .filter(|r| r.size() == 8)
+                .and_then(|r| st.regs.get(&r))
+                .cloned();
+            match st.sp {
+                Some(sp) => match pushed {
+                    Some(a) => {
+                        st.slots.insert(sp - 8, a);
+                    }
+                    None => {
+                        st.slots.remove(&(sp - 8));
+                    }
+                },
+                None => {
+                    if let (Some(r), Some(a)) = (r0, pushed) {
+                        self.escape(ins, rva, fname, "stored", r, &a);
+                    }
+                }
+            }
+        } else if m == M::Pop
+            && let Some(r) = r0.filter(|r| r.size() == 8)
+            && let Some(a) = st.sp.and_then(|sp| st.slots.get(&sp)).cloned()
+        {
+            loaded = Some((r, a));
+        }
+        // The pointer written anywhere but a stack slot leaves the walk.
+        if writes_mem && slot.is_none() {
             for i in 0..ins.op_count() {
                 if ins.op_kind(i) == OpKind::Register && ins.op_register(i).size() == 8 {
                     let r = ins.op_register(i);
-                    if let Some(a) = aliases.get(&r).cloned() {
+                    if let Some(a) = st.regs.get(&r).cloned() {
                         self.escape(ins, rva, fname, "stored", r, &a);
                     }
                 }
             }
         }
         // `[ptr+idx*s+d]`: the offset is not a constant.
-        if has_mem && ins.memory_index() != Register::None {
-            for r in [mem_base, ins.memory_index().full_register()] {
-                if let Some(a) = aliases.get(&r).cloned() {
+        if has_mem && mem_index != Register::None {
+            for r in [mem_base, mem_index] {
+                if let Some(a) = st.regs.get(&r).cloned() {
                     self.escape(ins, rva, fname, "indexed_access", r, &a);
                 }
             }
         }
-        let m = ins.mnemonic();
         // The register operand of `xchg reg, [mem]` / `xchg [mem], reg`.
-        let xchg_reg = (m == Mnemonic::Xchg)
+        let xchg_reg = (m == M::Xchg && has_mem)
             .then(|| (0..2).find(|&i| ins.op_kind(i) == OpKind::Register))
             .flatten()
-            .map(|i| ins.op_register(i))
-            .filter(|_| has_mem);
-        if spill_slot {
-            let key = (mem_base, ins.memory_displacement64() as i64);
-            let is_mov = ins.mnemonic() == Mnemonic::Mov && ins.op_count() == 2;
+            .map(|i| ins.op_register(i));
+        if let Some(key) = slot {
+            let is_mov = m == M::Mov && ins.op_count() == 2;
             if let Some(r) = xchg_reg {
                 // The slot and the register trade values.
-                let from_slot = slots.remove(&key);
-                if let Some(a) = aliases.get(&r).filter(|_| r.size() == 8) {
-                    slots.insert(key, a.clone());
+                let from_slot = st.slots.remove(&key);
+                if let Some(a) = st.regs.get(&r).filter(|_| r.size() == 8) {
+                    st.slots.insert(key, a.clone());
                 }
                 if let Some(a) = from_slot.filter(|_| r.size() == 8) {
                     loaded = Some((r, a));
@@ -795,38 +901,35 @@ impl Walker<'_> {
                 && ins.op0_kind() == OpKind::Memory
                 && ins.op1_kind() == OpKind::Register
             {
-                match aliases
+                match st
+                    .regs
                     .get(&ins.op1_register())
                     .filter(|_| ins.op1_register().size() == 8)
                 {
                     Some(a) => {
-                        slots.insert(key, a.clone());
+                        st.slots.insert(key, a.clone());
                     }
                     None => {
-                        slots.remove(&key);
+                        st.slots.remove(&key);
                     }
                 }
-            } else if ins.op_count() > 0 && ins.op0_kind() == OpKind::Memory {
-                slots.remove(&key);
+            } else if writes_mem {
+                st.slots.remove(&key);
             } else if (is_mov || is_cmov(m))
-                && ins.op0_kind() == OpKind::Register
-                && ins.op0_register().size() == 8
+                && r0.is_some_and(|r| r.size() == 8)
+                && let Some(a) = st.slots.get(&key)
             {
-                if let Some(a) = slots.get(&key) {
-                    loaded = Some((ins.op0_register(), a.clone()));
-                }
+                loaded = Some((ins.op0_register(), a.clone()));
             }
         } else if let Some(g) = self.global
             && mem_base == Register::RIP
-            && ins.mnemonic() == Mnemonic::Mov
-            && ins.op_count() == 2
-            && ins.op0_kind() == OpKind::Register
-            && ins.op0_register().size() == 8
+            && (m == M::Mov || is_cmov(m))
+            && r0.is_some_and(|r| r.size() == 8)
             && ins.ip_rel_memory_address() == g
         {
             loaded = Some((ins.op0_register(), Alias::root(0)));
-        } else if has_mem && ins.memory_index() == Register::None {
-            if let Some(a) = aliases.get(&mem_base).cloned() {
+        } else if has_mem && mem_index == Register::None {
+            if let Some(a) = st.regs.get(&mem_base).cloned() {
                 let off = a.bias + ins.memory_displacement64() as i64;
                 let imm = (0..ins.op_count()).find_map(|i| match ins.op_kind(i) {
                     OpKind::Immediate8
@@ -853,7 +956,7 @@ impl Walker<'_> {
                 } else if (a.path.len() as u32) > self.opts.deref {
                     // A pointer loaded one level past `--deref`: its fields are not reported,
                     // so using it as an address leaves the walk.
-                    if ins.mnemonic() == Mnemonic::Lea {
+                    if m == M::Lea {
                         loaded = Some((
                             ins.op0_register().full_register(),
                             Alias {
@@ -864,7 +967,7 @@ impl Walker<'_> {
                     } else {
                         self.escape(ins, rva, fname, "deref_limit", mem_base, &a);
                     }
-                } else if ins.mnemonic() == Mnemonic::Lea {
+                } else if m == M::Lea {
                     self.record(ins, rva, fname, &a, off, "addr", None, None);
                     loaded = Some((
                         ins.op0_register().full_register(),
@@ -874,7 +977,6 @@ impl Walker<'_> {
                         },
                     ));
                 } else {
-                    let info = self.factory.info(ins);
                     let acc = info
                         .used_memory()
                         .first()
@@ -888,12 +990,7 @@ impl Walker<'_> {
                     self.record(ins, rva, fname, &a, off, kind, imm, None);
                     let dest = match xchg_reg {
                         Some(r) => Some(r),
-                        None if kind == "load"
-                            && (m == Mnemonic::Mov || is_cmov(m))
-                            && ins.op0_kind() == OpKind::Register =>
-                        {
-                            Some(ins.op0_register())
-                        }
+                        None if kind == "load" && (m == M::Mov || is_cmov(m)) => r0,
                         None => None,
                     };
                     if let Some(r) = dest
@@ -907,7 +1004,7 @@ impl Walker<'_> {
                 }
             }
         }
-        // 2. Register copies and kills.
+        // 2. Control leaving the function.
         let direct_target = || {
             self.db
                 .pe
@@ -915,22 +1012,35 @@ impl Walker<'_> {
                 .map(|t| self.db.thunk_final(t))
                 .filter(|t| self.db.function_at(*t).is_some())
         };
-        if fc == FlowControl::UnconditionalBranch || fc == FlowControl::IndirectBranch {
+        if matches!(
+            fc,
+            FlowControl::UnconditionalBranch
+                | FlowControl::ConditionalBranch
+                | FlowControl::IndirectBranch
+        ) {
             // A tail jump hands the pointer to another function without a call.
-            let leaves = if fc == FlowControl::UnconditionalBranch {
+            let leaves = if fc == FlowControl::IndirectBranch {
+                // `jmp [rip+slot]` (import), `jmp [reg+disp]` (a pointer or virtual tail call)
+                // and `rex.w jmp reg` (the x64 epilogue's tail call) leave; `jmp reg` and
+                // `jmp [table+idx*s]` dispatch a switch in place.
+                (ins.op0_kind() == OpKind::Memory && mem_index == Register::None)
+                    || rex_w_jmp(self.db, ins, rva)
+            } else {
                 let t = self.db.pe.ptr_to_rva(ins.near_branch_target());
                 t.is_some_and(|t| !ranges.iter().any(|&(b, e)| t >= b && t < e))
-            } else {
-                // `jmp [rip+slot]` (import) and `jmp [reg+disp]` (a pointer or virtual tail
-                // call) leave; `jmp reg` and `jmp [table+idx*s]` dispatch a switch in place.
-                ins.op0_kind() == OpKind::Memory && ins.memory_index() == Register::None
             };
             if leaves {
                 for r in ARG_REGS {
-                    if let Some(a) = aliases.get(&r).cloned() {
+                    if let Some(a) = st.regs.get(&r).cloned() {
                         self.escape(ins, rva, fname, "tail_jump", r, &a);
                     }
                 }
+            }
+        }
+        if fc == FlowControl::Return && level > 0 {
+            // A callee hands the pointer back to a caller that does not follow it.
+            if let Some(a) = st.regs.get(&Register::RAX).cloned() {
+                self.escape(ins, rva, fname, "returned", Register::RAX, &a);
             }
         }
         if fc == FlowControl::Call || fc == FlowControl::IndirectCall {
@@ -940,7 +1050,7 @@ impl Walker<'_> {
                 None
             };
             for r in ARG_REGS {
-                let Some(a) = aliases.get(&r).cloned() else {
+                let Some(a) = st.regs.get(&r).cloned() else {
                     continue;
                 };
                 match target {
@@ -952,27 +1062,36 @@ impl Walker<'_> {
                 }
             }
             for r in VOLATILE {
-                aliases.remove(&r);
+                st.regs.remove(&r);
             }
             return;
         }
+        // 3. Register copies, pointer arithmetic and every other use of the pointer.
         let reg_reg = ins.op_count() == 2
             && ins.op0_kind() == OpKind::Register
-            && ins.op1_kind() == OpKind::Register
-            && ins.op0_register().size() == 8;
-        if m == Mnemonic::Xchg && reg_reg {
+            && ins.op1_kind() == OpKind::Register;
+        if m == M::Xchg && reg_reg && ins.op0_register().size() == 8 {
             let (r0, r1) = (ins.op0_register(), ins.op1_register());
-            let (a0, a1) = (aliases.remove(&r0), aliases.remove(&r1));
+            let (a0, a1) = (st.regs.remove(&r0), st.regs.remove(&r1));
             if let Some(a) = a1 {
-                aliases.insert(r0, a);
+                st.regs.insert(r0, a);
             }
             if let Some(a) = a0 {
-                aliases.insert(r1, a);
+                st.regs.insert(r1, a);
             }
             return;
         }
-        let copy = if (m == Mnemonic::Mov || is_cmov(m)) && reg_reg {
-            aliases
+        // `add`/`sub r64, imm` moves the pointer within the object.
+        let moved = matches!(m, M::Add | M::Sub)
+            && r0.is_some_and(|r| r.size() == 8 && st.regs.contains_key(&r))
+            && imm1.is_some();
+        if moved {
+            let a = st.regs.get_mut(&ins.op0_register()).unwrap();
+            let k = imm1.unwrap();
+            a.bias += if m == M::Add { k } else { -k };
+        }
+        let copy = if (m == M::Mov || is_cmov(m)) && reg_reg && ins.op0_register().size() == 8 {
+            st.regs
                 .get(&ins.op1_register())
                 .cloned()
                 .map(|a| (ins.op0_register(), a))
@@ -981,12 +1100,53 @@ impl Walker<'_> {
         };
         // A 64-bit `cmov` may leave its destination as it was (a 32-bit one always zeroes the
         // upper half).
-        let kept = (is_cmov(m)
-            && ins.op0_kind() == OpKind::Register
-            && ins.op0_register().size() == 8)
-            .then(|| aliases.get(&ins.op0_register()).cloned())
+        let kept = (is_cmov(m) && r0.is_some_and(|r| r.size() == 8))
+            .then(|| st.regs.get(&ins.op0_register()).cloned())
             .flatten();
-        let info = self.factory.info(ins);
+        // `xor r, r` and kin: the result does not depend on the register.
+        let zeroing = reg_reg
+            && ins.op0_register() == ins.op1_register()
+            && matches!(
+                m,
+                M::Xor | M::Sub | M::Sbb | M::Pxor | M::Xorps | M::Xorpd | M::Psubb
+            );
+        // Instructions whose reads of the pointer the walk models: copies, addresses, compares,
+        // stores (reported above) and stack pushes.
+        let modeled = moved
+            || zeroing
+            || matches!(m, M::Lea | M::Cmp | M::Test | M::Push | M::Pop | M::Xchg)
+            || m == M::Mov
+            || is_cmov(m)
+            || (writes_mem && !has_mem_string(ins));
+        if !modeled {
+            let kind = if has_mem_string(ins) {
+                "string_op"
+            } else {
+                "untracked_op"
+            };
+            let mut seen = Vec::new();
+            // A 32-bit or narrower read is not the pointer (compilers do not truncate one).
+            for u in info
+                .used_registers()
+                .iter()
+                .filter(|u| u.register().size() == 8)
+            {
+                let r = u.register().full_register();
+                if matches!(
+                    u.access(),
+                    OpAccess::Read
+                        | OpAccess::ReadWrite
+                        | OpAccess::CondRead
+                        | OpAccess::ReadCondWrite
+                ) && (r != mem_base && r != mem_index || has_mem_string(ins))
+                    && !seen.contains(&r)
+                    && let Some(a) = st.regs.get(&r).cloned()
+                {
+                    seen.push(r);
+                    self.escape(ins, rva, fname, kind, r, &a);
+                }
+            }
+        }
         for u in info.used_registers() {
             if matches!(
                 u.access(),
@@ -995,21 +1155,112 @@ impl Walker<'_> {
                     | OpAccess::CondWrite
                     | OpAccess::ReadCondWrite
             ) {
-                aliases.remove(&u.register().full_register());
+                let r = u.register().full_register();
+                if !(moved && Some(r) == r0) {
+                    st.regs.remove(&r);
+                }
             }
         }
         match (copy.or(loaded), kept) {
             (Some((r, a)), kept) => {
                 // The register holds one of two tracked pointers; the walk follows one.
                 if let Some(old) = kept.filter(|old| *old != a) {
-                    self.escape(ins, rva, fname, "cmov_merge", r, &old);
+                    self.escape(ins, rva, fname, "alias_merge", r, &old);
                 }
-                aliases.insert(r.full_register(), a);
+                st.regs.insert(r.full_register(), a);
             }
             (None, Some(old)) => {
-                aliases.insert(ins.op0_register(), old);
+                st.regs.insert(ins.op0_register(), old);
             }
             (None, None) => {}
         }
+        // 4. The stack and frame pointers.
+        let base_disp = |base: Register| {
+            (ins.memory_base() == base && mem_index == Register::None)
+                .then(|| ins.memory_displacement64() as i64)
+        };
+        let sp = if ins.stack_pointer_increment() != 0 && m != M::Leave {
+            st.sp.map(|s| s + ins.stack_pointer_increment() as i64)
+        } else if m == M::Leave {
+            st.fp.map(|f| f + 8)
+        } else if r0 == Some(Register::RSP)
+            && matches!(m, M::Add | M::Sub)
+            && let Some(k) = imm1
+        {
+            st.sp.map(|s| if m == M::Add { s + k } else { s - k })
+        } else if r0 == Some(Register::RSP) && m == M::Lea {
+            match (base_disp(Register::RSP), base_disp(Register::RBP)) {
+                (Some(d), _) => st.sp.map(|s| s + d),
+                (_, Some(d)) => st.fp.map(|f| f + d),
+                _ => None,
+            }
+        } else if r0 == Some(Register::RSP)
+            && m == M::Mov
+            && reg_reg
+            && ins.op1_register() == Register::RBP
+        {
+            st.fp
+        } else if written(Register::RSP) {
+            None
+        } else {
+            st.sp
+        };
+        let fp = if r0 == Some(Register::RBP)
+            && m == M::Mov
+            && reg_reg
+            && ins.op1_register() == Register::RSP
+        {
+            st.sp
+        } else if r0 == Some(Register::RBP) && m == M::Lea {
+            base_disp(Register::RSP).and_then(|d| st.sp.map(|s| s + d))
+        } else if m == M::Leave || written(Register::RBP) {
+            None
+        } else {
+            st.fp
+        };
+        if sp.is_none() && st.sp.is_some() {
+            self.stack_unknown(ins, rva, fname, st);
+        }
+        st.sp = sp;
+        st.fp = fp;
     }
+
+    /// RSP changed by an amount the walk does not know: spilled copies may be reloaded
+    /// through addresses it cannot match.
+    fn stack_unknown(&mut self, ins: &Instruction, rva: u32, fname: &str, st: &State) {
+        let mut spilled: Vec<Alias> = st.slots.values().cloned().collect();
+        spilled.sort_by_key(alias_label);
+        spilled.dedup();
+        for a in spilled {
+            self.escape(ins, rva, fname, "stack_unknown", Register::RSP, &a);
+        }
+    }
+}
+
+/// `rex.w jmp reg`: Windows x64 epilogues use it for an indirect tail call.
+fn rex_w_jmp(db: &BinDb, ins: &Instruction, rva: u32) -> bool {
+    ins.op0_kind() == OpKind::Register
+        && ins.len() >= 3
+        && db
+            .pe
+            .slice_at_rva(rva, ins.len())
+            .is_some_and(|b| b[ins.len() - 3] & 0xf8 == 0x48)
+}
+
+/// `movs`, `stos`, `lods`, `scas`, `cmps`, `ins`, `outs`: memory through RSI/RDI.
+fn has_mem_string(ins: &Instruction) -> bool {
+    (0..ins.op_count()).any(|i| {
+        matches!(
+            ins.op_kind(i),
+            OpKind::MemorySegSI
+                | OpKind::MemorySegESI
+                | OpKind::MemorySegRSI
+                | OpKind::MemorySegDI
+                | OpKind::MemorySegEDI
+                | OpKind::MemorySegRDI
+                | OpKind::MemoryESDI
+                | OpKind::MemoryESEDI
+                | OpKind::MemoryESRDI
+        )
+    })
 }

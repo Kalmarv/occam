@@ -136,9 +136,13 @@ A complete report means that, within the walked functions, every access through 
 - `mid_function_entry`: a branch, with the pointer live, to code before the walk's start (when the walk starts inside a function).
 - `chunk_not_walked`: a branch, with the pointer live, into another code range (chunk) of the function.
 - `indirect_jump`: a switch jump, with the pointer live, that ends the function's decoded code, so its cases are not walked.
-- `cmov_merge`: a 64-bit `cmov` leaves a register holding one of two different tracked pointers; the walk follows the one `cmov` moves in and reports the one it may overwrite.
+- `alias_merge`: a register or stack slot may hold either of two different tracked pointers: after a 64-bit `cmov`, or where two paths join. The walk follows one and reports the other.
+- `untracked_op`: an instruction computes with the pointer in a way the walk does not follow (anything but `mov`, `cmov`, `xchg`, `lea`, `add`/`sub` by a constant, `cmp`, `test`, `push`/`pop` and memory operands), for example `and`, `imul` or `movq` to an XMM register. Reads of the low 32 bits or less are not uses of the pointer.
+- `string_op`: a string instruction (`stos`, `movs`, ...) addresses memory through the pointer, or stores it.
+- `returned`: a followed callee returns the pointer (in `rax`) to its caller, which does not track it.
+- `stack_unknown`: RSP changes by an amount the walk cannot compute (`and rsp, -16`, `sub rsp, rax`, or paths that disagree) while a copy of the pointer is spilled.
 
-The pointer is followed through `mov`, `cmovcc` and `xchg`, from registers, fields and stack spill slots. A 64-bit `cmov` whose source is not tracked keeps the destination's pointer, since the move may not happen. The walk does not detect pointers passed as stack arguments (the fifth argument and later).
+The pointer is followed through `mov`, `cmovcc` and `xchg`, from registers, fields and stack slots, and through `add`/`sub` by a constant, which move it within the object. A 64-bit `cmov` whose source is not tracked keeps the destination's pointer, since the move may not happen. Stack slots are keyed by their offset from RSP at the function's entry, so a spill to the home space before the prologue and its reload after `sub rsp` match; `[rbp+d]` is a slot only after `mov rbp, rsp` or `lea rbp, [rsp+d]`. A conditional jump to another function and `rex.w jmp reg` are tail jumps. In a function with a switch dispatch (`jmp reg`), any instruction may be a case. An instruction that overwrites only the low byte or word of a register holding the pointer drops it without an escape. The walk does not detect pointers passed as stack arguments (the fifth argument and later).
 
 ## `occam.bin.struct-layout`
 
@@ -253,7 +257,7 @@ Registers hold bits, so float ops read through `bitcast` and write back through 
 | `fadd` `fsub` `fmul` `fdiv` | a, b | IEEE-754 with the rounding in `semantics.float`. |
 | `fsqrt` `fneg` `fabs` | a | |
 | `fma` | a, b, c | `a*b + c` rounded once. |
-| `frsqrte` `frcpe` | a (`f32`) | Approximations of `1/sqrt(a)` and `1/a` with relative error at most 1.5*2^-12 (`rsqrtps`, `rcpps`). The exact bits are implementation-defined and differ between CPU vendors, so each is also an `fp_approx` entry in `unsupported`. |
+| `frsqrte` `frcpe` | a (`f32`) | Approximations of `1/sqrt(a)` and `1/a` with relative error at most 1.5*2^-12 (`rsqrtps`, `rcpps`). The exact bits are implementation-defined and differ between CPU vendors, so each is also an `fp_approx` entry in `unsupported`, one per lane, whose `value` is the op. |
 | `fcmp` | a, b | Result `bv8` in {0, 1}. `pred` is `oeq`, `une`, `olt`, `ole` (ordered compares are false on NaN, `une` is true), or `uno` (either is NaN; `isnan(a)` is `fcmp uno a, a`). |
 | `sitofp` | a (`bvN`) | Signed integer to `ty`, rounded. |
 | `fptosi` | a | Truncate toward zero to `ty` (`bvN`). NaN or out of range gives the integer indefinite (only the sign bit set), as x86 does. |
@@ -416,7 +420,7 @@ Each entry is `{va, text, kind, detail, value?, block}`, where `kind` is one of:
 
 - `float`
 - `fp_rounding` (an `fround`; see the float ops)
-- `fp_approx` (an `frsqrte` or `frcpe`)
+- `fp_approx` (an `frsqrte` or `frcpe`; `value` is the op, and a packed instruction has one entry per lane it uses)
 - `userop`
 - `pcode`
 - `space`

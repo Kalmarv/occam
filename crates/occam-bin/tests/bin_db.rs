@@ -48,6 +48,9 @@ pub static mut OCCAM_TEST_GLOBAL: *mut Marked = std::ptr::null_mut();
 /// Read by one function only, never written or address-taken: a closed world.
 #[unsafe(no_mangle)]
 pub static mut OCCAM_TEST_CLEAN: *mut Marked = std::ptr::null_mut();
+/// Read once, through `cmovne`.
+#[unsafe(no_mangle)]
+pub static mut OCCAM_TEST_CMOVG: *mut Marked = std::ptr::null_mut();
 /// The jump slot of `occam_test_thunk_out` (stands in for an import slot).
 #[unsafe(no_mangle)]
 pub static mut OCCAM_TEST_SLOT: usize = 0;
@@ -239,6 +242,150 @@ std::arch::global_asm!(
     "cmovne rax, rcx",
     "mov dword ptr [rax + 0x64], 1",
     "ret",
+    // Pointer arithmetic: add/sub by a constant moves within the object; anything else
+    // (here `and`) is reported.
+    ".globl occam_test_arith",
+    ".p2align 4",
+    "occam_test_arith:",
+    "add rcx, 0x10",
+    "mov dword ptr [rcx + 4], 1",
+    "sub rcx, 8",
+    "mov dword ptr [rcx], 2",
+    "mov rax, rcx",
+    "and rax, -16",
+    "mov dword ptr [rax], 3",
+    "ret",
+    // A round trip through an XMM register.
+    ".globl occam_test_movq",
+    ".p2align 4",
+    "occam_test_movq:",
+    "movq xmm0, rcx",
+    "movq rax, xmm0",
+    "mov dword ptr [rax + 0x10], 1",
+    "ret",
+    // A spill to the home slot before the prologue moves RSP.
+    ".globl occam_test_home_spill",
+    ".p2align 4",
+    "occam_test_home_spill:",
+    "mov qword ptr [rsp + 8], rcx",
+    "sub rsp, 0x28",
+    "xor ecx, ecx",
+    "mov rax, qword ptr [rsp + 0x30]",
+    "mov dword ptr [rax + 0x70], 1",
+    "add rsp, 0x28",
+    "ret",
+    // String instructions through the pointer, and storing it.
+    ".globl occam_test_stos",
+    ".p2align 4",
+    "occam_test_stos:",
+    "push rdi",
+    "mov rdi, rcx",
+    "xor eax, eax",
+    "mov ecx, 0x10",
+    "rep stosb",
+    "pop rdi",
+    "ret",
+    ".globl occam_test_stosq",
+    ".p2align 4",
+    "occam_test_stosq:",
+    "mov rax, rcx",
+    "mov rdi, rdx",
+    "stosq",
+    "ret",
+    // A callee that returns the pointer, and its caller using the result.
+    ".globl occam_test_ret_this",
+    ".p2align 4",
+    "occam_test_ret_this:",
+    "mov rax, rcx",
+    "ret",
+    ".globl occam_test_ret_caller",
+    ".p2align 4",
+    "occam_test_ret_caller:",
+    "sub rsp, 0x28",
+    "call occam_test_ret_this",
+    "mov dword ptr [rax + 0x30], 1",
+    "add rsp, 0x28",
+    "ret",
+    // Two different pointers in one register at a join.
+    ".globl occam_test_join",
+    ".p2align 4",
+    "occam_test_join:",
+    "test edx, edx",
+    "je .Ljoin_b",
+    "lea rax, [rcx + 0x10]",
+    "jmp .Ljoin_end",
+    ".Ljoin_b:",
+    "lea rax, [rcx + 0x20]",
+    ".Ljoin_end:",
+    "mov dword ptr [rax], 1",
+    "ret",
+    // A conditional tail jump, and the epilogue form of an indirect tail call.
+    ".globl occam_test_cond_tail",
+    ".p2align 4",
+    "occam_test_cond_tail:",
+    "test edx, edx",
+    "jne occam_test_touch",
+    "ret",
+    ".globl occam_test_rex_jmp",
+    ".p2align 4",
+    "occam_test_rex_jmp:",
+    "lea rax, [rip + occam_test_touch]",
+    ".byte 0x48, 0xff, 0xe0",
+    // RBP as a general register, and as a frame pointer.
+    ".globl occam_test_rbp_gpr",
+    ".p2align 4",
+    "occam_test_rbp_gpr:",
+    "push rbp",
+    "mov rbp, rdx",
+    "mov qword ptr [rbp + 0x18], rcx",
+    "pop rbp",
+    "ret",
+    ".globl occam_test_rbp_frame",
+    ".p2align 4",
+    "occam_test_rbp_frame:",
+    "push rbp",
+    "mov rbp, rsp",
+    "mov qword ptr [rbp + 0x10], rcx",
+    "xor ecx, ecx",
+    "mov rax, qword ptr [rbp + 0x10]",
+    "mov dword ptr [rax + 0x7c], 1",
+    "pop rbp",
+    "ret",
+    // A switch case that is reached by falling through, not by a branch (the table holds
+    // image-relative offsets, so the case is no function entry).
+    ".globl occam_test_switch_fall",
+    ".p2align 4",
+    "occam_test_switch_fall:",
+    "mov rdx, rcx",
+    "test ecx, ecx",
+    "je .Lsf_end",
+    "lea r8, [rip + __ImageBase]",
+    "mov eax, dword ptr [rip + .Lsf_table]",
+    "add rax, r8",
+    "jmp rax",
+    "xor edx, edx",
+    ".Lsf_case:",
+    "mov dword ptr [rdx + 0x34], 1",
+    ".Lsf_end:",
+    "ret",
+    // A global read through cmov.
+    ".globl occam_test_global_cmov",
+    ".p2align 4",
+    "occam_test_global_cmov:",
+    "xor eax, eax",
+    "test ecx, ecx",
+    "cmovne rax, qword ptr [rip + OCCAM_TEST_CMOVG]",
+    "test rax, rax",
+    "je .Lgc_end",
+    "mov eax, dword ptr [rax + 0xc]",
+    ".Lgc_end:",
+    "ret",
+    // The switch table, as MSVC writes one: image-relative offsets.
+    ".section .rdata,\"dr\"",
+    ".p2align 2",
+    ".Lsf_table:",
+    ".rva .Lsf_case",
+    ".text",
 );
 
 unsafe extern "C" {
@@ -259,6 +406,20 @@ unsafe extern "C" {
     fn occam_test_cmov(p: *mut Marked);
     fn occam_test_xchg(p: *mut Marked);
     fn occam_test_cmov_merge(p: *mut Marked);
+    fn occam_test_arith(p: *mut Marked);
+    fn occam_test_movq(p: *mut Marked);
+    fn occam_test_home_spill(p: *mut Marked);
+    fn occam_test_stos(p: *mut Marked);
+    fn occam_test_stosq(p: *mut Marked);
+    fn occam_test_ret_this(p: *mut Marked);
+    fn occam_test_ret_caller(p: *mut Marked);
+    fn occam_test_join(p: *mut Marked);
+    fn occam_test_cond_tail(p: *mut Marked);
+    fn occam_test_rex_jmp(p: *mut Marked);
+    fn occam_test_rbp_gpr(p: *mut Marked);
+    fn occam_test_rbp_frame(p: *mut Marked);
+    fn occam_test_switch_fall(p: *mut Marked);
+    fn occam_test_global_cmov(p: *mut Marked);
 }
 
 #[unsafe(no_mangle)]
@@ -322,6 +483,20 @@ fn self_db() -> BinDb {
     black_box(occam_test_cmov as unsafe extern "C" fn(*mut Marked));
     black_box(occam_test_xchg as unsafe extern "C" fn(*mut Marked));
     black_box(occam_test_cmov_merge as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_arith as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_movq as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_home_spill as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_stos as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_stosq as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_ret_this as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_ret_caller as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_join as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_cond_tail as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_rex_jmp as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_rbp_gpr as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_rbp_frame as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_switch_fall as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_global_cmov as unsafe extern "C" fn(*mut Marked));
     BinDb::open(std::env::current_exe().unwrap(), &opts("self")).unwrap()
 }
 
@@ -647,9 +822,92 @@ fn struct_access_tracks_pointers_through_cmov_and_xchg() {
         merge
             .escapes
             .iter()
-            .any(|e| e.kind == "cmov_merge" && e.field == "[+0x60]+0x0"),
+            .any(|e| e.kind == "alias_merge" && e.field == "[+0x60]+0x0"),
         "{:?}",
         merge.escapes
+    );
+}
+
+#[test]
+fn struct_access_reports_every_place_it_loses_the_pointer() {
+    let db = self_db();
+    let walk = |name: &str, reg: &str| {
+        db.struct_access(
+            db.resolve(name).unwrap(),
+            &StructAccessOptions {
+                reg: reg.into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let fields = |sa: &occam_bin::StructAccess| -> Vec<String> {
+        sa.fields.iter().map(|f| f.field.clone()).collect()
+    };
+    let kinds = |sa: &occam_bin::StructAccess| -> Vec<(String, String)> {
+        sa.escapes
+            .iter()
+            .map(|e| (e.kind.clone(), e.reg.clone()))
+            .collect()
+    };
+    // Pointer arithmetic by a constant is followed; `and` is reported.
+    let a = walk("occam_test_arith", "rcx");
+    assert_eq!(fields(&a), ["+0x8", "+0x14"], "{:?}", a.escapes);
+    assert_eq!(kinds(&a), [("untracked_op".to_string(), "rax".to_string())]);
+    let a = walk("occam_test_movq", "rcx");
+    assert_eq!(kinds(&a), [("untracked_op".to_string(), "rcx".to_string())]);
+    // Stack slots are keyed by the offset from RSP at the entry.
+    let a = walk("occam_test_home_spill", "rcx");
+    assert_eq!(fields(&a), ["+0x70"]);
+    assert!(a.complete, "{:?}", a.escapes);
+    let a = walk("occam_test_stos", "rcx");
+    assert_eq!(kinds(&a), [("string_op".to_string(), "rdi".to_string())]);
+    let a = walk("occam_test_stosq", "rcx");
+    assert_eq!(kinds(&a), [("string_op".to_string(), "rax".to_string())]);
+    // A followed callee that returns the pointer.
+    let a = walk("occam_test_ret_caller", "rcx");
+    assert!(
+        a.escapes
+            .iter()
+            .any(|e| e.kind == "returned" && e.func.contains("occam_test_ret_this")),
+        "{:?}",
+        a.escapes
+    );
+    assert!(!a.complete);
+    let a = walk("occam_test_join", "rcx");
+    assert!(
+        a.escapes
+            .iter()
+            .any(|e| e.kind == "alias_merge" && e.reg == "rax"),
+        "{:?}",
+        a.escapes
+    );
+    let a = walk("occam_test_cond_tail", "rcx");
+    assert_eq!(kinds(&a), [("tail_jump".to_string(), "rcx".to_string())]);
+    let a = walk("occam_test_rex_jmp", "rcx");
+    assert_eq!(kinds(&a), [("tail_jump".to_string(), "rcx".to_string())]);
+    // `[rbp+d]` is a stack slot only while RBP is a frame pointer.
+    let a = walk("occam_test_rbp_gpr", "rcx");
+    assert_eq!(kinds(&a), [("stored".to_string(), "rcx".to_string())]);
+    let a = walk("occam_test_rbp_frame", "rcx");
+    assert_eq!(fields(&a), ["+0x7c"]);
+    assert!(a.complete, "{:?}", a.escapes);
+    let a = walk("occam_test_switch_fall", "rcx");
+    assert_eq!(fields(&a), ["+0x34"]);
+    assert!(a.complete, "{:?}", a.escapes);
+    let g = db
+        .struct_layout(
+            &LayoutRoot::Global(db.resolve("OCCAM_TEST_CMOVG").unwrap()),
+            &LayoutOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        g.fields
+            .iter()
+            .map(|f| f.field.as_str())
+            .collect::<Vec<_>>(),
+        ["+0xc"],
+        "{g:?}"
     );
 }
 

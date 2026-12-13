@@ -1570,3 +1570,21 @@ fn address_size_prefix_zero_extends_the_address() {
     let addr = def_of(&f, load.args[1]).expect("a computed address");
     assert_eq!(addr.op, "zext", "{addr:?}");
 }
+
+#[test]
+fn approximations_name_their_ops() {
+    // rsqrtps xmm0, xmm1; ret
+    let Some(f) = lift_raw(&[0x0f, 0x52, 0xc1, 0xc3], &[], &[]) else {
+        return;
+    };
+    let approx: Vec<u32> = f
+        .unsupported
+        .iter()
+        .filter(|u| u.kind == "fp_approx")
+        .map(|u| u.value.expect("the estimate op"))
+        .collect();
+    assert_eq!(approx.len(), 4);
+    for v in approx {
+        assert_eq!(def_of(&f, v).map(|o| o.op), Some("frsqrte"));
+    }
+}
