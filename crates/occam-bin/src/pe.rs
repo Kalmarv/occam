@@ -225,7 +225,7 @@ impl PeBinary {
         let mut imports = Vec::with_capacity(pe.imports.len());
         let mut iat_by_rva = BTreeMap::new();
         for imp in &pe.imports {
-            let iat_rva = imp.rva as u32;
+            let iat_rva = imp.offset as u32;
             let name = imp.name.to_string();
             let dll = imp.dll.to_string();
             iat_by_rva.insert(iat_rva, format!("{dll}!{name}"));

@@ -1106,6 +1106,34 @@ fn disasm_uses_index_names() {
 }
 
 #[test]
+fn imports_are_keyed_by_their_iat_slot() {
+    // On disk an unbound IAT slot holds the same thunk as the lookup table: the hint/name RVA,
+    // or the ordinal with the top bit set.
+    let pe = PeBinary::load(std::env::current_exe().unwrap()).unwrap();
+    assert!(pe.imports.iter().any(|i| i.dll.eq_ignore_ascii_case("kernel32.dll")));
+    for imp in &pe.imports {
+        let thunk = pe.read_u64(imp.iat_rva).unwrap();
+        if thunk >> 63 == 1 {
+            assert_eq!(thunk as u16, imp.ordinal, "{imp:?}");
+        } else {
+            let name = pe.read_cstr(thunk as u32 + 2, 256).unwrap();
+            assert_eq!(name, imp.name.as_bytes(), "{imp:?}");
+        }
+    }
+
+    let db = self_db();
+    let through_iat: i64 = db
+        .conn
+        .query_row(
+            "SELECT count(*) FROM xrefs WHERE to_rva IN (SELECT iat_rva FROM imports)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(through_iat > 0, "no call or jump reaches an import slot");
+}
+
+#[test]
 fn overlay_persists_across_reindex_and_wins_names() {
     let exe = std::env::current_exe().unwrap();
     let o = opts("overlay");
