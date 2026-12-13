@@ -20,3 +20,5 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+# The CPU differential tests assemble their fixtures.
+iced-x86 = { workspace = true, features = ["code_asm"] }

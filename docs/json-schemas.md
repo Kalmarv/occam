@@ -312,7 +312,7 @@ The AES ops are `bv128` and give exactly the instruction's result as Intel's SDM
 | `aesimc` | a | InvMixColumns. |
 | `aeskeygenassist` | a, imm (`bv8`) | With `X1` and `X3` the dwords 1 and 3 of `a`: `[SubWord(X1), RotWord(SubWord(X1)) xor imm, SubWord(X3), RotWord(SubWord(X3)) xor imm]`. |
 
-Other userops stay `opaque` with a `userop` entry in `unsupported`. These are system instructions such as `cpuid`, `int`, `xgetbv` and `clwb`, plus `ldmxcsr`/`stmxcsr`, which change or read the float environment that `semantics.float` fixes. `crates/occam-decomp/tests/simd.rs` runs each lowering on the CPU and on its IR with the same random inputs, and checks that the results match.
+Other userops stay `opaque` with a `userop` entry in `unsupported`. These are system instructions such as `cpuid`, `int`, `xgetbv` and `clwb`, plus `ldmxcsr`/`stmxcsr`, which change or read the float environment that `semantics.float` fixes. `crates/occam-decomp/tests/simd.rs` runs each lowering on the CPU and on its IR with the same random inputs, and checks that the results match. `crates/occam-decomp/tests/cpu_diff.rs` does the same for every legacy and VEX form, lowered or lifted by SLEIGH as plain p-code, and lists the forms that differ from the CPU today.
 
 ### Corrections to SLEIGH's p-code
 
