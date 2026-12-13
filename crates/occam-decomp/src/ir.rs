@@ -896,7 +896,7 @@ impl<'a> Builder<'a> {
             Err("invalid instruction".into())
         } else {
             match self.lifter.lift(va, &buf[..n]) {
-                Ok(l) if l.length == len => Ok(l.ops),
+                Ok(l) if l.length == len => self.fix_pcode(&ins, l.ops),
                 Ok(l) => Err(format!(
                     "SLEIGH length {} disagrees with the decoder ({len})",
                     l.length
@@ -913,6 +913,108 @@ impl<'a> Builder<'a> {
             select_at: None,
             fall: false,
         }
+    }
+
+    /// Replace p-code that Ghidra's x86-64 spec gets wrong (each found by `tests/simd.rs`
+    /// against the CPU). Keeps SLEIGH's ops up to the memory operand's load, if any.
+    fn fix_pcode(
+        &self,
+        ins: &iced_x86::Instruction,
+        ops: Vec<PcodeOp>,
+    ) -> std::result::Result<Vec<PcodeOp>, String> {
+        use iced_x86::Mnemonic as M;
+        const INT_SRIGHT: u32 = 31;
+        let reg = |r: iced_x86::Register| {
+            let &(space, offset, size) = self.lifter.sla.registers.get(&format!("{r:?}"))?;
+            Some(Varnode {
+                space,
+                offset,
+                size,
+            })
+        };
+        let part = |v: Varnode, at: u32, size: u32| Varnode {
+            offset: v.offset + at as u64,
+            size,
+            ..v
+        };
+        let op = |opc: u32, out: Varnode, ins: Vec<Varnode>| PcodeOp {
+            opc,
+            out: Some(out),
+            ins,
+        };
+        // The memory operand's loaded value: SLEIGH's ops through its first `LOAD` (or the
+        // first `size`-byte capture into a temporary, for `vpinsrd`).
+        let loaded = |pick: &dyn Fn(&PcodeOp) -> bool| -> Option<(Vec<PcodeOp>, Varnode)> {
+            let k = ops.iter().position(pick)?;
+            Some((ops[..=k].to_vec(), ops[k].out?))
+        };
+        let load = |o: &PcodeOp| o.opc == pc::LOAD;
+        let operand = |n: u32, size: u32| -> Option<(Vec<PcodeOp>, Varnode)> {
+            match ins.op_kind(n) {
+                OpKind::Register => Some((Vec::new(), part(reg(ins.op_register(n))?, 0, size))),
+                OpKind::Memory => loaded(&load).map(|(p, v)| (p, part(v, 0, size))),
+                _ => None,
+            }
+        };
+        let scalar = match ins.mnemonic() {
+            M::Vaddss | M::Vsubss | M::Vmulss | M::Vsqrtss => Some(4),
+            M::Vaddsd | M::Vsubsd | M::Vmulsd | M::Vsqrtsd => Some(8),
+            _ => None,
+        };
+        let fixed = (|| match ins.mnemonic() {
+            // `vpinsrd x1, x2, r/m32, imm8`: SLEIGH writes the dword to every lane (imm8 = 0)
+            // or to none.
+            M::Vpinsrd => {
+                let (dest, src1) = (reg(ins.op0_register())?, reg(ins.op1_register())?);
+                let full = reg(ins.op0_register().full_register())?;
+                let (mut fixed, dword) = loaded(&|o: &PcodeOp| {
+                    matches!(o.opc, pc::COPY | pc::LOAD)
+                        && o.out.is_some_and(|v| v.space == self.unique && v.size == 4)
+                })?;
+                let lane = part(dest, 4 * (ins.immediate8() & 3) as u32, 4);
+                fixed.push(op(pc::COPY, dest, vec![src1]));
+                fixed.push(op(pc::COPY, lane, vec![dword]));
+                fixed.push(op(pc::INT_ZEXT, full, vec![dest]));
+                Some(fixed)
+            }
+            // VEX scalar `vaddss x1, x2, x3/m32` and kin: SLEIGH zeroes x1 above lane 0 (and
+            // `vsqrtss`/`vsqrtsd` swap the sources); x1 keeps x2's upper lanes.
+            _ if scalar.is_some() => {
+                let w = scalar?;
+                let (dest, src1) = (reg(ins.op0_register())?, reg(ins.op1_register())?);
+                let full = reg(ins.op0_register().full_register())?;
+                let (mut fixed, src2) = operand(2, w)?;
+                let t = Varnode {
+                    space: self.unique,
+                    offset: 0x7000_0000,
+                    size: w,
+                };
+                let (opc, args) = match ins.mnemonic() {
+                    M::Vaddss | M::Vaddsd => (47, vec![part(src1, 0, w), src2]),
+                    M::Vsubss | M::Vsubsd => (50, vec![part(src1, 0, w), src2]),
+                    M::Vmulss | M::Vmulsd => (49, vec![part(src1, 0, w), src2]),
+                    _ => (53, vec![src2]),
+                };
+                fixed.push(op(opc, t, args));
+                fixed.push(op(pc::COPY, dest, vec![src1]));
+                fixed.push(op(pc::COPY, part(dest, 0, w), vec![t]));
+                fixed.push(op(pc::INT_ZEXT, full, vec![dest]));
+                Some(fixed)
+            }
+            // Legacy `psrad x1, x2/m128`: SLEIGH shifts by the count's low dword; the count is
+            // the whole low qword.
+            M::Psrad if ins.op1_kind() != OpKind::Immediate8 => {
+                let dest = reg(ins.op0_register())?;
+                let (mut fixed, count) = operand(1, 8)?;
+                for i in 0..4 {
+                    let lane = part(dest, 4 * i, 4);
+                    fixed.push(op(INT_SRIGHT, lane, vec![lane, count]));
+                }
+                Some(fixed)
+            }
+            _ => Some(ops.clone()),
+        })();
+        fixed.ok_or_else(|| format!("{:?}: unexpected operands", ins.mnemonic()))
     }
 
     fn branch_dest(&self, op: &PcodeOp, idx: usize) -> Result<BranchDest> {

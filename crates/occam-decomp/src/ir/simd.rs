@@ -463,8 +463,12 @@ impl Lower<'_> {
             }
             "pshufd" | "pshufhw" | "pshuflw" | "permilps" | "permilpd" | "movshdup"
             | "movsldup" => {
-                // The source is the only vector, or the first beside a control vector.
-                let s = *vs.first()?;
+                // The source is the last vector (after SSE's destination), or the first beside
+                // a control vector.
+                let s = match (imm, vs) {
+                    (None, [s, _]) if base.starts_with("permil") => *s,
+                    _ => *vs.last()?,
+                };
                 let (w, m) = match base {
                     "pshufhw" | "pshuflw" => (16, 8),
                     "permilpd" => (64, 2),
@@ -893,6 +897,102 @@ impl Lower<'_> {
                 }
                 self.join_lanes(&lanes, to, ob, va)
             }
+            // Dot products per 128-bit block: imm8 bits 4-7 (dppd: 4-5) pick the products
+            // (a skipped one is +0), summed as (p0 + p1) + (p2 + p3); bits 0-3 pick the lanes
+            // that get the sum (the others are +0).
+            "dpps" | "dppd" => {
+                let ([a, b], Some(i)) = (vs, imm) else {
+                    return None;
+                };
+                let w = if base == "dpps" { 32 } else { 64 };
+                let m = 128 / w;
+                let zero = self.k(0, w);
+                let mut lanes = Vec::new();
+                for blk in 0..blocks {
+                    let mut p = Vec::new();
+                    for j in 0..m {
+                        p.push(if (i >> (4 + j)) & 1 != 0 {
+                            let (x, y) = (
+                                self.ex(*a, (blk * m + j) * w, w, va)?,
+                                self.ex(*b, (blk * m + j) * w, w, va)?,
+                            );
+                            self.flane("fmul", w, &[x, y], va)
+                        } else {
+                            zero
+                        });
+                    }
+                    let sum = if m == 4 {
+                        let lo = self.flane("fadd", w, &[p[0], p[1]], va);
+                        let hi = self.flane("fadd", w, &[p[2], p[3]], va);
+                        self.flane("fadd", w, &[lo, hi], va)
+                    } else {
+                        self.flane("fadd", w, &[p[0], p[1]], va)
+                    };
+                    for j in 0..m {
+                        lanes.push(if (i >> j) & 1 != 0 { sum } else { zero });
+                    }
+                }
+                self.join_lanes(&lanes, w, ob, va)
+            }
+            "pavgb" | "pavgw" | "pmulhrsw" | "pmaddubsw" => {
+                let [a, b] = vs else { return None };
+                let w = if base == "pavgb" { 8 } else { 16 };
+                let mut lanes = Vec::new();
+                for i in 0..ob / w {
+                    let r = match base {
+                        // (a + b + 1) >> 1, unsigned, without overflow.
+                        "pavgb" | "pavgw" => {
+                            let (x, y) = (self.ex(*a, i * w, w, va)?, self.ex(*b, i * w, w, va)?);
+                            let (x, y) = (
+                                self.bv("zext", 2 * w, vec![x], va),
+                                self.bv("zext", 2 * w, vec![y], va),
+                            );
+                            let one = self.k(1, 2 * w);
+                            let s = self.bv("add", 2 * w, vec![x, y], va);
+                            let s = self.bv("add", 2 * w, vec![s, one], va);
+                            let s = self.bv("lshr", 2 * w, vec![s, one], va);
+                            self.ex(V(s, 2 * w), 0, w, va)?
+                        }
+                        // ((a * b >> 14) + 1) >> 1, signed, the low word.
+                        "pmulhrsw" => {
+                            let (x, y) =
+                                (self.ex(*a, i * 16, 16, va)?, self.ex(*b, i * 16, 16, va)?);
+                            let (x, y) = (
+                                self.bv("sext", 32, vec![x], va),
+                                self.bv("sext", 32, vec![y], va),
+                            );
+                            let p = self.bv("mul", 32, vec![x, y], va);
+                            let (k14, one) = (self.k(14, 8), self.k(1, 32));
+                            let t = self.bv("ashr", 32, vec![p, k14], va);
+                            let t = self.bv("add", 32, vec![t, one], va);
+                            let k1 = self.k(1, 8);
+                            let t = self.bv("ashr", 32, vec![t, k1], va);
+                            self.ex(V(t, 32), 0, 16, va)?
+                        }
+                        // Unsigned bytes of a times signed bytes of b, pairs summed with
+                        // signed saturation.
+                        _ => {
+                            let mut sum = None;
+                            for h in 0..2 {
+                                let lo = i * 16 + h * 8;
+                                let (x, y) = (self.ex(*a, lo, 8, va)?, self.ex(*b, lo, 8, va)?);
+                                let (x, y) = (
+                                    self.bv("zext", 32, vec![x], va),
+                                    self.bv("sext", 32, vec![y], va),
+                                );
+                                let p = self.bv("mul", 32, vec![x, y], va);
+                                sum = Some(match sum {
+                                    None => p,
+                                    Some(s) => self.bv("add", 32, vec![s, p], va),
+                                });
+                            }
+                            self.saturate(sum?, 32, 16, true, va)
+                        }
+                    };
+                    lanes.push(r);
+                }
+                self.join_lanes(&lanes, w, ob, va)
+            }
             "aesenc" | "aesenclast" | "aesdec" | "aesdeclast" | "aesimc" | "aeskeygenassist" => {
                 if ob != 128 {
                     return None;
@@ -943,7 +1043,7 @@ impl Lower<'_> {
             .map(|r| (r, "sext"))
             .or_else(|| base.strip_prefix("pmovzx").map(|r| (r, "zext")))
         {
-            let ((r, ext), [s]) = (rest, vs) else {
+            let ((r, ext), Some(s)) = (rest, vs.last()) else {
                 return None;
             };
             let mut cs = r.chars().map(|c| w_of(&c.to_string()));

@@ -291,6 +291,8 @@ SLEIGH lifts many SSE/AVX/AVX2/F16C/AES instructions as userops (`CALLOTHER`). T
 | `padd*`, `psub*` (wrapping and saturating), `pmin*`, `pmax*`, `pabs*`, `psign*`, `pcmpeq*`, `pcmpgt*`, `pand`, `por`, `pxor`, `pandn`, `pmulld`, `pmullw`, `pmulhw`, `pmulhuw`, `pmuludq`, `pmuldq`, `pmaddwd`, `psadbw`, `packsswb`, `packssdw`, `packuswb`, `packusdw`, `phminposuw`, `pmovsx*`, `pmovzx*` | Bit-vector ops per lane. |
 | `psll*`, `psrl*`, `psra*` (count from imm8 or a vector's low qword), `psllv*`, `psrlv*`, `psrav*` | `shl`, `lshr`, `ashr` per lane. A count of at least the lane width gives 0, or the sign for `psra*`. |
 | `movmskps`, `movmskpd` | The lanes' sign bits, packed into the GPR. |
+| `dpps`, `dppd` | Per block: imm8 bits 4-7 (`dppd`: 4-5) pick the products (a skipped one is +0), summed as `(p0 + p1) + (p2 + p3)`; bits 0-3 pick the lanes that get the sum (the others are +0). |
+| `pavgb`, `pavgw`, `pmulhrsw`, `pmaddubsw` | `(a + b + 1) >> 1` unsigned; `((a * b >> 14) + 1) >> 1` signed; unsigned bytes of the first source times signed bytes of the second, pairs added with signed saturation. |
 | `maskmovps`, `maskmovpd`, `pmaskmovd`, `pmaskmovq` | Load form: masked-off lanes are zero. Store form: SLEIGH stores every lane, so a masked-off lane stores a `load` of its old bytes. The stored values are equal, but the IR reads bytes that the instruction does not touch, and it does not model the instruction's fault suppression. |
 | `cvtdq2ps`, `cvtdq2pd` | `sitofp`. |
 | `cvtps2pd`, `cvtpd2ps` | `fpext`, `fptrunc`. |
@@ -310,6 +312,18 @@ The AES ops are `bv128` and give exactly the instruction's result as Intel's SDM
 | `aeskeygenassist` | a, imm (`bv8`) | With `X1` and `X3` the dwords 1 and 3 of `a`: `[SubWord(X1), RotWord(SubWord(X1)) xor imm, SubWord(X3), RotWord(SubWord(X3)) xor imm]`. |
 
 Other userops stay `opaque` with a `userop` entry in `unsupported`. These are system instructions such as `cpuid`, `int`, `xgetbv` and `clwb`, plus `ldmxcsr`/`stmxcsr`, which change or read the float environment that `semantics.float` fixes. `crates/occam-decomp/tests/simd.rs` runs each lowering on the CPU and on its IR with the same random inputs, and checks that the results match.
+
+### Corrections to SLEIGH's p-code
+
+The differential test also runs instructions that SLEIGH lifts inline, and these do not match the CPU in Ghidra's x86-64 spec. The IR replaces their p-code with the instruction's semantics:
+
+| Instructions | SLEIGH's p-code |
+|---|---|
+| `vpinsrd` | Writes the dword to every lane (imm8 = 0) or to none. |
+| `vaddss`, `vsubss`, `vmulss`, `vaddsd`, `vsubsd`, `vmulsd` | Zeroes the destination above lane 0 instead of keeping the first source's upper lanes. |
+| `vsqrtss`, `vsqrtsd` | As above, with the two sources swapped. |
+| legacy `psrad xmm, xmm/m128` | Shifts by the count's low dword instead of its low qword. |
+| `cvtss2si`, `cvtsd2si`, `cvtps2dq`, `cvtpd2dq` | Rounds ties away from zero, or truncates (see the float ops). |
 
 `semantics.float` states the environment every float op assumes:
 

@@ -174,6 +174,34 @@ cases! {
     pinsrb_r: "vpinsrb xmm0, xmm1, eax, 9", 0;
     pinsrb_m: "vpinsrb xmm0, xmm1, byte ptr [r8 + 225], 3", 0;
     pinsrw: "vpinsrw xmm0, xmm1, edx, 5", 0;
+    pinsrd0: "vpinsrd xmm0, xmm0, eax, 0", 0;
+    pinsrd2: "vpinsrd xmm0, xmm1, eax, 2", 0;
+    pinsrd_m: "vpinsrd xmm0, xmm1, dword ptr [r8 + 224], 3", 0;
+    pinsrq1: "vpinsrq xmm0, xmm1, rax, 1", 0;
+    pinsrq0: "vpinsrq xmm0, xmm0, rdx, 0", 0;
+    sse_pinsrb: "pinsrb xmm0, eax, 7", 0;
+    sse_pinsrw: "pinsrw xmm0, edx, 3", 0;
+    sse_pinsrd: "pinsrd xmm0, eax, 1", 0;
+    sse_pinsrq: "pinsrq xmm0, rdx, 1", 0;
+    sse_pinsrd_m: "pinsrd xmm0, dword ptr [r8 + 224], 2", 0;
+    pextrb: "vpextrb eax, xmm1, 9", 0;
+    pextrw: "vpextrw eax, xmm1, 6", 0;
+    pextrd: "vpextrd eax, xmm1, 3", 0;
+    pextrq: "vpextrq rax, xmm1, 1", 0;
+    sse_pextrd: "pextrd eax, xmm1, 2", 0;
+    pextrd_m: "vpextrd dword ptr [r8 + 224], xmm1, 1", 0;
+    insertf128: "vinsertf128 ymm0, ymm1, xmm2, 1", 0;
+    inserti128: "vinserti128 ymm0, ymm1, xmm2, 0", 0;
+    insertf128_m: "vinsertf128 ymm0, ymm1, xmmword ptr [r8 + 224], 1", 0;
+    extractf128: "vextractf128 xmm0, ymm1, 1", 0;
+    extracti128_m: "vextracti128 xmmword ptr [r8 + 224], ymm1, 1", 0;
+    broadcastss: "vbroadcastss ymm0, xmm1", 0;
+    pbroadcastd: "vpbroadcastd xmm0, xmm1", 0;
+    movd: "vmovd xmm0, eax", 0;
+    movq: "vmovq xmm0, rax", 0;
+    movss_rr: "vmovss xmm0, xmm1, xmm2", 0;
+    sse_movss_rr: "movss xmm0, xmm1", 0;
+    sse_movsd_m: "movsd xmm0, qword ptr [r8 + 224]", 0;
     movmskps: "vmovmskps eax, ymm1", 0;
     movmskpd: "vmovmskpd eax, xmm1", 0;
     maskmovps_ld: "vmaskmovps ymm0, ymm1, ymmword ptr [r8 + 224]", 0;
@@ -292,6 +320,162 @@ cases! {
     cvtps2ph2: "vcvtps2ph xmm0, ymm1, 2", 16;
     cvtps2ph3: "vcvtps2ph xmm0, xmm1, 3", 16;
     cvtps2ph4: "vcvtps2ph xmm0, ymm1, 4", 16;
+    // Instructions SLEIGH lifts inline (its own p-code, not userops).
+    i_movaps: "vmovaps ymm0, ymm1", 0;
+    i_movups_ld: "vmovups xmm0, xmmword ptr [r8 + 228]", 0;
+    i_movups_st: "vmovups ymmword ptr [r8 + 224], ymm1", 0;
+    i_movss_ld: "vmovss xmm0, dword ptr [r8 + 224]", 0;
+    i_movss_st: "vmovss dword ptr [r8 + 236], xmm1", 0;
+    i_movsd_rr: "vmovsd xmm0, xmm1, xmm2", 0;
+    i_movdqu: "vmovdqu ymm0, ymmword ptr [r8 + 224]", 0;
+    i_movd_out: "vmovd eax, xmm1", 0;
+    i_movq_out: "vmovq rax, xmm1", 0;
+    i_movddup: "vmovddup ymm0, ymm1", 0;
+    i_broadcastsd: "vbroadcastsd ymm0, xmm1", 0;
+    i_pbroadcastb: "vpbroadcastb ymm0, xmm1", 0;
+    i_pbroadcastw: "vpbroadcastw xmm0, xmm1", 0;
+    i_pbroadcastq: "vpbroadcastq ymm0, xmm1", 0;
+    i_broadcastss_m: "vbroadcastss ymm0, dword ptr [r8 + 232]", 0;
+    i_pmovmskb: "vpmovmskb eax, ymm1", 0;
+    sse_movhlps: "movhlps xmm0, xmm1", 0;
+    sse_movlhps: "movlhps xmm0, xmm1", 0;
+    sse_movddup: "movddup xmm0, xmm1", 0;
+    sse_movshdup: "movshdup xmm0, xmm1", 0;
+    sse_pmovmskb: "pmovmskb eax, xmm1", 0;
+    sse_movmskps: "movmskps eax, xmm1", 0;
+    sse_movd: "movd xmm0, eax", 0;
+    i_andps: "vandps ymm0, ymm1, ymm2", 0;
+    i_andnps: "vandnps ymm0, ymm1, ymm2", 0;
+    i_orps: "vorps xmm0, xmm1, xmm2", 0;
+    i_xorps: "vxorps ymm0, ymm1, ymm2", 0;
+    i_andpd: "vandpd xmm0, xmm1, xmm2", 0;
+    i_pxor: "vpxor ymm0, ymm1, ymm2", 0;
+    sse_andps: "andps xmm0, xmm1", 0;
+    sse_xorpd: "xorpd xmm0, xmm1", 0;
+    sse_pandn: "pandn xmm0, xmm1", 0;
+    i_addps: "vaddps ymm0, ymm1, ymm2", 32;
+    i_addpd: "vaddpd ymm0, ymm1, ymm2", 64;
+    i_mulps: "vmulps ymm0, ymm1, ymm2", 32;
+    i_mulpd: "vmulpd xmm0, xmm1, xmm2", 64;
+    i_addss: "vaddss xmm0, xmm1, xmm2", 32;
+    i_subss: "vsubss xmm0, xmm1, dword ptr [r8 + 224]", 32;
+    i_mulss: "vmulss xmm0, xmm1, xmm2", 32;
+    i_divss: "vdivss xmm0, xmm1, xmm2", 32;
+    i_sqrtss: "vsqrtss xmm0, xmm1, xmm2", 32;
+    i_addsd: "vaddsd xmm0, xmm1, xmm2", 64;
+    i_mulsd: "vmulsd xmm0, xmm1, xmm2", 64;
+    i_divsd: "vdivsd xmm0, xmm1, xmm2", 64;
+    i_sqrtsd: "vsqrtsd xmm0, xmm1, xmm2", 64;
+    i_dpps: "vdpps ymm0, ymm1, ymm2, 0xf1", 32;
+    i_dpps_x: "vdpps xmm0, xmm1, xmm2, 0x7e", 32;
+    sse_addps: "addps xmm0, xmm1", 32;
+    sse_mulss: "mulss xmm0, xmm1", 32;
+    sse_divsd: "divsd xmm0, xmm1", 64;
+    sse_sqrtps: "sqrtps xmm0, xmm1", 32;
+    sse_minss: "minss xmm0, xmm1", 0;
+    sse_maxpd: "maxpd xmm0, xmm1", 0;
+    sse_haddps: "haddps xmm0, xmm1", 32;
+    sse_dpps: "dpps xmm0, xmm1, 0xff", 32;
+    sse_dppd: "dppd xmm0, xmm1, 0x31", 64;
+    sse_rcpps: "rcpps xmm0, xmm1", 32;
+    fma231ps: "vfmadd231ps ymm0, ymm1, ymm2", 32;
+    fma213ss: "vfmadd213ss xmm0, xmm1, xmm2", 32;
+    fma132sd: "vfmadd132sd xmm0, xmm1, xmm2", 64;
+    fmsub231pd: "vfmsub231pd ymm0, ymm1, ymm2", 64;
+    fnmadd213ps: "vfnmadd213ps xmm0, xmm1, xmm2", 32;
+    fnmsub132sd: "vfnmsub132sd xmm0, xmm1, xmm2", 64;
+    fmaddsub231ps: "vfmaddsub231ps ymm0, ymm1, ymm2", 32;
+    fmsubadd213pd: "vfmsubadd213pd ymm0, ymm1, ymm2", 64;
+    fma231ss_m: "vfmadd231ss xmm0, xmm1, dword ptr [r8 + 224]", 32;
+    i_cvtsi2ss: "vcvtsi2ss xmm0, xmm1, eax", 32;
+    i_cvtsi2sd: "vcvtsi2sd xmm0, xmm1, rax", 64;
+    i_cvtsi2ss_q: "vcvtsi2ss xmm0, xmm1, rax", 32;
+    i_cvtss2sd: "vcvtss2sd xmm0, xmm1, xmm2", 64;
+    i_cvtsd2ss: "vcvtsd2ss xmm0, xmm1, xmm2", 32;
+    sse_cvtsi2ss: "cvtsi2ss xmm0, eax", 32;
+    sse_cvtss2sd: "cvtss2sd xmm0, xmm1", 64;
+    sse_cvtsd2ss: "cvtsd2ss xmm0, xmm1", 32;
+    sse_cvtdq2ps: "cvtdq2ps xmm0, xmm1", 32;
+    sse_cvttps2dq: "cvttps2dq xmm0, xmm1", 0;
+    sse_cvtps2pd: "cvtps2pd xmm0, xmm1", 64;
+    sse_cvtpd2ps: "cvtpd2ps xmm0, xmm1", 32;
+    sse_unpcklps: "unpcklps xmm0, xmm1", 0;
+    sse_unpckhpd: "unpckhpd xmm0, xmm1", 0;
+    sse_shufps: "shufps xmm0, xmm1, 0x1b", 0;
+    sse_shufpd: "shufpd xmm0, xmm1, 2", 0;
+    sse_pshufd: "pshufd xmm0, xmm1, 0x1b", 0;
+    sse_pshuflw: "pshuflw xmm0, xmm1, 0x93", 0;
+    sse_palignr: "palignr xmm0, xmm1, 3", 0;
+    sse_blendps: "blendps xmm0, xmm1, 5", 0;
+    sse_pblendw: "pblendw xmm0, xmm1, 0xa3", 0;
+    sse_insertps: "insertps xmm0, xmm1, 0x5c", 0;
+    sse_extractps: "extractps eax, xmm1, 2", 0;
+    sse_punpcklbw: "punpcklbw xmm0, xmm1", 0;
+    sse_punpckhqdq: "punpckhqdq xmm0, xmm1", 0;
+    sse_pslldq: "pslldq xmm0, 5", 0;
+    sse_psrldq: "psrldq xmm0, 11", 0;
+    i_paddd: "vpaddd ymm0, ymm1, ymm2", 0;
+    i_paddw: "vpaddw xmm0, xmm1, xmm2", 0;
+    i_psubb: "vpsubb ymm0, ymm1, ymm2", 0;
+    i_pcmpeqq: "vpcmpeqq ymm0, ymm1, ymm2", 0;
+    sse_paddd: "paddd xmm0, xmm1", 0;
+    sse_psubq: "psubq xmm0, xmm1", 0;
+    sse_pmulld: "pmulld xmm0, xmm1", 0;
+    sse_pmullw: "pmullw xmm0, xmm1", 0;
+    sse_pmuludq: "pmuludq xmm0, xmm1", 0;
+    sse_pmaddwd: "pmaddwd xmm0, xmm1", 0;
+    sse_pcmpeqd: "pcmpeqd xmm0, xmm1", 0;
+    sse_pcmpgtd: "pcmpgtd xmm0, xmm1", 0;
+    sse_pcmpgtq: "pcmpgtq xmm0, xmm1", 0;
+    sse_psllw: "psllw xmm0, 3", 0;
+    sse_psrad: "psrad xmm0, xmm1", 0;
+    sse_psrlq: "psrlq xmm0, 33", 0;
+    sse_packssdw: "packssdw xmm0, xmm1", 0;
+    sse_packuswb: "packuswb xmm0, xmm1", 0;
+    sse_packusdw: "packusdw xmm0, xmm1", 0;
+    sse_pminsd: "pminsd xmm0, xmm1", 0;
+    sse_pmaxub: "pmaxub xmm0, xmm1", 0;
+    sse_pabsd: "pabsd xmm0, xmm1", 0;
+    sse_psignw: "psignw xmm0, xmm1", 0;
+    sse_paddusb: "paddusb xmm0, xmm1", 0;
+    sse_psubsw: "psubsw xmm0, xmm1", 0;
+    sse_pavgb: "pavgb xmm0, xmm1", 0;
+    sse_psadbw: "psadbw xmm0, xmm1", 0;
+    sse_pmovsxbd: "pmovsxbd xmm0, xmm1", 0;
+    sse_pmovzxwq: "pmovzxwq xmm0, xmm1", 0;
+    sse_pextrw: "pextrw eax, xmm1, 5", 0;
+    sse_pextrb: "pextrb eax, xmm1, 13", 0;
+    sse_pmulhuw: "pmulhuw xmm0, xmm1", 0;
+    sse_pmulhrsw: "pmulhrsw xmm0, xmm1", 0;
+    sse_pmaddubsw: "pmaddubsw xmm0, xmm1", 0;
+    i_pavgw: "vpavgw ymm0, ymm1, ymm2", 0;
+    i_pmaddubsw: "vpmaddubsw ymm0, ymm1, ymm2", 0;
+    i_pmulhrsw: "vpmulhrsw xmm0, xmm1, xmm2", 0;
+    i_subsd: "vsubsd xmm0, xmm1, xmm2", 64;
+    i_subss_r: "vsubss xmm0, xmm1, xmm2", 32;
+    i_divsd_m: "vdivsd xmm0, xmm1, qword ptr [r8 + 224]", 64;
+    i_addss_m: "vaddss xmm0, xmm1, dword ptr [r8 + 228]", 32;
+    i_sqrtss_m: "vsqrtss xmm0, xmm1, dword ptr [r8 + 224]", 32;
+    i_mulsd_m: "vmulsd xmm0, xmm1, qword ptr [r8 + 232]", 64;
+    i_addss_same: "vaddss xmm0, xmm0, xmm1", 32;
+    sse_psllw_x: "psllw xmm0, xmm1", 0;
+    sse_pslld_x: "pslld xmm0, xmm1", 0;
+    sse_psllq_x: "psllq xmm0, xmm1", 0;
+    sse_psrlw_x: "psrlw xmm0, xmm1", 0;
+    sse_psrld_x: "psrld xmm0, xmm1", 0;
+    sse_psrlq_x: "psrlq xmm0, xmm1", 0;
+    sse_psraw_x: "psraw xmm0, xmm1", 0;
+    sse_psrad_m: "psrad xmm0, xmmword ptr [r8 + 224]", 0;
+    sse_pshufhw: "pshufhw xmm0, xmm1, 0x4e", 0;
+    sse_movsldup: "movsldup xmm0, xmm1", 0;
+    sse_pmovsxwd: "pmovsxwd xmm0, xmm1", 0;
+    sse_pmovzxbw: "pmovzxbw xmm0, xmm1", 0;
+    sse_pabsw: "pabsw xmm0, xmm1", 0;
+    sse_roundss: "roundss xmm0, xmm1, 2", 32;
+    sse_sqrtss: "sqrtss xmm0, xmm1", 32;
+    sse_addss: "addss xmm0, xmm1", 32;
+    sse_cmpltps: "cmpltps xmm0, xmm1", 0;
+    sse_cmpless: "cmpless xmm0, xmm1", 0;
     // AES.
     aesenc_v: "vaesenc xmm0, xmm1, xmm2", 0;
     aesenc: "aesenc xmm0, xmm1", 0;
@@ -430,6 +614,40 @@ impl B {
         let m = B::new(part.w, 0).not().resize(self.w).shl(lo as u64).not();
         self.bits(&m, |a, b| a & b)
             .bits(&part.resize(self.w).shl(lo as u64), |a, b| a | b)
+    }
+    fn add(&self, o: &B) -> B {
+        let (mut r, mut carry) = (*self, 0u128);
+        for i in 0..8 {
+            let t = self.v[i] as u128 + o.v[i] as u128 + carry;
+            r.v[i] = t as u64;
+            carry = t >> 64;
+        }
+        r.trim()
+    }
+    fn sub(&self, o: &B) -> B {
+        self.add(&o.not().add(&B::new(self.w, 1)))
+    }
+    fn mul(&self, o: &B) -> B {
+        let mut r = [0u64; 8];
+        for i in 0..8 {
+            let mut carry = 0u128;
+            for j in 0..8 - i {
+                let t = r[i + j] as u128 + self.v[i] as u128 * o.v[j] as u128 + carry;
+                r[i + j] = t as u64;
+                carry = t >> 64;
+            }
+        }
+        B { w: self.w, v: r }.trim()
+    }
+    fn cmp_u(&self, o: &B) -> std::cmp::Ordering {
+        self.v.iter().rev().cmp(o.v.iter().rev())
+    }
+    fn cmp_s(&self, o: &B) -> std::cmp::Ordering {
+        match (self.top(), o.top()) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => self.cmp_u(o),
+        }
     }
     fn f32(&self) -> f32 {
         f32::from_bits(self.u() as u32)
@@ -602,19 +820,19 @@ fn eval(
                 "or" => a(0).bits(&a(1), |x, y| x | y),
                 "xor" => a(0).bits(&a(1), |x, y| x ^ y),
                 "not" => a(0).not(),
-                "neg" => B::new(w, a(0).u().wrapping_neg()),
-                "add" => B::new(w, a(0).u().wrapping_add(a(1).u())),
-                "sub" => B::new(w, a(0).u().wrapping_sub(a(1).u())),
-                "mul" => B::new(w, a(0).u().wrapping_mul(a(1).u())),
+                "neg" => B::new(w, 0).sub(&a(0)),
+                "add" => a(0).add(&a(1)),
+                "sub" => a(0).sub(&a(1)),
+                "mul" => a(0).mul(&a(1)),
                 "shl" => a(0).shl(a(1).amount()),
                 "lshr" => a(0).lshr(a(1).amount()),
                 "ashr" => a(0).ashr(a(1).amount()),
                 "eq" => bool8(a(0) == a(1)),
                 "ne" => bool8(a(0) != a(1)),
-                "ult" => bool8(a(0).u() < a(1).u()),
-                "ule" => bool8(a(0).u() <= a(1).u()),
-                "slt" => bool8(a(0).s() < a(1).s()),
-                "sle" => bool8(a(0).s() <= a(1).s()),
+                "ult" => bool8(a(0).cmp_u(&a(1)).is_lt()),
+                "ule" => bool8(a(0).cmp_u(&a(1)).is_le()),
+                "slt" => bool8(a(0).cmp_s(&a(1)).is_lt()),
+                "sle" => bool8(a(0).cmp_s(&a(1)).is_le()),
                 "bool_not" => bool8(a(0).u() == 0),
                 "bool_and" => bool8(a(0).u() != 0 && a(1).u() != 0),
                 "bool_or" => bool8(a(0).u() != 0 || a(1).u() != 0),
