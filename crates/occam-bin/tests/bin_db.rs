@@ -202,6 +202,43 @@ std::arch::global_asm!(
     "occam_test_switch_out:",
     "mov rdx, rcx",
     "jmp rax",
+    // The pointer moves through cmov (register, field and spill slot sources).
+    ".globl occam_test_cmov",
+    ".p2align 4",
+    "occam_test_cmov:",
+    "mov qword ptr [rsp + 8], rcx",
+    "test r8d, r8d",
+    "cmovne rdx, rcx",
+    "mov dword ptr [rdx + 0x40], 1",
+    "cmove rax, qword ptr [rcx + 0x18]",
+    "mov eax, dword ptr [rax + 0x24]",
+    "cmovne r9, qword ptr [rsp + 8]",
+    "mov dword ptr [r9 + 0x44], 2",
+    "ret",
+    // The pointer moves through xchg (registers, a field and a spill slot).
+    ".globl occam_test_xchg",
+    ".p2align 4",
+    "occam_test_xchg:",
+    "xchg rcx, rdx",
+    "mov dword ptr [rdx + 0x50], 2",
+    "xchg rax, rdx",
+    "mov byte ptr [rax + 0x51], 3",
+    "xchg qword ptr [rax + 0x58], r8",
+    "mov dword ptr [r8 + 4], 4",
+    "xchg qword ptr [rsp + 8], rax",
+    "xor eax, eax",
+    "xchg qword ptr [rsp + 8], r10",
+    "mov dword ptr [r10 + 0x5c], 5",
+    "ret",
+    // cmov between two tracked pointers: the walk follows one and reports the other.
+    ".globl occam_test_cmov_merge",
+    ".p2align 4",
+    "occam_test_cmov_merge:",
+    "mov rax, qword ptr [rcx + 0x60]",
+    "test edx, edx",
+    "cmovne rax, rcx",
+    "mov dword ptr [rax + 0x64], 1",
+    "ret",
 );
 
 unsafe extern "C" {
@@ -219,6 +256,9 @@ unsafe extern "C" {
     fn occam_test_switch(p: *mut Marked);
     fn occam_test_switch_out(p: *mut Marked);
     fn occam_test_epilogue(n: u32, p: *mut Marked);
+    fn occam_test_cmov(p: *mut Marked);
+    fn occam_test_xchg(p: *mut Marked);
+    fn occam_test_cmov_merge(p: *mut Marked);
 }
 
 #[unsafe(no_mangle)]
@@ -279,6 +319,9 @@ fn self_db() -> BinDb {
     black_box(occam_test_switch as unsafe extern "C" fn(*mut Marked));
     black_box(occam_test_switch_out as unsafe extern "C" fn(*mut Marked));
     black_box(occam_test_epilogue as unsafe extern "C" fn(u32, *mut Marked));
+    black_box(occam_test_cmov as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_xchg as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_cmov_merge as unsafe extern "C" fn(*mut Marked));
     BinDb::open(std::env::current_exe().unwrap(), &opts("self")).unwrap()
 }
 
@@ -570,6 +613,44 @@ fn struct_access_reports_pointers_dereferenced_past_deref() {
         ["+0xd8", "[+0xd8]+0x20", "[+0xd8][+0x20]+0x114"]
     );
     assert!(d2.complete, "{:?}", d2.escapes);
+}
+
+#[test]
+fn struct_access_tracks_pointers_through_cmov_and_xchg() {
+    let db = self_db();
+    let walk = |name: &str| {
+        db.struct_access(db.resolve(name).unwrap(), &StructAccessOptions::default())
+            .unwrap()
+    };
+    let fields = |sa: &occam_bin::StructAccess| -> Vec<String> {
+        sa.fields.iter().map(|f| f.field.clone()).collect()
+    };
+    let cmov = walk("occam_test_cmov");
+    assert_eq!(
+        fields(&cmov),
+        ["+0x18", "+0x40", "+0x44", "[+0x18]+0x24"],
+        "{:?}",
+        cmov.escapes
+    );
+    assert!(cmov.complete, "{:?}", cmov.escapes);
+    let xchg = walk("occam_test_xchg");
+    assert_eq!(
+        fields(&xchg),
+        ["+0x50", "+0x51", "+0x58", "+0x5c", "[+0x58]+0x4"],
+        "{:?}",
+        xchg.escapes
+    );
+    assert!(xchg.complete, "{:?}", xchg.escapes);
+    let merge = walk("occam_test_cmov_merge");
+    assert!(!merge.complete);
+    assert!(
+        merge
+            .escapes
+            .iter()
+            .any(|e| e.kind == "cmov_merge" && e.field == "[+0x60]+0x0"),
+        "{:?}",
+        merge.escapes
+    );
 }
 
 #[test]

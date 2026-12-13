@@ -136,8 +136,9 @@ A complete report means that, within the walked functions, every access through 
 - `mid_function_entry`: a branch, with the pointer live, to code before the walk's start (when the walk starts inside a function).
 - `chunk_not_walked`: a branch, with the pointer live, into another code range (chunk) of the function.
 - `indirect_jump`: a switch jump, with the pointer live, that ends the function's decoded code, so its cases are not walked.
+- `cmov_merge`: a 64-bit `cmov` leaves a register holding one of two different tracked pointers; the walk follows the one `cmov` moves in and reports the one it may overwrite.
 
-The walk does not detect pointers passed as stack arguments (the fifth argument and later).
+The pointer is followed through `mov`, `cmovcc` and `xchg`, from registers, fields and stack spill slots. A 64-bit `cmov` whose source is not tracked keeps the destination's pointer, since the move may not happen. The walk does not detect pointers passed as stack arguments (the fifth argument and later).
 
 ## `occam.bin.struct-layout`
 

@@ -188,6 +188,29 @@ const VOLATILE: [Register; 7] = [
 ];
 const ARG_REGS: [Register; 4] = [Register::RCX, Register::RDX, Register::R8, Register::R9];
 
+fn is_cmov(m: Mnemonic) -> bool {
+    use Mnemonic::*;
+    matches!(
+        m,
+        Cmovo
+            | Cmovno
+            | Cmovb
+            | Cmovae
+            | Cmove
+            | Cmovne
+            | Cmovbe
+            | Cmova
+            | Cmovs
+            | Cmovns
+            | Cmovp
+            | Cmovnp
+            | Cmovl
+            | Cmovge
+            | Cmovle
+            | Cmovg
+    )
+}
+
 fn mem_type(ins: &Instruction) -> &'static str {
     let name = format!("{:?}", ins.memory_size());
     if name.starts_with("Packed") || name.starts_with("Broadcast") {
@@ -749,10 +772,29 @@ impl Walker<'_> {
                 }
             }
         }
+        let m = ins.mnemonic();
+        // The register operand of `xchg reg, [mem]` / `xchg [mem], reg`.
+        let xchg_reg = (m == Mnemonic::Xchg)
+            .then(|| (0..2).find(|&i| ins.op_kind(i) == OpKind::Register))
+            .flatten()
+            .map(|i| ins.op_register(i))
+            .filter(|_| has_mem);
         if spill_slot {
             let key = (mem_base, ins.memory_displacement64() as i64);
             let is_mov = ins.mnemonic() == Mnemonic::Mov && ins.op_count() == 2;
-            if is_mov && ins.op0_kind() == OpKind::Memory && ins.op1_kind() == OpKind::Register {
+            if let Some(r) = xchg_reg {
+                // The slot and the register trade values.
+                let from_slot = slots.remove(&key);
+                if let Some(a) = aliases.get(&r).filter(|_| r.size() == 8) {
+                    slots.insert(key, a.clone());
+                }
+                if let Some(a) = from_slot.filter(|_| r.size() == 8) {
+                    loaded = Some((r, a));
+                }
+            } else if is_mov
+                && ins.op0_kind() == OpKind::Memory
+                && ins.op1_kind() == OpKind::Register
+            {
                 match aliases
                     .get(&ins.op1_register())
                     .filter(|_| ins.op1_register().size() == 8)
@@ -766,7 +808,9 @@ impl Walker<'_> {
                 }
             } else if ins.op_count() > 0 && ins.op0_kind() == OpKind::Memory {
                 slots.remove(&key);
-            } else if is_mov && ins.op0_kind() == OpKind::Register && ins.op0_register().size() == 8
+            } else if (is_mov || is_cmov(m))
+                && ins.op0_kind() == OpKind::Register
+                && ins.op0_register().size() == 8
             {
                 if let Some(a) = slots.get(&key) {
                     loaded = Some((ins.op0_register(), a.clone()));
@@ -842,15 +886,23 @@ impl Walker<'_> {
                         _ => "load",
                     };
                     self.record(ins, rva, fname, &a, off, kind, imm, None);
-                    if kind == "load"
-                        && ins.mnemonic() == Mnemonic::Mov
-                        && ins.op0_kind() == OpKind::Register
-                        && ins.op0_register().size() == 8
+                    let dest = match xchg_reg {
+                        Some(r) => Some(r),
+                        None if kind == "load"
+                            && (m == Mnemonic::Mov || is_cmov(m))
+                            && ins.op0_kind() == OpKind::Register =>
+                        {
+                            Some(ins.op0_register())
+                        }
+                        None => None,
+                    };
+                    if let Some(r) = dest
+                        && r.size() == 8
                         && (a.path.len() as u32) <= self.opts.deref
                     {
                         let mut p = a.path.clone();
                         p.push(off);
-                        loaded = Some((ins.op0_register(), Alias { path: p, bias: 0 }));
+                        loaded = Some((r, Alias { path: p, bias: 0 }));
                     }
                 }
             }
@@ -904,12 +956,22 @@ impl Walker<'_> {
             }
             return;
         }
-        let copy = if ins.mnemonic() == Mnemonic::Mov
-            && ins.op_count() == 2
+        let reg_reg = ins.op_count() == 2
             && ins.op0_kind() == OpKind::Register
             && ins.op1_kind() == OpKind::Register
-            && ins.op0_register().size() == 8
-        {
+            && ins.op0_register().size() == 8;
+        if m == Mnemonic::Xchg && reg_reg {
+            let (r0, r1) = (ins.op0_register(), ins.op1_register());
+            let (a0, a1) = (aliases.remove(&r0), aliases.remove(&r1));
+            if let Some(a) = a1 {
+                aliases.insert(r0, a);
+            }
+            if let Some(a) = a0 {
+                aliases.insert(r1, a);
+            }
+            return;
+        }
+        let copy = if (m == Mnemonic::Mov || is_cmov(m)) && reg_reg {
             aliases
                 .get(&ins.op1_register())
                 .cloned()
@@ -917,6 +979,13 @@ impl Walker<'_> {
         } else {
             None
         };
+        // A 64-bit `cmov` may leave its destination as it was (a 32-bit one always zeroes the
+        // upper half).
+        let kept = (is_cmov(m)
+            && ins.op0_kind() == OpKind::Register
+            && ins.op0_register().size() == 8)
+            .then(|| aliases.get(&ins.op0_register()).cloned())
+            .flatten();
         let info = self.factory.info(ins);
         for u in info.used_registers() {
             if matches!(
@@ -929,8 +998,18 @@ impl Walker<'_> {
                 aliases.remove(&u.register().full_register());
             }
         }
-        if let Some((r, a)) = copy.or(loaded) {
-            aliases.insert(r.full_register(), a);
+        match (copy.or(loaded), kept) {
+            (Some((r, a)), kept) => {
+                // The register holds one of two tracked pointers; the walk follows one.
+                if let Some(old) = kept.filter(|old| *old != a) {
+                    self.escape(ins, rva, fname, "cmov_merge", r, &old);
+                }
+                aliases.insert(r.full_register(), a);
+            }
+            (None, Some(old)) => {
+                aliases.insert(ins.op0_register(), old);
+            }
+            (None, None) => {}
         }
     }
 }
