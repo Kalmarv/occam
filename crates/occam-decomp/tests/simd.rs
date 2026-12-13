@@ -1174,7 +1174,9 @@ fn vector_userops_match_the_cpu() {
             failures.push(format!("{name} ({asm}): unsupported {opaque:?}"));
             continue;
         }
-        let run: unsafe extern "C" fn(*mut State) = unsafe { std::mem::transmute(run) };
+        // The stubs take the state in RCX and leave RSI, RDI and XMM6-15 alone: the Windows
+        // convention, named here so the test also runs on other systems.
+        let run: unsafe extern "win64" fn(*mut State) = unsafe { std::mem::transmute(run) };
         let rip = &raw mut occam_simd_rip;
         // Where `occam_simd_rip` lands relative to the lifted copy at `BASE`.
         let rip_ir = BASE.wrapping_add((rip as u64).wrapping_sub(start as u64));

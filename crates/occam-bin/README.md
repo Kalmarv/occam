@@ -89,6 +89,10 @@ occam bin sql game.exe "SELECT kind, count(*) FROM xrefs GROUP BY kind"   # read
 - **`data` schemas.** A schema is `name:type` fields separated by commas, where `@0x10` pins a field's offset. Supported types are `u8`–`u64`, `i8`–`i64`, `f32`, `f64`, `ptr`, `rva`, `char[N]`, `bytes[N]` and `T *`.
 - **`data` pointers.** Pointers resolve to imports, functions, vtables, strings, objects whose first field is a vtable, or labels.
 
+### Escape soundness test
+
+`cargo test -p occam-bin --test struct_escapes` builds a small PE in memory (functions assembled with iced-x86, plus headers and `.pdata`) in which each function hands the tracked pointer on in one way: pointer arithmetic, a spill across a stack adjustment, `rep stos`, a returned `this`, a conditional tail jump and so on. A report is sound when the resulting access is listed or the report is not `complete`. Cases that are unsound today are marked with the reason; fixing one means deleting its mark, and the test fails if a new case becomes unsound.
+
 ### Index-free commands
 
 These commands do not build or read the index:

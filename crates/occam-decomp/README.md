@@ -47,6 +47,14 @@ occam bin decompile game.exe Player::Tick --depth 2 --max-tokens 6000   # callee
 
 The schema is in [docs/json-schemas.md](../../docs/json-schemas.md).
 
+### Checked against the CPU
+
+`cargo test -p occam-decomp --test cpu_diff` runs every legacy and VEX instruction form iced-x86 can encode (about 18,000 encodings) natively and as lifted IR on the same inputs, and compares every register, flag and touched memory byte. It also type-checks each lifted function and runs short programs (loops, `rep` string instructions, branches, division). It needs AVX2 and a Ghidra install. The trampoline is assembled at run time, so the test needs no assembler and is not tied to one operating system (x86-64 only).
+
+- **Known gaps.** Forms whose IR differs from the CPU today are listed in `tests/cpu_diff.rs` with the reason. A form that differs and is not listed fails the test; so does a listed form that now matches, so each entry is deleted with its fix.
+- **Ghidra version.** Most entries are errors in Ghidra's x86 SLEIGH spec that the IR inherits. The lists were recorded with x86 language version 4.9; another Ghidra release can differ, and the failure message names the entries to change.
+- **Options.** `OCCAM_DIFF_ITERS` sets the inputs per form (default 12). `OCCAM_DIFF_FILTER=vsqrt` runs only matching forms and prints each result. `--release` cuts the run from about a minute to under ten seconds (two cores).
+
 ### Finding Ghidra
 
 The install is searched in this order:
