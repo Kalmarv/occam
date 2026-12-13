@@ -325,6 +325,19 @@ The differential test also runs instructions that SLEIGH lifts inline, and these
 | `vsqrtss`, `vsqrtsd` | As above, with the two sources swapped. |
 | legacy `psrad xmm, xmm/m128` | Shifts by the count's low dword instead of its low qword. |
 | `cvtss2si`, `cvtsd2si`, `cvtps2dq`, `cvtpd2dq` | Rounds ties away from zero, or truncates (see the float ops). |
+| legacy `extractps m32, xmm, imm8` | Stores 8 bytes. |
+| `vcvtps2ph m64, xmm, imm8` | Loads the destination and never stores the result. |
+| `vpextrw`/`pextrw r32, xmm, imm8` (0F3A 15) | The VEX form writes the register named by ModRM.reg instead of ModRM.rm. |
+| `lzcnt r, r` with one register | Sets CF from the count it just wrote instead of the source. |
+| `shr`, `shrd` by imm8 or CL | Clears OF for count 1, where the CPU sets it, and changes OF for count 0, where the CPU leaves it. |
+
+Three corrections apply to every instruction:
+
+- A write to a 32-bit general register zero-extends into the 64-bit register. SLEIGH leaves the upper half for some instructions, such as `vcvttss2si r32`, `vcvtss2si r32` and `xchg r32, m32`.
+- A VEX instruction with an XMM or YMM destination zeroes the ZMM register above it. SLEIGH stops at bit 255, or at bit 127 for `vinserti128` and the VEX AES instructions.
+- With the 0x67 prefix, the 32-bit address is zero-extended to 64 bits. SLEIGH sign-extends it.
+
+Every userop lowering must produce exactly SLEIGH's output width (after the zero-extensions above); one that does not stays an opaque userop. `validate` checks operand and result types of every documented op, and that each location has one type across inputs, phis, op results and exit states. AF is not modeled by SLEIGH: no instruction updates it, so its value at an exit is its value at entry.
 
 The replacements take memory operands in every form, including a constant address (`[rip + d]`), which SLEIGH reads as a `ram` varnode rather than through a `LOAD`.
 
@@ -377,7 +390,7 @@ The call model is the Win64 ABI, and it is an explicit assumption: see `abi` bel
 
 Each block is `{id, ctx, start_va, instructions[] {va, len, text}, preds[], phis[], ops[], term, succs[] {block, back_edge, irreducible?}, iteration?}`. `ctx` is the inlining context (0 for the function itself). `iteration` is only present with `--unroll-loops`.
 
-- **Order and dominance.** Blocks are in reverse postorder, so block 0 is the entry. Every op argument is defined earlier in the same block or in a block that dominates it. Phi operands are available at the end of their predecessor.
+- **Order and dominance.** Blocks are in reverse postorder, so block 0 is the entry. Block 0 has no predecessors: when a branch targets the first instruction (a loop at the entry, or `rep stos`), block 0 is an empty block that jumps to it. Every op argument is defined earlier in the same block or in a block that dominates it. Phi operands are available at the end of their predecessor.
 - **Back edges.** `back_edge` marks an edge whose target dominates its source. `irreducible` marks a retreating edge whose target does not dominate its source.
 - **Loops.** `loops[]` (`{header, latches[], blocks[]}`) lists the natural loops, one per header.
 
@@ -423,7 +436,7 @@ Every operation the IR does not model exactly appears here, with the instruction
   - `returns[]`
   - `call_preserves[]`
   - `call_extrapop`
-- `semantics`: `{lifter: "ghidra-sleigh", language, endian, dead_values_removed, float}`.
+- `semantics`: `{lifter: "ghidra-sleigh", sla_sha256, language, endian, dead_values_removed, float}`. `sla_sha256` identifies the `x86-64.sla` the p-code came from: the IR depends on that file's semantics, including the corrections below that work around its bugs.
 - `stats`: counts of instructions, p-code ops, blocks, values, phis, ops and unsupported entries.
 
 ### Simplification and dead values

@@ -14,6 +14,7 @@ categories = ["development-tools::debugging"]
 anyhow.workspace = true
 flate2.workspace = true
 iced-x86.workspace = true
+sha2.workspace = true
 occam-bin.workspace = true
 serde.workspace = true
 serde_json.workspace = true

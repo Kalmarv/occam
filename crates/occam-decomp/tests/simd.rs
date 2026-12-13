@@ -5,13 +5,13 @@
 use std::arch::global_asm;
 use std::collections::HashMap;
 
-use occam_decomp::ir::{IrFunction, IrOptions, Term, Ty, lift_function};
+use occam_decomp::ir::{IrFunction, IrOptions, Term, Ty, lift_function, validate};
 
 mod common;
 use common::{BASE, Raw, lifter};
 
-/// What the stub loads and stores: ymm0-ymm5, rax, rdx, and memory at `[r8 + 224]` (r8 is
-/// the state pointer).
+/// What the stub loads and stores: zmm0-zmm5 (low halves in `ymm`, high halves in `zhi`), rax,
+/// rdx, and memory at `[r8 + 224]` (r8 is the state pointer).
 #[repr(C, align(32))]
 #[derive(Clone, Copy)]
 struct State {
@@ -20,6 +20,7 @@ struct State {
     rdx: u64,
     pad: [u64; 2],
     mem: [u8; 64],
+    zhi: [[u8; 32]; 6],
 }
 
 const MEM_OFF: u64 = 224;
@@ -42,6 +43,12 @@ macro_rules! cases {
               "vmovdqu ymm3, ymmword ptr [rcx + 96]\n",
               "vmovdqu ymm4, ymmword ptr [rcx + 128]\n",
               "vmovdqu ymm5, ymmword ptr [rcx + 160]\n",
+              "vinserti64x4 zmm0, zmm0, ymmword ptr [rcx + 288], 1\n",
+              "vinserti64x4 zmm1, zmm1, ymmword ptr [rcx + 320], 1\n",
+              "vinserti64x4 zmm2, zmm2, ymmword ptr [rcx + 352], 1\n",
+              "vinserti64x4 zmm3, zmm3, ymmword ptr [rcx + 384], 1\n",
+              "vinserti64x4 zmm4, zmm4, ymmword ptr [rcx + 416], 1\n",
+              "vinserti64x4 zmm5, zmm5, ymmword ptr [rcx + 448], 1\n",
               "mov rax, qword ptr [rcx + 192]\n",
               "mov rdx, qword ptr [rcx + 200]\n",
               "occam_simd_", stringify!($name), "_insn:\n",
@@ -53,6 +60,12 @@ macro_rules! cases {
               "vmovdqu ymmword ptr [rcx + 96], ymm3\n",
               "vmovdqu ymmword ptr [rcx + 128], ymm4\n",
               "vmovdqu ymmword ptr [rcx + 160], ymm5\n",
+              "vextracti64x4 ymmword ptr [rcx + 288], zmm0, 1\n",
+              "vextracti64x4 ymmword ptr [rcx + 320], zmm1, 1\n",
+              "vextracti64x4 ymmword ptr [rcx + 352], zmm2, 1\n",
+              "vextracti64x4 ymmword ptr [rcx + 384], zmm3, 1\n",
+              "vextracti64x4 ymmword ptr [rcx + 416], zmm4, 1\n",
+              "vextracti64x4 ymmword ptr [rcx + 448], zmm5, 1\n",
               "mov qword ptr [rcx + 192], rax\n",
               "mov qword ptr [rcx + 200], rdx\n",
               "vzeroupper\n",
@@ -458,6 +471,30 @@ cases! {
     i_addss_m: "vaddss xmm0, xmm1, dword ptr [r8 + 228]", 32;
     i_sqrtss_m: "vsqrtss xmm0, xmm1, dword ptr [r8 + 224]", 32;
     i_mulsd_m: "vmulsd xmm0, xmm1, qword ptr [r8 + 232]", 64;
+    // Plain p-code SLEIGH gets wrong (the IR corrects it in `fix_pcode`).
+    sse_extractps_r: "extractps eax, xmm1, 2", 0;
+    sse_extractps_m: "extractps dword ptr [r8 + 228], xmm1, 1", 0;
+    cvtps2ph_mx: "vcvtps2ph qword ptr [r8 + 232], xmm1, 0", 0;
+    cvtps2ph_my: "vcvtps2ph xmmword ptr [r8 + 224], ymm1, 4", 0;
+    cvttss2si_r32: "vcvttss2si eax, xmm1", 0;
+    cvttsd2si_r32: "vcvttsd2si eax, xmm1", 0;
+    cvtss2si_r32: "vcvtss2si eax, xmm1", 0;
+    xchg_r32_m: "xchg eax, dword ptr [r8 + 228]", 0;
+    pextrw_0f3a15: ".byte 0xc4, 0xe3, 0x79, 0x15, 0xc8, 0x03", 0;
+    sse_pextrw_0f3a15: ".byte 0x66, 0x0f, 0x3a, 0x15, 0xc8, 0x05", 0;
+    lzcnt_same: "lzcnt eax, eax\nsetc dl\nmov ah, dl", 0;
+    lzcnt_mem: "lzcnt eax, dword ptr [r8 + 224]\nsetc dl\nmov ah, dl", 0;
+    tzcnt_same: "tzcnt eax, eax\nsetc dl\nmov ah, dl", 0;
+    shr_imm1: "xor r9d, r9d\n.byte 0xc1, 0xea, 0x01\nseto al\nsetc ah", 0;
+    shr_imm0: "xor r9d, r9d\n.byte 0xc1, 0xea, 0x00\nseto al\nsetc ah", 0;
+    shr_d1: "xor r9d, r9d\nshr edx, 1\nseto al\nsetc ah", 0;
+    shrd_imm1: "xor r9d, r9d\nshrd edx, eax, 1\nseto al\nsetc ah", 0;
+    shrd_imm0: "xor r9d, r9d\nshrd edx, eax, 0\nseto al\nsetc ah", 0;
+    vaesenc_zmm: "vaesenc xmm0, xmm1, xmm2", 0;
+    vaesdeclast_zmm: "vaesdeclast xmm0, xmm1, xmmword ptr [r8 + 224]", 0;
+    vinserti128_zmm: "vinserti128 ymm0, ymm1, xmm2, 1", 0;
+    sse_addps_keeps_zmm: "addps xmm0, xmm1", 32;
+    vaddps_x_zmm: "vaddps xmm0, xmm1, xmm2", 32;
     // Constant-address memory operands are `ram` varnodes in SLEIGH's p-code, not loads.
     rip_addss: "vaddss xmm0, xmm1, dword ptr [rip + occam_simd_rip + 4]", 32;
     rip_subss: "vsubss xmm0, xmm1, dword ptr [rip + occam_simd_rip + 8]", 32;
@@ -866,6 +903,21 @@ fn eval(
                     }
                 }
                 "bitcast" => a(0).resize(w),
+                "popcount" => {
+                    let x = a(0);
+                    let n: u32 = (0..x.w).map(|i| x.extract(i, 1).u() as u32).sum();
+                    B::new(w, n as u64)
+                }
+                "lzcount" => {
+                    let x = a(0);
+                    let n = (0..x.w)
+                        .rev()
+                        .take_while(|&i| x.extract(i, 1).u() == 0)
+                        .count();
+                    B::new(w, n as u64)
+                }
+                // `lock` markers have no semantics.
+                "marker" => continue,
                 "fadd" => match o.ty {
                     Ty::F32 => B::of_f32(a(0).f32() + a(1).f32()),
                     _ => B::of_f64(a(0).f64() + a(1).f64()),
@@ -1075,9 +1127,10 @@ fn vector_userops_match_the_cpu() {
     };
     if !(std::arch::is_x86_feature_detected!("avx2")
         && std::arch::is_x86_feature_detected!("f16c")
-        && std::arch::is_x86_feature_detected!("aes"))
+        && std::arch::is_x86_feature_detected!("aes")
+        && std::arch::is_x86_feature_detected!("avx512f"))
     {
-        eprintln!("skipping: needs AVX2, F16C and AES");
+        eprintln!("skipping: needs AVX2, F16C, AES and AVX-512F (for the whole ZMM registers)");
         return;
     }
     let table = unsafe { &occam_simd_table };
@@ -1107,6 +1160,10 @@ fn vector_userops_match_the_cpu() {
                 continue;
             }
         };
+        if let Err(e) = validate(&f) {
+            failures.push(format!("{name} ({asm}): invalid IR: {e:#}"));
+            continue;
+        }
         let opaque: Vec<_> = f
             .unsupported
             .iter()
@@ -1124,12 +1181,13 @@ fn vector_userops_match_the_cpu() {
         for iter in 0..300 {
             let mut st = State {
                 ymm: [[0; 32]; 6],
+                zhi: [[0; 32]; 6],
                 rax: 0,
                 rdx: 0,
                 pad: [0; 2],
                 mem: [0; 64],
             };
-            for y in &mut st.ymm {
+            for y in st.ymm.iter_mut().chain(st.zhi.iter_mut()) {
                 fill(&mut rng, y);
             }
             let mut gp = [0u8; 16];
@@ -1146,8 +1204,8 @@ fn vector_userops_match_the_cpu() {
 
             let zmm: Vec<String> = (0..6).map(|i| format!("ZMM{i}")).collect();
             let mut regs: HashMap<&str, B> = HashMap::new();
-            for (z, y) in zmm.iter().zip(&before.ymm) {
-                regs.insert(z, B::of_bytes(y).resize(512));
+            for ((z, y), hi) in zmm.iter().zip(&before.ymm).zip(&before.zhi) {
+                regs.insert(z, B::of_bytes(&[&y[..], &hi[..]].concat()));
             }
             regs.insert("RAX", B::new(64, before.rax));
             regs.insert("RDX", B::new(64, before.rdx));
@@ -1171,11 +1229,11 @@ fn vector_userops_match_the_cpu() {
             let mut diffs = Vec::new();
             // The return state holds ZMM0 and RAX (the ABI's results); every case writes
             // there or to memory.
-            let got = state["ZMM0"].resize(256);
-            let want = B::of_bytes(&st.ymm[0]);
+            let got = state["ZMM0"].resize(512);
+            let want = B::of_bytes(&[&st.ymm[0][..], &st.zhi[0][..]].concat());
             let lanes_ok = got == want
                 || nan > 0
-                    && (0..256 / nan).all(|j| {
+                    && (0..512 / nan).all(|j| {
                         let (g, w) = (got.extract(j * nan, nan), want.extract(j * nan, nan));
                         let is_nan = |x: &B| match nan {
                             16 => (x.u() & 0x7c00) == 0x7c00 && (x.u() & 0x3ff) != 0,
@@ -1185,11 +1243,7 @@ fn vector_userops_match_the_cpu() {
                         g == w || (is_nan(&g) && is_nan(&w))
                     });
             if !lanes_ok {
-                diffs.push(format!(
-                    "ymm0: ir {:016x?} cpu {:016x?}",
-                    &got.v[..4],
-                    &want.v[..4]
-                ));
+                diffs.push(format!("zmm0: ir {:016x?} cpu {:016x?}", got.v, want.v));
             }
             let rax = state["RAX"].u();
             if rax != st.rax {

@@ -406,6 +406,11 @@ fn check_schema(f: &IrFunction) {
         );
     }
     assert_eq!(v["schema"], "occam.bin.ir");
+    let sha = v["semantics"]["sla_sha256"].as_str().unwrap();
+    assert!(
+        sha.len() == 64 && sha.bytes().all(|c| c.is_ascii_hexdigit()),
+        "{sha}"
+    );
     assert_eq!(v["schema_version"], 2);
     let ty_ok = |t: &Value| {
         let t = t.as_str().unwrap();
@@ -1524,4 +1529,44 @@ fn unroll_keeps_irreducible_cycles() {
             .flat_map(|b| &b.succs)
             .any(|e| e.irreducible)
     );
+}
+
+#[test]
+fn loop_to_the_first_instruction_gets_an_entry_block() {
+    // L: add rax,rcx; dec rcx; jnz L; ret
+    let code = [0x48, 0x01, 0xc8, 0x48, 0xff, 0xc9, 0x75, 0xf8, 0xc3];
+    let Some(f) = lift_raw(&code, &[], &[]) else {
+        return;
+    };
+    dump(&f);
+    assert!(f.blocks[0].preds.is_empty() && f.blocks[0].instructions.is_empty());
+    assert_eq!(f.loops.len(), 1);
+    assert_eq!(f.blocks[f.loops[0].header as usize].start_va, BASE);
+    // RAX at the return is the loop's sum, not the input.
+    let rax = return_state(&f, "RAX");
+    assert_ne!(rax, input_id(&f, "RAX"));
+    let header = &f.blocks[f.loops[0].header as usize];
+    let locs: BTreeSet<&str> = header.phis.iter().map(|p| p.loc.as_str()).collect();
+    assert!(locs.contains("RAX") && locs.contains("RCX"), "{locs:?}");
+
+    // rep stosb; ret: the string loop branches back to the instruction itself.
+    let Some(f) = lift_raw(&[0xf3, 0xaa, 0xc3], &[], &[]) else {
+        return;
+    };
+    dump(&f);
+    assert!(f.blocks[0].preds.is_empty());
+    assert!(op_names(&f).contains("store"));
+    assert_ne!(return_state(&f, "mem"), input_id(&f, "mem"));
+}
+
+#[test]
+fn address_size_prefix_zero_extends_the_address() {
+    // mov eax, [ebx+0x40]; ret
+    let Some(f) = lift_raw(&[0x67, 0x8b, 0x43, 0x40, 0xc3], &[], &[]) else {
+        return;
+    };
+    dump(&f);
+    let load = ops(&f).find(|o| o.op == "load").expect("a load");
+    let addr = def_of(&f, load.args[1]).expect("a computed address");
+    assert_eq!(addr.op, "zext", "{addr:?}");
 }

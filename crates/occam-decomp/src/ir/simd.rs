@@ -228,14 +228,28 @@ impl Lower<'_> {
         let Some(r) = self.vector_op(base, &vs, imm, ob, out, mem_operand, vex, va) else {
             return false;
         };
-        // A 32-bit GPR write zero-extends, and VEX zeroes a vector register above the result;
-        // SLEIGH's spec leaves both out for some of these instructions.
-        let gpr = matches!(base, "extractps" | "movmskps" | "movmskpd") && out.size == 4;
+        // A GPR write zero-extends (SLEIGH's output is 4 or 8 bytes, or a temporary the
+        // memory form stores), and VEX zeroes a vector register above the result; SLEIGH's
+        // spec leaves both out for some of these instructions.
+        let gpr = matches!(base, "extractps" | "movmskps" | "movmskpd");
         let full = match out.space == self.reg_space {
             true if gpr => Some(8),
             true if vex && matches!(out.size, 16 | 32) => Some(64),
+            false if gpr => Some(out.size),
             _ => None,
         };
+        // Anything else must already be exactly as wide as SLEIGH's output.
+        let bits = match r {
+            Arg::Val(v) => ty_width(self.vals[v as usize].0),
+            Arg::Loc(l) => Some(self.locs.sizes[l] * 8),
+        };
+        let fits = match full {
+            Some(n) => bits.is_some_and(|b| b <= n * 8),
+            None => bits == Some(ob),
+        };
+        if !fits {
+            return false;
+        }
         match full {
             Some(n) => {
                 let z = self.bv("zext", n * 8, vec![r], va);

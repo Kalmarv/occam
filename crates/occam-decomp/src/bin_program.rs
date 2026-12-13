@@ -51,7 +51,6 @@ const NORETURN: &[&str] = &[
     "std::_Throw_bad_array_new_length",
     "std::_Throw_Cpp_error",
     "std::_Throw_C_error",
-    "__acrt_call_reportfault",
 ];
 
 pub fn is_noreturn_name(name: &str) -> bool {

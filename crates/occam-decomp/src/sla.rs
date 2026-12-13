@@ -472,6 +472,8 @@ impl ContextVar {
 
 /// A fully decoded `.sla` specification.
 pub struct Sla {
+    /// SHA-256 of the `.sla` file, lowercase hex.
+    pub sha256: String,
     pub big_endian: bool,
     pub alignment: u32,
     pub uniqbase: u64,
@@ -496,6 +498,16 @@ impl Sla {
     }
 
     pub fn parse(raw: &[u8]) -> Result<Self> {
+        use sha2::Digest;
+        let mut sla = Self::decode(raw)?;
+        sla.sha256 = sha2::Sha256::digest(raw)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        Ok(sla)
+    }
+
+    fn decode(raw: &[u8]) -> Result<Self> {
         if raw.len() < 4 || &raw[..3] != b"sla" {
             bail!("not a .sla file");
         }
@@ -686,6 +698,7 @@ impl Builder {
         let userops = userops.into_iter().map(|(_, n)| n).collect();
 
         Ok(Sla {
+            sha256: String::new(),
             big_endian,
             alignment,
             uniqbase,

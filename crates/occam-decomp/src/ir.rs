@@ -360,6 +360,8 @@ pub struct FunctionMeta {
 #[derive(Clone, Debug, Serialize)]
 pub struct Semantics {
     pub lifter: &'static str,
+    /// SHA-256 of the `x86-64.sla` the instructions were lifted with.
+    pub sla_sha256: String,
     pub language: &'static str,
     pub endian: &'static str,
     pub dead_values_removed: bool,
@@ -965,15 +967,20 @@ impl<'a> Builder<'a> {
         ops: Vec<PcodeOp>,
     ) -> std::result::Result<Vec<PcodeOp>, String> {
         use iced_x86::Mnemonic as M;
+        const INT_EQUAL: u32 = 11;
+        const INT_AND: u32 = 27;
+        const INT_OR: u32 = 28;
         const INT_SRIGHT: u32 = 31;
-        let reg = |r: iced_x86::Register| {
-            let &(space, offset, size) = self.lifter.sla.registers.get(&format!("{r:?}"))?;
+        const INT_MULT: u32 = 32;
+        let flag = |name: &str| {
+            let &(space, offset, size) = self.lifter.sla.registers.get(name)?;
             Some(Varnode {
                 space,
                 offset,
                 size,
             })
         };
+        let reg = |r: iced_x86::Register| flag(&format!("{r:?}"));
         let part = |v: Varnode, at: u32, size: u32| Varnode {
             offset: v.offset + at as u64,
             size,
@@ -1079,9 +1086,204 @@ impl<'a> Builder<'a> {
                 }
                 Some(fixed)
             }
+            // `vcvtps2ph m64, xmm, imm8`: SLEIGH loads the destination and never stores.
+            M::Vcvtps2ph if ins.op0_kind() == OpKind::Memory && ins.op1_register().size() == 16 => {
+                let k = ops.iter().position(|o| o.opc == pc::LOAD)?;
+                let call = ops.iter().rfind(|o| o.opc == pc::CALLOTHER)?;
+                let out = call.out?;
+                let mut fixed = ops[..k].to_vec();
+                fixed.push(call.clone());
+                fixed.push(PcodeOp {
+                    opc: pc::STORE,
+                    out: None,
+                    ins: vec![ops[k].ins[0], ops[k].ins[1], part(out, 0, 8)],
+                });
+                Some(fixed)
+            }
+            // `vpextrw r32, xmm, imm8` (0F3A 15): SLEIGH writes the ModRM reg register.
+            M::Vpextrw | M::Pextrw if ins.op0_kind() == OpKind::Register => {
+                let dest = reg(ins.op0_register())?;
+                let full = reg(ins.op0_register().full_register())?;
+                let src = reg(ins.op1_register())?;
+                let t = Varnode {
+                    space: self.unique,
+                    offset: 0x7000_0000,
+                    size: 2,
+                };
+                let at = Varnode {
+                    space: 0,
+                    offset: 2 * (ins.immediate8() & 7) as u64,
+                    size: 4,
+                };
+                Some(vec![
+                    op(pc::SUBPIECE, t, vec![src, at]),
+                    op(pc::INT_ZEXT, dest, vec![t]),
+                    op(pc::INT_ZEXT, full, vec![dest]),
+                ])
+            }
+            // `lzcnt r, r` with one register: SLEIGH sets CF from the count it just wrote.
+            M::Lzcnt
+                if ins.op1_kind() == OpKind::Register
+                    && ins.op1_register() == ins.op0_register() =>
+            {
+                let src = reg(ins.op1_register())?;
+                let cf = flag("CF")?;
+                let t = Varnode {
+                    space: self.unique,
+                    offset: 0x7000_0000,
+                    size: src.size,
+                };
+                let mut fixed = vec![op(pc::COPY, t, vec![src])];
+                for o in &ops {
+                    let mut o = o.clone();
+                    if o.out == Some(cf) {
+                        o.ins.iter_mut().filter(|v| **v == src).for_each(|v| *v = t);
+                    }
+                    fixed.push(o);
+                }
+                Some(fixed)
+            }
+            // `shr`/`shrd` by imm8 or CL: SLEIGH writes `OF = count == 1 ? 0 : x`; the CPU
+            // writes `x` for count 1 and leaves OF for count 0 (`x` is undefined above 1).
+            M::Shr | M::Shrd if ops.iter().any(|o| o.out == flag("CF")) => {
+                let of = flag("OF")?;
+                let at = ops.iter().rposition(|o| o.out == Some(of))?;
+                let def = |v: Varnode, before: usize| {
+                    ops[..before].iter().rposition(|o| o.out == Some(v))
+                };
+                let or = &ops[at];
+                if or.opc != INT_OR || or.ins.len() != 2 {
+                    return Some(ops.clone());
+                }
+                let q = def(or.ins[1], at)?;
+                if ops[q].opc != INT_MULT {
+                    return Some(ops.clone());
+                }
+                let x = ops[q].ins[1];
+                // The count: the `INT_EQUAL count, 1` the selection copies.
+                let c1 = ops[..at]
+                    .iter()
+                    .rfind(|o| o.opc == INT_EQUAL && o.ins[1].space == 0 && o.ins[1].offset == 1)?;
+                let count = c1.ins[0];
+                let u = |k: u64, size: u32| Varnode {
+                    space: self.unique,
+                    offset: 0x7000_0000 + k * 0x100,
+                    size,
+                };
+                let zero = Varnode {
+                    space: 0,
+                    offset: 0,
+                    size: count.size,
+                };
+                let mut fixed = ops[..at].to_vec();
+                fixed.push(op(INT_EQUAL, u(0, 1), vec![count, zero]));
+                fixed.push(op(INT_AND, u(1, 1), vec![u(0, 1), of]));
+                fixed.push(op(pc::BOOL_NEGATE, u(2, 1), vec![u(0, 1)]));
+                fixed.push(op(INT_AND, u(3, 1), vec![u(2, 1), x]));
+                fixed.push(op(INT_OR, of, vec![u(1, 1), u(3, 1)]));
+                fixed.extend(ops[at + 1..].iter().cloned());
+                Some(fixed)
+            }
+            // Legacy `extractps m32, xmm, imm8`: SLEIGH stores 8 bytes.
+            M::Extractps if ins.op0_kind() == OpKind::Memory => Some(
+                ops.iter()
+                    .map(|o| {
+                        let mut o = o.clone();
+                        if o.opc == pc::STORE && o.ins[2].size == 8 {
+                            o.ins[2].size = 4;
+                        }
+                        o
+                    })
+                    .collect(),
+            ),
             _ => Some(ops.clone()),
         })();
-        fixed.ok_or_else(|| format!("{:?}: unexpected operands", ins.mnemonic()))
+        let mut fixed =
+            fixed.ok_or_else(|| format!("{:?}: unexpected operands", ins.mnemonic()))?;
+        self.fix_widths(ins, &mut fixed);
+        Ok(fixed)
+    }
+
+    /// Writes SLEIGH leaves too narrow, for every instruction:
+    /// - an unconditional 32-bit GPR write zero-extends into the 64-bit register;
+    /// - a VEX instruction zeroes its XMM/YMM destination up to bit 511 of the ZMM register;
+    /// - with a 0x67 prefix, the 32-bit address is zero-extended, not sign-extended.
+    fn fix_widths(&self, ins: &iced_x86::Instruction, ops: &mut Vec<PcodeOp>) {
+        use iced_x86::{OpAccess, Register as R};
+        let reg = |r: R| {
+            let &(space, offset, size) = self.lifter.sla.registers.get(&format!("{r:?}"))?;
+            Some(Varnode {
+                space,
+                offset,
+                size,
+            })
+        };
+        let writes = |v: Varnode| {
+            ops.iter().any(|o| {
+                o.out.is_some_and(|w| {
+                    w.space == v.space
+                        && w.offset <= v.offset
+                        && v.offset + v.size as u64 <= w.offset + w.size as u64
+                })
+            })
+        };
+        let mut factory = iced_x86::InstructionInfoFactory::new();
+        let info = factory.info(ins);
+        let mut extra = Vec::new();
+        // iced reports a 32-bit write as one of the whole 64-bit register.
+        for u in info.used_registers() {
+            let r = u.register();
+            if !matches!(u.access(), OpAccess::Write | OpAccess::ReadWrite) {
+                continue;
+            }
+            if r.is_gpr64()
+                && let Some(full) = reg(r)
+                && let r32 = (Varnode { size: 4, ..full })
+                && ops.iter().any(|o| o.out == Some(r32))
+                && !writes(full)
+            {
+                extra.push(PcodeOp {
+                    opc: pc::INT_ZEXT,
+                    out: Some(full),
+                    ins: vec![r32],
+                });
+            }
+        }
+        if ins.encoding() == iced_x86::EncodingKind::VEX
+            && ins.op_count() > 0
+            && ins.op0_kind() == OpKind::Register
+            && (ins.op0_register().is_xmm() || ins.op0_register().is_ymm())
+            && matches!(info.op0_access(), OpAccess::Write | OpAccess::ReadWrite)
+            && let (Some(v), Some(z)) = (
+                reg(ins.op0_register()),
+                reg(ins.op0_register().full_register()),
+            )
+        {
+            extra.push(PcodeOp {
+                opc: pc::INT_ZEXT,
+                out: Some(z),
+                ins: vec![v],
+            });
+        }
+        ops.extend(extra);
+        if ins.memory_base().is_gpr32()
+            || ins.memory_index().is_gpr32()
+            || ins.memory_base() == R::EIP
+        {
+            let addrs: Vec<Varnode> = ops
+                .iter()
+                .filter(|o| matches!(o.opc, pc::LOAD | pc::STORE))
+                .map(|o| o.ins[1])
+                .collect();
+            for o in ops.iter_mut() {
+                if o.opc == pc::INT_SEXT
+                    && o.ins[0].size == 4
+                    && o.out.is_some_and(|v| v.size == 8 && addrs.contains(&v))
+                {
+                    o.opc = pc::INT_ZEXT;
+                }
+            }
+        }
     }
 
     fn branch_dest(&self, op: &PcodeOp, idx: usize) -> Result<BranchDest> {
@@ -1777,6 +1979,37 @@ impl<'a> Builder<'a> {
                 _ => {}
             }
             blk.succs.iter_mut().for_each(fix);
+        }
+        // A branch back to the first instruction (a loop at the entry, `rep stos`) needs an
+        // entry block without predecessors, where the inputs are defined.
+        if blocks.iter().any(|b| b.succs.contains(&0)) {
+            for blk in blocks.iter_mut() {
+                let fix = |t: &mut usize| *t += 1;
+                match &mut blk.term {
+                    PreTerm::Jump(t) => fix(t),
+                    PreTerm::Branch { then, els, .. } => {
+                        fix(then);
+                        fix(els);
+                    }
+                    _ => {}
+                }
+                blk.succs.iter_mut().for_each(fix);
+            }
+            for u in lw.unsupported.iter_mut() {
+                u.block += 1;
+            }
+            let first = &blocks[0];
+            let entry_block = PreBlock {
+                ctx: first.ctx,
+                start_va: first.start_va,
+                insns: Vec::new(),
+                stmts: Vec::new(),
+                term: PreTerm::Jump(1),
+                succs: vec![1],
+                preds: Vec::new(),
+                iteration: Vec::new(),
+            };
+            blocks.insert(0, entry_block);
         }
         let unrolling = if opts.unroll_loops > 0 {
             let (b, u) = unroll(blocks, opts.unroll_loops, &mut lw, &decoded, opts.max_insns)?;
@@ -3395,6 +3628,7 @@ impl Ssa {
             function,
             semantics: Semantics {
                 lifter: "ghidra-sleigh",
+                sla_sha256: builder.lifter.sla.sha256.clone(),
                 language: "x86:LE:64:default",
                 endian: "little",
                 dead_values_removed: !opts.keep_dead,
@@ -4182,6 +4416,10 @@ pub fn validate(f: &IrFunction) -> Result<()> {
         }
         Ok(())
     };
+    if f.blocks.first().is_some_and(|b| !b.preds.is_empty()) {
+        bail!("the entry block has predecessors");
+    }
+    check_types(f)?;
     for b in &f.blocks {
         for &p in &b.preds {
             if p >= nb {
@@ -4231,6 +4469,238 @@ pub fn validate(f: &IrFunction) -> Result<()> {
             }
             Term::Noreturn { call, .. } => check_use(*call, b.id, end)?,
             _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn ty_width(t: Ty) -> Option<u32> {
+    match t {
+        Ty::Bv(w) => Some(w),
+        Ty::F16 => Some(16),
+        Ty::F32 => Some(32),
+        Ty::F64 => Some(64),
+        Ty::Mem | Ty::None => None,
+    }
+}
+
+/// Operand and result types of the documented ops, and one type per location across inputs,
+/// phis, ops that write a location and exit states.
+fn check_types(f: &IrFunction) -> Result<()> {
+    let mut ty: HashMap<u32, Ty> = HashMap::new();
+    let mut loc_ty: HashMap<String, Ty> = HashMap::new();
+    let mut at_loc = |loc: &str, t: Ty, what: &dyn Fn() -> String| -> Result<()> {
+        match loc_ty.get(loc) {
+            Some(&u) if u != t => {
+                bail!("{}: location {loc} is {u:?} elsewhere, {t:?} here", what())
+            }
+            Some(_) => Ok(()),
+            None => {
+                loc_ty.insert(loc.to_string(), t);
+                Ok(())
+            }
+        }
+    };
+    for i in &f.inputs {
+        ty.insert(i.id, i.ty);
+        at_loc(&i.loc, i.ty, &|| format!("input {}", i.id))?;
+    }
+    for c in &f.consts {
+        ty.insert(c.id, c.ty);
+    }
+    for b in &f.blocks {
+        for p in &b.phis {
+            ty.insert(p.id, p.ty);
+            at_loc(&p.loc, p.ty, &|| format!("phi {}", p.id))?;
+        }
+        for o in &b.ops {
+            ty.insert(o.id, o.ty);
+            if let Some(l) = &o.loc {
+                at_loc(l, o.ty, &|| format!("op {} ({})", o.id, o.op))?;
+            }
+        }
+    }
+    let get = |v: u32| ty.get(&v).copied().unwrap_or(Ty::None);
+    let bool8 = Ty::Bv(8);
+    for b in &f.blocks {
+        for p in &b.phis {
+            for inc in &p.incoming {
+                if get(inc.value) != p.ty {
+                    bail!(
+                        "phi {} ({:?}) merges {} ({:?})",
+                        p.id,
+                        p.ty,
+                        inc.value,
+                        get(inc.value)
+                    );
+                }
+            }
+        }
+        for o in &b.ops {
+            let a: Vec<Ty> = o.args.iter().map(|&v| get(v)).collect();
+            let w = |t: Ty| ty_width(t).unwrap_or(0);
+            let bad = |why: &str| -> Result<()> {
+                bail!("op {} ({} {:?} of {:?}): {why}", o.id, o.op, o.ty, a)
+            };
+            let n = |k: usize| -> Result<()> {
+                if a.len() != k {
+                    bad(&format!("{} args, expected {k}", a.len()))?;
+                }
+                Ok(())
+            };
+            let is_float = |t: Ty| matches!(t, Ty::F16 | Ty::F32 | Ty::F64);
+            match o.op {
+                "add" | "sub" | "mul" | "udiv" | "sdiv" | "urem" | "srem" | "and" | "or"
+                | "xor" => {
+                    n(2)?;
+                    if a[0] != o.ty || a[1] != o.ty || !matches!(o.ty, Ty::Bv(_)) {
+                        bad("operands differ from the result")?;
+                    }
+                }
+                "shl" | "lshr" | "ashr" => {
+                    n(2)?;
+                    if a[0] != o.ty || !matches!(a[1], Ty::Bv(_)) {
+                        bad("shift operands")?;
+                    }
+                }
+                "neg" | "not" | "popcount" | "lzcount" => {
+                    n(1)?;
+                    if !matches!(a[0], Ty::Bv(_))
+                        || (o.op != "popcount" && o.op != "lzcount" && a[0] != o.ty)
+                    {
+                        bad("operand differs from the result")?;
+                    }
+                }
+                "eq" | "ne" | "ult" | "ule" | "slt" | "sle" | "carry" | "scarry" | "sborrow" => {
+                    n(2)?;
+                    if a[0] != a[1] || o.ty != bool8 {
+                        bad("compare types")?;
+                    }
+                }
+                "bool_not" => {
+                    n(1)?;
+                    if a[0] != bool8 || o.ty != bool8 {
+                        bad("not bv8")?;
+                    }
+                }
+                "bool_and" | "bool_or" | "bool_xor" => {
+                    n(2)?;
+                    if a[0] != bool8 || a[1] != bool8 || o.ty != bool8 {
+                        bad("not bv8")?;
+                    }
+                }
+                "zext" | "sext" => {
+                    n(1)?;
+                    if !matches!(a[0], Ty::Bv(_)) || !matches!(o.ty, Ty::Bv(_)) || w(o.ty) < w(a[0])
+                    {
+                        bad("not a widening")?;
+                    }
+                }
+                "extract" => {
+                    n(1)?;
+                    let lo = o.lo.unwrap_or(u32::MAX);
+                    if !matches!(o.ty, Ty::Bv(_)) || lo.saturating_add(w(o.ty)) > w(a[0]) {
+                        bad("bits out of range")?;
+                    }
+                }
+                "insert" => {
+                    n(2)?;
+                    let lo = o.lo.unwrap_or(u32::MAX);
+                    if a[0] != o.ty || lo.saturating_add(w(a[1])) > w(o.ty) {
+                        bad("bits out of range")?;
+                    }
+                }
+                "concat" => {
+                    n(2)?;
+                    if w(o.ty) != w(a[0]) + w(a[1]) || !matches!(o.ty, Ty::Bv(_)) {
+                        bad("width is not the sum")?;
+                    }
+                }
+                "select" => {
+                    n(3)?;
+                    if a[1] != o.ty || a[2] != o.ty {
+                        bad("arms differ from the result")?;
+                    }
+                }
+                "load" => {
+                    n(2)?;
+                    if a[0] != Ty::Mem || w(o.ty) != 8 * o.bytes.unwrap_or(0) {
+                        bad("load width")?;
+                    }
+                }
+                "store" => {
+                    n(3)?;
+                    if a[0] != Ty::Mem || o.ty != Ty::Mem || w(a[2]) != 8 * o.bytes.unwrap_or(0) {
+                        bad("store width")?;
+                    }
+                }
+                "bitcast" => {
+                    n(1)?;
+                    if w(a[0]) != w(o.ty) || w(o.ty) == 0 {
+                        bad("widths differ")?;
+                    }
+                }
+                "fadd" | "fsub" | "fmul" | "fdiv" => {
+                    n(2)?;
+                    if !is_float(o.ty) || a[0] != o.ty || a[1] != o.ty {
+                        bad("float operands")?;
+                    }
+                }
+                "fsqrt" | "fneg" | "fabs" | "fceil" | "ffloor" | "ftrunc" | "froundeven"
+                | "fround" | "frsqrte" | "frcpe" => {
+                    n(1)?;
+                    if !is_float(o.ty) || a[0] != o.ty {
+                        bad("float operand")?;
+                    }
+                }
+                "fma" => {
+                    n(3)?;
+                    if !is_float(o.ty) || a.iter().any(|&t| t != o.ty) {
+                        bad("float operands")?;
+                    }
+                }
+                "fcmp" => {
+                    n(2)?;
+                    if !is_float(a[0]) || a[0] != a[1] || o.ty != bool8 {
+                        bad("fcmp types")?;
+                    }
+                }
+                "sitofp" => {
+                    n(1)?;
+                    if !matches!(a[0], Ty::Bv(_)) || !is_float(o.ty) {
+                        bad("sitofp types")?;
+                    }
+                }
+                "fptosi" => {
+                    n(1)?;
+                    if !is_float(a[0]) || !matches!(o.ty, Ty::Bv(_)) {
+                        bad("fptosi types")?;
+                    }
+                }
+                "fpext" | "fptrunc" => {
+                    n(1)?;
+                    let ok = is_float(a[0])
+                        && is_float(o.ty)
+                        && if o.op == "fpext" {
+                            w(o.ty) > w(a[0])
+                        } else {
+                            w(o.ty) < w(a[0])
+                        };
+                    if !ok {
+                        bad("float widths")?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let state = match &b.term {
+            Term::Return { state, .. }
+            | Term::TailCall { state, .. }
+            | Term::Indirect { state, .. } => Some(state),
+            _ => None,
+        };
+        for (loc, &v) in state.into_iter().flatten() {
+            at_loc(loc, get(v), &|| format!("block {} exit", b.id))?;
         }
     }
     Ok(())
