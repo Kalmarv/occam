@@ -44,128 +44,12 @@ use diff::{Bv, FLAGS, GPR, Machine, Rng, STK_BELOW};
 // ---------------------------------------------------------------------------------------------
 // Known gaps
 
-#[derive(Clone, Copy, PartialEq)]
-enum When {
-    Always,
-    /// Only visible in ZMM bits 511:256, which the trampoline loads and stores with AVX-512.
-    Avx512,
-}
-
-const SCALAR_UPPER: &str =
-    "bits 127:32 (127:64) of the result are zero; the CPU copies them from the first source";
-const SQRT_SWAPPED: &str = "takes the root of the first source and the upper bits of the second; the CPU does the opposite";
-const NO_ZEXT: &str = "the upper 32 bits of the destination register are kept; the CPU zeroes them";
-const TRUNCATES: &str = "converts with truncation (`fptosi`); the CPU rounds to nearest";
-const WRONG_SOURCE: &str = "shuffles the destination's old value instead of the source (simd.rs)";
-const SHR_OF: &str = "OF is wrong for a count of 1 and changes for a count of 0";
-const LZCNT_CF: &str =
-    "with one register as source and destination, CF is computed from the result";
-const ZMM_HIGH: &str = "ZMM bits 511:256 are kept; a VEX instruction zeroes them";
-
 /// Forms whose lifted IR differs from the CPU, by iced `Code` (at least one operand choice
 /// differs), and how.
-const KNOWN_GAPS: &[(Code, When, &str)] = &[
-    (Code::VEX_Vaddss_xmm_xmm_xmmm32, When::Always, SCALAR_UPPER),
-    (Code::VEX_Vaddsd_xmm_xmm_xmmm64, When::Always, SCALAR_UPPER),
-    (Code::VEX_Vsubss_xmm_xmm_xmmm32, When::Always, SCALAR_UPPER),
-    (Code::VEX_Vsubsd_xmm_xmm_xmmm64, When::Always, SCALAR_UPPER),
-    (Code::VEX_Vmulss_xmm_xmm_xmmm32, When::Always, SCALAR_UPPER),
-    (Code::VEX_Vmulsd_xmm_xmm_xmmm64, When::Always, SCALAR_UPPER),
-    (Code::VEX_Vsqrtss_xmm_xmm_xmmm32, When::Always, SQRT_SWAPPED),
-    (Code::VEX_Vsqrtsd_xmm_xmm_xmmm64, When::Always, SQRT_SWAPPED),
-    (Code::VEX_Vcvttss2si_r32_xmmm32, When::Always, NO_ZEXT),
-    (Code::VEX_Vcvttsd2si_r32_xmmm64, When::Always, NO_ZEXT),
-    (Code::Xchg_rm32_r32, When::Always, NO_ZEXT),
-    (Code::Cvtps2dq_xmm_xmmm128, When::Always, TRUNCATES),
-    (Code::Cvtpd2dq_xmm_xmmm128, When::Always, TRUNCATES),
-    (Code::Pshufhw_xmm_xmmm128_imm8, When::Always, WRONG_SOURCE),
-    (Code::Pshuflw_xmm_xmmm128_imm8, When::Always, WRONG_SOURCE),
-    (
-        Code::Extractps_rm32_xmm_imm8,
-        When::Always,
-        "the memory form stores 8 bytes; the CPU stores 4",
-    ),
-    (
-        Code::Extractps_r64m32_xmm_imm8,
-        When::Always,
-        "the memory form stores 8 bytes; the CPU stores 4",
-    ),
-    (
-        Code::VEX_Vcvtps2ph_xmmm64_xmm_imm8,
-        When::Always,
-        "the memory form stores nothing",
-    ),
-    (
-        Code::VEX_Vpinsrd_xmm_xmm_rm32_imm8,
-        When::Always,
-        "every lane is replaced; the CPU replaces the lane imm8 selects",
-    ),
-    (
-        Code::VEX_Vpextrw_r32m16_xmm_imm8,
-        When::Always,
-        "with a register destination, writes the register named by ModRM.reg instead of ModRM.rm",
-    ),
-    (
-        Code::VEX_Vpextrw_r64m16_xmm_imm8,
-        When::Always,
-        "with a register destination, writes the register named by ModRM.reg instead of ModRM.rm",
-    ),
-    (
-        Code::Psrad_xmm_xmmm128,
-        When::Always,
-        "reads 32 bits of the count; the CPU reads 64",
-    ),
-    (Code::Shr_rm8_imm8, When::Always, SHR_OF),
-    (Code::Shr_rm16_imm8, When::Always, SHR_OF),
-    (Code::Shr_rm32_imm8, When::Always, SHR_OF),
-    (Code::Shr_rm64_imm8, When::Always, SHR_OF),
-    (Code::Shrd_rm16_r16_imm8, When::Always, SHR_OF),
-    (Code::Shrd_rm32_r32_imm8, When::Always, SHR_OF),
-    (Code::Shrd_rm64_r64_imm8, When::Always, SHR_OF),
-    (Code::Lzcnt_r16_rm16, When::Always, LZCNT_CF),
-    (Code::Lzcnt_r32_rm32, When::Always, LZCNT_CF),
-    (Code::Lzcnt_r64_rm64, When::Always, LZCNT_CF),
-    (Code::VEX_Vaesenc_xmm_xmm_xmmm128, When::Avx512, ZMM_HIGH),
-    (
-        Code::VEX_Vaesenclast_xmm_xmm_xmmm128,
-        When::Avx512,
-        ZMM_HIGH,
-    ),
-    (Code::VEX_Vaesdec_xmm_xmm_xmmm128, When::Avx512, ZMM_HIGH),
-    (
-        Code::VEX_Vaesdeclast_xmm_xmm_xmmm128,
-        When::Avx512,
-        ZMM_HIGH,
-    ),
-    (Code::VEX_Vaesimc_xmm_xmmm128, When::Avx512, ZMM_HIGH),
-    (
-        Code::VEX_Vaeskeygenassist_xmm_xmmm128_imm8,
-        When::Avx512,
-        ZMM_HIGH,
-    ),
-    (
-        Code::VEX_Vpclmulqdq_xmm_xmm_xmmm128_imm8,
-        When::Avx512,
-        ZMM_HIGH,
-    ),
-    (
-        Code::VEX_Vinserti128_ymm_ymm_xmmm128_imm8,
-        When::Avx512,
-        ZMM_HIGH,
-    ),
-];
+const KNOWN_GAPS: &[(Code, &str)] = &[];
 
 /// Forms whose IR does not type-check.
-const ILL_TYPED: &[(Code, &str)] = &[
-    (
-        Code::Extractps_rm32_xmm_imm8,
-        "a bv32 result is written to a 64-bit register or an 8-byte store (simd.rs)",
-    ),
-    (
-        Code::Extractps_r64m32_xmm_imm8,
-        "a bv32 result is written to a 64-bit register or an 8-byte store (simd.rs)",
-    ),
-];
+const ILL_TYPED: &[(Code, &str)] = &[];
 
 /// The IR never updates AF (SLEIGH: "AF not implemented"), so it is compared only where a
 /// program asks for it.
@@ -436,6 +320,34 @@ enum Outcome {
     Broken(String),
 }
 
+/// The masked count of a shift or rotate, when OF is undefined for it: the SDM defines OF only
+/// for a count of 1, and iced reports it as written for the imm8 and CL forms. Intel and AMD
+/// CPUs set it differently.
+fn of_undefined(form: &Form, count_reg: u64) -> bool {
+    use iced_x86::{Decoder, DecoderOptions, Mnemonic as M, OpKind};
+    let ins = Decoder::new(64, &form.bytes, DecoderOptions::NONE).decode();
+    if !matches!(
+        ins.mnemonic(),
+        M::Rol | M::Ror | M::Rcl | M::Rcr | M::Shl | M::Sal | M::Shr | M::Sar | M::Shld | M::Shrd
+    ) {
+        return false;
+    }
+    let bytes = match ins.op0_kind() {
+        OpKind::Register => ins.op0_register().size(),
+        _ => ins.memory_size().size(),
+    };
+    let mask = if bytes == 8 { 0x3f } else { 0x1f };
+    let count = (0..ins.op_count())
+        .skip(1)
+        .find_map(|i| match ins.op_kind(i) {
+            OpKind::Immediate8 => Some(ins.immediate8() as u64),
+            OpKind::Register if ins.op_register(i) == Register::CL => Some(count_reg),
+            _ => None,
+        })
+        .unwrap_or(1);
+    count & mask != 1
+}
+
 fn run_form(form: &Form, n: &mut Native, iters: u64) -> Outcome {
     let f = match lift(&form.bytes, &form.vectors) {
         Lifted::Ready(f) => f,
@@ -452,7 +364,7 @@ fn run_form(form: &Form, n: &mut Native, iters: u64) -> Outcome {
         Ok(p) => p,
         Err(e) => return Outcome::Broken(format!("interpreter: {e}")),
     };
-    let check = Check {
+    let mut check = Check {
         prog: &prog,
         vectors: &form.vectors,
         skip_flags: form.undefined_flags | AF,
@@ -467,6 +379,13 @@ fn run_form(form: &Form, n: &mut Native, iters: u64) -> Outcome {
             }
             m.mem[0x40] |= 1;
         }
+        check.skip_flags = form.undefined_flags
+            | AF
+            | if of_undefined(form, m.gpr[1]) {
+                RflagsBits::OF
+            } else {
+                0
+            };
         let cpu = n.run(&m);
         match differences(&check, &m, &cpu, n) {
             Ok(d) if d.is_empty() => {}
@@ -589,10 +508,9 @@ fn instruction_forms_match_the_cpu() {
     // A filtered run sees only part of each code's forms, and a shorter run only part of the
     // inputs: neither can call an entry stale.
     if filter.is_none() && iters >= DEFAULT_ITERS {
-        for (code, when, why) in KNOWN_GAPS {
+        for (code, why) in KNOWN_GAPS {
             let key = format!("{code:?}");
-            let visible = *when == When::Always || host.avx512;
-            if visible && ran.contains_key(&key) && !differs.contains_key(&key) {
+            if ran.contains_key(&key) && !differs.contains_key(&key) {
                 report.push(format!(
                     "FIXED  {key} now matches the CPU: remove it from KNOWN_GAPS ({why})"
                 ));
@@ -695,7 +613,6 @@ macro_rules! skip_if {
 }
 
 fn programs() -> Vec<Program> {
-    let entry_loop = "a loop back to the function's first instruction gets no phis: the body reads the entry values on every iteration";
     let mut v = vec![
         // The loop header is the function entry.
         p("loop to the entry: add rax, rcx; dec rcx; jnz entry", |a| {
@@ -705,8 +622,7 @@ fn programs() -> Vec<Program> {
             a.dec(rcx)?;
             a.jnz(top)
         })
-        .con(Con::Count)
-        .gap(entry_loop),
+        .con(Con::Count),
         p("the same loop after a nop", |a| {
             let mut top = a.create_label();
             a.nop()?;
@@ -716,9 +632,7 @@ fn programs() -> Vec<Program> {
             a.jnz(top)
         })
         .con(Con::Count),
-        p("rep stosb as the first instruction", |a| a.rep().stosb())
-            .con(Con::Strings)
-            .gap(entry_loop),
+        p("rep stosb as the first instruction", |a| a.rep().stosb()).con(Con::Strings),
         p("nop; rep stosb", |a| {
             a.nop()?;
             a.rep().stosb()
@@ -1113,8 +1027,7 @@ fn programs_match_the_cpu() {
 }
 
 /// With an address-size prefix the effective address is 32 bits, zero-extended.
-const ADDR32_GAP: Option<&str> =
-    Some("a 32-bit effective address is sign-extended; the CPU zero-extends it");
+const ADDR32_GAP: Option<&str> = None;
 
 #[test]
 fn addr32_memory_operand_is_zero_extended() {

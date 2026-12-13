@@ -86,9 +86,6 @@ fn helpers() -> [Build; HELPERS as usize] {
     ]
 }
 
-const KILLED: &str =
-    "a write to the register other than a full overwrite drops the pointer without an escape";
-
 fn cases() -> Vec<Case> {
     use Expect::*;
     let case = |name, build: Build, expect, gap| Case {
@@ -219,7 +216,7 @@ fn cases() -> Vec<Case> {
                 a.ret()
             },
             ListedOrEscape("+0x14", "load"),
-            Some(KILLED),
+            None,
         ),
         case(
             "add rcx, 0x20; then a call that stores",
@@ -231,7 +228,7 @@ fn cases() -> Vec<Case> {
                 a.ret()
             },
             ListedOrEscape("+0x28", "store"),
-            Some(KILLED),
+            None,
         ),
         case(
             "xchg rcx, rdx; then a load",
@@ -241,7 +238,7 @@ fn cases() -> Vec<Case> {
                 a.ret()
             },
             ListedOrEscape("+0x24", "load"),
-            Some(KILLED),
+            None,
         ),
         case(
             "cmovne rax, rcx; then a store",
@@ -252,7 +249,7 @@ fn cases() -> Vec<Case> {
                 a.ret()
             },
             ListedOrEscape("+0x8", "store"),
-            Some("a conditional move is not a copy"),
+            None,
         ),
         case(
             "movq xmm0, rcx; movq rax, xmm0; then a store",
@@ -263,7 +260,7 @@ fn cases() -> Vec<Case> {
                 a.ret()
             },
             ListedOrEscape("+0x44", "store"),
-            Some("a copy through a vector register is not followed"),
+            None,
         ),
         case(
             "home-space spill before sub rsp, reload after",
@@ -276,7 +273,7 @@ fn cases() -> Vec<Case> {
                 a.ret()
             },
             ListedOrEscape("+0x18", "load"),
-            Some("spill slots are keyed by the RSP displacement, which changes when RSP does"),
+            None,
         ),
         case(
             "mov rdi, rcx; rep stosb",
@@ -290,7 +287,7 @@ fn cases() -> Vec<Case> {
                 a.ret()
             },
             ListedOrEscape("+0x0", "store"),
-            Some("string instructions address memory through RDI/RSI implicitly and are not seen"),
+            None,
         ),
         case(
             "stosq stores the pointer",
@@ -301,7 +298,7 @@ fn cases() -> Vec<Case> {
                 a.ret()
             },
             Escape,
-            Some("string instructions address memory through RDI/RSI implicitly and are not seen"),
+            None,
         ),
         case(
             "a walked callee returns the pointer; the caller stores through rax",
@@ -313,7 +310,7 @@ fn cases() -> Vec<Case> {
                 a.ret()
             },
             ListedOrEscape("+0x30", "store"),
-            Some("a pointer in RAX at a walked callee's return is not carried back to the caller"),
+            None,
         ),
         case(
             "two aliases meet at a join",
@@ -328,9 +325,7 @@ fn cases() -> Vec<Case> {
                 a.ret()
             },
             ListedOrEscape("+0x20", "store"),
-            Some(
-                "a block keeps the first alias that reaches it for a register and drops the others",
-            ),
+            None,
         ),
         case(
             "conditional tail jump",
@@ -340,7 +335,7 @@ fn cases() -> Vec<Case> {
                 a.ret()
             },
             Escape,
-            Some("only unconditional jumps out of the function are tail jumps"),
+            None,
         ),
         case(
             "rex jmp rax in the middle of a function",
@@ -355,7 +350,7 @@ fn cases() -> Vec<Case> {
                 a.ret()
             },
             Escape,
-            Some("`jmp reg` is a switch unless it is the function's last instruction"),
+            None,
         ),
         case(
             "mov [rbp+0x18], rcx with RBP as a general register",
@@ -364,7 +359,7 @@ fn cases() -> Vec<Case> {
                 a.ret()
             },
             Escape,
-            Some("every [rbp+d] store is taken for a stack spill"),
+            None,
         ),
         case(
             "pointer passed as the fifth (stack) argument",
@@ -397,7 +392,7 @@ fn cases() -> Vec<Case> {
                 a.ret()
             },
             ListedOrEscape("+0x50", "load"),
-            Some("a switch reaches block leaders only; a case entered by fall-through is not one"),
+            None,
         ),
     ]
 }
@@ -422,8 +417,7 @@ fn global_readers() -> [Build; 2] {
     ]
 }
 
-const GLOBAL_CMOV_GAP: Option<&str> =
-    Some("only `mov r64, [rip+G]` loads the global; other reads of it start no walk");
+const GLOBAL_CMOV_GAP: Option<&str> = None;
 
 /// A PE32+ image holding `funcs` in `.text` slots, each with a `.pdata` entry.
 fn build_pe(funcs: &[Build]) -> Vec<u8> {

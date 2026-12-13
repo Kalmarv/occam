@@ -1079,7 +1079,14 @@ impl<'a> Builder<'a> {
             // the whole low qword.
             M::Psrad if ins.op1_kind() != OpKind::Immediate8 => {
                 let dest = reg(ins.op0_register())?;
-                let (mut fixed, count) = operand(1, 8)?;
+                let (mut fixed, src) = operand(1, 8)?;
+                // The count may be the destination itself (`psrad xmm0, xmm0`).
+                let count = Varnode {
+                    space: self.unique,
+                    offset: 0x7000_0000,
+                    size: 8,
+                };
+                fixed.push(op(pc::COPY, count, vec![src]));
                 for i in 0..4 {
                     let lane = part(dest, 4 * i, 4);
                     fixed.push(op(INT_SRIGHT, lane, vec![lane, count]));
@@ -2427,6 +2434,17 @@ impl Lower<'_> {
         // `FLOAT_ROUND` rounds first.
         if let Some(rounded) = &self.mxcsr_cvt {
             let unrounded = op.opc == TRUNC && !rounded.contains(&op.ins[0]);
+            // `vcvtsd2si r64`: SLEIGH writes the rounded float to the destination register
+            // and never converts it.
+            let mnemonic = self.cur_text.split_whitespace().next().unwrap_or("");
+            let to_int = ["2si", "2dq", "2pi"].iter().any(|s| mnemonic.contains(s));
+            if op.opc == 59 && to_int && out.space != self.unique {
+                let fin = Ty::float(op.ins[0].size).unwrap();
+                let r = self.emit("froundeven", fin, vec![fargs[0]], va);
+                let id = self.emit("fptosi", Ty::Bv(out.size * 8), vec![Arg::Val(r)], va);
+                self.write(&out, Arg::Val(id), va);
+                return true;
+            }
             if op.opc == 59 {
                 self.mxcsr_cvt.as_mut().unwrap().insert(out);
             } else if unrounded {

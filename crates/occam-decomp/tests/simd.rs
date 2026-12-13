@@ -522,6 +522,7 @@ cases! {
     sse_psrlq_x: "psrlq xmm0, xmm1", 0;
     sse_psraw_x: "psraw xmm0, xmm1", 0;
     sse_psrad_m: "psrad xmm0, xmmword ptr [r8 + 224]", 0;
+    sse_psrad_same: "psrad xmm0, xmm0", 0;
     sse_pshufhw: "pshufhw xmm0, xmm1, 0x4e", 0;
     sse_movsldup: "movsldup xmm0, xmm1", 0;
     sse_pmovsxwd: "pmovsxwd xmm0, xmm1", 0;

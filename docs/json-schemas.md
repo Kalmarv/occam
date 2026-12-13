@@ -341,7 +341,7 @@ Three corrections apply to every instruction:
 - A VEX instruction with an XMM or YMM destination zeroes the ZMM register above it. SLEIGH stops at bit 255, or at bit 127 for `vinserti128` and the VEX AES instructions.
 - With the 0x67 prefix, the 32-bit address is zero-extended to 64 bits. SLEIGH sign-extends it.
 
-Every userop lowering must produce exactly SLEIGH's output width (after the zero-extensions above); one that does not stays an opaque userop. `validate` checks operand and result types of every documented op, and that each location has one type across inputs, phis, op results and exit states. AF is not modeled by SLEIGH: no instruction updates it, so its value at an exit is its value at entry.
+Every userop lowering must produce exactly SLEIGH's output width (after the zero-extensions above); one that does not stays an opaque userop. `validate` checks operand and result types of every documented op, and that each location has one type across inputs, phis, op results and exit states. AF is not modeled by SLEIGH: no instruction updates it, so its value at an exit is its value at entry. A flag the SDM leaves undefined (OF after a shift or rotate by more than 1, the flags after `div`) gets SLEIGH's value, which a given CPU may not produce: Intel and AMD differ there, so a proof must not depend on it.
 
 The replacements take memory operands in every form, including a constant address (`[rip + d]`), which SLEIGH reads as a `ram` varnode rather than through a `LOAD`.
 
