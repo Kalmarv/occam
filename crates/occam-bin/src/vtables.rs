@@ -65,7 +65,7 @@ impl BinDb {
         }
     }
 
-    fn site_label(&self, func: u32, rva: u32) -> String {
+    pub(crate) fn site_label(&self, func: u32, rva: u32) -> String {
         let n = self.func_label(func);
         if rva == func {
             n

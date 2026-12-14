@@ -55,6 +55,7 @@ occam bin const game.exe 0x9E3779B9                        # immediates (32-bit 
 occam bin graph game.exe Player::Tick --depth 2 --dir both --collapse-thunks
 occam bin path game.exe WinMain Player::Tick               # shortest call path
 occam bin path game.exe 0x81b270 0x43ad8b0 --include-vtables --include-data-refs --stop 0x1662430 --max-depth 16
+occam bin reachable game.exe --from 0x81b270 --to 0x5a75e50,0x1adcc20,0x55de048   # direct, vtable or callback
 occam bin struct-access game.exe Player::Tick --reg rcx --depth 2   # [base+off] layout recovery
 occam bin struct-layout game.exe --global g_Player --json  # merged over every reader of a global pointer
 occam bin struct-layout game.exe --rtti Player             # ... every vtable method of a class
@@ -65,6 +66,7 @@ occam bin disasm game.exe Player::Tick                     # annotated with name
 occam bin disasm game.exe 0x1662454 --count 12             # 12 instructions from an address
 occam bin deps game.exe 0x221edc0 --only imports,indirect --exclude-dll api-ms-win-crt,VCRUNTIME140
 occam bin deps game.exe --targets-file callbacks.txt --depth 5 --only strings   # one summary line per root
+occam bin impact game.exe 0x21b8f30 --reach 6             # what cutting a function leaves unset for the rest
 occam bin ir game.exe Player::Tick --json                  # typed bit-vector/float SSA over the CFG (see occam-decomp)
 occam bin ir game.exe Player::Tick --inline-depth 2 --slice-store g_Player:8 --json
 occam bin annotate game.exe 0x140123450 --name Player::Tick --sig "void __fastcall Player::Tick(Player *this, float dt)" --comment "per-frame update" --provenance "xrefs+strings" --confidence 0.8
@@ -98,6 +100,8 @@ occam bin sql game.exe --schema                            # tables, columns and
 - **`deps` filters.** `--only` picks categories (`tls`, `imports`, `indirect`, `globals`, `syscalls`, `allocators`, `stopped`, `strings`, and `functions` for the JSON closure list). `--dll` and `--exclude-dll` keep or drop import findings by DLL substring. `self_contained` still describes the whole closure.
 - **`deps` strings.** The string literals the closure references, with the depth of the shallowest function using each. They often name an unlabeled subsystem.
 - **`deps` batches.** Several targets, or `--targets-file` (`-` for stdin, one per line, `#` comments), are walked in one process with one index open. Text output is one summary line per root with its category counts; with `--only`, each shown category's findings follow on one line, deduplicated and cut at `--limit`.
+- **`reachable`.** For each target: `direct` when calls alone reach it, else `vtable` when following the vtables code on the way installs does, else `callback` when following taken function addresses (registrations, function tables) does, else `none`. Each target gets the shortest path of its most direct kind, so a function called directly during init is not reported as reached only through a vtable.
+- **`impact`.** Before cutting functions, lists the globals the rest of the program reads that only the cut sets: written only by the cut, or set by it to a constant that an outside read compares with (`while (g != 1) Sleep(1)` when the rest only writes 0). Reads are ranked: a null pointer dereferenced, a wait loop for a value only the cut writes, a wait loop, a pointer, a loop. The cut grows by the functions only it calls; `--exact` keeps just the given ones, and `--reach N` takes everything reached in N steps (calls, vtable installs, taken function addresses), which catches writers behind callbacks.
 - **`icall` size.** Each target lists up to `--vtables` (default 2) of the vtables holding it, each with up to `--installs` (default 1) of its constructors or destructors, and says how many more there are.
 
 ### Escape soundness test

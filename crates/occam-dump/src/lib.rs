@@ -13,7 +13,7 @@ pub use inspect::{
 
 #[cfg(windows)]
 pub use live::{
-    CatchOptions, CatchReport, DIAG_MINIDUMP_TYPE, LiveStackReport, LiveThreadStack,
+    CatchOptions, CatchReport, DIAG_MINIDUMP_TYPE, ExtraImage, LiveStackReport, LiveThreadStack,
     SnapshotOptions, SnapshotReceipt, capture_live_stacks, catch_crash, snapshot_process,
 };
 

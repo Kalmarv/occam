@@ -59,6 +59,10 @@ pub enum DumpCommand {
         /// Resolve PDB `file:line` info.
         #[arg(long)]
         lines: bool,
+        /// A PE image mapped without the loader (manual mapping, `RtlAddFunctionTable`), as
+        /// `PATH@BASE` (repeatable): unwound with the file's `.pdata` and named like a module.
+        #[arg(long, value_name = "PATH@BASE", value_parser = parse_extra_pe)]
+        extra_pe: Vec<occam_dump::ExtraImage>,
         /// Emit full structured JSON.
         #[arg(long)]
         json: bool,
@@ -199,9 +203,10 @@ pub fn run(cmd: DumpCommand, out: &mut impl Write) -> Result<()> {
             sym_path,
             max_frames,
             lines,
+            extra_pe,
             json,
         } => {
-            let rep = occam_dump::capture_live_stacks(pid, sym_path, max_frames, lines)?;
+            let rep = occam_dump::capture_live_stacks(pid, sym_path, max_frames, lines, &extra_pe)?;
             if json {
                 writeln!(out, "{}", serde_json::to_string_pretty(&rep)?)?;
             } else {
@@ -265,4 +270,16 @@ pub fn run(cmd: DumpCommand, out: &mut impl Write) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// `PATH@BASE` for `--extra-pe` (the base in hex with `0x`, or decimal).
+fn parse_extra_pe(s: &str) -> Result<occam_dump::ExtraImage, String> {
+    let (path, base) = s
+        .rsplit_once('@')
+        .ok_or_else(|| format!("expected PATH@BASE, got {s:?}"))?;
+    let base = occam_bin::parse_hex_or_dec_u64(base).map_err(|e| e.to_string())?;
+    Ok(occam_dump::ExtraImage {
+        path: PathBuf::from(path),
+        base,
+    })
 }

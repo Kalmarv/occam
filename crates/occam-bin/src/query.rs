@@ -124,6 +124,18 @@ pub struct GraphNode {
     pub via: Option<String>,
 }
 
+/// How a function reaches one target (`BinDb::reachable`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Reach {
+    pub to: u32,
+    pub va: u64,
+    pub name: String,
+    /// `direct`, `vtable`, `callback` or `none`.
+    pub how: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<Vec<GraphNode>>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GraphEdge {
     pub from: u32,
@@ -1056,33 +1068,27 @@ impl BinDb {
     ) -> Result<Option<Vec<GraphNode>>> {
         let from = self.thunk_final(from);
         let to = self.thunk_final(to);
-        // Each reached node: the node it was reached from and how.
+        let prev = self.reach_tree(from, max_depth, max_visit, eo, Some(to))?;
+        Ok(self.tree_path(&prev, from, to))
+    }
+
+    /// Breadth-first from `from` over `edges_out` (thunks collapsed): every function reached,
+    /// with the function it was first reached from and how. Stops once `until` is reached.
+    fn reach_tree(
+        &self,
+        from: u32,
+        max_depth: u32,
+        max_visit: usize,
+        eo: &EdgeOptions,
+        until: Option<u32>,
+    ) -> Result<HashMap<u32, (u32, String)>> {
         let mut prev: HashMap<u32, (u32, String)> = HashMap::new();
         let mut q = VecDeque::new();
         q.push_back((from, 0u32));
         prev.insert(from, (from, String::new()));
         while let Some((n, d)) = q.pop_front() {
-            if n == to {
-                let mut chain = vec![n];
-                let mut cur = n;
-                while cur != from {
-                    cur = prev[&cur].0;
-                    chain.push(cur);
-                }
-                chain.reverse();
-                return Ok(Some(
-                    chain
-                        .iter()
-                        .enumerate()
-                        .map(|(i, &r)| {
-                            let mut node = self.graph_node(r, i as u32);
-                            if i > 0 {
-                                node.via = Some(prev[&r].1.clone());
-                            }
-                            node
-                        })
-                        .collect(),
-                ));
+            if Some(n) == until {
+                break;
             }
             if d >= max_depth || prev.len() > max_visit || (n != from && eo.stop.contains(&n)) {
                 continue;
@@ -1098,7 +1104,105 @@ impl BinDb {
                 }
             }
         }
-        Ok(None)
+        Ok(prev)
+    }
+
+    /// The path from `from` to `to` in a `reach_tree`, each node after the first with `via`.
+    fn tree_path(
+        &self,
+        prev: &HashMap<u32, (u32, String)>,
+        from: u32,
+        to: u32,
+    ) -> Option<Vec<GraphNode>> {
+        if !prev.contains_key(&to) {
+            return None;
+        }
+        let mut chain = vec![to];
+        let mut cur = to;
+        while cur != from {
+            cur = prev[&cur].0;
+            chain.push(cur);
+        }
+        chain.reverse();
+        Some(
+            chain
+                .iter()
+                .enumerate()
+                .map(|(i, &r)| {
+                    let mut node = self.graph_node(r, i as u32);
+                    if i > 0 {
+                        node.via = Some(prev[&r].1.clone());
+                    }
+                    node
+                })
+                .collect(),
+        )
+    }
+
+    /// How `from` reaches each target: by calls alone (`direct`), only once vtables that code
+    /// on the way installs are followed (`vtable`), only once function addresses it takes are
+    /// followed (`callback`: registrations, function tables), or not within `max_depth`
+    /// (`none`). Each target gets the shortest path of its most direct kind.
+    pub fn reachable(
+        &self,
+        from: u32,
+        targets: &[u32],
+        max_depth: u32,
+        max_visit: usize,
+        stop: &HashSet<u32>,
+    ) -> Result<Vec<Reach>> {
+        let from = self.thunk_final(from);
+        let targets: Vec<u32> = targets.iter().map(|&t| self.thunk_final(t)).collect();
+        let mut found: Vec<Option<(String, Vec<GraphNode>)>> = vec![None; targets.len()];
+        for (how, vtables, data_refs) in [
+            ("direct", false, false),
+            ("vtable", true, false),
+            ("callback", true, true),
+        ] {
+            if found.iter().all(Option::is_some) {
+                break;
+            }
+            let eo = EdgeOptions {
+                vtables,
+                data_refs,
+                stop: stop.clone(),
+            };
+            let prev = self.reach_tree(from, max_depth, max_visit, &eo, None)?;
+            for (i, &t) in targets.iter().enumerate() {
+                if found[i].is_some() {
+                    continue;
+                }
+                if let Some(p) = self.tree_path(&prev, from, t) {
+                    // The shortest path with every edge kind may need no taken address.
+                    let taken = p
+                        .iter()
+                        .any(|n| matches!(n.via.as_deref(), Some("lea" | "imm")));
+                    let how = if how == "callback" && !taken {
+                        "vtable"
+                    } else {
+                        how
+                    };
+                    found[i] = Some((how.to_string(), p));
+                }
+            }
+        }
+        Ok(targets
+            .iter()
+            .zip(found)
+            .map(|(&t, f)| {
+                let (how, path) = match f {
+                    Some((h, p)) => (h, Some(p)),
+                    None => ("none".to_string(), None),
+                };
+                Reach {
+                    to: t,
+                    va: self.va(t),
+                    name: self.func_label(t),
+                    how,
+                    path,
+                }
+            })
+            .collect())
     }
 }
 

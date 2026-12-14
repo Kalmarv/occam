@@ -158,7 +158,7 @@ fn is_allocator_name(n: &str) -> bool {
         )
 }
 
-fn writable(pe: &PeBinary, rva: u32) -> bool {
+pub(crate) fn writable(pe: &PeBinary, rva: u32) -> bool {
     pe.section_for_rva(rva).is_some_and(|s| {
         s.characteristics & 0x8000_0000 != 0 && s.characteristics & 0x2000_0000 == 0
     })

@@ -4,6 +4,7 @@
 use std::ffi::{OsStr, c_void};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::{OnceLock, RwLock};
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
@@ -218,18 +219,30 @@ pub struct LiveStackReport {
     pub threads: Vec<LiveThreadStack>,
 }
 
+/// A PE image mapped into the target without the loader (manual mapping, function tables from
+/// `RtlAddFunctionTable`): absent from the module list, so the stack walker needs its file for
+/// `.pdata` and where it is mapped.
+#[derive(Clone, Debug)]
+pub struct ExtraImage {
+    pub path: PathBuf,
+    pub base: u64,
+}
+
 /// Capture live `~*k` symbolized stacks for all threads of `pid` without attaching a debugger.
+/// `extra` images are unwound with their own `.pdata` and named like loaded modules.
 pub fn capture_live_stacks(
     pid: u32,
     sym_paths: Vec<PathBuf>,
     max_frames: usize,
     with_lines: bool,
+    extra: &[ExtraImage],
 ) -> Result<LiveStackReport> {
     let hproc = unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid) }
         .with_context(|| format!("OpenProcess(pid={pid}) failed"))?;
     let _proc_guard = HandleGuard(hproc);
 
-    let modules = enumerate_process_modules(pid)?;
+    let mut modules = enumerate_process_modules(pid)?;
+    let _tables = ExtraTables::install(extra, &mut modules)?;
     let tids = enumerate_process_threads(pid)?;
     let dbghelp = DbgHelpWalker::load()?;
     let mut sym_cache = ModuleSymbolCache::new(sym_paths);
@@ -595,11 +608,123 @@ type StackWalk64Fn = unsafe extern "system" fn(
 type SymInitializeWFn =
     unsafe extern "system" fn(h_process: HANDLE, user_search_path: *const u16, invade: i32) -> i32;
 type SymCleanupFn = unsafe extern "system" fn(h_process: HANDLE) -> i32;
+type FunctionTableAccessFn = unsafe extern "system" fn(h_process: HANDLE, addr: u64) -> *mut c_void;
+type GetModuleBaseFn = unsafe extern "system" fn(h_process: HANDLE, addr: u64) -> u64;
+
+/// dbghelp's own lookups, for addresses outside every extra image.
+static DBGHELP_LOOKUPS: OnceLock<(FunctionTableAccessFn, GetModuleBaseFn)> = OnceLock::new();
+
+/// `IMAGE_RUNTIME_FUNCTION_ENTRY`: what `StackWalk64` takes from a function table lookup.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RawRuntimeFunction {
+    begin: u32,
+    end: u32,
+    unwind: u32,
+}
+
+/// One extra image's mapped range and `.pdata`, sorted by `begin`.
+struct ExtraTable {
+    base: u64,
+    end: u64,
+    funcs: Vec<RawRuntimeFunction>,
+}
+
+/// The extra images the walker's callbacks consult (callbacks take no context argument).
+static EXTRA_TABLES: RwLock<Vec<ExtraTable>> = RwLock::new(Vec::new());
+
+/// Extra images installed for one capture; removed again on drop.
+struct ExtraTables;
+
+impl ExtraTables {
+    /// Read each image's `.pdata`, publish it to the walker and add the image to `modules`.
+    fn install(extra: &[ExtraImage], modules: &mut Vec<DumpModule>) -> Result<Self> {
+        let mut tables = Vec::with_capacity(extra.len());
+        for x in extra {
+            let pe = occam_bin::PeBinary::load(&x.path)
+                .with_context(|| format!("reading {}", x.path.display()))?;
+            let size = pe.size_of_image as u64;
+            let mut funcs: Vec<RawRuntimeFunction> = pe
+                .pdata
+                .iter()
+                .map(|f| RawRuntimeFunction {
+                    begin: f.begin_rva,
+                    end: f.end_rva,
+                    unwind: f.unwind_rva,
+                })
+                .collect();
+            funcs.sort_by_key(|f| f.begin);
+            tables.push(ExtraTable {
+                base: x.base,
+                end: x.base.saturating_add(size),
+                funcs,
+            });
+            let name = x
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| x.path.display().to_string());
+            modules.retain(|m| m.end <= x.base || m.base >= x.base.saturating_add(size));
+            modules.push(DumpModule {
+                name,
+                path: x.path.display().to_string(),
+                base: x.base,
+                size,
+                end: x.base.saturating_add(size),
+                pdb_file: None,
+                pdb_id: None,
+            });
+        }
+        modules.sort_by_key(|m| m.base);
+        *EXTRA_TABLES.write().unwrap_or_else(|e| e.into_inner()) = tables;
+        Ok(Self)
+    }
+}
+
+impl Drop for ExtraTables {
+    fn drop(&mut self) {
+        EXTRA_TABLES
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+}
+
+/// `StackWalk64`'s function table lookup: an extra image's own `.pdata` (null inside it for
+/// a leaf function, which has no entry), else dbghelp's.
+unsafe extern "system" fn function_table_access(h_process: HANDLE, addr: u64) -> *mut c_void {
+    if let Ok(tables) = EXTRA_TABLES.read()
+        && let Some(t) = tables.iter().find(|t| addr >= t.base && addr < t.end)
+    {
+        let rva = (addr - t.base) as u32;
+        let i = t.funcs.partition_point(|f| f.begin <= rva);
+        // The entry lives in `EXTRA_TABLES` until the capture ends.
+        return match i.checked_sub(1).map(|i| &t.funcs[i]) {
+            Some(f) if rva < f.end => f as *const RawRuntimeFunction as *mut c_void,
+            _ => std::ptr::null_mut(),
+        };
+    }
+    match DBGHELP_LOOKUPS.get() {
+        Some((fta, _)) => unsafe { fta(h_process, addr) },
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// `StackWalk64`'s module base lookup: an extra image's base, else dbghelp's.
+unsafe extern "system" fn module_base(h_process: HANDLE, addr: u64) -> u64 {
+    if let Ok(tables) = EXTRA_TABLES.read()
+        && let Some(t) = tables.iter().find(|t| addr >= t.base && addr < t.end)
+    {
+        return t.base;
+    }
+    match DBGHELP_LOOKUPS.get() {
+        Some((_, gmb)) => unsafe { gmb(h_process, addr) },
+        None => 0,
+    }
+}
 
 pub struct DbgHelpWalker {
     stack_walk64: StackWalk64Fn,
-    sym_function_table_access64: *const c_void,
-    sym_get_module_base64: *const c_void,
     sym_initialize_w: SymInitializeWFn,
     sym_cleanup: SymCleanupFn,
 }
@@ -620,12 +745,18 @@ impl DbgHelpWalker {
         let sc = unsafe { GetProcAddress(hmod, windows::core::s!("SymCleanup")) }
             .context("SymCleanup not found in dbghelp.dll")?;
 
+        DBGHELP_LOOKUPS.get_or_init(|| unsafe {
+            (
+                std::mem::transmute::<unsafe extern "system" fn() -> isize, FunctionTableAccessFn>(
+                    fta,
+                ),
+                std::mem::transmute::<unsafe extern "system" fn() -> isize, GetModuleBaseFn>(gmb),
+            )
+        });
         Ok(Self {
             stack_walk64: unsafe {
                 std::mem::transmute::<unsafe extern "system" fn() -> isize, StackWalk64Fn>(sw)
             },
-            sym_function_table_access64: fta as *const c_void,
-            sym_get_module_base64: gmb as *const c_void,
             sym_initialize_w: unsafe {
                 std::mem::transmute::<unsafe extern "system" fn() -> isize, SymInitializeWFn>(si)
             },
@@ -674,8 +805,8 @@ impl DbgHelpWalker {
                     &mut frame,
                     ctx as *mut CONTEXT as *mut c_void,
                     std::ptr::null(),
-                    self.sym_function_table_access64,
-                    self.sym_get_module_base64,
+                    function_table_access as *const c_void,
+                    module_base as *const c_void,
                     std::ptr::null(),
                 )
             };

@@ -1,6 +1,6 @@
 //! `occam bin` CLI: binary reverse engineering over a persistent SQLite index (`index`, `xrefs`,
 //! `strings`, `rtti`, `const`, `graph`, `path`, `struct-access`, `data`, `disasm`, `decompile`,
-//! `ir`, `trace`, `icall`, `vcalls`, `deps`, `annotate`, `rename`, `struct`, `sql`) plus
+//! `ir`, `trace`, `icall`, `vcalls`, `deps`, `impact`, `reachable`, `annotate`, `rename`, `struct`, `sql`) plus
 //! index-free `sym`, `pe` and `scan`.
 
 use std::io::Write;
@@ -292,6 +292,30 @@ pub enum BinCommand {
         #[arg(long)]
         json: bool,
     },
+    /// How one function reaches each of several targets: by calls alone (`direct`), only
+    /// through a vtable that code on the way installs (`vtable`), only through a function
+    /// address it takes, as when registering a callback (`callback`), or not at all (`none`).
+    /// Each target gets the shortest path of its most direct kind.
+    ///
+    /// `--json` (`occam.bin.reachable`): `from`, `from_rva`, `max_depth`, `targets[] {to, va,
+    /// name, how, path[]?}` with `path` as in `path --json`.
+    Reachable {
+        #[command(flatten)]
+        db: DbArgs,
+        /// The function to start from: RVA/VA or symbol.
+        #[arg(long)]
+        from: String,
+        /// Targets (comma-separated or repeated).
+        #[arg(long, value_delimiter = ',', required = true)]
+        to: Vec<String>,
+        #[arg(long, default_value_t = 10)]
+        max_depth: u32,
+        /// Do not expand these functions (comma-separated or repeated).
+        #[arg(long, value_delimiter = ',')]
+        stop: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Struct layout from how a function uses a pointer register: offsets, widths, int/float, load/store, constants, vcalls.
     StructAccess {
         #[command(flatten)]
@@ -569,6 +593,43 @@ pub enum BinCommand {
         #[arg(long)]
         json: bool,
     },
+    /// What cutting functions leaves unset: globals code outside the cut reads that only the
+    /// cut writes (or takes the address of), or that only the cut sets to a constant an
+    /// outside read compares with (`while (g != 1) Sleep(1)` when the rest only writes 0).
+    /// Each outside read is judged: in a loop, in a loop that waits (`Sleep`, `WaitFor...`,
+    /// `pause`), dereferenced as a pointer, called through, or compared.
+    ///
+    /// The cut is the given functions plus the functions only they call; `--exact` keeps just
+    /// the given ones, and `--reach N` adds everything they reach in N steps (calls, vtables
+    /// they install, function addresses they take), shared or not.
+    ///
+    /// `--json` (`occam.bin.impact`): `cut[] {rva, va, name, given}`, `mode`, `truncated`,
+    /// `globals[] {rva, va, name, initial, exclusive, writes[], only_cut_values[], reads[] {rva,
+    /// va, func_rva, at, insn, flags[], waits[], compared?}, total_reads}`, `total_globals`,
+    /// `shared` and `unread`.
+    Impact {
+        #[command(flatten)]
+        db: DbArgs,
+        /// Functions to cut: RVA/VA or symbol.
+        #[arg(required = true)]
+        targets: Vec<String>,
+        /// Cut only these functions, not also the functions only they call.
+        #[arg(long, conflicts_with = "reach")]
+        exact: bool,
+        /// Cut everything these functions reach in this many steps, shared or not.
+        #[arg(long, value_name = "DEPTH")]
+        reach: Option<u32>,
+        #[arg(long, default_value_t = 20_000)]
+        max_functions: usize,
+        /// Globals listed.
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+        /// Reads listed per global.
+        #[arg(long, default_value_t = 4)]
+        reads: usize,
+        #[arg(long)]
+        json: bool,
+    },
     /// Record a name, C signature and/or comment at an address (persisted in the index's overlay).
     Annotate {
         #[command(flatten)]
@@ -809,6 +870,20 @@ fn print_icall(out: &mut impl Write, ev: &occam_decomp::trace::IcallEvidence) ->
         }
     }
     Ok(())
+}
+
+/// A path as `a -> b =[vtable vftable_x+0x88]=> c`: calls as arrows, other edges by kind.
+fn path_text(nodes: &[occam_bin::GraphNode]) -> String {
+    let mut text = nodes[0].name.clone();
+    for n in &nodes[1..] {
+        match n.via.as_deref() {
+            Some("call" | "jmp" | "icall" | "ijmp") | None => {
+                text.push_str(&format!(" -> {}", n.name))
+            }
+            Some(via) => text.push_str(&format!(" =[{via}]=> {}", n.name)),
+        }
+    }
+    text
 }
 
 /// A `bin sql` error naming a missing column or table, with the columns of the tables the
@@ -1340,18 +1415,64 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             }
             match p {
                 Some(nodes) => {
-                    let mut text = nodes[0].name.clone();
-                    for n in &nodes[1..] {
-                        match n.via.as_deref() {
-                            Some("call" | "jmp" | "icall" | "ijmp") | None => {
-                                text.push_str(&format!(" -> {}", n.name))
-                            }
-                            Some(via) => text.push_str(&format!(" =[{via}]=> {}", n.name)),
-                        }
-                    }
-                    writeln!(out, "PATH ({} hops) {text}", nodes.len() - 1)?;
+                    writeln!(out, "PATH ({} hops) {}", nodes.len() - 1, path_text(&nodes))?
                 }
                 None => writeln!(out, "PATH none within {max_depth} hops")?,
+            }
+        }
+        BinCommand::Reachable {
+            db,
+            from,
+            to,
+            max_depth,
+            stop,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let a = db.resolve(&from)?;
+            let targets = to
+                .iter()
+                .map(|t| db.resolve(t))
+                .collect::<Result<Vec<_>>>()?;
+            let stop = stop
+                .iter()
+                .map(|s| Ok(db.thunk_final(db.resolve(s)?)))
+                .collect::<Result<_>>()?;
+            let r = db.reachable(a, &targets, max_depth, 200_000, &stop)?;
+            if json {
+                return json_out(
+                    out,
+                    &report(
+                        &db,
+                        "reachable",
+                        1,
+                        json!({
+                            "from": db.func_label(a),
+                            "from_rva": a,
+                            "max_depth": max_depth,
+                            "targets": r,
+                        }),
+                    ),
+                );
+            }
+            writeln!(
+                out,
+                "REACHABLE from {} (max depth {max_depth})",
+                db.func_label(a)
+            )?;
+            for t in &r {
+                match &t.path {
+                    Some(p) => writeln!(
+                        out,
+                        "  0x{:08x} {:<28} {:<8} ({} hops) {}",
+                        t.to,
+                        t.name,
+                        t.how,
+                        p.len() - 1,
+                        path_text(p)
+                    )?,
+                    None => writeln!(out, "  0x{:08x} {:<28} none", t.to, t.name)?,
+                }
             }
         }
         BinCommand::StructAccess {
@@ -1847,6 +1968,120 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 }
                 more(out, r.strings.len().min(limit), r.strings.len())?;
             }
+        }
+        BinCommand::Impact {
+            db,
+            targets,
+            exact,
+            reach,
+            max_functions,
+            limit,
+            reads,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let given = targets
+                .iter()
+                .map(|t| db.resolve(t))
+                .collect::<Result<Vec<_>>>()?;
+            let mut r = db.impact(
+                &given,
+                &occam_bin::ImpactOptions {
+                    exact,
+                    reach,
+                    max_functions,
+                },
+            )?;
+            let total = r.globals.len();
+            r.globals.truncate(limit);
+            for g in &mut r.globals {
+                g.reads.truncate(reads);
+            }
+            if json {
+                let mut v = report(&db, "impact", 1, json!(r));
+                if let serde_json::Value::Object(m) = &mut v {
+                    m.insert("total_globals".into(), json!(total));
+                }
+                return json_out(out, &v);
+            }
+            let n_given = r.cut.iter().filter(|f| f.given).count();
+            let added = match r.mode.as_str() {
+                "reach" => "reached from them",
+                "exclusive" => "only called from them",
+                _ => "added",
+            };
+            writeln!(
+                out,
+                "IMPACT {} function(s) cut ({} given, {} {added}{}) | {} global(s) left unset \
+                 that others read ({} also set elsewhere, {} unread elsewhere)",
+                r.cut.len(),
+                n_given,
+                r.cut.len() - n_given,
+                if r.truncated { ", truncated" } else { "" },
+                total,
+                r.shared,
+                r.unread
+            )?;
+            let extra: Vec<&str> = r
+                .cut
+                .iter()
+                .filter(|f| !f.given)
+                .take(limit)
+                .map(|f| f.name.as_str())
+                .collect();
+            if !extra.is_empty() {
+                writeln!(
+                    out,
+                    "  also cut: {}{}",
+                    extra.join(", "),
+                    if r.cut.len() - n_given > extra.len() {
+                        format!(" (+{} more)", r.cut.len() - n_given - extra.len())
+                    } else {
+                        String::new()
+                    }
+                )?;
+            }
+            for g in &r.globals {
+                let init = match g.initial {
+                    Some(v) => format!("initial 0x{v:x}"),
+                    None => "initial 0 (zero-initialized)".to_string(),
+                };
+                let why = if g.exclusive {
+                    "only the cut sets it".to_string()
+                } else {
+                    let v: Vec<String> = g
+                        .only_cut_values
+                        .iter()
+                        .map(|v| format!("0x{v:x}"))
+                        .collect();
+                    format!("only the cut sets it to {}", v.join("/"))
+                };
+                writeln!(out, "  0x{:08x} {:<28} {init} | {why}", g.rva, g.name)?;
+                writeln!(out, "      by {}", g.writes.join(", "))?;
+                for rd in &g.reads {
+                    let mut why = rd
+                        .flags
+                        .iter()
+                        .map(|f| match (f.as_str(), rd.compared) {
+                            ("compare", Some(c)) => format!("compare with 0x{c:x}"),
+                            _ => f.clone(),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    if !rd.waits.is_empty() {
+                        why.push_str(&format!(" ({})", rd.waits.join(", ")));
+                    }
+                    writeln!(out, "      read {:<36} [{}]  {why}", rd.at, rd.insn)?;
+                }
+                if g.total_reads > g.reads.len() {
+                    writeln!(
+                        out,
+                        "      ... {} more read(s) (raise --reads)",
+                        g.total_reads - g.reads.len()
+                    )?;
+                }
+            }
+            more(out, r.globals.len(), total)?;
         }
         BinCommand::StructLayout {
             db,

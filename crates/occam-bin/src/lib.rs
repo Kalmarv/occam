@@ -8,12 +8,14 @@
 //! - [`disasm`]: function-bounded x64/x86 disassembly via `iced-x86` annotated from the index.
 //! - [`scan`]: Fast wildcard AOB byte-pattern scanner with section and function/symbol attribution.
 //! - [`deps`]: the TLS/import/indirect/global/allocator footprint of a call closure.
+//! - [`impact`]: the globals only a set of functions writes, and how the rest reads them.
 //! - [`switch`]: switch jump tables; [`vtables`]: vtable slots, installs and indirect call sites.
 
 pub mod data;
 pub mod db;
 pub mod deps;
 pub mod disasm;
+pub mod impact;
 pub mod index;
 pub mod layout;
 pub mod msvc;
@@ -31,6 +33,7 @@ pub use data::{DataField, DataRecord, Schema};
 pub use db::{BinDb, BinaryMeta, IndexInfo, OpenOptions, TableDoc, schema_tables};
 pub use deps::{DepsOptions, DepsReport};
 pub use disasm::{DisasmInstruction, DisasmOptions, DisasmResult, disassemble, disassemble_around};
+pub use impact::{ImpactOptions, ImpactReport};
 pub use index::IndexStats;
 pub use layout::{LayoutOptions, LayoutRoot, StructLayout};
 pub use overlay::{Annotation, StructField, UserStruct, parse_field_spec};
@@ -39,8 +42,8 @@ pub use pe::{
     SectionInfo,
 };
 pub use query::{
-    Direction, EdgeOptions, FuncRow, Graph, GraphEdge, GraphNode, RttiClass, StringHit, UserSymbol,
-    XrefHit,
+    Direction, EdgeOptions, FuncRow, Graph, GraphEdge, GraphNode, Reach, RttiClass, StringHit,
+    UserSymbol, XrefHit,
 };
 pub use scan::{AobPattern, ScanHit, scan_aob};
 pub use struct_access::{Escape, StructAccess, StructAccessOptions};

@@ -7,7 +7,7 @@ use std::hint::black_box;
 use std::path::PathBuf;
 use std::sync::Once;
 
-use occam_bin::{BinDb, DepsOptions, EdgeOptions, OpenOptions};
+use occam_bin::{BinDb, DepsOptions, EdgeOptions, ImpactOptions, OpenOptions};
 
 std::arch::global_asm!(
     // A table-relative switch (clang's shape) with a bounds check: 3 cases.
@@ -218,6 +218,47 @@ std::arch::global_asm!(
     "call qword ptr [rip + __imp_GetTickCount]",
     "add rsp, 0x28",
     "ret",
+    // impact: a cut init that sets a flag to 1, a pointer, a shared global and (through a
+    // helper only it calls) a fourth global; outside, a waiter sleeps until the flag is 1 and
+    // then dereferences the pointer, and a reset writes the flag and the shared global 0.
+    ".globl occam_flow_cut_init",
+    ".p2align 4",
+    "occam_flow_cut_init:",
+    "sub rsp, 0x28",
+    "mov byte ptr [rip + OCCAM_FLOW_READY], 1",
+    "mov qword ptr [rip + OCCAM_FLOW_PTR], rcx",
+    "mov dword ptr [rip + OCCAM_FLOW_SHARED], 2",
+    "call occam_flow_cut_helper",
+    "add rsp, 0x28",
+    "ret",
+    ".globl occam_flow_cut_helper",
+    ".p2align 4",
+    "occam_flow_cut_helper:",
+    "mov dword ptr [rip + OCCAM_FLOW_HELPER], 7",
+    "ret",
+    ".globl occam_flow_cut_waiter",
+    ".p2align 4",
+    "occam_flow_cut_waiter:",
+    "sub rsp, 0x28",
+    ".Lcw_loop:",
+    "cmp byte ptr [rip + OCCAM_FLOW_READY], 1",
+    "je .Lcw_done",
+    "mov ecx, 1",
+    "call qword ptr [rip + __imp_Sleep]",
+    "jmp .Lcw_loop",
+    ".Lcw_done:",
+    "mov rax, qword ptr [rip + OCCAM_FLOW_PTR]",
+    "mov eax, dword ptr [rax + 8]",
+    "add eax, dword ptr [rip + OCCAM_FLOW_HELPER]",
+    "add eax, dword ptr [rip + OCCAM_FLOW_SHARED]",
+    "add rsp, 0x28",
+    "ret",
+    ".globl occam_flow_cut_reset",
+    ".p2align 4",
+    "occam_flow_cut_reset:",
+    "mov byte ptr [rip + OCCAM_FLOW_READY], 0",
+    "mov dword ptr [rip + OCCAM_FLOW_SHARED], 0",
+    "ret",
     // Paths: a root that registers a callback (takes its address) and builds an object
     // (installs the vtable of vf0/vf1), never calling either directly.
     ".globl occam_flow_cb",
@@ -286,6 +327,14 @@ std::arch::global_asm!(
 
 #[unsafe(no_mangle)]
 pub static mut OCCAM_FLOW_STATE: u32 = 0;
+#[unsafe(no_mangle)]
+pub static mut OCCAM_FLOW_READY: u8 = 0;
+#[unsafe(no_mangle)]
+pub static mut OCCAM_FLOW_PTR: usize = 0;
+#[unsafe(no_mangle)]
+pub static mut OCCAM_FLOW_HELPER: u32 = 0;
+#[unsafe(no_mangle)]
+pub static mut OCCAM_FLOW_SHARED: u32 = 0;
 
 unsafe extern "C" {
     fn occam_flow_switch(n: u32) -> u32;
@@ -298,12 +347,17 @@ unsafe extern "C" {
     fn occam_flow_rtti_use();
     fn occam_flow_deps_root(a: usize, f: usize);
     fn occam_flow_reach(p: *mut usize);
+    fn occam_flow_cut_init(p: usize);
+    fn occam_flow_cut_waiter() -> u32;
+    fn occam_flow_cut_reset();
 }
 
-// Links kernel32's import library for the `__imp_GetTickCount` slot the fixture calls through.
+// Links kernel32's import library for the `__imp_GetTickCount` and `__imp_Sleep` slots the
+// fixtures call through.
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetTickCount() -> u32;
+    fn Sleep(ms: u32);
 }
 
 fn tmp() -> PathBuf {
@@ -323,7 +377,11 @@ fn db() -> BinDb {
     black_box(occam_flow_rtti_use as unsafe extern "C" fn());
     black_box(occam_flow_deps_root as unsafe extern "C" fn(usize, usize));
     black_box(occam_flow_reach as unsafe extern "C" fn(*mut usize));
+    black_box(occam_flow_cut_init as unsafe extern "C" fn(usize));
+    black_box(occam_flow_cut_waiter as unsafe extern "C" fn() -> u32);
+    black_box(occam_flow_cut_reset as unsafe extern "C" fn());
     black_box(GetTickCount as unsafe extern "system" fn() -> u32);
+    black_box(Sleep as unsafe extern "system" fn(u32));
     let opts = OpenOptions {
         db: Some(tmp()),
         ..Default::default()
@@ -748,5 +806,96 @@ fn paths_cross_vtable_installs_and_taken_addresses_when_asked() {
         up.edges
             .iter()
             .any(|e| e.from == reg && e.to == cb && e.kind == "lea")
+    );
+}
+
+#[test]
+fn impact_lists_what_only_the_cut_sets() {
+    let db = db();
+    let init = db.resolve("occam_flow_cut_init").unwrap();
+    let helper = db.resolve("occam_flow_cut_helper").unwrap();
+    let r = db.impact(&[init], &ImpactOptions::default()).unwrap();
+    assert!(
+        r.cut.iter().any(|f| f.rva == helper && !f.given),
+        "the helper only the init calls is cut too: {:?}",
+        r.cut
+    );
+    let global = |r: &occam_bin::ImpactReport, name: &str| {
+        let rva = db.resolve(name).unwrap();
+        r.globals.iter().find(|g| g.rva == rva).cloned()
+    };
+    let has = |flags: &[String], f: &str| flags.iter().any(|x| x == f);
+
+    // Reset writes the flag 0 too, but only the cut writes the 1 the waiter sleeps for.
+    let ready = global(&r, "OCCAM_FLOW_READY").expect("the flag only the cut sets to 1");
+    assert!(!ready.exclusive);
+    assert_eq!(ready.only_cut_values, [1]);
+    let wait = &ready.reads[0];
+    assert!(has(&wait.flags, "wait_loop"), "{wait:?}");
+    assert!(has(&wait.flags, "needs_cut_value"), "{wait:?}");
+    assert_eq!(
+        (wait.compared, wait.waits.as_slice()),
+        (Some(1), &["Sleep".to_string()][..])
+    );
+
+    let ptr = global(&r, "OCCAM_FLOW_PTR").expect("the pointer only the cut sets");
+    assert!(ptr.exclusive);
+    assert!(has(&ptr.reads[0].flags, "null_pointer"), "{:?}", ptr.reads);
+
+    assert!(
+        global(&r, "OCCAM_FLOW_HELPER").is_some(),
+        "set by the helper"
+    );
+    assert!(
+        global(&r, "OCCAM_FLOW_SHARED").is_none() && r.shared >= 1,
+        "the rest also writes it and nothing compares it"
+    );
+
+    let exact = db
+        .impact(
+            &[init],
+            &ImpactOptions {
+                exact: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(exact.cut.len(), 1);
+    assert!(global(&exact, "OCCAM_FLOW_HELPER").is_none());
+}
+
+#[test]
+fn reachable_tells_direct_calls_from_vtables_and_callbacks() {
+    let db = db();
+    let name = |n: &str| db.resolve(n).unwrap();
+    let (reach, ctor, vf1, cb) = (
+        name("occam_flow_reach"),
+        name("occam_flow_ctor"),
+        name("occam_flow_vf1"),
+        name("occam_flow_cb"),
+    );
+    let none = name("occam_flow_switch");
+    let r = db
+        .reachable(
+            reach,
+            &[ctor, vf1, cb, none],
+            8,
+            10_000,
+            &Default::default(),
+        )
+        .unwrap();
+    let how: Vec<(u32, &str)> = r.iter().map(|t| (t.to, t.how.as_str())).collect();
+    assert_eq!(
+        how,
+        [
+            (ctor, "direct"),
+            (vf1, "vtable"),
+            (cb, "callback"),
+            (none, "none")
+        ]
+    );
+    assert_eq!(
+        r[2].path.as_ref().unwrap().last().unwrap().via.as_deref(),
+        Some("lea")
     );
 }
