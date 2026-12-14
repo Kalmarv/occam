@@ -607,16 +607,18 @@ Each finding is `{rva, va, func_rva, at, insn, detail, path[], dll?, name?}`, wh
 
 `occam bin impact <bin> <rva>...` reports what cutting functions leaves unset. The cut is the given functions plus every function only they call (`mode: "exclusive"`), only the given ones (`--exact`, `"exact"`), or everything they reach in N steps through calls, vtables they install and function addresses they take (`--reach N`, `"reach"`), shared or not.
 
-A global is listed when code outside the cut reads it and either nothing outside writes it or takes its address (`exclusive`), or the cut writes a constant that nothing outside writes and the file does not start with, and an outside read compares with it (`only_cut_values`).
+Accesses are byte ranges, made directly (`[rip+g]`) or through a pointer to a global, followed per function over its blocks. The pointer may come from a `lea`, a `mov` of the address, a copy, an added constant, an argument passed on to a callee (summarised four calls deep), or a getter's return. Overlapping writes by the cut form one listed object, so a read of `[g+8]` matches a write through `&g`, and a 16-byte store over a field counts as writing it. An address that goes where it can't be followed (stored, pushed, passed to an import or an indirect call, indexed) counts as a write of unknown value at that address.
+
+A global is listed when code outside the cut reads it and either nothing outside writes it or lets its address go (`exclusive`), or the cut writes a constant that nothing outside writes and the file does not start with, and an outside read compares with it (`only_cut_values`).
 
 | Field | Meaning |
 |---|---|
 | `cut[] {rva, va, name, given}`, `mode`, `truncated` | The cut; `truncated` when `--max-functions` stopped it growing. |
-| `globals[]` | Riskiest first: `{rva, va, name, initial, exclusive, writes[], only_cut_values[], reads[], total_reads}`. `initial` is the first 8 bytes in the file, or absent for zero-initialized memory. `writes` holds up to 8 of the cut's writes (`write F+0x.. = 0x1`) and address takes. |
-| `reads[]` | Up to `--reads` outside reads: `{rva, va, func_rva, at, insn, flags[], waits[], compared?}`. Flags: `loop`, or `wait_loop` when the innermost loop around the read also sleeps, waits or spins (`waits` names how); `pointer` (loaded and dereferenced) or `call` (called through); `null_checked` (loaded and tested against zero first); `compare` (with `compared`); `needs_cut_value` (the compared value is one only the cut writes); `null_pointer` (dereferenced or called while, without the cut, it stays zero). |
+| `globals[]` | Riskiest first: `{rva, va, name, size, initial, exclusive, writes[], only_cut_values[], reads[], total_reads}`. `size` is the span of the cut's overlapping writes. `initial` is the first 8 bytes in the file, or absent for zero-initialized memory. `writes` holds up to 8 of the cut's writes (`write F+0x.. = 0x1`) and addresses it lets go (`address F+0x..`), with ` [+0x8]` for one past the start and ` (pointer from G+0x..)` for one through a pointer computed there. |
+| `reads[]` | Up to `--reads` outside reads: `{rva, va, func_rva, at, field?, via?, insn, flags[], waits[], compared?}`. `field` is the offset from the global's start; `via` is where the pointer a read goes through was computed. Flags: `loop`, or `wait_loop` when the innermost loop around the read also sleeps, waits or spins (`waits` names how); `pointer` (loaded and dereferenced) or `call` (called through); `null_checked` (tested against zero before it is used: `test`/`and`/`or r, r` or `cmp r, 0` on the loaded register or a 64-bit copy, along straight-line code and over calls in non-volatile registers; or just before the load, by `cmp [g], 0` or an earlier load of the same memory that is tested); `compare` (with `compared`); `needs_cut_value` (the compared value is one only the cut writes); `null_pointer` (dereferenced or called unchecked while, without the cut, it stays zero). |
 | `total_globals`, `shared`, `unread` | Globals listed before `--limit`; globals the rest of the program also sets; globals only the cut sets that nothing outside reads. |
 
-Writes through pointers the cut computes (not by address) are not seen, and a global's fields are matched by exact address.
+Not followed: pointers passed in stack arguments or through memory (a heap field, a TLS slot), a callee past four calls deep, and checks for null made inside a callee.
 
 ## `occam.bin.reachable`
 

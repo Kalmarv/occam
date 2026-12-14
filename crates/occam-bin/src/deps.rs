@@ -166,6 +166,7 @@ pub(crate) fn writable(pe: &PeBinary, rva: u32) -> bool {
 
 impl BinDb {
     pub fn deps(&self, root: u32, opts: &DepsOptions) -> Result<DepsReport> {
+        let _snapshot = self.read_snapshot()?;
         let pe = &self.pe;
         let root = self
             .function_containing(root)

@@ -259,6 +259,67 @@ std::arch::global_asm!(
     "mov byte ptr [rip + OCCAM_FLOW_READY], 0",
     "mov dword ptr [rip + OCCAM_FLOW_SHARED], 0",
     "ret",
+    // Two readers of the pointer that check it for null: through a copy, and before the load.
+    ".globl occam_flow_ptr_copy_checked",
+    ".p2align 4",
+    "occam_flow_ptr_copy_checked:",
+    "mov rax, qword ptr [rip + OCCAM_FLOW_PTR]",
+    "mov rcx, rax",
+    "test rcx, rcx",
+    "je .Lpc_out",
+    "mov eax, dword ptr [rcx]",
+    ".Lpc_out:",
+    "ret",
+    ".globl occam_flow_ptr_pre_checked",
+    ".p2align 4",
+    "occam_flow_ptr_pre_checked:",
+    "cmp qword ptr [rip + OCCAM_FLOW_PTR], 0",
+    "je .Lpp_out",
+    "mov rax, qword ptr [rip + OCCAM_FLOW_PTR]",
+    "mov eax, dword ptr [rax]",
+    ".Lpp_out:",
+    "ret",
+    // impact on an object: the cut writes field +8 through a pointer it computes, +16 through
+    // a pointer it passes to a setter, and +24 directly; outside, a reader compares a byte of
+    // +8 and dereferences +16 through a pointer, and a reset writes +24 through a getter's
+    // return.
+    ".globl occam_flow_cut_obj",
+    ".p2align 4",
+    "occam_flow_cut_obj:",
+    "lea rax, [rip + OCCAM_FLOW_OBJ]",
+    "mov dword ptr [rax + 8], 3",
+    "mov qword ptr [rip + OCCAM_FLOW_OBJ + 24], 5",
+    "lea rcx, [rip + OCCAM_FLOW_OBJ]",
+    "jmp occam_flow_obj_set",
+    ".globl occam_flow_obj_set",
+    ".p2align 4",
+    "occam_flow_obj_set:",
+    "mov qword ptr [rcx + 16], rdx",
+    "ret",
+    ".globl occam_flow_obj_use",
+    ".p2align 4",
+    "occam_flow_obj_use:",
+    "cmp byte ptr [rip + OCCAM_FLOW_OBJ + 8], 3",
+    "jne .Lou_out",
+    "lea rcx, [rip + OCCAM_FLOW_OBJ]",
+    "mov rax, qword ptr [rcx + 16]",
+    "mov eax, dword ptr [rax]",
+    "add rax, qword ptr [rip + OCCAM_FLOW_OBJ + 24]",
+    ".Lou_out:",
+    "ret",
+    ".globl occam_flow_obj_get",
+    ".p2align 4",
+    "occam_flow_obj_get:",
+    "lea rax, [rip + OCCAM_FLOW_OBJ]",
+    "ret",
+    ".globl occam_flow_obj_reset",
+    ".p2align 4",
+    "occam_flow_obj_reset:",
+    "sub rsp, 0x28",
+    "call occam_flow_obj_get",
+    "mov qword ptr [rax + 24], 0",
+    "add rsp, 0x28",
+    "ret",
     // Paths: a root that registers a callback (takes its address) and builds an object
     // (installs the vtable of vf0/vf1), never calling either directly.
     ".globl occam_flow_cb",
@@ -335,6 +396,8 @@ pub static mut OCCAM_FLOW_PTR: usize = 0;
 pub static mut OCCAM_FLOW_HELPER: u32 = 0;
 #[unsafe(no_mangle)]
 pub static mut OCCAM_FLOW_SHARED: u32 = 0;
+#[unsafe(no_mangle)]
+pub static mut OCCAM_FLOW_OBJ: [u64; 4] = [0; 4];
 
 unsafe extern "C" {
     fn occam_flow_switch(n: u32) -> u32;
@@ -350,6 +413,12 @@ unsafe extern "C" {
     fn occam_flow_cut_init(p: usize);
     fn occam_flow_cut_waiter() -> u32;
     fn occam_flow_cut_reset();
+    fn occam_flow_ptr_copy_checked() -> u32;
+    fn occam_flow_ptr_pre_checked() -> u32;
+    fn occam_flow_cut_obj(v: u64);
+    fn occam_flow_obj_set(p: *mut u64, v: u64);
+    fn occam_flow_obj_use() -> u64;
+    fn occam_flow_obj_reset();
 }
 
 // Links kernel32's import library for the `__imp_GetTickCount` and `__imp_Sleep` slots the
@@ -380,6 +449,12 @@ fn db() -> BinDb {
     black_box(occam_flow_cut_init as unsafe extern "C" fn(usize));
     black_box(occam_flow_cut_waiter as unsafe extern "C" fn() -> u32);
     black_box(occam_flow_cut_reset as unsafe extern "C" fn());
+    black_box(occam_flow_ptr_copy_checked as unsafe extern "C" fn() -> u32);
+    black_box(occam_flow_ptr_pre_checked as unsafe extern "C" fn() -> u32);
+    black_box(occam_flow_cut_obj as unsafe extern "C" fn(u64));
+    black_box(occam_flow_obj_set as unsafe extern "C" fn(*mut u64, u64));
+    black_box(occam_flow_obj_use as unsafe extern "C" fn() -> u64);
+    black_box(occam_flow_obj_reset as unsafe extern "C" fn());
     black_box(GetTickCount as unsafe extern "system" fn() -> u32);
     black_box(Sleep as unsafe extern "system" fn(u32));
     let opts = OpenOptions {
@@ -841,6 +916,22 @@ fn impact_lists_what_only_the_cut_sets() {
     let ptr = global(&r, "OCCAM_FLOW_PTR").expect("the pointer only the cut sets");
     assert!(ptr.exclusive);
     assert!(has(&ptr.reads[0].flags, "null_pointer"), "{:?}", ptr.reads);
+    // The readers that check it for null, through a copy or before the load, are not flagged.
+    for f in ["occam_flow_ptr_copy_checked", "occam_flow_ptr_pre_checked"] {
+        let f = db.resolve(f).unwrap();
+        let loads: Vec<_> = ptr
+            .reads
+            .iter()
+            .filter(|x| x.func_rva == f && x.insn.starts_with("mov"))
+            .collect();
+        assert!(
+            loads.len() == 1
+                && has(&loads[0].flags, "null_checked")
+                && !has(&loads[0].flags, "null_pointer"),
+            "{:?}",
+            ptr.reads
+        );
+    }
 
     assert!(
         global(&r, "OCCAM_FLOW_HELPER").is_some(),
@@ -862,6 +953,32 @@ fn impact_lists_what_only_the_cut_sets() {
         .unwrap();
     assert_eq!(exact.cut.len(), 1);
     assert!(global(&exact, "OCCAM_FLOW_HELPER").is_none());
+}
+
+#[test]
+fn impact_follows_pointers_into_an_objects_fields() {
+    let db = db();
+    let cut = db.resolve("occam_flow_cut_obj").unwrap();
+    let obj = db.resolve("OCCAM_FLOW_OBJ").unwrap();
+    let r = db.impact(&[cut], &ImpactOptions::default()).unwrap();
+    let at = |off: u32| r.globals.iter().find(|g| g.rva == obj + off);
+    let has = |flags: &[String], f: &str| flags.iter().any(|x| x == f);
+
+    // +8, written through the `lea` pointer, read as one byte and compared with 3.
+    let f8 = at(8).expect("+8, written through a pointer the cut computes");
+    assert_eq!((f8.size, f8.only_cut_values.as_slice()), (4, &[3][..]));
+    assert!(f8.writes[0].contains("(pointer from"), "{:?}", f8.writes);
+    assert!(has(&f8.reads[0].flags, "needs_cut_value"), "{:?}", f8.reads);
+
+    // +16, written by the setter the cut passes the pointer to, read through a pointer.
+    let f16 = at(16).expect("+16, written through the pointer passed to the setter");
+    let read = &f16.reads[0];
+    assert!(read.via.is_some(), "{read:?}");
+    assert!(has(&read.flags, "null_pointer"), "{read:?}");
+
+    // +24: the reset writes it through the getter's return, so it is shared.
+    assert!(at(24).is_none(), "{:?}", r.globals);
+    assert!(r.shared >= 1);
 }
 
 #[test]

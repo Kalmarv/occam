@@ -20,7 +20,7 @@ use windows::Win32::System::Diagnostics::Debug::{
     CONTEXT, CONTEXT_FULL_AMD64, CREATE_PROCESS_DEBUG_EVENT, ContinueDebugEvent, DEBUG_EVENT,
     DebugActiveProcess, DebugActiveProcessStop, DebugSetProcessKillOnExit, EXCEPTION_DEBUG_EVENT,
     EXIT_PROCESS_DEBUG_EVENT, GetThreadContext, MINIDUMP_EXCEPTION_INFORMATION, MINIDUMP_TYPE,
-    MiniDumpWriteDump, WaitForDebugEventEx,
+    MiniDumpWriteDump, ReadProcessMemory, WaitForDebugEventEx,
 };
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, TH32CS_SNAPMODULE,
@@ -241,8 +241,9 @@ pub fn capture_live_stacks(
         .with_context(|| format!("OpenProcess(pid={pid}) failed"))?;
     let _proc_guard = HandleGuard(hproc);
 
+    let tables = ExtraTables::install(extra)?;
     let mut modules = enumerate_process_modules(pid)?;
-    let _tables = ExtraTables::install(extra, &mut modules)?;
+    tables.add_modules(&mut modules);
     let tids = enumerate_process_threads(pid)?;
     let dbghelp = DbgHelpWalker::load()?;
     let mut sym_cache = ModuleSymbolCache::new(sym_paths);
@@ -280,6 +281,8 @@ pub struct CatchOptions {
     pub sym_paths: Vec<PathBuf>,
     pub max_frames: usize,
     pub with_lines: bool,
+    /// Images mapped without the loader, unwound as in [`capture_live_stacks`].
+    pub extra: Vec<ExtraImage>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -303,6 +306,7 @@ pub struct CatchReport {
 /// Launch a command (or attach to `--pid`) under a minimal second-chance crash catcher.
 /// Every first-chance exception is passed straight back to the target (`DBG_EXCEPTION_NOT_HANDLED`).
 pub fn catch_crash(opts: &CatchOptions) -> Result<CatchReport> {
+    let tables = ExtraTables::install(&opts.extra)?;
     let (pid, hproc_owned, _hthread_owned) = if let Some(pid) = opts.pid {
         unsafe { DebugActiveProcess(pid) }
             .with_context(|| format!("DebugActiveProcess(pid={pid}) failed"))?;
@@ -435,9 +439,10 @@ pub fn catch_crash(opts: &CatchOptions) -> Result<CatchReport> {
                     }
 
                     // Capture faulting thread registers + stack.
-                    if let Ok(modules) = enumerate_process_modules(event.dwProcessId)
+                    if let Ok(mut modules) = enumerate_process_modules(event.dwProcessId)
                         && let Some(ref walker) = dbghelp
                     {
+                        tables.add_modules(&mut modules);
                         let mut sym_cache = ModuleSymbolCache::new(opts.sym_paths.clone());
                         if let Ok((regs, frames)) = capture_suspended_thread(
                             hproc,
@@ -623,23 +628,44 @@ struct RawRuntimeFunction {
     unwind: u32,
 }
 
-/// One extra image's mapped range and `.pdata`, sorted by `begin`.
+/// One extra image's mapped range, `.pdata` (sorted by `begin`) and file.
 struct ExtraTable {
     base: u64,
     end: u64,
     funcs: Vec<RawRuntimeFunction>,
+    pe: occam_bin::PeBinary,
+}
+
+impl ExtraTable {
+    /// The file's bytes for `len` bytes at `rva`, when all of them are headers or read-only
+    /// data (where unwind info lives, and what a manual mapper may wipe or never map).
+    fn file_bytes(&self, rva: u32, len: usize) -> Option<&[u8]> {
+        let pe = &self.pe;
+        let first = pe.sections.iter().map(|s| s.virtual_address).min()?;
+        if (rva as usize).saturating_add(len) <= first as usize {
+            return pe.data.get(rva as usize..rva as usize + len);
+        }
+        let sec = pe.section_for_rva(rva)?;
+        // IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_WRITE: code and data come from the target.
+        if sec.characteristics & (0x2000_0000 | 0x8000_0000) != 0 {
+            return None;
+        }
+        pe.slice_at_rva(rva, len).filter(|b| b.len() == len)
+    }
 }
 
 /// The extra images the walker's callbacks consult (callbacks take no context argument).
 static EXTRA_TABLES: RwLock<Vec<ExtraTable>> = RwLock::new(Vec::new());
 
-/// Extra images installed for one capture; removed again on drop.
-struct ExtraTables;
+/// Extra images installed for one capture, as modules to name frames with; removed from the
+/// walker again on drop.
+struct ExtraTables(Vec<DumpModule>);
 
 impl ExtraTables {
-    /// Read each image's `.pdata`, publish it to the walker and add the image to `modules`.
-    fn install(extra: &[ExtraImage], modules: &mut Vec<DumpModule>) -> Result<Self> {
+    /// Read each image's file and `.pdata` and publish them to the walker.
+    fn install(extra: &[ExtraImage]) -> Result<Self> {
         let mut tables = Vec::with_capacity(extra.len());
+        let mut modules = Vec::with_capacity(extra.len());
         for x in extra {
             let pe = occam_bin::PeBinary::load(&x.path)
                 .with_context(|| format!("reading {}", x.path.display()))?;
@@ -658,13 +684,13 @@ impl ExtraTables {
                 base: x.base,
                 end: x.base.saturating_add(size),
                 funcs,
+                pe,
             });
             let name = x
                 .path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| x.path.display().to_string());
-            modules.retain(|m| m.end <= x.base || m.base >= x.base.saturating_add(size));
             modules.push(DumpModule {
                 name,
                 path: x.path.display().to_string(),
@@ -675,9 +701,17 @@ impl ExtraTables {
                 pdb_id: None,
             });
         }
-        modules.sort_by_key(|m| m.base);
         *EXTRA_TABLES.write().unwrap_or_else(|e| e.into_inner()) = tables;
-        Ok(Self)
+        Ok(Self(modules))
+    }
+
+    /// Put the extra images in `modules`, in place of any module they overlap.
+    fn add_modules(&self, modules: &mut Vec<DumpModule>) {
+        for x in &self.0 {
+            modules.retain(|m| m.end <= x.base || m.base >= x.end);
+            modules.push(x.clone());
+        }
+        modules.sort_by_key(|m| m.base);
     }
 }
 
@@ -708,6 +742,39 @@ unsafe extern "system" fn function_table_access(h_process: HANDLE, addr: u64) ->
         Some((fta, _)) => unsafe { fta(h_process, addr) },
         None => std::ptr::null_mut(),
     }
+}
+
+/// `StackWalk64`'s memory reads: an extra image's headers and read-only data (its unwind info)
+/// from its file, everything else from the target.
+unsafe extern "system" fn read_memory(
+    h_process: HANDLE,
+    addr: u64,
+    buf: *mut c_void,
+    size: u32,
+    read: *mut u32,
+) -> i32 {
+    if let Ok(tables) = EXTRA_TABLES.read()
+        && let Some(t) = tables.iter().find(|t| addr >= t.base && addr < t.end)
+        && let Some(bytes) = t.file_bytes((addr - t.base) as u32, size as usize)
+    {
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf as *mut u8, bytes.len());
+            *read = size;
+        }
+        return 1;
+    }
+    let mut n = 0usize;
+    let ok = unsafe {
+        ReadProcessMemory(
+            h_process,
+            addr as *const c_void,
+            buf,
+            size as usize,
+            Some(&mut n),
+        )
+    };
+    unsafe { *read = n as u32 };
+    ok.is_ok() as i32
 }
 
 /// `StackWalk64`'s module base lookup: an extra image's base, else dbghelp's.
@@ -804,7 +871,7 @@ impl DbgHelpWalker {
                     hthread,
                     &mut frame,
                     ctx as *mut CONTEXT as *mut c_void,
-                    std::ptr::null(),
+                    read_memory as *const c_void,
                     function_table_access as *const c_void,
                     module_base as *const c_void,
                     std::ptr::null(),
@@ -1037,4 +1104,50 @@ fn build_command_line(args: &[String]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extra_images_unwind_from_the_file() {
+        // This test binary, "mapped" where nothing is: its unwind info must come from the file.
+        let exe = std::env::current_exe().unwrap();
+        let base = 0x7ff0_0000_0000u64;
+        let tables = ExtraTables::install(&[ExtraImage {
+            path: exe.clone(),
+            base,
+        }])
+        .unwrap();
+        let pe = occam_bin::PeBinary::load(&exe).unwrap();
+        let f = pe.pdata[pe.pdata.len() / 2];
+        let read = |rva: u32, len: usize| {
+            let mut buf = vec![0u8; len];
+            let mut n = 0u32;
+            let ok = unsafe {
+                read_memory(
+                    HANDLE(std::ptr::null_mut()),
+                    base + rva as u64,
+                    buf.as_mut_ptr() as *mut c_void,
+                    len as u32,
+                    &mut n,
+                )
+            };
+            (ok != 0).then(|| buf[..n as usize].to_vec())
+        };
+        assert_eq!(
+            read(f.unwind_rva, 4).as_deref(),
+            pe.slice_at_rva(f.unwind_rva, 4)
+        );
+        assert_eq!(read(0, 2).as_deref(), Some(&b"MZ"[..]));
+        // Code is read from the target, which has nothing there.
+        assert_eq!(read(f.begin_rva, 4), None);
+        let mut modules = Vec::new();
+        tables.add_modules(&mut modules);
+        assert_eq!(modules.len(), 1);
+        assert_eq!(modules[0].base, base);
+        drop(tables);
+        assert!(EXTRA_TABLES.read().unwrap().is_empty());
+    }
 }

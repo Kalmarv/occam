@@ -3,18 +3,23 @@
 //! waits for, and how code outside reads them: inside a loop, inside a loop that waits
 //! (`Sleep`, `WaitFor...`, `pause`), loaded and dereferenced as a pointer, called through, or
 //! compared with a constant.
+//!
+//! Writes and reads are byte ranges, made directly or through a pointer to the global (see
+//! [`crate::pointers`]), so a field written through `&g` matches a read of `[g+8]`; the cut's
+//! overlapping writes form one object.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 
 use anyhow::Result;
 use iced_x86::{
-    Decoder, DecoderOptions, FlowControl, Formatter, Instruction, InstructionInfoFactory,
-    IntelFormatter, Mnemonic, OpAccess, OpKind,
+    FlowControl, Formatter, Instruction, InstructionInfoFactory, IntelFormatter, Mnemonic,
+    OpAccess, OpKind, Register,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::db::BinDb;
 use crate::deps::writable;
+use crate::pointers::{Base, Body, MemUse, Origin, Pointers};
 use crate::query::EdgeOptions;
 
 #[derive(Clone, Debug)]
@@ -54,13 +59,21 @@ pub struct ImpactRead {
     pub func_rva: u32,
     /// The site as `function+0xoff`.
     pub at: String,
+    /// Where in the global it reads, from its start.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub field: u32,
+    /// Where the pointer it reads through was computed, for a read that isn't `[rip+g]`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
     pub insn: String,
     /// - `wait_loop`: its innermost loop also sleeps, waits or spins; `loop`: it does not.
     /// - `pointer`: loaded and dereferenced; `call`: called through.
     /// - `compare`: compared with `compared`; `needs_cut_value`: that value is one only the
     ///   cut writes.
-    /// - `null_checked`: loaded and tested against zero before any other use.
-    /// - `null_pointer`: dereferenced or called, while without the cut it stays zero.
+    /// - `null_checked`: tested against zero before it is used (`test`/`and`/`or r, r` or
+    ///   `cmp r, 0` on the loaded register or a copy), or just before the load (`cmp [g], 0`,
+    ///   or an earlier load of it that is tested).
+    /// - `null_pointer`: dereferenced or called unchecked, while without the cut it stays zero.
     pub flags: Vec<String>,
     /// What the loop waits with (`Sleep`, `pause`, ...).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -74,13 +87,16 @@ pub struct ImpactGlobal {
     pub rva: u32,
     pub va: u64,
     pub name: String,
+    /// The bytes the cut's overlapping writes cover (a field-written object's span).
+    pub size: u32,
     /// Its first 8 bytes in the file, or `None` for zero-initialized memory (`.bss`): what
     /// readers see before anything writes it.
     pub initial: Option<u64>,
     /// Nothing outside the cut writes it or takes its address.
     pub exclusive: bool,
     /// The cut's writes (`write F+0x.. = 0x1`, `write F+0x..` for a non-constant, `address
-    /// F+0x..`), up to 8.
+    /// F+0x..` for an address it lets go), up to 8; ` [+0x8]` for one past the start, and
+    /// ` (pointer from G+0x..)` for one through a pointer computed there.
     pub writes: Vec<String>,
     /// Constants the cut writes that nothing outside writes and the file does not start with.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -105,6 +121,10 @@ pub struct ImpactReport {
     pub shared: usize,
     /// Globals the cut leaves unset that nothing outside it reads.
     pub unread: usize,
+}
+
+fn is_zero(v: &u32) -> bool {
+    *v == 0
 }
 
 /// Names of calls that wait, sleep or yield.
@@ -140,12 +160,6 @@ fn rank(r: &ImpactRead) -> u8 {
     base + if has("needs_cut_value") { 4 } else { 0 }
 }
 
-/// A function's decoded instructions and its loops (`(head, back-edge)` spans).
-struct Body {
-    insns: Vec<Instruction>,
-    loops: Vec<(u64, u64)>,
-}
-
 fn mask(v: u64, bytes: usize) -> u64 {
     if bytes >= 8 {
         v
@@ -154,27 +168,34 @@ fn mask(v: u64, bytes: usize) -> u64 {
     }
 }
 
-/// What a write site stores: a constant and the store's width in bytes, or `None`.
-fn stored_constant(ins: &Instruction) -> Option<(u64, usize)> {
-    if ins.mnemonic() != Mnemonic::Mov || ins.op_count() != 2 || ins.op0_kind() != OpKind::Memory {
-        return None;
+/// How far below an object a pointer's base may be and still reach into it with an offset.
+const FIELD_REACH: u32 = 0x400;
+
+/// A cut write (`width` bytes at `addr`, or a taken address that escapes when `width` is 0).
+struct CutAccess {
+    addr: u32,
+    width: u32,
+    value: Option<u64>,
+    func: u32,
+    site: u32,
+    via: Origin,
+}
+
+/// `base + off` as a global's RVA.
+fn global_addr(base: Base, off: i64) -> Option<u32> {
+    match base {
+        Base::Global(g) => u32::try_from(g as i64 + off).ok(),
+        Base::Arg(_) => None,
     }
-    if !matches!(
-        ins.op1_kind(),
-        OpKind::Immediate8
-            | OpKind::Immediate16
-            | OpKind::Immediate32
-            | OpKind::Immediate8to32
-            | OpKind::Immediate32to64
-    ) {
-        return None;
-    }
-    let width = ins.memory_size().size();
-    Some((mask(ins.immediate(1), width), width))
+}
+
+fn overlaps(a: u32, aw: u32, b: u32, bw: u32) -> bool {
+    a < b.saturating_add(bw.max(1)) && b < a.saturating_add(aw.max(1))
 }
 
 impl BinDb {
     pub fn impact(&self, given: &[u32], opts: &ImpactOptions) -> Result<ImpactReport> {
+        let _snapshot = self.read_snapshot()?;
         let pe = &self.pe;
         let mut cut: Vec<u32> = Vec::new();
         let mut in_cut: HashSet<u32> = HashSet::new();
@@ -197,41 +218,71 @@ impl BinDb {
             ),
         };
 
-        // What the cut writes or takes the address of, by global: the site, and the constant
-        // a write stores.
-        type CutWrite = (String, Option<(u64, usize)>);
-        let mut cut_writes: BTreeMap<u32, Vec<CutWrite>> = BTreeMap::new();
-        {
-            let mut st = self.conn.prepare_cached(
-                "SELECT from_rva, to_rva, kind FROM xrefs WHERE from_func=?1 AND kind IN ('write','lea','imm')",
-            )?;
-            for &f in &cut {
-                let rows: Vec<(u32, u32, String)> = st
-                    .query_map([f], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-                    .collect::<rusqlite::Result<_>>()?;
-                for (from, to, kind) in rows {
-                    if !writable(pe, to) {
-                        continue;
-                    }
-                    let label = self.site_label(f, from);
-                    let (text, value) = if kind == "write" {
-                        let v = self.insn_at(from).as_ref().and_then(stored_constant);
-                        match v {
-                            Some((x, _)) => (format!("write {label} = 0x{x:x}"), v),
-                            None => (format!("write {label}"), None),
-                        }
-                    } else {
-                        (format!("address {label}"), None)
-                    };
-                    cut_writes.entry(to).or_default().push((text, value));
+        // What the cut writes, directly or through pointers it computes or passes on, and the
+        // global addresses it lets go.
+        let mut px = Pointers::new(self);
+        let mut cut_acc: Vec<CutAccess> = Vec::new();
+        for &f in &cut {
+            let a = px.analyze(f);
+            for u in a.uses.iter().filter(|u| u.write) {
+                if let Some(addr) = global_addr(u.base, u.off).filter(|&x| writable(pe, x)) {
+                    cut_acc.push(CutAccess {
+                        addr,
+                        width: u.width,
+                        value: u.value,
+                        func: u.func,
+                        site: u.site,
+                        via: u.via,
+                    });
+                }
+            }
+            for e in &a.escapes {
+                if let Some(addr) = global_addr(e.base, e.off).filter(|&x| writable(pe, x)) {
+                    cut_acc.push(CutAccess {
+                        addr,
+                        width: 0,
+                        value: None,
+                        func: e.func,
+                        site: e.site,
+                        via: None,
+                    });
                 }
             }
         }
+        // Overlapping writes are one object.
+        cut_acc.sort_by_key(|a| (a.addr, a.site));
+        let mut objects: Vec<(u32, u32, Vec<CutAccess>)> = Vec::new();
+        for acc in cut_acc {
+            let end = acc.addr.saturating_add(acc.width.max(1));
+            match objects.last_mut() {
+                Some((_, e, v)) if acc.addr < *e => {
+                    *e = (*e).max(end);
+                    v.push(acc);
+                }
+                _ => objects.push((acc.addr, end, vec![acc])),
+            }
+        }
 
-        let mut refs = self
-            .conn
-            .prepare_cached("SELECT from_rva, from_func, kind FROM xrefs WHERE to_rva=?1")?;
-        let mut bodies: HashMap<u32, Body> = HashMap::new();
+        let mut near = self.conn.prepare_cached(
+            "SELECT DISTINCT from_func FROM xrefs WHERE to_rva BETWEEN ?1 AND ?2 \
+             AND from_func IS NOT NULL AND kind IN ('read','write','lea','imm')",
+        )?;
+        let mut data_ptrs = self.conn.prepare_cached(
+            "SELECT to_rva FROM xrefs WHERE to_rva BETWEEN ?1 AND ?2 AND kind='ptr'",
+        )?;
+        let mut callers = self.conn.prepare_cached(
+            "SELECT DISTINCT from_func FROM xrefs WHERE to_rva=?1 AND kind IN ('call','jmp') \
+             AND from_func IS NOT NULL",
+        )?;
+        let file_value = |addr: u32, width: u32| -> u64 {
+            pe.slice_at_rva(addr, width.min(8) as usize)
+                .map(|b| {
+                    let mut v = [0u8; 8];
+                    v[..b.len()].copy_from_slice(b);
+                    u64::from_le_bytes(v)
+                })
+                .unwrap_or(0)
+        };
         let mut info = InstructionInfoFactory::new();
         let mut fmt = IntelFormatter::new();
         fmt.options_mut().set_hex_prefix("0x");
@@ -254,69 +305,138 @@ impl BinDb {
             shared: 0,
             unread: 0,
         };
-        for (g, writes) in cut_writes {
-            let rows: Vec<(u32, Option<u32>, String)> = refs
-                .query_map([g], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            let outside = |from: &Option<u32>| !from.is_some_and(|f| in_cut.contains(&f));
-            // Outside writers: the constants they store, and whether any stores something else
-            // (or could, through a taken address).
-            let mut outside_values: HashSet<u64> = HashSet::new();
-            let mut outside_writes = false;
-            let mut outside_unknown = false;
-            for (site, from, kind) in &rows {
-                if !outside(from) {
-                    continue;
-                }
-                match kind.as_str() {
-                    "write" => {
-                        outside_writes = true;
-                        match self.insn_at(*site).as_ref().and_then(stored_constant) {
-                            Some((v, _)) => {
-                                outside_values.insert(v);
-                            }
-                            None => outside_unknown = true,
-                        }
-                    }
-                    "lea" | "imm" | "ptr" => {
-                        outside_writes = true;
-                        outside_unknown = true;
-                    }
-                    _ => {}
+        // Code outside the cut that touches an object, or takes an address an offset can reach
+        // one from, and the callers of what returns a global's address: analysed once, with
+        // its writes, escapes and reads sorted by address.
+        let mut funcs: Vec<u32> = Vec::new();
+        let mut seen: HashSet<u32> = HashSet::new();
+        let mut windows: Vec<(u32, u32)> = Vec::new();
+        for (s, e, _) in &objects {
+            let lo = s.saturating_sub(FIELD_REACH);
+            match windows.last_mut() {
+                Some((_, we)) if lo <= *we => *we = (*we).max(*e),
+                _ => windows.push((lo, *e)),
+            }
+        }
+        for (lo, hi) in windows {
+            for f in near
+                .query_map([lo, hi - 1], |r| r.get::<_, u32>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+            {
+                if !in_cut.contains(&f) && seen.insert(f) {
+                    funcs.push(f);
                 }
             }
-            let initial = pe
-                .slice_at_rva(g, 8)
-                .filter(|b| b.len() == 8)
-                .map(|b| u64::from_le_bytes(b.try_into().unwrap()));
-            let only_cut_values: Vec<u64> = if outside_unknown {
-                Vec::new()
-            } else {
-                let mut v: BTreeSet<u64> = BTreeSet::new();
-                for (_, value) in &writes {
-                    // Not what the file already holds at the store's width.
-                    if let Some((x, width)) = *value
-                        && !outside_values.contains(&x)
-                        && x != mask(initial.unwrap_or(0), width)
-                    {
-                        v.insert(x);
+        }
+        // Outside writes and escapes as `(addr, width, value)`; `None` is any value.
+        let mut all_outside: Vec<(u32, u32, Option<u64>)> = Vec::new();
+        let mut all_reads: Vec<(u32, MemUse)> = Vec::new();
+        let mut i = 0;
+        while i < funcs.len() {
+            let f = funcs[i];
+            i += 1;
+            let a = px.analyze(f);
+            if a.returns_global().is_some() {
+                for c in callers
+                    .query_map([f], |r| r.get::<_, u32>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+                {
+                    if !in_cut.contains(&c) && seen.insert(c) {
+                        funcs.push(c);
                     }
                 }
-                v.into_iter().collect()
-            };
-            let mut reads: Vec<ImpactRead> = Vec::new();
-            for (site, from, kind) in &rows {
-                let Some(f) = from.filter(|_| kind == "read" && outside(from)) else {
+            }
+            for u in &a.uses {
+                let Some(addr) = global_addr(u.base, u.off) else {
                     continue;
                 };
-                let body = bodies.entry(f).or_insert_with(|| self.body(f));
-                let mut r = self.judge(body, f, *site, &mut info, &mut fmt);
-                if r.compared.is_some_and(|c| only_cut_values.contains(&c)) {
+                if in_cut.contains(&u.func) {
+                    continue;
+                }
+                if u.write {
+                    all_outside.push((addr, u.width, u.value));
+                } else if u.read {
+                    all_reads.push((addr, u.clone()));
+                }
+            }
+            for x in &a.escapes {
+                if let Some(addr) = global_addr(x.base, x.off) {
+                    all_outside.push((addr, 1, None));
+                }
+            }
+        }
+        all_outside.sort_unstable();
+        all_outside.dedup();
+        all_reads.sort_by_key(|(addr, u)| (*addr, u.site));
+        all_reads.dedup_by_key(|(addr, u)| (*addr, u.site));
+        let widest = all_outside
+            .iter()
+            .map(|x| x.1)
+            .chain(all_reads.iter().map(|x| x.1.width))
+            .max()
+            .unwrap_or(1);
+        for (s, e, accs) in objects {
+            let from = s.saturating_sub(widest - 1);
+            let lo = all_outside.partition_point(|x| x.0 < from);
+            let hi = all_outside.partition_point(|x| x.0 < e);
+            let mut outside: Vec<(u32, u32, Option<u64>)> = all_outside[lo..hi]
+                .iter()
+                .filter(|&&(a, w, _)| overlaps(a, w, s, e - s))
+                .copied()
+                .collect();
+            for to in data_ptrs
+                .query_map([s, e - 1], |r| r.get::<_, u32>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+            {
+                outside.push((to, 1, None));
+            }
+            let lo = all_reads.partition_point(|x| x.0 < from);
+            let hi = all_reads.partition_point(|x| x.0 < e);
+            let read_uses: Vec<&(u32, MemUse)> = all_reads[lo..hi]
+                .iter()
+                .filter(|(a, u)| overlaps(*a, u.width, s, e - s))
+                .collect();
+            let written_outside =
+                |a: u32, w: u32| outside.iter().any(|&(o, ow, _)| overlaps(a, w, o, ow));
+            // Constants only the cut stores: nothing outside may store anything else over them,
+            // or the same constant, and the file doesn't start with it.
+            let mut only_cut: Vec<(u32, u32, u64)> = Vec::new();
+            for acc in &accs {
+                let Some(v) = acc.value.filter(|_| acc.width > 0) else {
+                    continue;
+                };
+                let (a, w) = (acc.addr, acc.width);
+                let unknown = outside
+                    .iter()
+                    .any(|&(o, ow, ov)| ov.is_none() && overlaps(a, w, o, ow));
+                let same = outside.contains(&(a, w, Some(v)));
+                if !unknown && !same && v != mask(file_value(a, w), w as usize) {
+                    only_cut.push((a, w, v));
+                }
+            }
+            let mut only_cut_values: Vec<u64> = only_cut.iter().map(|x| x.2).collect();
+            only_cut_values.sort_unstable();
+            only_cut_values.dedup();
+
+            let mut reads: Vec<ImpactRead> = Vec::new();
+            for (ra, u) in read_uses.iter().map(|x| (x.0, &x.1)) {
+                let body = px.body(u.func);
+                let mut r = self.judge(&body, u.func, u.site, &mut info, &mut fmt);
+                r.field = ra - s.min(ra);
+                r.via = u.via.map(|(vf, vs)| self.site_label(vf, vs));
+                let rw = u.width;
+                if let Some(c) = r.compared
+                    && only_cut.iter().any(|&(a, w, v)| {
+                        a <= ra && ra + rw <= a + w && mask(v >> (8 * (ra - a)), rw as usize) == c
+                    })
+                {
                     r.flags.push("needs_cut_value".into());
                 }
-                if !outside_writes
-                    && initial.unwrap_or(0) == 0
-                    && r.flags.iter().any(|f| f == "pointer" || f == "call")
+                let has = |f: &str| r.flags.iter().any(|x| x == f);
+                if !written_outside(ra, rw)
+                    && file_value(ra, rw) == 0
+                    && (has("pointer") || has("call"))
+                    && !has("null_checked")
                 {
                     r.flags.push("null_pointer".into());
                 }
@@ -325,7 +445,7 @@ impl BinDb {
             let needed = reads
                 .iter()
                 .any(|r| r.flags.iter().any(|f| f == "needs_cut_value"));
-            if outside_writes && !needed {
+            if !outside.is_empty() && !needed {
                 rep.shared += 1;
                 continue;
             }
@@ -335,13 +455,38 @@ impl BinDb {
             }
             reads.sort_by_key(|r| (std::cmp::Reverse(rank(r)), r.rva));
             let total_reads = reads.len();
+            let writes = accs
+                .iter()
+                .take(8)
+                .map(|acc| {
+                    let label = self.site_label(acc.func, acc.site);
+                    let field = if acc.addr > s {
+                        format!(" [+0x{:x}]", acc.addr - s)
+                    } else {
+                        String::new()
+                    };
+                    let from = acc
+                        .via
+                        .map(|(vf, vs)| format!(" (pointer from {})", self.site_label(vf, vs)))
+                        .unwrap_or_default();
+                    match (acc.width, acc.value) {
+                        (0, _) => format!("address{field} {label}"),
+                        (_, Some(v)) => format!("write {label}{field} = 0x{v:x}{from}"),
+                        (_, None) => format!("write {label}{field}{from}"),
+                    }
+                })
+                .collect();
             rep.globals.push(ImpactGlobal {
-                rva: g,
-                va: self.va(g),
-                name: self.data_label(g),
-                initial,
-                exclusive: !outside_writes,
-                writes: writes.into_iter().take(8).map(|w| w.0).collect(),
+                rva: s,
+                va: self.va(s),
+                name: self.data_label(s),
+                size: e - s,
+                initial: pe
+                    .slice_at_rva(s, 8)
+                    .filter(|b| b.len() == 8)
+                    .map(|b| u64::from_le_bytes(b.try_into().unwrap())),
+                exclusive: outside.is_empty(),
+                writes,
                 only_cut_values,
                 reads,
                 total_reads,
@@ -450,53 +595,6 @@ impl BinDb {
         }
     }
 
-    fn insn_at(&self, rva: u32) -> Option<Instruction> {
-        let bytes = self.pe.slice_at_rva(rva, 15)?;
-        let ins = Decoder::with_ip(64, bytes, self.va(rva), DecoderOptions::NONE).decode();
-        (!ins.is_invalid()).then_some(ins)
-    }
-
-    fn body(&self, f: u32) -> Body {
-        let mut ranges = self.function_ranges(f);
-        if ranges.is_empty()
-            && let Some(row) = self.function_at(f)
-        {
-            ranges.push((row.rva, row.end_rva));
-        }
-        let mut insns = Vec::new();
-        for (b, e) in &ranges {
-            let Some(bytes) = self.pe.slice_at_rva(*b, (e - b) as usize) else {
-                continue;
-            };
-            let mut dec = Decoder::with_ip(64, bytes, self.va(*b), DecoderOptions::NONE);
-            while dec.can_decode() {
-                let ins = dec.decode();
-                if !ins.is_invalid() {
-                    insns.push(ins);
-                }
-            }
-        }
-        insns.sort_by_key(|i| i.ip());
-        let inside = |va: u64| {
-            ranges
-                .iter()
-                .any(|(b, e)| va >= self.va(*b) && va < self.va(*e))
-        };
-        let loops = insns
-            .iter()
-            .filter(|i| {
-                matches!(
-                    i.flow_control(),
-                    FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch
-                ) && matches!(i.op0_kind(), OpKind::NearBranch64 | OpKind::NearBranch32)
-                    && i.near_branch_target() <= i.ip()
-                    && inside(i.near_branch_target())
-            })
-            .map(|i| (i.near_branch_target(), i.ip()))
-            .collect();
-        Body { insns, loops }
-    }
-
     /// The name a call instruction reaches (import, or function through thunks).
     fn call_name(&self, ins: &Instruction) -> Option<String> {
         if ins.is_ip_rel_memory_operand() {
@@ -527,6 +625,8 @@ impl BinDb {
             va,
             func_rva: f,
             at: self.site_label(f, site),
+            field: 0,
+            via: None,
             insn: String::new(),
             flags: Vec::new(),
             waits: Vec::new(),
@@ -571,29 +671,6 @@ impl BinDb {
                 .into(),
             );
         }
-        // `cmp`/`test` against an immediate: the constant at the compared operand's width.
-        let compared = |i: &Instruction| -> Option<u64> {
-            if !matches!(i.mnemonic(), Mnemonic::Cmp | Mnemonic::Test) {
-                return None;
-            }
-            let n = (0..i.op_count()).find(|&n| {
-                matches!(
-                    i.op_kind(n),
-                    OpKind::Immediate8
-                        | OpKind::Immediate16
-                        | OpKind::Immediate32
-                        | OpKind::Immediate8to32
-                        | OpKind::Immediate8to64
-                        | OpKind::Immediate32to64
-                )
-            })?;
-            let width = if i.op0_kind() == OpKind::Memory {
-                i.memory_size().size()
-            } else {
-                i.op0_register().size()
-            };
-            Some(mask(i.immediate(n), width))
-        };
         if matches!(
             ins.flow_control(),
             FlowControl::IndirectCall | FlowControl::IndirectBranch
@@ -602,66 +679,208 @@ impl BinDb {
         } else if let Some(c) = compared(ins) {
             r.flags.push("compare".into());
             r.compared = Some(c);
-        } else if ins.mnemonic() == Mnemonic::Mov && ins.op0_kind() == OpKind::Register {
-            // A load into a register: follow the register a few instructions.
-            let reg = ins.op0_register().full_register();
-            for next in body.insns[at + 1..].iter().take(12) {
-                let same = |n: u32| {
-                    next.op_kind(n) == OpKind::Register
-                        && next.op_register(n).full_register() == reg
-                };
-                let zero_test = (next.mnemonic() == Mnemonic::Test && same(0) && same(1))
-                    || (next.mnemonic() == Mnemonic::Cmp && same(0) && compared(next) == Some(0));
-                if zero_test {
-                    r.flags.push("null_checked".into());
-                    break;
-                }
-                let mem = (0..next.op_count()).any(|i| next.op_kind(i) == OpKind::Memory);
-                let addr = next.memory_base().full_register() == reg
-                    || next.memory_index().full_register() == reg;
-                if mem && addr && next.mnemonic() != Mnemonic::Lea {
-                    r.flags.push("pointer".into());
-                    break;
-                }
+        } else if is_load(ins) {
+            // Tested against zero just before: `cmp [g], 0`, or an earlier load of the same
+            // memory that is tested, with nothing changing the address in between.
+            let addr_regs = [ins.memory_base(), ins.memory_index()]
+                .map(|r| r.full_register())
+                .into_iter()
+                .filter(|&r| r != Register::None && r != Register::RIP)
+                .collect::<Vec<_>>();
+            for j in (at.saturating_sub(16)..at).rev() {
+                let p = &body.insns[j];
                 if matches!(
-                    next.flow_control(),
-                    FlowControl::IndirectCall | FlowControl::IndirectBranch
-                ) && next.op0_kind() == OpKind::Register
-                    && next.op0_register().full_register() == reg
-                {
-                    r.flags.push("call".into());
+                    p.flow_control(),
+                    FlowControl::UnconditionalBranch
+                        | FlowControl::IndirectBranch
+                        | FlowControl::Return
+                ) {
                     break;
                 }
-                let (read, write) =
-                    info.info(next)
-                        .used_registers()
-                        .iter()
-                        .fold((false, false), |(rd, wr), u| {
-                            if u.register().full_register() != reg {
-                                return (rd, wr);
-                            }
-                            match u.access() {
-                                OpAccess::Read
-                                | OpAccess::CondRead
-                                | OpAccess::ReadWrite
-                                | OpAccess::ReadCondWrite => (true, wr),
-                                OpAccess::Write | OpAccess::CondWrite => (rd, true),
-                                _ => (rd, wr),
-                            }
+                if same_memory(p, ins) {
+                    let checked = (p.mnemonic() == Mnemonic::Cmp && compared(p) == Some(0))
+                        || (is_load(p) && {
+                            let (flag, _, end) = follow(&body.insns, j, info);
+                            flag == Some("null_checked") && end < at
                         });
-                if read
-                    && next.op0_kind() == OpKind::Register
-                    && next.op0_register().full_register() == reg
-                    && let Some(c) = compared(next)
-                {
-                    r.flags.push("compare".into());
-                    r.compared = Some(c);
+                    if checked {
+                        r.flags.push("null_checked".into());
+                        break;
+                    }
                 }
-                if (write && !read) || next.flow_control() != FlowControl::Next {
+                if info.info(p).used_registers().iter().any(|u| {
+                    addr_regs.contains(&u.register().full_register())
+                        && matches!(
+                            u.access(),
+                            OpAccess::Write
+                                | OpAccess::CondWrite
+                                | OpAccess::ReadWrite
+                                | OpAccess::ReadCondWrite
+                        )
+                }) {
                     break;
                 }
+            }
+            let (flag, c, _) = follow(&body.insns, at, info);
+            if let Some(flag) = flag
+                && !r.flags.iter().any(|x| x == flag)
+            {
+                r.flags.push(flag.into());
+            }
+            if let Some(c) = c {
+                r.flags.push("compare".into());
+                r.compared = Some(c);
             }
         }
         r
     }
+}
+
+/// `cmp`/`test` against an immediate: the constant at the compared operand's width.
+fn compared(i: &Instruction) -> Option<u64> {
+    if !matches!(i.mnemonic(), Mnemonic::Cmp | Mnemonic::Test) {
+        return None;
+    }
+    let n = (0..i.op_count()).find(|&n| {
+        matches!(
+            i.op_kind(n),
+            OpKind::Immediate8
+                | OpKind::Immediate16
+                | OpKind::Immediate32
+                | OpKind::Immediate8to32
+                | OpKind::Immediate8to64
+                | OpKind::Immediate32to64
+        )
+    })?;
+    let width = if i.op0_kind() == OpKind::Memory {
+        i.memory_size().size()
+    } else {
+        i.op0_register().size()
+    };
+    Some(mask(i.immediate(n), width))
+}
+
+/// `mov reg, [mem]`.
+fn is_load(i: &Instruction) -> bool {
+    i.mnemonic() == Mnemonic::Mov
+        && i.op_count() == 2
+        && i.op0_kind() == OpKind::Register
+        && i.op1_kind() == OpKind::Memory
+}
+
+/// Both access the same memory operand (the same `[rip+g]`, or the same registers and
+/// displacement).
+fn same_memory(a: &Instruction, b: &Instruction) -> bool {
+    let mem = |i: &Instruction| (0..i.op_count()).any(|n| i.op_kind(n) == OpKind::Memory);
+    if !mem(a) || !mem(b) {
+        return false;
+    }
+    if a.is_ip_rel_memory_operand() || b.is_ip_rel_memory_operand() {
+        return a.is_ip_rel_memory_operand()
+            && b.is_ip_rel_memory_operand()
+            && a.ip_rel_memory_address() == b.ip_rel_memory_address();
+    }
+    a.memory_base() == b.memory_base()
+        && a.memory_index() == b.memory_index()
+        && a.memory_index_scale() == b.memory_index_scale()
+        && a.memory_displacement64() == b.memory_displacement64()
+        && a.memory_segment() == b.memory_segment()
+}
+
+/// What happens to the value the load at `insns[at]` puts in a register, following it and its
+/// copies along straight-line code (over calls, which keep it in non-volatile registers):
+/// `null_checked` (tested against zero: `test r, r`, `and`/`or r, r`, `cmp r, 0`), `pointer`
+/// (dereferenced) or `call` (called through), whichever comes first; the constant it is
+/// compared with; and where it stopped.
+fn follow(
+    insns: &[Instruction],
+    at: usize,
+    info: &mut InstructionInfoFactory,
+) -> (Option<&'static str>, Option<u64>, usize) {
+    let mut holders = vec![insns[at].op0_register().full_register()];
+    let mut cmp = None;
+    for (k, next) in insns.iter().enumerate().skip(at + 1).take(24) {
+        let held = |n: u32| {
+            next.op_kind(n) == OpKind::Register
+                && holders.contains(&next.op_register(n).full_register())
+        };
+        let zero_test = (matches!(
+            next.mnemonic(),
+            Mnemonic::Test | Mnemonic::And | Mnemonic::Or
+        ) && next.op_count() == 2
+            && held(0)
+            && next.op1_kind() == OpKind::Register
+            && next.op0_register() == next.op1_register())
+            || (next.mnemonic() == Mnemonic::Cmp && held(0) && compared(next) == Some(0));
+        if zero_test {
+            return (Some("null_checked"), cmp, k);
+        }
+        let mem = (0..next.op_count()).any(|i| next.op_kind(i) == OpKind::Memory);
+        let addr = holders.contains(&next.memory_base().full_register())
+            || holders.contains(&next.memory_index().full_register());
+        if mem && addr && next.mnemonic() != Mnemonic::Lea {
+            return (Some("pointer"), cmp, k);
+        }
+        if matches!(
+            next.flow_control(),
+            FlowControl::IndirectCall | FlowControl::IndirectBranch
+        ) && held(0)
+        {
+            return (Some("call"), cmp, k);
+        }
+        if held(0)
+            && let Some(c) = compared(next)
+        {
+            cmp = Some(c);
+        }
+        // A 64-bit copy holds it too; any other write to a holder ends it there.
+        let copy = (next.mnemonic() == Mnemonic::Mov
+            && next.op_count() == 2
+            && next.op0_kind() == OpKind::Register
+            && next.op0_register().is_gpr64()
+            && held(1)
+            && next.op1_register().is_gpr64())
+        .then(|| next.op0_register());
+        match next.flow_control() {
+            FlowControl::Next => {}
+            FlowControl::Call => {
+                holders.retain(|r| {
+                    !matches!(
+                        r,
+                        Register::RAX
+                            | Register::RCX
+                            | Register::RDX
+                            | Register::R8
+                            | Register::R9
+                            | Register::R10
+                            | Register::R11
+                    )
+                });
+            }
+            _ => return (None, cmp, k),
+        }
+        let written: Vec<Register> = info
+            .info(next)
+            .used_registers()
+            .iter()
+            .filter(|u| {
+                matches!(
+                    u.access(),
+                    OpAccess::Write
+                        | OpAccess::CondWrite
+                        | OpAccess::ReadWrite
+                        | OpAccess::ReadCondWrite
+                )
+            })
+            .map(|u| u.register().full_register())
+            .collect();
+        holders.retain(|r| !written.contains(r));
+        if let Some(c) = copy {
+            holders.push(c);
+        }
+        if holders.is_empty() {
+            return (None, cmp, k);
+        }
+    }
+    (None, cmp, insns.len())
 }

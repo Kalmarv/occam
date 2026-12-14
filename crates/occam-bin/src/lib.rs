@@ -21,6 +21,7 @@ pub mod layout;
 pub mod msvc;
 pub mod overlay;
 pub mod pe;
+mod pointers;
 pub mod query;
 pub mod rtti;
 pub mod scan;

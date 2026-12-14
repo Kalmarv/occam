@@ -60,7 +60,8 @@ pub enum DumpCommand {
         #[arg(long)]
         lines: bool,
         /// A PE image mapped without the loader (manual mapping, `RtlAddFunctionTable`), as
-        /// `PATH@BASE` (repeatable): unwound with the file's `.pdata` and named like a module.
+        /// `PATH@BASE` (repeatable): unwound with the file's `.pdata` and unwind info (even if
+        /// the mapper wiped them in memory) and named like a module.
         #[arg(long, value_name = "PATH@BASE", value_parser = parse_extra_pe)]
         extra_pe: Vec<occam_dump::ExtraImage>,
         /// Emit full structured JSON.
@@ -78,6 +79,10 @@ pub enum DumpCommand {
         /// Additional symbol/binary search directories.
         #[arg(long)]
         sym_path: Vec<PathBuf>,
+        /// A PE image mapped without the loader, as `PATH@BASE` (repeatable): the crashing
+        /// stack is unwound through it with the file's `.pdata`, as in `dump stacks`.
+        #[arg(long, value_name = "PATH@BASE", value_parser = parse_extra_pe)]
+        extra_pe: Vec<occam_dump::ExtraImage>,
         /// Emit structured JSON report.
         #[arg(long)]
         json: bool,
@@ -227,6 +232,7 @@ pub fn run(cmd: DumpCommand, out: &mut impl Write) -> Result<()> {
             pid,
             dump,
             sym_path,
+            extra_pe,
             json,
             command,
         } => {
@@ -237,6 +243,7 @@ pub fn run(cmd: DumpCommand, out: &mut impl Write) -> Result<()> {
                 sym_paths: sym_path,
                 max_frames: 64,
                 with_lines: false,
+                extra: extra_pe,
             })?;
             if json {
                 writeln!(out, "{}", serde_json::to_string_pretty(&rep)?)?;

@@ -239,7 +239,27 @@ fn configure(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// A read transaction held while it lives (nothing, inside one already open): one snapshot
+/// and one lock for a run of queries, instead of one per statement.
+pub struct ReadSnapshot<'a>(Option<&'a Connection>);
+
+impl Drop for ReadSnapshot<'_> {
+    fn drop(&mut self) {
+        if let Some(c) = self.0 {
+            let _ = c.execute_batch("COMMIT");
+        }
+    }
+}
+
 impl BinDb {
+    pub fn read_snapshot(&self) -> Result<ReadSnapshot<'_>> {
+        if !self.conn.is_autocommit() {
+            return Ok(ReadSnapshot(None));
+        }
+        self.conn.execute_batch("BEGIN")?;
+        Ok(ReadSnapshot(Some(&self.conn)))
+    }
+
     /// Load the binary, then open its index, building it on first use.
     pub fn open(binary: impl AsRef<Path>, opts: &OpenOptions) -> Result<Self> {
         let pe = PeBinary::load_with(binary.as_ref(), &opts.load)?;

@@ -1066,6 +1066,7 @@ impl BinDb {
         max_visit: usize,
         eo: &EdgeOptions,
     ) -> Result<Option<Vec<GraphNode>>> {
+        let _snapshot = self.read_snapshot()?;
         let from = self.thunk_final(from);
         let to = self.thunk_final(to);
         let prev = self.reach_tree(from, max_depth, max_visit, eo, Some(to))?;
@@ -1151,6 +1152,7 @@ impl BinDb {
         max_visit: usize,
         stop: &HashSet<u32>,
     ) -> Result<Vec<Reach>> {
+        let _snapshot = self.read_snapshot()?;
         let from = self.thunk_final(from);
         let targets: Vec<u32> = targets.iter().map(|&t| self.thunk_final(t)).collect();
         let mut found: Vec<Option<(String, Vec<GraphNode>)>> = vec![None; targets.len()];
