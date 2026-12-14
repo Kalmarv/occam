@@ -8,7 +8,7 @@
 //! [`crate::pointers`]), so a field written through `&g` matches a read of `[g+8]`; the cut's
 //! overlapping writes form one object.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use anyhow::Result;
 use iced_x86::{
@@ -31,8 +31,6 @@ pub struct ImpactOptions {
     pub reach: Option<u32>,
     /// Functions never cut or walked into (shared helpers), unless given.
     pub stop: Vec<u32>,
-    /// Under `reach`, leave out functions called from more than this many functions.
-    pub max_callers: Option<usize>,
     /// Stop adding functions to the cut past this many.
     pub max_functions: usize,
 }
@@ -43,7 +41,6 @@ impl Default for ImpactOptions {
             exact: false,
             reach: None,
             stop: Vec::new(),
-            max_callers: None,
             max_functions: 20_000,
         }
     }
@@ -56,18 +53,20 @@ pub struct ImpactFunction {
     pub name: String,
     /// Named on the command line.
     pub given: bool,
+    /// Steps from the given functions.
+    pub depth: u32,
+    /// Shortest paths from the given functions to it (saturating).
+    pub paths: u64,
 }
 
-/// A function the cut would have taken but was kept out of it.
+/// A `stop` function the cut would have taken.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ImpactSkipped {
     pub rva: u32,
     pub va: u64,
     pub name: String,
-    /// `stop` (named with `--stop`) or `max_callers`.
-    pub why: String,
-    /// Functions calling it.
-    pub callers: usize,
+    /// See [`BinDb::references`].
+    pub references: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -122,6 +121,13 @@ pub struct ImpactGlobal {
     /// Reads outside the cut, the riskiest first (cut at `--reads`).
     pub reads: Vec<ImpactRead>,
     pub total_reads: usize,
+    /// The shallowest depth of the cut functions writing it.
+    pub depth: u32,
+    /// Shortest paths from the given functions to the cut functions writing it, summed.
+    pub paths: u64,
+    /// The fewest [`BinDb::references`] of a cut function writing it: high when only shared
+    /// helpers write it.
+    pub references: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -132,7 +138,7 @@ pub struct ImpactReport {
     pub mode: String,
     /// The cut stopped growing at `max_functions`.
     pub truncated: bool,
-    /// Functions kept out of the cut by `stop` or `max_callers`.
+    /// `stop` functions the cut reached and left out.
     pub skipped: Vec<ImpactSkipped>,
     /// Globals the cut leaves unset that code outside it reads, riskiest first.
     pub globals: Vec<ImpactGlobal>,
@@ -160,6 +166,39 @@ fn is_wait_name(n: &str) -> bool {
     ]
     .iter()
     .any(|w| l.contains(w))
+}
+
+/// How far past taking a function's address a store of it (or a setter call) is looked for.
+const STORE_AFTER: u32 = 64;
+/// The most globals a function may write and still count as a setter.
+const SETTER_WRITES: usize = 4;
+
+/// Each function's steps from `given` and its number of shortest paths, over `edges`.
+fn routes(given: &[u32], edges: &[(u32, u32)]) -> HashMap<u32, (u32, u64)> {
+    let mut out: HashMap<u32, Vec<u32>> = HashMap::new();
+    for &(f, t) in edges {
+        out.entry(f).or_default().push(t);
+    }
+    for v in out.values_mut() {
+        v.sort_unstable();
+        v.dedup();
+    }
+    let mut seen: HashMap<u32, (u32, u64)> = given.iter().map(|&g| (g, (0, 1))).collect();
+    let mut queue: VecDeque<u32> = given.iter().copied().collect();
+    while let Some(f) = queue.pop_front() {
+        let (d, p) = seen[&f];
+        for &t in out.get(&f).map(Vec::as_slice).unwrap_or_default() {
+            match seen.get_mut(&t) {
+                None => {
+                    seen.insert(t, (d + 1, p));
+                    queue.push_back(t);
+                }
+                Some((td, tp)) if *td == d + 1 => *tp = tp.saturating_add(p),
+                Some(_) => {}
+            }
+        }
+    }
+    seen
 }
 
 /// How risky a read is, for ordering.
@@ -199,6 +238,8 @@ struct CutAccess {
     func: u32,
     site: u32,
     via: Origin,
+    /// The cut function whose analysis found it.
+    owner: u32,
 }
 
 /// `base + off` as a global's RVA.
@@ -226,30 +267,16 @@ impl BinDb {
             }
         }
         let n_given = cut.len();
-        let mut callers = self.conn.prepare_cached(
-            "SELECT COUNT(DISTINCT from_func) FROM xrefs WHERE to_rva=?1 AND kind IN ('call','jmp') \
-             AND from_func IS NOT NULL",
-        )?;
-        // Functions kept out: why, and how many functions call them.
-        let mut skipped: HashMap<u32, (&str, usize)> = HashMap::new();
-        let mut keep_out = |f: u32| -> Result<bool> {
-            if skipped.contains_key(&f) {
-                return Ok(true);
+        // `stop` functions the growth ran into, and the edges it followed inside the cut.
+        let mut hit: BTreeSet<u32> = BTreeSet::new();
+        let mut keep_out = |f: u32| {
+            let stop = opts.stop.contains(&f);
+            if stop {
+                hit.insert(f);
             }
-            let why = if opts.stop.contains(&f) {
-                "stop"
-            } else if opts.reach.is_some() && opts.max_callers.is_some() {
-                "max_callers"
-            } else {
-                return Ok(false);
-            };
-            let n = callers.query_row([f], |r| r.get::<_, i64>(0))? as usize;
-            if why == "max_callers" && opts.max_callers.is_some_and(|m| n <= m) {
-                return Ok(false);
-            }
-            skipped.insert(f, (why, n));
-            Ok(true)
+            stop
         };
+        let mut edges: Vec<(u32, u32)> = Vec::new();
         let (mode, truncated) = match (opts.exact, opts.reach) {
             (true, _) => ("exact", false),
             (false, Some(depth)) => (
@@ -260,24 +287,36 @@ impl BinDb {
                     depth,
                     opts.max_functions,
                     &mut keep_out,
+                    &mut edges,
                 )?,
             ),
             (false, None) => (
                 "exclusive",
-                self.grow_exclusive(&mut cut, &mut in_cut, opts.max_functions, &mut keep_out)?,
+                self.grow_exclusive(
+                    &mut cut,
+                    &mut in_cut,
+                    opts.max_functions,
+                    &mut keep_out,
+                    &mut edges,
+                )?,
             ),
         };
-        let mut skipped: Vec<ImpactSkipped> = skipped
+        edges.retain(|(_, t)| in_cut.contains(t));
+        let routes = routes(&cut[..n_given], &edges);
+        let route = |f: u32| routes.get(&f).copied().unwrap_or((0, 1));
+        let mut skipped: Vec<ImpactSkipped> = hit
             .into_iter()
-            .map(|(f, (why, callers))| ImpactSkipped {
-                rva: f,
-                va: self.va(f),
-                name: self.func_label(f),
-                why: why.into(),
-                callers,
+            .map(|f| {
+                Ok(ImpactSkipped {
+                    rva: f,
+                    va: self.va(f),
+                    name: self.func_label(f),
+                    references: self.references(f)?,
+                })
             })
-            .collect();
-        skipped.sort_by_key(|s| (std::cmp::Reverse(s.callers), s.rva));
+            .collect::<Result<_>>()?;
+        skipped.sort_by_key(|s| (std::cmp::Reverse(s.references), s.rva));
+        let mut references: HashMap<u32, usize> = HashMap::new();
 
         // What the cut writes, directly or through pointers it computes or passes on, and the
         // global addresses it lets go.
@@ -294,6 +333,7 @@ impl BinDb {
                         func: u.func,
                         site: u.site,
                         via: u.via,
+                        owner: f,
                     });
                 }
             }
@@ -306,6 +346,7 @@ impl BinDb {
                         func: e.func,
                         site: e.site,
                         via: None,
+                        owner: f,
                     });
                 }
             }
@@ -355,6 +396,8 @@ impl BinDb {
                     va: self.va(f),
                     name: self.func_label(f),
                     given: i < n_given,
+                    depth: route(f).0,
+                    paths: route(f).1,
                 })
                 .collect(),
             mode: mode.into(),
@@ -535,6 +578,19 @@ impl BinDb {
                     }
                 })
                 .collect();
+            let owners: BTreeSet<u32> = accs.iter().map(|a| a.owner).collect();
+            let mut fewest = usize::MAX;
+            for &o in &owners {
+                let n = match references.get(&o) {
+                    Some(&n) => n,
+                    None => {
+                        let n = self.references(o)?;
+                        references.insert(o, n);
+                        n
+                    }
+                };
+                fewest = fewest.min(n);
+            }
             rep.globals.push(ImpactGlobal {
                 rva: s,
                 va: self.va(s),
@@ -549,6 +605,11 @@ impl BinDb {
                 only_cut_values,
                 reads,
                 total_reads,
+                depth: owners.iter().map(|&o| route(o).0).min().unwrap_or(0),
+                paths: owners
+                    .iter()
+                    .fold(0u64, |p, &o| p.saturating_add(route(o).1)),
+                references: fewest,
             });
         }
         rep.globals.sort_by_key(|g| {
@@ -562,15 +623,16 @@ impl BinDb {
     }
 
     /// Add everything the cut reaches to `depth` (calls, vtables it installs, function
-    /// addresses it takes), breadth-first, but not what `keep_out` refuses. Returns whether
-    /// `max` stopped it.
+    /// addresses it takes), breadth-first, but not what `keep_out` refuses, noting each edge
+    /// followed. Returns whether `max` stopped it.
     fn grow_reach(
         &self,
         cut: &mut Vec<u32>,
         in_cut: &mut HashSet<u32>,
         depth: u32,
         max: usize,
-        keep_out: &mut impl FnMut(u32) -> Result<bool>,
+        keep_out: &mut impl FnMut(u32) -> bool,
+        edges: &mut Vec<(u32, u32)>,
     ) -> Result<bool> {
         let eo = EdgeOptions {
             vtables: true,
@@ -584,9 +646,14 @@ impl BinDb {
                 continue;
             }
             for (t, _, _) in self.edges_out(f, false, &eo)? {
-                if in_cut.contains(&t) || self.function_at(t).is_none() || keep_out(t)? {
+                if in_cut.contains(&t) {
+                    edges.push((f, t));
                     continue;
                 }
+                if self.function_at(t).is_none() || keep_out(t) {
+                    continue;
+                }
+                edges.push((f, t));
                 if cut.len() >= max {
                     return Ok(true);
                 }
@@ -600,13 +667,15 @@ impl BinDb {
 
     /// Add every function whose callers are all in the cut and that nothing else references
     /// (no data pointer, address take or vtable slot), until nothing changes, but not what
-    /// `keep_out` refuses. Returns whether `max` stopped it.
+    /// `keep_out` refuses, noting the calls between cut functions. Returns whether `max`
+    /// stopped it.
     fn grow_exclusive(
         &self,
         cut: &mut Vec<u32>,
         in_cut: &mut HashSet<u32>,
         max: usize,
-        keep_out: &mut impl FnMut(u32) -> Result<bool>,
+        keep_out: &mut impl FnMut(u32) -> bool,
+        edges: &mut Vec<(u32, u32)>,
     ) -> Result<bool> {
         let mut callees = self.conn.prepare_cached(
             "SELECT DISTINCT to_rva FROM xrefs WHERE from_func=?1 AND kind IN ('call','jmp')",
@@ -624,6 +693,7 @@ impl BinDb {
                 let to: Vec<u32> = callees
                     .query_map([f], |r| r.get(0))?
                     .collect::<rusqlite::Result<_>>()?;
+                edges.extend(to.iter().map(|&t| (f, t)));
                 candidates.extend(to.into_iter().filter(|t| !in_cut.contains(t)));
             }
             next = cut.len();
@@ -631,7 +701,7 @@ impl BinDb {
             candidates.dedup();
             let mut added = false;
             for &c in &candidates {
-                if in_cut.contains(&c) || self.function_at(c).is_none() || keep_out(c)? {
+                if in_cut.contains(&c) || self.function_at(c).is_none() || keep_out(c) {
                     continue;
                 }
                 let rows: Vec<(Option<u32>, String)> = refs
@@ -656,6 +726,86 @@ impl BinDb {
                 return Ok(false);
             }
         }
+    }
+
+    /// How widely `f` is used: the functions calling it or taking its address, the data slots
+    /// holding it (vtables, function tables), and the functions reading or calling through
+    /// those slots or through globals code stores it into (right after taking its address,
+    /// or through a small setter called there).
+    pub fn references(&self, f: u32) -> Result<usize> {
+        let mut refs = self
+            .conn
+            .prepare_cached("SELECT from_rva, kind, from_func FROM xrefs WHERE to_rva=?1")?;
+        let rows: Vec<(u32, String, Option<u32>)> = refs
+            .query_map([f], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        // Functions as their RVA, data slots as `-1 - rva`.
+        let mut users: HashSet<i64> = HashSet::new();
+        let mut slots: BTreeSet<u32> = BTreeSet::new();
+        let mut takes: Vec<(u32, u32)> = Vec::new();
+        for (from, kind, func) in rows {
+            match (kind.as_str(), func) {
+                ("call" | "jmp", Some(c)) => {
+                    users.insert(c as i64);
+                }
+                ("lea" | "imm", Some(c)) => {
+                    users.insert(c as i64);
+                    takes.push((c, from));
+                }
+                ("ptr", _) => {
+                    users.insert(-1 - from as i64);
+                    slots.insert(from);
+                }
+                _ => {}
+            }
+        }
+        let mut writes = self.conn.prepare_cached(
+            "SELECT DISTINCT to_rva FROM xrefs WHERE from_func=?1 AND kind='write' \
+             AND from_rva BETWEEN ?2 AND ?3",
+        )?;
+        let mut calls = self.conn.prepare_cached(
+            "SELECT DISTINCT to_rva FROM xrefs WHERE from_func=?1 AND kind IN ('call','jmp') \
+             AND from_rva BETWEEN ?2 AND ?3",
+        )?;
+        let mut stored: BTreeSet<u32> = BTreeSet::new();
+        let mut checked: HashSet<u32> = HashSet::new();
+        for (c, site) in takes {
+            let after = site.saturating_add(STORE_AFTER);
+            let mut globals: Vec<u32> = writes
+                .query_map([c, site, after], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for setter in calls
+                .query_map([c, site, after], |r| r.get::<_, u32>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+            {
+                let w: Vec<u32> = writes
+                    .query_map([setter, 0, u32::MAX], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                if w.len() <= SETTER_WRITES {
+                    globals.extend(w);
+                }
+            }
+            for g in globals {
+                if writable(&self.pe, g)
+                    && !slots.contains(&g)
+                    && checked.insert(g)
+                    && self.global_targets(g)?.contains(&f)
+                {
+                    stored.insert(g);
+                }
+            }
+        }
+        slots.extend(stored);
+        let mut readers = self.conn.prepare_cached(
+            "SELECT DISTINCT from_func FROM xrefs WHERE to_rva=?1 \
+             AND kind IN ('read','icall','ijmp') AND from_func IS NOT NULL",
+        )?;
+        for g in slots {
+            for r in readers.query_map([g], |r| r.get::<_, u32>(0))? {
+                users.insert(r? as i64);
+            }
+        }
+        Ok(users.len())
     }
 
     /// The name a call instruction reaches (import, or function through thunks).

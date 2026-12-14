@@ -46,6 +46,18 @@ pub struct DbArgs {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+pub enum ImpactSort {
+    /// The riskiest read first.
+    Risk,
+    /// Written closest to the given functions first.
+    Depth,
+    /// Fewest paths to the writers first.
+    Paths,
+    /// Writers used least elsewhere first.
+    References,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
 pub enum LayoutArg {
     Auto,
     File,
@@ -699,16 +711,21 @@ pub enum BinCommand {
     /// The cut is the given functions plus the functions only they call; `--exact` keeps just
     /// the given ones, and `--reach N` adds everything they reach in N steps (calls, vtables
     /// they install, function addresses they take), shared or not. `--stop` keeps shared
-    /// helpers (timers, allocators, loggers) out of the cut and unwalked, and with `--reach`,
-    /// `--max-callers N` keeps out every function called from more than N functions.
+    /// helpers (timers, allocators, loggers) out of the cut and unwalked.
+    ///
+    /// Each global says how its cut writers were reached: the shallowest `depth`, the shortest
+    /// `paths` to them, and the fewest `references` one of them has (callers, address takes,
+    /// vtable and table slots, calls through globals holding it), high when only shared
+    /// helpers write it. `--sort depth|paths|references` lists the lowest first.
     ///
     /// Writes and reads are byte ranges, direct or through a pointer to the global (a `lea`,
     /// a copy, an added offset, an argument passed to a callee, a getter's return), so a field
     /// set through `&g` matches a read of `[g+8]`.
     ///
-    /// `--json` (`occam.bin.impact`): `cut[] {rva, va, name, given}`, `mode`, `truncated`,
-    /// `skipped[] {rva, va, name, why, callers}`, `globals[] {rva, va, name, size, initial, exclusive, writes[], only_cut_values[], reads[]
-    /// {rva, va, func_rva, at, field?, via?, insn, flags[], waits[], compared?}, total_reads}`,
+    /// `--json` (`occam.bin.impact`): `cut[] {rva, va, name, given, depth, paths}`, `mode`, `truncated`,
+    /// `skipped[] {rva, va, name, references}`, `globals[] {rva, va, name, size, initial, exclusive, writes[], only_cut_values[], reads[]
+    /// {rva, va, func_rva, at, field?, via?, insn, flags[], waits[], compared?}, total_reads,
+    /// depth, paths, references}`,
     /// `total_globals`, `shared` and `unread`.
     Impact {
         #[command(flatten)]
@@ -726,9 +743,9 @@ pub enum BinCommand {
         /// repeated): shared helpers.
         #[arg(long, value_delimiter = ',')]
         stop: Vec<String>,
-        /// With `--reach`, keep out functions called from more than this many functions.
-        #[arg(long, requires = "reach", value_name = "N")]
-        max_callers: Option<usize>,
+        /// Order globals by this, lowest first (ties keep the riskiest first).
+        #[arg(long, value_enum, default_value_t = ImpactSort::Risk)]
+        sort: ImpactSort,
         #[arg(long, default_value_t = 20_000)]
         max_functions: usize,
         /// Globals listed.
@@ -2233,7 +2250,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             exact,
             reach,
             stop,
-            max_callers,
+            sort,
             max_functions,
             limit,
             reads,
@@ -2257,10 +2274,15 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                         })
                         .collect::<Result<Vec<_>>>()?
                         .concat(),
-                    max_callers,
                     max_functions,
                 },
             )?;
+            match sort {
+                ImpactSort::Risk => {}
+                ImpactSort::Depth => r.globals.sort_by_key(|g| g.depth),
+                ImpactSort::Paths => r.globals.sort_by_key(|g| g.paths),
+                ImpactSort::References => r.globals.sort_by_key(|g| g.references),
+            }
             let total = r.globals.len();
             r.globals.truncate(limit);
             for g in &mut r.globals {
@@ -2315,7 +2337,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     .skipped
                     .iter()
                     .take(limit)
-                    .map(|s| format!("{} ({}, {} callers)", s.name, s.why, s.callers))
+                    .map(|s| format!("{} ({} references)", s.name, s.references))
                     .collect();
                 writeln!(
                     out,
@@ -2345,6 +2367,11 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 };
                 writeln!(out, "  0x{:<8x} {:<28} {init} | {why}", g.rva, g.name)?;
                 writeln!(out, "      by {}", g.writes.join(", "))?;
+                writeln!(
+                    out,
+                    "      writers at depth {}, {} path(s), fewest references {}",
+                    g.depth, g.paths, g.references
+                )?;
                 for rd in &g.reads {
                     let mut why = rd
                         .flags

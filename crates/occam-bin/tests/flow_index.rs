@@ -1083,37 +1083,28 @@ fn impact_lists_what_only_the_cut_sets() {
     assert_eq!(exact.cut.len(), 1);
     assert!(global(&exact, "OCCAM_FLOW_HELPER").is_none());
 
-    // A helper kept out, by name or by its callers, is neither cut nor reported as unset.
-    for opts in [
-        ImpactOptions {
-            stop: vec![helper],
-            ..Default::default()
-        },
-        ImpactOptions {
-            reach: Some(3),
-            stop: vec![helper],
-            ..Default::default()
-        },
-        ImpactOptions {
-            reach: Some(3),
-            max_callers: Some(0),
-            ..Default::default()
-        },
-    ] {
-        let r = db.impact(&[init], &opts).unwrap();
-        assert!(
-            r.cut.iter().all(|f| f.rva != helper),
-            "{opts:?}: {:?}",
-            r.cut
-        );
-        assert!(global(&r, "OCCAM_FLOW_HELPER").is_none(), "{opts:?}");
-        let s = r.skipped.iter().find(|s| s.rva == helper).unwrap();
-        let why = if opts.stop.is_empty() {
-            "max_callers"
-        } else {
-            "stop"
-        };
-        assert_eq!((s.why.as_str(), s.callers), (why, 1), "{opts:?}");
+    // Where the cut's writers sit: init itself, and the helper one call below it.
+    let g = global(&r, "OCCAM_FLOW_READY").unwrap();
+    assert_eq!((g.depth, g.paths), (0, 1), "{g:?}");
+    let g = global(&r, "OCCAM_FLOW_HELPER").unwrap();
+    assert_eq!((g.depth, g.paths, g.references), (1, 1, 1), "{g:?}");
+
+    // A `--stop` helper is neither cut nor reported as unset.
+    for reach in [None, Some(3)] {
+        let r = db
+            .impact(
+                &[init],
+                &ImpactOptions {
+                    reach,
+                    stop: vec![helper],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(r.cut.iter().all(|f| f.rva != helper), "{:?}", r.cut);
+        assert!(global(&r, "OCCAM_FLOW_HELPER").is_none());
+        let s = &r.skipped[0];
+        assert_eq!((s.rva, s.references), (helper, 1));
     }
 }
 
@@ -1195,6 +1186,17 @@ fn field_scan_finds_one_base_with_every_displacement() {
     // A limit below the total says so.
     let r = scan(vec![(0xc, Some(2)), (0x18, Some(8))], 0);
     assert_eq!((r.total, r.truncated, r.matches.len()), (1, true, 0));
+}
+
+#[test]
+fn references_count_uses_through_stored_function_pointers() {
+    let db = db();
+    // Each is taken by the installer and called through a global by the caller: one stored
+    // directly, one through a setter.
+    for name in ["occam_flow_gcb_target", "occam_flow_gcb_target2"] {
+        let f = db.resolve(name).unwrap();
+        assert_eq!(db.references(f).unwrap(), 2, "{name}");
+    }
 }
 
 #[test]
