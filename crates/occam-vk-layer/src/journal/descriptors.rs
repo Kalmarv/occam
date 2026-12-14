@@ -2,7 +2,7 @@
 //! No workload handles, addresses, descriptor tokens, or expected output are built in.
 use super::compute::Staging;
 use super::*;
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use occam_vk_descriptors::{self as sg, manifest::LayerManifest};
 use std::sync::Arc;
 
@@ -968,6 +968,8 @@ fn finish(p: &Pending, submission: u64) -> Result<()> {
     });
     let id = sg::record(store, &capture)?;
     store.event("descriptor-capture-identity",id as u64,&json!({"capture":id,"capture_id":p.config.identity,"manifest":p.config.hash,"through_sequence":submission,"entrypoint":"Vulkan loader layer","executable":std::env::current_exe().ok().map(|p|p.to_string_lossy().into_owned())}))?;
-    eprintln!("Occam normal-layer descriptor event {id}: checkpoint and consumed GPU descriptors captured");
+    eprintln!(
+        "Occam normal-layer descriptor event {id}: checkpoint and consumed GPU descriptors captured"
+    );
     Ok(())
 }

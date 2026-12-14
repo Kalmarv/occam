@@ -167,9 +167,10 @@ pub fn scan(pe: &PeBinary) -> Rtti {
                         chd_rva: rd(16),
                     };
                     if !rtti.types.contains_key(&col.td_rva)
-                        && let Some(t) = type_at(pe, col.td_rva, name_off) {
-                            rtti.types.insert(col.td_rva, t);
-                        }
+                        && let Some(t) = type_at(pe, col.td_rva, name_off)
+                    {
+                        rtti.types.insert(col.td_rva, t);
+                    }
                     if rtti.types.contains_key(&col.td_rva) {
                         rtti.cols.insert(rva, col);
                     }

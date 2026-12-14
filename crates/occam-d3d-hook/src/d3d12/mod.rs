@@ -479,7 +479,13 @@ impl Object {
             }
         });
     }
-    pub unsafe fn private_output(&self, hr: HRESULT, key: *const GUID, size: *const u32, data: *mut c_void) {
+    pub unsafe fn private_output(
+        &self,
+        hr: HRESULT,
+        key: *const GUID,
+        size: *const u32,
+        data: *mut c_void,
+    ) {
         if hr.is_err()
             || key.is_null()
             || size.is_null()

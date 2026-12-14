@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use iridia_analysis::flow::{At, Node, NodeId, Op, Supplied, Values};
 use iridia_ir::interface::{
-    D3dBinding, D3dClass, Interface, Label, ResourceId, ResourceKind, ScalarType, StorageTarget, SystemValue,
-    Varying,
+    D3dBinding, D3dClass, Interface, Label, ResourceId, ResourceKind, ScalarType, StorageTarget,
+    SystemValue, Varying,
 };
 use iridia_ir::{Program, Scalar};
 use occam_d3d_capture::{format, rdef};
@@ -67,11 +67,23 @@ enum Source {
         lane: u32,
     },
     /// A lane of an input no earlier program is followed into: a vertex attribute, a system value.
-    Input { stage: usize, input: usize, lane: u8 },
+    Input {
+        stage: usize,
+        input: usize,
+        lane: u8,
+    },
     /// A pixel input lane the vertex program does not write.
-    Unfed { stage: usize, input: usize, lane: u8 },
+    Unfed {
+        stage: usize,
+        input: usize,
+        lane: u8,
+    },
     /// A value the pipeline supplies that is not an input varying.
-    Supplied { stage: usize, value: Supplied, lane: u8 },
+    Supplied {
+        stage: usize,
+        value: Supplied,
+        lane: u8,
+    },
     /// A resource's size, levels or samples.
     Query {
         stage: usize,
@@ -94,7 +106,9 @@ struct Stage {
 impl Stage {
     fn read(c: &Capture, hash: &str, name: &'static str) -> Result<Stage, String> {
         let key: Option<String> = c
-            .row("SELECT blob FROM shaders WHERE hash = ?1", [hash], |r| r.get(0))
+            .row("SELECT blob FROM shaders WHERE hash = ?1", [hash], |r| {
+                r.get(0)
+            })
             .flatten();
         let key = key.ok_or_else(|| {
             format!(
@@ -203,8 +217,10 @@ impl Draw {
     fn word(&mut self, c: &Capture, stage: &str, b: D3dBinding, word: u32) -> Option<[u8; 4]> {
         let key = self.bound(stage, b)?.content.clone()?;
         let bytes = self.bytes.entry(key.clone()).or_insert_with(|| {
-            c.row("SELECT bytes FROM cb_data WHERE hash = ?1", [&key], |r| r.get(0))
-                .unwrap_or_default()
+            c.row("SELECT bytes FROM cb_data WHERE hash = ?1", [&key], |r| {
+                r.get(0)
+            })
+            .unwrap_or_default()
         });
         let at = word as usize * 4;
         bytes.get(at..at + 4).map(|w| [w[0], w[1], w[2], w[3]])
@@ -273,13 +289,16 @@ fn reach(stages: &[Stage], start: usize, roots: &[NodeId], how: How) -> BTreeMap
     let mut out: BTreeMap<Source, How> = BTreeMap::new();
     let mut best: HashMap<(usize, NodeId), How> = HashMap::new();
     let mut work: Vec<(usize, NodeId, How)> = Vec::new();
-    let push =
-        |best: &mut HashMap<(usize, NodeId), How>, work: &mut Vec<(usize, NodeId, How)>, s, id, how| {
-            if best.get(&(s, id)).is_none_or(|b| *b < how) {
-                best.insert((s, id), how);
-                work.push((s, id, how));
-            }
-        };
+    let push = |best: &mut HashMap<(usize, NodeId), How>,
+                work: &mut Vec<(usize, NodeId, How)>,
+                s,
+                id,
+                how| {
+        if best.get(&(s, id)).is_none_or(|b| *b < how) {
+            best.insert((s, id), how);
+            work.push((s, id, how));
+        }
+    };
     let found = |out: &mut BTreeMap<Source, How>, source: Source, how: How| {
         let e = out.entry(source).or_insert(how);
         *e = (*e).max(how);
@@ -481,7 +500,11 @@ fn ask(stage: &Stage, spec: &str) -> Result<Option<Ask>, String> {
         return Ok((stage.name == "ps").then_some(Ask::Discard));
     }
     let (name, lanes) = match spec.rsplit_once('.') {
-        Some((n, l)) if !l.is_empty() && l.chars().all(|ch| "xyzwrgba".contains(ch.to_ascii_lowercase())) => {
+        Some((n, l))
+            if !l.is_empty()
+                && l.chars()
+                    .all(|ch| "xyzwrgba".contains(ch.to_ascii_lowercase())) =>
+        {
             let lanes: Vec<u8> = l
                 .chars()
                 .map(|ch| "xyzw".find(ch).or_else(|| "rgba".find(ch)).unwrap_or(0) as u8)
@@ -502,56 +525,59 @@ fn ask(stage: &Stage, spec: &str) -> Result<Option<Ask>, String> {
             None => (0..v.value.width).map(|l| (i, l)).collect(),
         }
     };
-    let picked: Vec<(usize, u8)> = if let Some(r) =
-        lower.strip_prefix('o').and_then(|r| r.parse::<u32>().ok())
-    {
-        // A DXBC output register: its lanes are the register's, each varying in it has some of them.
-        let mut picked = Vec::new();
-        for (i, v) in outputs.iter().enumerate() {
-            let Some(d) = v.provenance.d3d.filter(|d| d.register == r) else {
-                continue;
-            };
-            let first = d.mask.trailing_zeros() as u8;
-            for l in 0..v.value.width {
-                if lanes.as_ref().is_none_or(|ls| ls.contains(&(first + l))) {
-                    picked.push((i, l));
+    let picked: Vec<(usize, u8)> =
+        if let Some(r) = lower.strip_prefix('o').and_then(|r| r.parse::<u32>().ok()) {
+            // A DXBC output register: its lanes are the register's, each varying in it has some of them.
+            let mut picked = Vec::new();
+            for (i, v) in outputs.iter().enumerate() {
+                let Some(d) = v.provenance.d3d.filter(|d| d.register == r) else {
+                    continue;
+                };
+                let first = d.mask.trailing_zeros() as u8;
+                for l in 0..v.value.width {
+                    if lanes.as_ref().is_none_or(|ls| ls.contains(&(first + l))) {
+                        picked.push((i, l));
+                    }
                 }
             }
-        }
-        picked
-    } else if lower == "depth" || lower == "odepth" {
-        outputs
-            .iter()
-            .enumerate()
-            .filter(|(_, v)| {
-                matches!(
-                    v.system,
-                    Some(SystemValue::Depth | SystemValue::DepthGreaterEqual | SystemValue::DepthLessEqual)
-                )
-            })
-            .flat_map(|(i, v)| every(i, v))
-            .collect()
-    } else if let Some(t) = lower.strip_prefix("rt").and_then(|t| t.parse::<u32>().ok()) {
-        outputs
-            .iter()
-            .enumerate()
-            .filter(|(_, v)| v.system == Some(SystemValue::Target(t)))
-            .flat_map(|(i, v)| every(i, v))
-            .collect()
-    } else {
-        let digits = name.len() - name.trim_end_matches(|ch: char| ch.is_ascii_digit()).len();
-        let (base, index) = name.split_at(name.len() - digits);
-        let wanted = Label {
-            name: base.to_string(),
-            index: index.parse().unwrap_or(0),
+            picked
+        } else if lower == "depth" || lower == "odepth" {
+            outputs
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| {
+                    matches!(
+                        v.system,
+                        Some(
+                            SystemValue::Depth
+                                | SystemValue::DepthGreaterEqual
+                                | SystemValue::DepthLessEqual
+                        )
+                    )
+                })
+                .flat_map(|(i, v)| every(i, v))
+                .collect()
+        } else if let Some(t) = lower.strip_prefix("rt").and_then(|t| t.parse::<u32>().ok()) {
+            outputs
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| v.system == Some(SystemValue::Target(t)))
+                .flat_map(|(i, v)| every(i, v))
+                .collect()
+        } else {
+            let digits = name.len() - name.trim_end_matches(|ch: char| ch.is_ascii_digit()).len();
+            let (base, index) = name.split_at(name.len() - digits);
+            let wanted = Label {
+                name: base.to_string(),
+                index: index.parse().unwrap_or(0),
+            };
+            outputs
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| same(&v.label, &wanted))
+                .flat_map(|(i, v)| every(i, v))
+                .collect()
         };
-        outputs
-            .iter()
-            .enumerate()
-            .filter(|(_, v)| same(&v.label, &wanted))
-            .flat_map(|(i, v)| every(i, v))
-            .collect()
-    };
     Ok((!picked.is_empty()).then_some(Ask::Lanes(picked)))
 }
 
@@ -724,10 +750,9 @@ fn show(c: &Capture, stages: &[Stage], draw: &mut Option<Draw>, source: &Source)
             let unfed = matches!(source, Source::Unfed { .. });
             let element = (st.name == "vs" && v.system.is_none())
                 .then(|| {
-                    draw.as_ref()?
-                        .layout
-                        .iter()
-                        .find(|e| e.index == v.label.index && e.semantic.eq_ignore_ascii_case(&v.label.name))
+                    draw.as_ref()?.layout.iter().find(|e| {
+                        e.index == v.label.index && e.semantic.eq_ignore_ascii_case(&v.label.name)
+                    })
                 })
                 .flatten();
             let mut suffix = match element {
@@ -844,7 +869,8 @@ fn traced(stages: &[Stage], s: usize, ask: &Ask) -> Vec<Traced> {
                     register,
                     unwritten: node.is_none(),
                     constant: node.and_then(|n| constant(st, o, n)),
-                    sources: node.map_or_else(BTreeMap::new, |n| reach(stages, s, &[n], How::Value)),
+                    sources: node
+                        .map_or_else(BTreeMap::new, |n| reach(stages, s, &[n], How::Value)),
                 }
             })
             .collect(),
@@ -904,7 +930,10 @@ fn print(
             "shaders": stages.iter().map(|s| json!({"stage":s.name,"hash":s.hash,"name":s.debug_name})).collect::<Vec<_>>(),
             "lanes": rows,
         });
-        out!("{}", serde_json::to_string(&head).map_err(|e| e.to_string())?);
+        out!(
+            "{}",
+            serde_json::to_string(&head).map_err(|e| e.to_string())?
+        );
         return Ok(());
     }
     // Lanes of one output made of the same sources the same ways are shown once, as `SV_Target0.xyz`.
@@ -937,7 +966,10 @@ fn print(
             constant: t.constant,
             sources: t.sources.clone(),
         };
-        let reg = t.register.as_ref().map_or(String::new(), |r| format!(" ({r})"));
+        let reg = t
+            .register
+            .as_ref()
+            .map_or(String::new(), |r| format!(" ({r})"));
         if t.unwritten {
             out!(
                 "{} {}{reg}: {}",
@@ -1006,7 +1038,10 @@ fn print(
 fn asks(stages: &[Stage], specs: &[String]) -> Result<Vec<(usize, Ask)>, String> {
     let last = stages.len() - 1;
     if specs.is_empty() {
-        return Ok(every(&stages[last]).into_iter().map(|a| (last, a)).collect());
+        return Ok(every(&stages[last])
+            .into_iter()
+            .map(|a| (last, a))
+            .collect());
     }
     let mut out = Vec::new();
     for spec in specs {
@@ -1021,7 +1056,12 @@ fn asks(stages: &[Stage], specs: &[String]) -> Result<Vec<(usize, Ask)>, String>
             let outputs: Vec<String> = stages
                 .iter()
                 .map(|s| {
-                    let names: Vec<String> = s.interface().outputs.iter().map(|v| label(&v.label)).collect();
+                    let names: Vec<String> = s
+                        .interface()
+                        .outputs
+                        .iter()
+                        .map(|v| label(&v.label))
+                        .collect();
                     format!("{}: {}", s.name, names.join(", "))
                 })
                 .collect();
@@ -1032,7 +1072,8 @@ fn asks(stages: &[Stage], specs: &[String]) -> Result<Vec<(usize, Ask)>, String>
                 .next()
                 .is_some_and(|n| n.eq_ignore_ascii_case("sv_position"));
             let later = stages.iter().any(|s| matches!(s.name, "ds" | "gs"));
-            let note = if position && !later && stages.iter().any(|s| matches!(s.name, "vs" | "hs")) {
+            let note = if position && !later && stages.iter().any(|s| matches!(s.name, "vs" | "hs"))
+            {
                 "; in a draw with hull and domain programs the domain (or a geometry) program writes SV_Position: \
                  `trace DRAW SV_Position` follows the draw's stages back to the vertex attributes"
             } else {
@@ -1087,7 +1128,13 @@ pub fn draw(c: &Capture, which: &str, specs: &[String], as_json: bool) -> Result
     // into the vertex program's. A program that cannot be read ends the chain there: the stages after it are traced.
     let mut stages = Vec::new();
     let mut notes = Vec::new();
-    let pipeline = [("vs", &vs), ("hs", &hs), ("ds", &ds), ("gs", &gs), ("ps", &ps)];
+    let pipeline = [
+        ("vs", &vs),
+        ("hs", &hs),
+        ("ds", &ds),
+        ("gs", &gs),
+        ("ps", &ps),
+    ];
     for (name, hash) in pipeline {
         let Some(hash) = hash else { continue };
         match Stage::read(c, hash, name) {
@@ -1112,7 +1159,10 @@ pub fn draw(c: &Capture, which: &str, specs: &[String], as_json: bool) -> Result
         return Err(format!("draw {n} has no program occam can trace"));
     }
     let wanted = asks(&stages, specs)?;
-    let lanes: Vec<Traced> = wanted.iter().flat_map(|(s, a)| traced(&stages, *s, a)).collect();
+    let lanes: Vec<Traced> = wanted
+        .iter()
+        .flat_map(|(s, a)| traced(&stages, *s, a))
+        .collect();
     let mut draw = Some(Draw::read(c, n, layout));
     if !as_json {
         let titles: Vec<String> = stages.iter().map(Stage::title).collect();
@@ -1157,7 +1207,10 @@ pub fn program(c: &Capture, hash: &str, specs: &[String], as_json: bool) -> Resu
     };
     let stages = vec![Stage::read(c, &h, name)?];
     let wanted = asks(&stages, specs)?;
-    let lanes: Vec<Traced> = wanted.iter().flat_map(|(s, a)| traced(&stages, *s, a)).collect();
+    let lanes: Vec<Traced> = wanted
+        .iter()
+        .flat_map(|(s, a)| traced(&stages, *s, a))
+        .collect();
     if !as_json {
         out!("{}", stages[0].title());
     }
@@ -1191,7 +1244,9 @@ O main(float4 pos : SV_Position, float2 uv : TEXCOORD0, float shade : TEXCOORD1)
 
     fn lanes(stages: &[Stage], spec: &str) -> Vec<Traced> {
         let asks = asks(stages, &[spec.to_string()]).unwrap();
-        asks.iter().flat_map(|(s, a)| traced(stages, *s, a)).collect()
+        asks.iter()
+            .flat_map(|(s, a)| traced(stages, *s, a))
+            .collect()
     }
 
     /// The vertex input a source is, by semantic and lane.

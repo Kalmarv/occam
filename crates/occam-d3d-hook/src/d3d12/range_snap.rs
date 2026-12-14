@@ -193,12 +193,16 @@ impl RangeSnapshotConfig {
                 // Multi-draw slice/list trace (e.g. list 369 with hundreds of draws): snapshot the full union at
                 // the first and last (target) traced draw to keep overhead tiny while capturing entry & target state.
                 if let Some(&first_draw) = raw_per_draw.keys().next() {
-                    cfg.targets.push(DrawTarget::DrawRange(first_draw, first_draw));
+                    cfg.targets
+                        .push(DrawTarget::DrawRange(first_draw, first_draw));
                 }
                 if let Some(&last_draw) = raw_per_draw.keys().next_back()
-                    && !cfg.targets.contains(&DrawTarget::DrawRange(last_draw, last_draw))
+                    && !cfg
+                        .targets
+                        .contains(&DrawTarget::DrawRange(last_draw, last_draw))
                 {
-                    cfg.targets.push(DrawTarget::DrawRange(last_draw, last_draw));
+                    cfg.targets
+                        .push(DrawTarget::DrawRange(last_draw, last_draw));
                 }
             }
         }
@@ -250,7 +254,9 @@ impl RangeSnapshotConfig {
                 {
                     return true;
                 }
-                DrawTarget::Marker(needle) if markers.iter().any(|m| m.contains(needle.as_str())) => {
+                DrawTarget::Marker(needle)
+                    if markers.iter().any(|m| m.contains(needle.as_str())) =>
+                {
                     return true;
                 }
                 _ => {}
@@ -296,7 +302,9 @@ pub fn parse_ranges_line(line: &str) -> ParsedRangesLine {
 /// Parses a single `<res>:<start>..<end>` / `<res>:<start>-<end>` / `<res>:<start>..=<end>` / `<res>:<start>+<len>`.
 pub fn parse_one_range(tok: &str) -> Result<(u64, u64, u64), String> {
     let Some((res_str, span)) = tok.split_once(':') else {
-        return Err(format!("snapshot-ranges {tok:?}: expected <res>:<start>..<end>"));
+        return Err(format!(
+            "snapshot-ranges {tok:?}: expected <res>:<start>..<end>"
+        ));
     };
     let res = res_str
         .trim()
@@ -306,7 +314,8 @@ pub fn parse_one_range(tok: &str) -> Result<(u64, u64, u64), String> {
     if res == 0 {
         return Err(format!("snapshot-ranges {tok:?}: resource id must be > 0"));
     }
-    let (start, end) = parse_byte_span(span).map_err(|e| format!("snapshot-ranges {tok:?}: {e}"))?;
+    let (start, end) =
+        parse_byte_span(span).map_err(|e| format!("snapshot-ranges {tok:?}: {e}"))?;
     if start >= end {
         return Err(format!(
             "snapshot-ranges {tok:?}: empty range {start:#x}..{end:#x}"
@@ -320,7 +329,8 @@ fn parse_num(s: &str) -> Result<u64, String> {
     if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
         u64::from_str_radix(hex, 16).map_err(|_| format!("invalid hex number {s:?}"))
     } else {
-        s.parse::<u64>().map_err(|_| format!("invalid number {s:?}"))
+        s.parse::<u64>()
+            .map_err(|_| format!("invalid number {s:?}"))
     }
 }
 
@@ -416,7 +426,9 @@ pub fn parse_traced_text(text: &str) -> ParsedTraced {
             let Some(end) = v["end"].as_u64().filter(|&e| e > start) else {
                 continue;
             };
-            let uncaptured = v["status"].as_str().is_none_or(|s| s.starts_with("uncaptured"));
+            let uncaptured = v["status"]
+                .as_str()
+                .is_none_or(|s| s.starts_with("uncaptured"));
             let draw = v["draw"].as_u64();
             out.entries.push((res, start, end, uncaptured, draw));
             continue;
@@ -439,7 +451,8 @@ pub fn parse_traced_text(text: &str) -> ParsedTraced {
         }
         out.targets.extend(targets);
         for e in errs {
-            out.errors.push(format!("snapshot-traced line {}: {e}", idx + 1));
+            out.errors
+                .push(format!("snapshot-traced line {}: {e}", idx + 1));
         }
     }
     out
@@ -454,9 +467,10 @@ fn parse_raw_load_text_line(line: &str) -> Option<(u64, u64, u64, bool, Option<u
         if status == "unmapped" {
             return None;
         }
-        let draw = cols
-            .iter()
-            .find_map(|c| c.strip_prefix("draw ").and_then(|n| n.trim().parse::<u64>().ok()));
+        let draw = cols.iter().find_map(|c| {
+            c.strip_prefix("draw ")
+                .and_then(|n| n.trim().parse::<u64>().ok())
+        });
         let res = cols
             .iter()
             .find_map(|c| c.strip_prefix('#').and_then(|n| n.parse::<u64>().ok()))
@@ -620,7 +634,10 @@ raw-load\tdraw 4306\tevent 31200\theap #72[7]\t#32\t0x71188000..0x71189000\ttile
             parsed.entries[1],
             (27, 0x1256_2000, 0x1256_3000, true, Some(4306))
         );
-        assert_eq!(parsed.entries[2], (32, 3086385152, 3086389248, true, Some(4306)));
+        assert_eq!(
+            parsed.entries[2],
+            (32, 3086385152, 3086389248, true, Some(4306))
+        );
     }
 
     #[test]
@@ -657,7 +674,10 @@ raw-load\tdraw 4306\tevent 31200\theap #72[7]\t#32\t0x71188000..0x71189000\ttile
         // > MAX_AUTO_TRACED_DRAWS unique draws -> auto targets first and last traced draws.
         assert_eq!(
             cfg.targets,
-            vec![DrawTarget::DrawRange(100, 100), DrawTarget::DrawRange(124, 124)]
+            vec![
+                DrawTarget::DrawRange(100, 100),
+                DrawTarget::DrawRange(124, 124)
+            ]
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

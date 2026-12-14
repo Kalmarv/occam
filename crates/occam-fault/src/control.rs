@@ -71,7 +71,10 @@ mod win {
     }
 
     fn to_wide(s: &str) -> Vec<u16> {
-        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+        OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
     }
 
     pub struct SharedWriter {
@@ -133,7 +136,9 @@ mod win {
                 (*self.ptr)
                     .arm_qpc
                     .store(occam_timeline::qpc_now(), Ordering::Relaxed);
-                (*self.ptr).state.store(LAYER_STATE_ARMED, Ordering::Release);
+                (*self.ptr)
+                    .state
+                    .store(LAYER_STATE_ARMED, Ordering::Release);
             }
         }
 

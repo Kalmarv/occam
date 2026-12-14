@@ -352,10 +352,7 @@ mod tests {
 
     #[test]
     fn roundtrip_all_four_shapes_views_and_bounded_paging() {
-        let dir = std::env::temp_dir().join(format!(
-            "occam_timeline_test_{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("occam_timeline_test_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let db_path = dir.join("test.sqlite");
 
@@ -438,13 +435,8 @@ mod tests {
             .unwrap();
             w.record_producer("pmu_nvml", ProducerStatus::Active, "NVML + DXGI", 5)
                 .unwrap();
-            w.record_producer(
-                "etw_mem",
-                ProducerStatus::Skipped,
-                "requires elevation",
-                0,
-            )
-            .unwrap();
+            w.record_producer("etw_mem", ProducerStatus::Skipped, "requires elevation", 0)
+                .unwrap();
             w.commit().unwrap();
         }
 
@@ -455,20 +447,32 @@ mod tests {
 
         // Paged query over unified timeline_events view (1 slice + 1 instant + 5 counters + 2 flows = 9 rows)
         let page1 = ro
-            .query_bounded("SELECT shape, producer, name, t_ms FROM timeline_events ORDER BY ts_qpc, id", 4, 0)
+            .query_bounded(
+                "SELECT shape, producer, name, t_ms FROM timeline_events ORDER BY ts_qpc, id",
+                4,
+                0,
+            )
             .expect("page1");
         assert_eq!(page1.returned, 4);
         assert!(page1.has_more);
         assert_eq!(page1.next_offset, Some(4));
 
         let page2 = ro
-            .query_bounded("SELECT shape, producer, name, t_ms FROM timeline_events ORDER BY ts_qpc, id", 4, 4)
+            .query_bounded(
+                "SELECT shape, producer, name, t_ms FROM timeline_events ORDER BY ts_qpc, id",
+                4,
+                4,
+            )
             .expect("page2");
         assert_eq!(page2.returned, 4);
         assert!(page2.has_more);
 
         let page3 = ro
-            .query_bounded("SELECT shape, producer, name, t_ms FROM timeline_events ORDER BY ts_qpc, id", 4, 8)
+            .query_bounded(
+                "SELECT shape, producer, name, t_ms FROM timeline_events ORDER BY ts_qpc, id",
+                4,
+                8,
+            )
             .expect("page3");
         assert_eq!(page3.returned, 1);
         assert!(!page3.has_more);
@@ -503,10 +507,8 @@ mod tests {
 
     #[test]
     fn links_vk_submit_slices_to_etw_gpu_busy_slices_and_populates_catalog() {
-        let dir = std::env::temp_dir().join(format!(
-            "occam_timeline_corr_test_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("occam_timeline_corr_test_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let db_path = dir.join("corr.sqlite");
         let freq = 10_000_000u64; // 10 MHz
@@ -583,8 +585,16 @@ mod tests {
 
         let schema = store.inspect_schema(&db_path).unwrap();
         let cat = schema.catalog.as_ref().expect("catalog populated");
-        assert!(cat.slices.iter().any(|r| r.producer == "vk_fault" && r.name == "vkQueueSubmit"));
-        assert!(cat.flows.iter().any(|r| r.producer == "correlator" && r.name == "submit_to_gpu:end"));
+        assert!(
+            cat.slices
+                .iter()
+                .any(|r| r.producer == "vk_fault" && r.name == "vkQueueSubmit")
+        );
+        assert!(
+            cat.flows
+                .iter()
+                .any(|r| r.producer == "correlator" && r.name == "submit_to_gpu:end")
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

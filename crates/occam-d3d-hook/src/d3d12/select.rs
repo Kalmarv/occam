@@ -233,8 +233,10 @@ fn lists_use_pso(lists: &[Arc<model::List>], target: u64) -> bool {
     walk_lists(lists, &mut |l| {
         l.initial_pso == target
             || l.commands.iter().any(|c| {
-                matches!(c.call, "SetPipelineState" | "SetPipelineState1" | "ClearState")
-                    && c.args[0].as_u64() == Some(target)
+                matches!(
+                    c.call,
+                    "SetPipelineState" | "SetPipelineState1" | "ClearState"
+                ) && c.args[0].as_u64() == Some(target)
             })
     })
 }
@@ -388,7 +390,10 @@ mod tests {
             diagnostic: None,
         });
         // UTF-16LE "xcl sky"
-        let utf16: Vec<u8> = "xcl sky\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let utf16: Vec<u8> = "xcl sky\0"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
         rec.record(model::Command {
             call: "SetMarker",
             args: json!([0, utf16]),

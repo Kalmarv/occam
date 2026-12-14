@@ -8,7 +8,9 @@ pub fn portable(windows: &std::path::Path) -> String {
     use std::collections::{BTreeMap, BTreeSet};
     use std::fmt::Write;
     use syn::{Fields, Item, Type};
-    let file = std::fs::read_to_string(windows.join("src/Windows/Win32/Graphics/Direct3D12/mod.rs")).unwrap();
+    let file =
+        std::fs::read_to_string(windows.join("src/Windows/Win32/Graphics/Direct3D12/mod.rs"))
+            .unwrap();
     let source = syn::parse_file(&file).unwrap();
     let structs: BTreeMap<_, _> = source
         .items
@@ -89,7 +91,11 @@ pub fn portable(windows: &std::path::Path) -> String {
         let s = structs
             .get(&name)
             .unwrap_or_else(|| panic!("portable type missing: {name}"));
-        writeln!(code, "impl Portable for {name} {{ fn portable(&self)->Value {{").unwrap();
+        writeln!(
+            code,
+            "impl Portable for {name} {{ fn portable(&self)->Value {{"
+        )
+        .unwrap();
         match &s.fields {
             Fields::Unnamed(f) if f.unnamed.len() == 1 => code.push_str("json!(self.0)\n"),
             Fields::Named(fields) => {
@@ -178,8 +184,12 @@ pub fn before(c: &Class, e: &Entry) -> String {
         "OMSetBlendFactor" => "[slice(a0,4),float_bits(a0,4)]",
         "OMSetStencilRef" | "SetViewInstanceMask" => "[a0]",
         "OMSetDepthBounds" => "[a0,a1,f32_bits(a0),f32_bits(a1)]",
-        "SetDescriptorHeaps" => "[slice(a1,a0 as usize).iter().map(|p|id(*p)).collect::<Vec<_>>() ]",
-        "SetGraphicsRootDescriptorTable" | "SetComputeRootDescriptorTable" => "[a0,descriptor(a1.ptr,true)]",
+        "SetDescriptorHeaps" => {
+            "[slice(a1,a0 as usize).iter().map(|p|id(*p)).collect::<Vec<_>>() ]"
+        }
+        "SetGraphicsRootDescriptorTable" | "SetComputeRootDescriptorTable" => {
+            "[a0,descriptor(a1.ptr,true)]"
+        }
         "SetGraphicsRoot32BitConstant" | "SetComputeRoot32BitConstant" => "[a0,a1,a2]",
         "SetGraphicsRoot32BitConstants" | "SetComputeRoot32BitConstants" => {
             "[a0,slice(a2.cast::<u32>(),a1 as usize),a3]"
@@ -200,7 +210,9 @@ pub fn before(c: &Class, e: &Entry) -> String {
         "ClearRenderTargetView" => {
             "[descriptor(a0.ptr as u64,false),slice(a1,4),rects(a3,a2),float_bits(a1,4)]"
         }
-        "ClearDepthStencilView" => "[descriptor(a0.ptr as u64,false),a1.0,a2,a3,rects(a5,a4),f32_bits(a2)]",
+        "ClearDepthStencilView" => {
+            "[descriptor(a0.ptr as u64,false),a1.0,a2,a3,rects(a5,a4),f32_bits(a2)]"
+        }
         "ClearUnorderedAccessViewUint" => {
             "[descriptor(a0.ptr,true),descriptor(a1.ptr as u64,false),id(a2),slice(a3,4),rects(a5,a4)]"
         }
@@ -225,8 +237,12 @@ pub fn before(c: &Class, e: &Entry) -> String {
         }
         "BeginRenderPass" => "[render_pass_targets(a1,a0),render_pass_depth(a2),a3.0]",
         "InitializeMetaCommand" | "ExecuteMetaCommand" => "[id(a0),slice(a1.cast::<u8>(),a2)]",
-        "BuildRaytracingAccelerationStructure" => "[acceleration_structure_build(a0),postbuild_info(a2,a1)]",
-        "EmitRaytracingAccelerationStructurePostbuildInfo" => "[postbuild_info(a0,1),addresses(a2,a1)]",
+        "BuildRaytracingAccelerationStructure" => {
+            "[acceleration_structure_build(a0),postbuild_info(a2,a1)]"
+        }
+        "EmitRaytracingAccelerationStructurePostbuildInfo" => {
+            "[postbuild_info(a0,1),addresses(a2,a1)]"
+        }
         "CopyRaytracingAccelerationStructure" => "[address(a0),address(a1),a2.0]",
         "DispatchRays" => "[dispatch_rays(a0)]",
         "RSSetShadingRate" => "[a0.0,slice(a1,2).iter().map(|c|c.0).collect::<Vec<_>>()]",
@@ -249,8 +265,12 @@ pub fn before(c: &Class, e: &Entry) -> String {
 pub fn after(c: &Class, e: &Entry) -> String {
     let n = e.name.as_str();
     let pso = match (c.module, n) {
-        ("d12_device", "CreateGraphicsPipelineState") => Some(("graphics", "a0", "a2", "self.data.id")),
-        ("d12_device", "CreateComputePipelineState") => Some(("compute", "a0", "a2", "self.data.id")),
+        ("d12_device", "CreateGraphicsPipelineState") => {
+            Some(("graphics", "a0", "a2", "self.data.id"))
+        }
+        ("d12_device", "CreateComputePipelineState") => {
+            Some(("compute", "a0", "a2", "self.data.id"))
+        }
         ("d12_device", "CreatePipelineState") => Some(("stream", "a0", "a2", "self.data.id")),
         ("d12_library", "LoadGraphicsPipeline") => Some((
             "graphics",
@@ -278,15 +298,21 @@ pub fn after(c: &Class, e: &Entry) -> String {
         );
     }
     let code = match (c.module, n) {
-        ("d12_resource", "Map") => "if result.is_ok() {crate::d3d12::journal::mapped(self.data.id,a0,a2);}",
+        ("d12_resource", "Map") => {
+            "if result.is_ok() {crate::d3d12::journal::mapped(self.data.id,a0,a2);}"
+        }
         ("d12_device", "CreateShaderResourceView") => "crate::d3d12::descriptors::srv(a0,a1,a2);",
-        ("d12_device", "CreateUnorderedAccessView") => "crate::d3d12::descriptors::uav(a0,a1,a2,a3);",
+        ("d12_device", "CreateUnorderedAccessView") => {
+            "crate::d3d12::descriptors::uav(a0,a1,a2,a3);"
+        }
         ("d12_device", "CreateRenderTargetView") => "crate::d3d12::descriptors::rtv(a0,a1,a2);",
         ("d12_device", "CreateDepthStencilView") => "crate::d3d12::descriptors::dsv(a0,a1,a2);",
         ("d12_device", "CreateConstantBufferView") => "crate::d3d12::descriptors::cb(a0,a1);",
         ("d12_device", "CreateSampler") => "crate::d3d12::descriptors::sampler(a0,a1);",
         ("d12_device", "CopyDescriptors") => "crate::d3d12::descriptors::copy(a0,a1,a2,a3,a4,a5);",
-        ("d12_device", "CopyDescriptorsSimple") => "crate::d3d12::descriptors::copy_simple(a0,a1,a2);",
+        ("d12_device", "CopyDescriptorsSimple") => {
+            "crate::d3d12::descriptors::copy_simple(a0,a1,a2);"
+        }
 
         ("d12_device", "CreateRootSignature") => {
             "if result.is_ok() { crate::d3d12::pipelines::root_signature(self.data.id,a4,a1,a2,a0); }"
@@ -303,7 +329,9 @@ pub fn after(c: &Class, e: &Entry) -> String {
         ("d12_properties", "GetShaderIdentifier") => {
             "crate::d3d12::pipelines::identifier(self.data.id,a0,result);"
         }
-        ("d12_pso", "GetCachedBlob") => "if result.is_ok() { crate::d3d12::shaders::cached_blob(a0); }",
+        ("d12_pso", "GetCachedBlob") => {
+            "if result.is_ok() { crate::d3d12::shaders::cached_blob(a0); }"
+        }
         ("d12_library", "Serialize") => {
             "crate::log::log!(\"D3D12 Serialize: library={} capacity={}\",self.data.id,a1);"
         }
@@ -331,7 +359,9 @@ pub fn after(c: &Class, e: &Entry) -> String {
             "if result.is_ok() { crate::d3d12::values::created_heap(self.data.id,a3); }"
         }
         ("d12_queue", "Signal" | "Wait") => {
-            return format!("crate::d3d12::journal::sync(&self.data,*queue_order,\"{n}\",a0,a1,result);\n");
+            return format!(
+                "crate::d3d12::journal::sync(&self.data,*queue_order,\"{n}\",a0,a1,result);\n"
+            );
         }
         ("d12_device", "CreateCommandList") => {
             "if result.is_ok() { crate::d3d12::journal::created_list(self.data.id,a5,a1.0,a2,a3,false); }"

@@ -211,7 +211,11 @@ pub fn run(args: ProbeArgs) -> Result<(), String> {
     } else {
         None
     };
-    let etw_rep = args.etl.as_deref().map(|p| parse_etl(p, live_pid)).transpose()?;
+    let etw_rep = args
+        .etl
+        .as_deref()
+        .map(|p| parse_etl(p, live_pid))
+        .transpose()?;
 
     let mut results = if let Some(pid) = live_pid {
         probe_capture(
@@ -221,7 +225,12 @@ pub fn run(args: ProbeArgs) -> Result<(), String> {
             Some(move |va: u64, len: usize| read_process_bytes(pid, va, len)),
         )?
     } else {
-        probe_capture::<fn(u64, usize) -> Result<Vec<u8>, String>>(&args.capture, &query, &alias_map, None)?
+        probe_capture::<fn(u64, usize) -> Result<Vec<u8>, String>>(
+            &args.capture,
+            &query,
+            &alias_map,
+            None,
+        )?
     };
 
     // Optional live Win32 page-residency lookup for CPU alias VAs.
@@ -245,12 +254,14 @@ pub fn run(args: ProbeArgs) -> Result<(), String> {
                 };
             }
             if !label_map.is_empty() {
-                r.gpu_label_owner = Some(label_map.owner_of(gva).unwrap_or("<unlabeled>").to_string());
+                r.gpu_label_owner =
+                    Some(label_map.owner_of(gva).unwrap_or("<unlabeled>").to_string());
             }
         }
         if let Some(cva) = r.cpu_alias_va {
             if !label_map.is_empty() {
-                r.cpu_label_owner = Some(label_map.owner_of(cva).unwrap_or("<unlabeled>").to_string());
+                r.cpu_label_owner =
+                    Some(label_map.owner_of(cva).unwrap_or("<unlabeled>").to_string());
             }
             if let Some(ref snap) = win32_snap
                 && let Some(reg) = snap
@@ -273,7 +284,8 @@ pub fn run(args: ProbeArgs) -> Result<(), String> {
     }
 
     if args.json {
-        let s = serde_json::to_string_pretty(&results).map_err(|e| format!("serialize probe: {e}"))?;
+        let s =
+            serde_json::to_string_pretty(&results).map_err(|e| format!("serialize probe: {e}"))?;
         out!("{s}");
     } else {
         out!("{}", format_probe_text(&results, args.summary_only));
@@ -298,12 +310,16 @@ pub fn format_probe_text(results: &[DispatchProbeResult], summary_only: bool) ->
             .map(|id| format!("#{id}"))
             .unwrap_or_else(|| "none".into());
         let view_range_s = match (v.byte_offset, v.byte_length) {
-            (Some(off), Some(len)) => format!("[{off:#x}, {:#x}) ({len} B)", off.saturating_add(len)),
+            (Some(off), Some(len)) => {
+                format!("[{off:#x}, {:#x}) ({len} B)", off.saturating_add(len))
+            }
             (Some(off), None) => format!("[{off:#x}, ?)"),
             _ => "-".into(),
         };
         let inspected_range_s = match (v.inspected_byte_offset, v.inspected_byte_length) {
-            (Some(off), Some(len)) => format!("[{off:#x}, {:#x}) ({len} B)", off.saturating_add(len)),
+            (Some(off), Some(len)) => {
+                format!("[{off:#x}, {:#x}) ({len} B)", off.saturating_add(len))
+            }
             _ => view_range_s.clone(),
         };
         let writer_at = match (lw.event, lw.submission) {
@@ -356,7 +372,9 @@ pub fn format_probe_text(results: &[DispatchProbeResult], summary_only: bool) ->
             v.kind.as_deref().unwrap_or("-"),
             v.slot.map(|s| s.to_string()).unwrap_or_else(|| "-".into()),
             v.space.map(|s| s.to_string()).unwrap_or_else(|| "-".into()),
-            v.parameter.map(|s| s.to_string()).unwrap_or_else(|| "-".into()),
+            v.parameter
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| "-".into()),
             v.heap,
             v.heap_slot,
             v.descriptor_version,
@@ -366,14 +384,20 @@ pub fn format_probe_text(results: &[DispatchProbeResult], summary_only: bool) ->
             out,
             "     Byte Range       : res={} gpu_va={} inspected={} view={} buf_width={} stride={} fmt={}",
             res_s,
-            v.gpu_va.map(|a| format!("{a:#x}")).unwrap_or_else(|| "-".into()),
+            v.gpu_va
+                .map(|a| format!("{a:#x}"))
+                .unwrap_or_else(|| "-".into()),
             inspected_range_s,
             view_range_s,
             v.resource_width
                 .map(|w| format!("{w} B"))
                 .unwrap_or_else(|| "-".into()),
-            v.stride.map(|s| format!("{s} B")).unwrap_or_else(|| "-".into()),
-            v.format.map(|f| f.to_string()).unwrap_or_else(|| "-".into()),
+            v.stride
+                .map(|s| format!("{s} B"))
+                .unwrap_or_else(|| "-".into()),
+            v.format
+                .map(|f| f.to_string())
+                .unwrap_or_else(|| "-".into()),
         );
         if let Some(ref why) = v.binding_reason {
             let _ = writeln!(out, "     Binding Note     : {why}");
@@ -402,8 +426,12 @@ pub fn format_probe_text(results: &[DispatchProbeResult], summary_only: bool) ->
             out,
             "  2. Last Writer      : kind={} event={} sub={} call={} | {}",
             lw.kind,
-            lw.event.map(|e| e.to_string()).unwrap_or_else(|| "-".into()),
-            lw.submission.map(|s| s.to_string()).unwrap_or_else(|| "-".into()),
+            lw.event
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "-".into()),
+            lw.submission
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| "-".into()),
             lw.call.as_deref().unwrap_or("-"),
             lw.detail,
         );
@@ -437,8 +465,14 @@ pub fn format_probe_text(results: &[DispatchProbeResult], summary_only: bool) ->
         );
         let _ = writeln!(out, "  Descriptors ({}):", r.dispatch.descriptors.len());
         for d in r.dispatch.descriptors.iter().take(16) {
-            let d_res = d.resource.map(|x| format!("#{x}")).unwrap_or_else(|| "-".into());
-            let d_va = d.address.map(|x| format!("{x:#x}")).unwrap_or_else(|| "-".into());
+            let d_res = d
+                .resource
+                .map(|x| format!("#{x}"))
+                .unwrap_or_else(|| "-".into());
+            let d_va = d
+                .address
+                .map(|x| format!("{x:#x}"))
+                .unwrap_or_else(|| "-".into());
             let d_sz = d.size.map(|x| x.to_string()).unwrap_or_else(|| "-".into());
             let flg = d.flag.as_deref().unwrap_or("-");
             let _ = writeln!(

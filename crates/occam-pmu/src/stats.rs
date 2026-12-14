@@ -133,10 +133,7 @@ impl IdleGapStats {
         }
 
         let idle_bubble_count = bubble_durations.len();
-        let longest_idle_bubble_ms = bubble_durations
-            .iter()
-            .copied()
-            .fold(0.0f64, f64::max);
+        let longest_idle_bubble_ms = bubble_durations.iter().copied().fold(0.0f64, f64::max);
         let mean_idle_bubble_ms = if idle_bubble_count > 0 {
             bubble_durations.iter().sum::<f64>() / idle_bubble_count as f64
         } else {

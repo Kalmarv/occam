@@ -36,7 +36,10 @@ pub fn draws(c: &Capture, f: &Filter) -> Result<(), String> {
     };
     for (col, v) in [("vs", &f.vs), ("ps", &f.ps), ("cs", &f.cs)] {
         if let Some(v) = v {
-            wh.push(format!("d.{col} LIKE {} || '%'", param(Value::Text(v.clone()))));
+            wh.push(format!(
+                "d.{col} LIKE {} || '%'",
+                param(Value::Text(v.clone()))
+            ));
         }
     }
     if let Some(v) = &f.shader {
@@ -98,7 +101,14 @@ pub fn draws(c: &Capture, f: &Filter) -> Result<(), String> {
             r.get(3)?,
             r.get(4)?,
             r.get(5)?,
-            [r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?],
+            [
+                r.get(6)?,
+                r.get(7)?,
+                r.get(8)?,
+                r.get(9)?,
+                r.get(10)?,
+                r.get(11)?,
+            ],
         ))
     });
     // Each program's debug name, read once per program.
@@ -179,9 +189,11 @@ pub fn shader_of(c: &Capture, draw: i64, stage: &str) -> Option<String> {
     if !SHADER_COLUMNS.contains(&stage) {
         return None;
     }
-    c.row(&format!("SELECT {stage} FROM draws WHERE n = ?1"), [draw], |r| {
-        r.get(0)
-    })
+    c.row(
+        &format!("SELECT {stage} FROM draws WHERE n = ?1"),
+        [draw],
+        |r| r.get(0),
+    )
     .flatten()
 }
 
@@ -203,7 +215,8 @@ pub fn find(
     for (key, bytes) in &data {
         for (i, &w) in bytes.as_chunks::<4>().0.iter().enumerate() {
             let matched = if int {
-                f64::from(i32::from_le_bytes(w)) == target || f64::from(u32::from_le_bytes(w)) == target
+                f64::from(i32::from_le_bytes(w)) == target
+                    || f64::from(u32::from_le_bytes(w)) == target
             } else {
                 let v = f64::from(f32::from_le_bytes(w));
                 (v - target).abs() <= tolerance * target.abs().max(1.0)
@@ -246,7 +259,14 @@ pub fn find(
                 // no variable of the program's reflection covers the word (padding, or no reflection)
                 let name = named.unwrap_or_else(|| "-".into());
                 found
-                    .entry((stage.clone(), slot as u32, space as u32, shader.clone(), o, name))
+                    .entry((
+                        stage.clone(),
+                        slot as u32,
+                        space as u32,
+                        shader.clone(),
+                        o,
+                        name,
+                    ))
                     .or_default()
                     .push(draw);
             }
@@ -423,7 +443,10 @@ fn readback(c: &Capture, passes: &[Pass], i: usize, gaps: &[String]) -> Option<S
     let why = if gaps.is_empty() {
         String::new()
     } else {
-        format!(" ({}; the capture does not say which passes)", gaps.join("; "))
+        format!(
+            " ({}; the capture does not say which passes)",
+            gaps.join("; ")
+        )
     };
     Some(match next {
         Some((draw, pass))
@@ -432,7 +455,9 @@ fn readback(c: &Capture, passes: &[Pass], i: usize, gaps: &[String]) -> Option<S
                 .filter(|q| q.n > p.n && q.n <= pass)
                 .all(|q| q.targets == p.targets) =>
         {
-            format!("read back with pass {pass}, after draw {draw}: the same targets go on to there")
+            format!(
+                "read back with pass {pass}, after draw {draw}: the same targets go on to there"
+            )
         }
         Some((draw, pass)) => {
             format!(

@@ -12,16 +12,21 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 use windows::Wdk::Graphics::Direct3D::{
-    D3DKMT_CLOSEADAPTER, D3DKMT_OPENADAPTERFROMLUID, D3DKMT_QUERYADAPTERINFO, D3DKMT_UMDFILENAMEINFO,
-    KMTQAITYPE_UMDRIVERNAME, KMTUMDVERSION_DX11, KMTUMDVERSION_DX12,
+    D3DKMT_CLOSEADAPTER, D3DKMT_OPENADAPTERFROMLUID, D3DKMT_QUERYADAPTERINFO,
+    D3DKMT_UMDFILENAMEINFO, KMTQAITYPE_UMDRIVERNAME, KMTUMDVERSION_DX11, KMTUMDVERSION_DX12,
 };
 use windows::Win32::Foundation::{FreeLibrary, HMODULE, LUID, NTSTATUS};
-use windows::Win32::Graphics::Dxgi::{DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter, IDXGIAdapter1, IDXGIDevice};
+use windows::Win32::Graphics::Dxgi::{
+    DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter, IDXGIAdapter1, IDXGIDevice,
+};
 use windows::Win32::System::LibraryLoader::{
     FindResourceW, GetModuleFileNameW, GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_AS_DATAFILE,
-    LOAD_LIBRARY_AS_IMAGE_RESOURCE, LoadLibraryExW, LoadLibraryW, LoadResource, LockResource, SizeofResource,
+    LOAD_LIBRARY_AS_IMAGE_RESOURCE, LoadLibraryExW, LoadLibraryW, LoadResource, LockResource,
+    SizeofResource,
 };
-use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW};
+use windows::Win32::System::Registry::{
+    HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+};
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::core::{HSTRING, Interface, PCSTR, PCWSTR};
 
@@ -189,10 +194,17 @@ impl Environment {
 
     /// Every part not learned, by its path (`adapter.umd.version`), and why.
     pub fn gaps(&self) -> Vec<(String, String)> {
-        let mut out: Vec<(String, String)> =
-            self.missing.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let mut out: Vec<(String, String)> = self
+            .missing
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         let mut add = |part: &str, missing: &Missing| {
-            out.extend(missing.iter().map(|(k, v)| (format!("{part}.{k}"), v.clone())));
+            out.extend(
+                missing
+                    .iter()
+                    .map(|(k, v)| (format!("{part}.{k}"), v.clone())),
+            );
         };
         if let Some(a) = &self.adapter {
             add("adapter", &a.missing);
@@ -255,7 +267,10 @@ impl Environment {
                 (None, Some(h)) => format!("sha256 {}", &h[..h.len().min(12)]),
                 (None, None) => "of an unknown build".into(),
             };
-            folders.entry(folder).or_default().push(format!("{name} {build}"));
+            folders
+                .entry(folder)
+                .or_default()
+                .push(format!("{name} {build}"));
         }
         for (folder, names) in folders {
             s += &format!(", through {} from {folder}", names.join(", "));
@@ -270,21 +285,25 @@ impl Runtime {
             .core
             .as_ref()
             .and_then(|c| c.version.clone())
-            .unwrap_or_else(
-                || match self.missing.get("core").or(self.missing.get("core.version")) {
+            .unwrap_or_else(|| {
+                match self
+                    .missing
+                    .get("core")
+                    .or(self.missing.get("core.version"))
+                {
                     Some(why) => format!("of an unknown version ({why})"),
                     None => "of an unknown version".into(),
-                },
-            );
+                }
+            });
         let folder = self
             .core
             .as_ref()
             .and_then(|c| Path::new(&c.path).parent().map(Path::to_path_buf));
         if self.agility {
             format!("D3D12Core {version} (Agility SDK)")
-        } else if let Some(folder) = folder
-            .filter(|f| !f.ends_with("System32") && !f.ends_with("system32") && !f.ends_with("SYSTEM32"))
-        {
+        } else if let Some(folder) = folder.filter(|f| {
+            !f.ends_with("System32") && !f.ends_with("system32") && !f.ends_with("SYSTEM32")
+        }) {
             format!("D3D12Core {version} (from {})", folder.display())
         } else {
             format!("D3D12Core {version} (system)")
@@ -368,7 +387,8 @@ fn umd(luid: LUID, api: Api) -> Result<Found, String> {
     type Open = unsafe extern "system" fn(*mut D3DKMT_OPENADAPTERFROMLUID) -> NTSTATUS;
     type Query = unsafe extern "system" fn(*const D3DKMT_QUERYADAPTERINFO) -> NTSTATUS;
     type Close = unsafe extern "system" fn(*const D3DKMT_CLOSEADAPTER) -> NTSTATUS;
-    let gdi = unsafe { LoadLibraryW(&HSTRING::from("gdi32.dll")) }.map_err(|e| format!("gdi32.dll: {e}"))?;
+    let gdi = unsafe { LoadLibraryW(&HSTRING::from("gdi32.dll")) }
+        .map_err(|e| format!("gdi32.dll: {e}"))?;
     let thunk = |name: &'static [u8]| {
         unsafe { GetProcAddress(gdi, PCSTR(name.as_ptr())) }.ok_or_else(|| {
             format!(
@@ -386,7 +406,10 @@ fn umd(luid: LUID, api: Api) -> Result<Found, String> {
     };
     let status = unsafe { open_adapter(&mut open) };
     if status.is_err() {
-        return Err(format!("D3DKMTOpenAdapterFromLuid: NTSTATUS {:#010x}", status.0));
+        return Err(format!(
+            "D3DKMTOpenAdapterFromLuid: NTSTATUS {:#010x}",
+            status.0
+        ));
     }
     let mut info = D3DKMT_UMDFILENAMEINFO {
         Version: match api {
@@ -422,8 +445,8 @@ fn umd(luid: LUID, api: Api) -> Result<Found, String> {
 
 /// A module loaded in this process, by name.
 fn loaded(name: &str) -> Result<Found, String> {
-    let handle =
-        unsafe { GetModuleHandleW(&HSTRING::from(name)) }.map_err(|_| format!("{name} is not loaded"))?;
+    let handle = unsafe { GetModuleHandleW(&HSTRING::from(name)) }
+        .map_err(|_| format!("{name} is not loaded"))?;
     let mut buf = vec![0u16; 1024];
     let n = unsafe { GetModuleFileNameW(Some(handle), &mut buf) } as usize;
     if n == 0 {
@@ -454,8 +477,8 @@ pub fn version(path: &Path) -> Result<Option<String>, String> {
             return Ok(None);
         }
         let len = unsafe { SizeofResource(Some(module), r) } as usize;
-        let data =
-            unsafe { LoadResource(Some(module), r) }.map_err(|e| format!("its version resource: {e}"))?;
+        let data = unsafe { LoadResource(Some(module), r) }
+            .map_err(|e| format!("its version resource: {e}"))?;
         let p = unsafe { LockResource(data) };
         if p.is_null() {
             return Err("its version resource could not be locked".into());
@@ -600,7 +623,11 @@ pub fn exe() -> Result<Exe, String> {
         Ok(Exe {
             path: path.display().to_string(),
             bytes,
-            sha256: hasher.finalize().iter().map(|b| format!("{b:02x}")).collect(),
+            sha256: hasher
+                .finalize()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect(),
             version: version.ok().flatten(),
             missing,
         })
@@ -682,7 +709,9 @@ fn layer(name: &str, system: &str) -> Option<Layer> {
 /// # Safety
 /// `module` is a module this process loaded (not as data), and stays loaded while this reads it.
 pub unsafe fn forwards(module: HMODULE) -> BTreeSet<String> {
-    use windows::Win32::System::Diagnostics::Debug::{IMAGE_DIRECTORY_ENTRY_EXPORT, IMAGE_NT_HEADERS64};
+    use windows::Win32::System::Diagnostics::Debug::{
+        IMAGE_DIRECTORY_ENTRY_EXPORT, IMAGE_NT_HEADERS64,
+    };
     use windows::Win32::System::SystemServices::{IMAGE_DOS_HEADER, IMAGE_EXPORT_DIRECTORY};
     let base = module.0 as *const u8;
     // SAFETY: a loaded module's image is mapped from its base, its headers and export directory as the loader read
@@ -742,7 +771,8 @@ pub fn d3d12_runtime() -> Runtime {
         folder.is_some_and(|f| f != system)
     });
     let exe = unsafe { GetModuleHandleW(PCWSTR::null()) }.ok();
-    let export = |name: &'static [u8]| exe.and_then(|m| unsafe { GetProcAddress(m, PCSTR(name.as_ptr())) });
+    let export =
+        |name: &'static [u8]| exe.and_then(|m| unsafe { GetProcAddress(m, PCSTR(name.as_ptr())) });
     let sdk_version = export(b"D3D12SDKVersion\0").map(|p| unsafe { *(p as *const u32) });
     let sdk_path = export(b"D3D12SDKPath\0").and_then(|p| {
         let p = unsafe { *(p as *const *const u8) };
@@ -781,7 +811,8 @@ mod tests {
     fn older_and_partial_environments_read() {
         assert_eq!(Environment::parse("{}"), Some(Environment::default()));
         let e =
-            Environment::parse(r#"{"adapter":{"description":"WARP","software":true},"later":1}"#).unwrap();
+            Environment::parse(r#"{"adapter":{"description":"WARP","software":true},"later":1}"#)
+                .unwrap();
         assert_eq!(e.adapter.as_ref().unwrap().description, "WARP");
         assert_eq!(e.adapter_line(), "WARP (0000:0000), driver not recorded");
         assert_eq!(Environment::default().line(), "an adapter not recorded");
@@ -789,7 +820,8 @@ mod tests {
 
     #[test]
     fn what_a_probe_could_not_learn_is_said() {
-        let mut e = Environment::probe(Err("IDXGIAdapter1::GetDesc1: no".into()), Api::D3d12, false);
+        let mut e =
+            Environment::probe(Err("IDXGIAdapter1::GetDesc1: no".into()), Api::D3d12, false);
         assert_eq!(
             e.adapter_line(),
             "an adapter not recorded (IDXGIAdapter1::GetDesc1: no)"
@@ -797,12 +829,20 @@ mod tests {
         assert!(e.line().contains(", Windows 10.0."), "{}", e.line());
         e.adapter = Some(Adapter {
             description: "X".into(),
-            missing: [("driver".to_string(), "CheckInterfaceSupport: no".to_string())].into(),
+            missing: [(
+                "driver".to_string(),
+                "CheckInterfaceSupport: no".to_string(),
+            )]
+            .into(),
             ..Default::default()
         });
         e.missing.clear();
         e.d3d12 = Some(Runtime {
-            missing: [("core".to_string(), "D3D12Core.dll is not loaded".to_string())].into(),
+            missing: [(
+                "core".to_string(),
+                "D3D12Core.dll is not loaded".to_string(),
+            )]
+            .into(),
             ..Default::default()
         });
         assert_eq!(
@@ -868,15 +908,21 @@ mod tests {
 
     #[test]
     fn warp_is_described_in_full() {
-        use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, IDXGIFactory4};
-        let factory: IDXGIFactory4 = unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)) }.unwrap();
+        use windows::Win32::Graphics::Dxgi::{
+            CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, IDXGIFactory4,
+        };
+        let factory: IDXGIFactory4 =
+            unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)) }.unwrap();
         let warp: IDXGIAdapter = unsafe { factory.EnumWarpAdapter() }.unwrap();
         let a = adapter(&warp, Api::D3d12).unwrap();
         assert!(a.software && a.vendor == 0x1414, "{a:?}");
         assert!(a.driver.is_some(), "{a:?}");
         // The Basic Render Driver names no user-mode driver, and no device loaded WARP here: both said.
         if a.umd.is_none() {
-            assert!(a.missing["umd"].contains("d3d10warp.dll is not loaded"), "{a:?}");
+            assert!(
+                a.missing["umd"].contains("d3d10warp.dll is not loaded"),
+                "{a:?}"
+            );
         }
     }
 

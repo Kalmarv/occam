@@ -44,7 +44,11 @@ pub fn captures(dir: &Path, blobs: Option<&Path>) -> Result<(), String> {
                     counts["draws"],
                     c.count("SELECT count(*) FROM cb_data", []),
                     mib(counts["content_bytes"].as_u64().unwrap_or(0)),
-                    if c.meta("presented").is_some() { "yes" } else { "-" },
+                    if c.meta("presented").is_some() {
+                        "yes"
+                    } else {
+                        "-"
+                    },
                 );
             }
             Err(e) => out!("{name}\t{e}"),
@@ -71,11 +75,13 @@ fn environment(c: &Capture) {
         },
     };
     // A file's version: none, when the file has no version resource.
-    let version =
-        |value: Option<&str>, missing: &Missing, part: &str| match (value, missing.contains_key(part)) {
-            (None, false) => "(no version resource)".to_string(),
-            _ => or(value, missing, part),
-        };
+    let version = |value: Option<&str>, missing: &Missing, part: &str| match (
+        value,
+        missing.contains_key(part),
+    ) {
+        (None, false) => "(no version resource)".to_string(),
+        _ => or(value, missing, part),
+    };
     match &e.adapter {
         Some(a) => {
             out!(
@@ -157,10 +163,12 @@ fn verifications(c: &Capture) {
         if let Some(limit) = flags["limit"].as_i64() {
             given += &format!(" --limit {limit}");
         }
-        let on = environment.and_then(|e| Environment::parse(&e)).map_or_else(
-            || "before it made a device".into(),
-            |e| format!("on {}", e.line()),
-        );
+        let on = environment
+            .and_then(|e| Environment::parse(&e))
+            .map_or_else(
+                || "before it made a device".into(),
+                |e| format!("on {}", e.line()),
+            );
         out!("    {time} UTC, occam d3d {occam}{given}, {on}: {result}");
     }
 }
@@ -264,7 +272,10 @@ pub fn info(c: &Capture) -> Result<(), String> {
         mib(n("content_bytes")),
         sources.join(", ")
     );
-    let uploads = c.count("SELECT count(*) FROM resources WHERE upload IS NOT NULL", []);
+    let uploads = c.count(
+        "SELECT count(*) FROM resources WHERE upload IS NOT NULL",
+        [],
+    );
     let stored = c.count("SELECT count(*) FROM resources WHERE upload_stored = 1", []);
     out!(
         "uploads: {uploads} live resources were created with data or updated whole ({stored} stored, {} hash only); \
@@ -437,9 +448,9 @@ pub fn info(c: &Capture) -> Result<(), String> {
                     mib(m.len()),
                     memory["held_ms"]
                 ),
-                Err(_) if std::path::Path::new(&format!("{path}.part")).is_file() => missing.push(format!(
-                    "memory: {path} is still being written, or its writer died"
-                )),
+                Err(_) if std::path::Path::new(&format!("{path}.part")).is_file() => missing.push(
+                    format!("memory: {path} is still being written, or its writer died"),
+                ),
                 Err(_) => missing.push(format!("memory: {path} is gone")),
             }
         }

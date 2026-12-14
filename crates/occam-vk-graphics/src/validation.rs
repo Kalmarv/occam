@@ -1,7 +1,7 @@
 use anyhow::Result;
 use ash::vk;
 use std::{
-    ffi::{c_void, CStr},
+    ffi::{CStr, c_void},
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -19,12 +19,13 @@ unsafe extern "system" fn callback(
     if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::ERROR) {
         (*user.cast::<AtomicBool>()).store(true, Ordering::Relaxed);
         if let Some(data) = data.as_ref()
-            && !data.p_message.is_null() {
-                eprintln!(
-                    "Occam Vulkan validation: {}",
-                    CStr::from_ptr(data.p_message).to_string_lossy()
-                );
-            }
+            && !data.p_message.is_null()
+        {
+            eprintln!(
+                "Occam Vulkan validation: {}",
+                CStr::from_ptr(data.p_message).to_string_lossy()
+            );
+        }
     }
     vk::FALSE
 }

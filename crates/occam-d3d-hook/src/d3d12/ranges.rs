@@ -40,7 +40,11 @@ impl Ranges {
         for (_, ids) in self.segments.range_mut(start..end) {
             ids.remove(&id);
         }
-        let points: Vec<_> = self.segments.range(start..=end).map(|(&at, _)| at).collect();
+        let points: Vec<_> = self
+            .segments
+            .range(start..=end)
+            .map(|(&at, _)| at)
+            .collect();
         for at in points {
             let same = self.segments.range(..at).next_back().map_or_else(
                 || self.segments[&at].is_empty(),

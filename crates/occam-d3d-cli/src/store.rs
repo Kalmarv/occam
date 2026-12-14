@@ -65,7 +65,9 @@ pub fn merge(folder: &Path, into: &Path) -> Result<(), String> {
         let db = Connection::open_with_flags(capture, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| format!("{}: {e}", capture.display()))?;
         let named: String = db
-            .query_row("SELECT value FROM meta WHERE key = 'blobs'", [], |r| r.get(0))
+            .query_row("SELECT value FROM meta WHERE key = 'blobs'", [], |r| {
+                r.get(0)
+            })
             .map_err(|e| format!("{}: the blob store it uses: {e}", capture.display()))?;
         sources
             .entry(absolute(Path::new(&named))?)
@@ -121,7 +123,8 @@ pub fn merge(folder: &Path, into: &Path) -> Result<(), String> {
         }
         let old = Blobs::new(source);
         old.close().map_err(|e| e.to_string())?;
-        std::fs::remove_dir_all(source).map_err(|e| format!("deleting {}: {e}", source.display()))?;
+        std::fs::remove_dir_all(source)
+            .map_err(|e| format!("deleting {}: {e}", source.display()))?;
         out!("{} deleted", source.display());
     }
     Ok(())

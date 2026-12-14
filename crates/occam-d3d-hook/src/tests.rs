@@ -3,10 +3,12 @@
 use super::*;
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::D3D11_SDK_VERSION;
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_MODE_DESC, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_MODE_DESC, DXGI_SAMPLE_DESC,
+};
 use windows::Win32::Graphics::Dxgi::{
-    DXGI_SWAP_CHAIN_DESC, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIFactory, IDXGIFactory1, IDXGIFactory2,
-    IDXGIFactory3, IDXGIFactory4, IDXGIFactory5, IDXGIFactory7, IDXGIObject,
+    DXGI_SWAP_CHAIN_DESC, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIFactory, IDXGIFactory1,
+    IDXGIFactory2, IDXGIFactory3, IDXGIFactory4, IDXGIFactory5, IDXGIFactory7, IDXGIObject,
 };
 
 const JUNK: *mut c_void = 0xdead_beef_usize as *mut c_void;
@@ -105,10 +107,12 @@ fn device(create: CreateDeviceFn, driver: D3D_DRIVER_TYPE, want: [bool; 2]) -> (
 
 #[test]
 fn device_creation_hands_back_what_the_runtime_does() {
-    let system_create = unsafe { export::<CreateDeviceFn>(system().d3d11, c"D3D11CreateDevice") }.unwrap();
-    let system_and_swapchain =
-        unsafe { export::<CreateDeviceAndSwapChainFn>(system().d3d11, c"D3D11CreateDeviceAndSwapChain") }
-            .unwrap();
+    let system_create =
+        unsafe { export::<CreateDeviceFn>(system().d3d11, c"D3D11CreateDevice") }.unwrap();
+    let system_and_swapchain = unsafe {
+        export::<CreateDeviceAndSwapChainFn>(system().d3d11, c"D3D11CreateDeviceAndSwapChain")
+    }
+    .unwrap();
     for driver in [D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP] {
         for want in [[true, true], [true, false], [false, true], [false, false]] {
             assert_eq!(
@@ -125,7 +129,10 @@ fn device_creation_hands_back_what_the_runtime_does() {
                 Format: DXGI_FORMAT_R8G8B8A8_UNORM,
                 ..Default::default()
             },
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
             BufferCount: 1,
             Windowed: true.into(),
@@ -165,11 +172,17 @@ fn answers(entry: u8, system: bool, iid: &GUID) -> Option<Vec<bool>> {
             (0, false) => CreateDXGIFactory(iid, &mut factory),
             (1, false) => CreateDXGIFactory1(iid, &mut factory),
             (_, false) => CreateDXGIFactory2(0, iid, &mut factory),
-            (0, true) => export::<CreateFactoryFn>(dxgi, c"CreateDXGIFactory").unwrap()(iid, &mut factory),
-            (1, true) => export::<CreateFactoryFn>(dxgi, c"CreateDXGIFactory1").unwrap()(iid, &mut factory),
-            (_, true) => {
-                export::<CreateFactory2Fn>(dxgi, c"CreateDXGIFactory2").unwrap()(0, iid, &mut factory)
+            (0, true) => {
+                export::<CreateFactoryFn>(dxgi, c"CreateDXGIFactory").unwrap()(iid, &mut factory)
             }
+            (1, true) => {
+                export::<CreateFactoryFn>(dxgi, c"CreateDXGIFactory1").unwrap()(iid, &mut factory)
+            }
+            (_, true) => export::<CreateFactory2Fn>(dxgi, c"CreateDXGIFactory2").unwrap()(
+                0,
+                iid,
+                &mut factory,
+            ),
         }
     };
     if hr.is_err() {
@@ -306,7 +319,8 @@ fn family(create: CreateDeviceFn) -> (Vec<u32>, *const c_void) {
 /// occam's factory.
 #[test]
 fn a_device_family_is_the_runtimes() {
-    let system_create = unsafe { export::<CreateDeviceFn>(system().d3d11, c"D3D11CreateDevice") }.unwrap();
+    let system_create =
+        unsafe { export::<CreateDeviceFn>(system().d3d11, c"D3D11CreateDevice") }.unwrap();
     let (native, _) = family(system_create);
     let (ours, table) = family(D3D11CreateDevice);
     assert_eq!(ours, native, "through occam, against the runtime alone");
@@ -327,7 +341,9 @@ fn first_output(
 )> {
     use windows::Win32::Graphics::Dxgi::IDXGIFactory1;
     let mut raw = core::ptr::null_mut();
-    unsafe { create(&IDXGIFactory1::IID, &mut raw) }.ok().unwrap();
+    unsafe { create(&IDXGIFactory1::IID, &mut raw) }
+        .ok()
+        .unwrap();
     let factory = unsafe { IDXGIFactory1::from_raw(raw) };
     let adapter = unsafe { factory.EnumAdapters(0) }.unwrap();
     let output = unsafe { adapter.EnumOutputs(0) }.ok()?;
@@ -344,8 +360,13 @@ fn an_output_gives_back_its_own_adapter() {
         return;
     };
     let parent: IDXGIAdapter = unsafe { output.GetParent() }.unwrap();
-    assert_eq!(parent.as_raw(), ours.as_raw(), "occam's output, occam's adapter");
-    let system_create = unsafe { export::<CreateFactoryFn>(system().dxgi, c"CreateDXGIFactory1") }.unwrap();
+    assert_eq!(
+        parent.as_raw(),
+        ours.as_raw(),
+        "occam's output, occam's adapter"
+    );
+    let system_create =
+        unsafe { export::<CreateFactoryFn>(system().dxgi, c"CreateDXGIFactory1") }.unwrap();
     let (theirs, output) = first_output(system_create).unwrap();
     assert_eq!(
         unsafe { *(output.as_raw() as *const *const c_void) },
@@ -400,13 +421,17 @@ fn deferred_counts(create: CreateDeviceFn) -> Vec<u32> {
         let immediate = device.GetImmediateContext().unwrap();
         seen.push(count(device.as_raw()));
         let mut deferred = None;
-        device.CreateDeferredContext(0, Some(&mut deferred)).unwrap();
+        device
+            .CreateDeferredContext(0, Some(&mut deferred))
+            .unwrap();
         let deferred = deferred.unwrap();
         seen.push(count(device.as_raw()));
         deferred.PSSetConstantBuffers(0, Some(&[buffer.clone()]));
         let (mut kept, mut cleared) = (None, None);
         deferred.FinishCommandList(true, Some(&mut kept)).unwrap();
-        deferred.FinishCommandList(false, Some(&mut cleared)).unwrap();
+        deferred
+            .FinishCommandList(false, Some(&mut cleared))
+            .unwrap();
         seen.push(count(device.as_raw()));
         immediate.ExecuteCommandList(kept.as_ref(), true);
         immediate.ExecuteCommandList(kept.as_ref(), false);
@@ -435,6 +460,10 @@ fn deferred_counts(create: CreateDeviceFn) -> Vec<u32> {
 /// Through occam, deferred contexts and their command lists leave the device the counts the runtime's do.
 #[test]
 fn deferred_contexts_count_as_the_runtimes() {
-    let system_create = unsafe { export::<CreateDeviceFn>(system().d3d11, c"D3D11CreateDevice") }.unwrap();
-    assert_eq!(deferred_counts(D3D11CreateDevice), deferred_counts(system_create));
+    let system_create =
+        unsafe { export::<CreateDeviceFn>(system().d3d11, c"D3D11CreateDevice") }.unwrap();
+    assert_eq!(
+        deferred_counts(D3D11CreateDevice),
+        deferred_counts(system_create)
+    );
 }

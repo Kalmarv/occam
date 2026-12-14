@@ -85,7 +85,13 @@ fn keyed(c: &Capture) -> Vec<(String, i64)> {
 }
 
 /// What differs between draw `a` of `ca` and draw `b` of `cb`, a line each, keyed by what it is about.
-fn differences(ca: &Capture, a: i64, cb: &Capture, b: i64, ra: &mut Reflection) -> Vec<(String, String)> {
+fn differences(
+    ca: &Capture,
+    a: i64,
+    cb: &Capture,
+    b: i64,
+    ra: &mut Reflection,
+) -> Vec<(String, String)> {
     let mut out = Vec::new();
     // Constant buffers, register by register.
     type Cbs = BTreeMap<(String, i64), (Option<Vec<u8>>, i64)>;
@@ -102,7 +108,10 @@ fn differences(ca: &Capture, a: i64, cb: &Capture, b: i64, ra: &mut Reflection) 
     let (xa, xb) = (cbs(ca, a), cbs(cb, b));
     for (k, (bytes_a, space)) in &xa {
         let Some((bytes_b, _)) = xb.get(k) else {
-            out.push((format!("{} b{}", k.0, k.1), "bound only in the first".into()));
+            out.push((
+                format!("{} b{}", k.0, k.1),
+                "bound only in the first".into(),
+            ));
             continue;
         };
         let (Some(p), Some(q)) = (bytes_a, bytes_b) else {
@@ -126,9 +135,13 @@ fn differences(ca: &Capture, a: i64, cb: &Capture, b: i64, ra: &mut Reflection) 
                 continue;
             }
             let at = i as u32 * 4;
-            let name = refl
-                .and_then(|r| r.name_at(at))
-                .unwrap_or_else(|| format!("c{}.{}", at / 16, ["x", "y", "z", "w"][(at % 16 / 4) as usize]));
+            let name = refl.and_then(|r| r.name_at(at)).unwrap_or_else(|| {
+                format!(
+                    "c{}.{}",
+                    at / 16,
+                    ["x", "y", "z", "w"][(at % 16 / 4) as usize]
+                )
+            });
             out.push((
                 format!("{} b{} {name}", k.0, k.1),
                 format!(
@@ -188,7 +201,9 @@ fn differences(ca: &Capture, a: i64, cb: &Capture, b: i64, ra: &mut Reflection) 
     for kind in kinds {
         let (x, y) = (sa.get(kind), sb.get(kind));
         if x != y {
-            let text = |j: Option<&String>| j.map_or("default".into(), |j| states::describe(kind, Some(j)));
+            let text = |j: Option<&String>| {
+                j.map_or("default".into(), |j| states::describe(kind, Some(j)))
+            };
             out.push((kind.clone(), format!("{} -> {}", text(x), text(y))));
         }
     }
@@ -249,7 +264,11 @@ pub fn diff(ca: &Capture, cb: &Capture, draws: bool, limit: usize) -> Result<(),
         if draws {
             out!(
                 "draw {a} -> {b}: {}",
-                identity(ca, a).split(' ').take(3).collect::<Vec<_>>().join(" ")
+                identity(ca, a)
+                    .split(' ')
+                    .take(3)
+                    .collect::<Vec<_>>()
+                    .join(" ")
             );
             for (what, how) in d.iter().take(limit) {
                 out!("    {what}: {how}");
@@ -283,7 +302,11 @@ pub fn diff(ca: &Capture, cb: &Capture, draws: bool, limit: usize) -> Result<(),
         for n in ns.iter().take(limit) {
             out!(
                 "  draw {n}: {}",
-                identity(c, *n).split(' ').take(4).collect::<Vec<_>>().join(" ")
+                identity(c, *n)
+                    .split(' ')
+                    .take(4)
+                    .collect::<Vec<_>>()
+                    .join(" ")
             );
         }
         if ns.len() > limit {

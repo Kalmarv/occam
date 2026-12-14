@@ -240,7 +240,10 @@ pub fn run_pmu(opts: &RunPmuOptions) -> Result<PmuReport> {
     };
 
     let pmu = match pmu_thread {
-        Some(h) => Some(h.join().map_err(|_| anyhow::anyhow!("PMU thread panicked"))?),
+        Some(h) => Some(
+            h.join()
+                .map_err(|_| anyhow::anyhow!("PMU thread panicked"))?,
+        ),
         None => pre_failed_pmu,
     };
     let nvml = nvml_thread
@@ -273,8 +276,13 @@ pub fn run_pmu(opts: &RunPmuOptions) -> Result<PmuReport> {
     let pmu_metrics = pmu.as_ref().map(|p| &p.metrics).unwrap_or(&empty_map);
     let pmu_derived = pmu.as_ref().map(|p| &p.derived);
     let pmu_idle_gaps = pmu.as_ref().and_then(|p| p.idle_gaps.as_ref());
-    let verdict =
-        classify_bottleneck_with_context(pmu_metrics, pmu_derived, pmu_idle_gaps, nvml.as_ref(), None);
+    let verdict = classify_bottleneck_with_context(
+        pmu_metrics,
+        pmu_derived,
+        pmu_idle_gaps,
+        nvml.as_ref(),
+        None,
+    );
 
     Ok(PmuReport {
         backend_requested: format!("{:?}", opts.backend).to_ascii_lowercase(),
@@ -465,7 +473,12 @@ pub fn format_pmu_summary(rep: &PmuReport) -> String {
 /// Compact summary for `occam gpu watch`.
 pub fn format_watch_summary(n: &NvmlWatchReport) -> String {
     let mut s = String::new();
-    let link = match (n.pcie_curr_gen, n.pcie_curr_width, n.pcie_max_gen, n.pcie_max_width) {
+    let link = match (
+        n.pcie_curr_gen,
+        n.pcie_curr_width,
+        n.pcie_max_gen,
+        n.pcie_max_width,
+    ) {
         (Some(cg), Some(cw), Some(mg), Some(mw)) => format!("PCIe Gen{cg}x{cw} (max Gen{mg}x{mw})"),
         _ => "PCIe ?".to_string(),
     };
@@ -516,11 +529,7 @@ fn append_nvml_lines(s: &mut String, n: &NvmlWatchReport) {
     );
     let pid_vram_note = match (n.pid, m.pid_vram_mib.as_ref()) {
         (Some(pid), Some(pv)) if pv.count > 0 => {
-            let nl = m
-                .pid_non_local_mib
-                .as_ref()
-                .map(|x| x.max)
-                .unwrap_or(0.0);
+            let nl = m.pid_non_local_mib.as_ref().map(|x| x.max).unwrap_or(0.0);
             format!(" | PID({pid}) Local={:.0}MiB NonLocal={nl:.0}MiB", pv.max)
         }
         _ => String::new(),

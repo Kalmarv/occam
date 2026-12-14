@@ -102,7 +102,10 @@ pub struct ClockPair {
 
 /// Sample `trials` back-to-back `(qpc_before, read_ns(), qpc_after)` pairs and return the
 /// tightest pair (minimum bracket width) to eliminate OS preemption jitter.
-pub fn sample_clock_pair<F: FnMut() -> Option<u64>>(mut read_ns: F, trials: usize) -> Option<ClockPair> {
+pub fn sample_clock_pair<F: FnMut() -> Option<u64>>(
+    mut read_ns: F,
+    trials: usize,
+) -> Option<ClockPair> {
     let n = trials.max(1);
     let mut best: Option<ClockPair> = None;
     for _ in 0..n {

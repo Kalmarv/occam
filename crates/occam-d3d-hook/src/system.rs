@@ -9,8 +9,9 @@ use std::sync::OnceLock;
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
 use windows::Win32::System::LibraryLoader::{
-    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW,
-    GetModuleHandleExW, GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_FLAGS, LoadLibraryExW,
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    GetModuleFileNameW, GetModuleHandleExW, GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_FLAGS,
+    LoadLibraryExW,
 };
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::core::{PCSTR, PCWSTR};
@@ -47,7 +48,11 @@ pub fn system() -> &'static System {
         }
         let d3d11 = load(&folder, "d3d11.dll").unwrap_or_default();
         let dxgi = load(&folder, "dxgi.dll").unwrap_or_default();
-        System { folder, d3d11, dxgi }
+        System {
+            folder,
+            d3d11,
+            dxgi,
+        }
     })
 }
 
@@ -95,7 +100,8 @@ fn hide_nvapi() {
 
 /// Whether two folders are the same (Windows paths compare without case).
 fn same_folder(a: &std::path::Path, b: &std::path::Path) -> bool {
-    a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+    a.to_string_lossy()
+        .eq_ignore_ascii_case(&b.to_string_lossy())
 }
 
 /// Loads `name` from `folder` by full path.
@@ -285,7 +291,8 @@ pub fn caller_of_caller() -> *const c_void {
 /// The module containing `address` (no reference taken), if any.
 pub fn module_of(address: *const c_void) -> Option<HMODULE> {
     let mut module = HMODULE::default();
-    let flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+    let flags =
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
     unsafe { GetModuleHandleExW(flags, PCWSTR(address.cast()), &mut module) }.ok()?;
     Some(module)
 }
@@ -355,12 +362,15 @@ mod tests {
                 "d3d11.dll",
                 &[c"D3D11CreateDevice", c"D3D11CreateDeviceAndSwapChain"][..],
             ),
-            ("dxgi.dll", &[c"CreateDXGIFactory1", c"CreateDXGIFactory2"][..]),
+            (
+                "dxgi.dll",
+                &[c"CreateDXGIFactory1", c"CreateDXGIFactory2"][..],
+            ),
         ] {
             let module = load(&folder, dll).expect("system DLL");
             for name in names {
-                let loader =
-                    unsafe { GetProcAddress(module, PCSTR(name.as_ptr().cast())) }.expect("export") as usize;
+                let loader = unsafe { GetProcAddress(module, PCSTR(name.as_ptr().cast())) }
+                    .expect("export") as usize;
                 assert_eq!(
                     own_export(module, Export::Name(name)),
                     Some(loader),
@@ -378,14 +388,16 @@ mod tests {
         let mut found = 0;
         for ordinal in 0..=1024 {
             let export = Export::Ordinal(ordinal);
-            let loader = unsafe { GetProcAddress(module, PCSTR(usize::from(ordinal) as *const u8)) }
-                .map(|f| f as usize);
+            let loader =
+                unsafe { GetProcAddress(module, PCSTR(usize::from(ordinal) as *const u8)) }
+                    .map(|f| f as usize);
             assert_eq!(own_export(module, export), loader, "ordinal {ordinal}");
             assert_eq!(export_ordinal(module, ordinal), loader);
             if let Some(loader) = loader {
                 found += 1;
                 // Inject the address an overlay could return, without modifying a live system module.
-                let foreign = ordinal_exports_recover_from_out_of_module_redirection as *const () as usize;
+                let foreign =
+                    ordinal_exports_recover_from_out_of_module_redirection as *const () as usize;
                 assert_eq!(checked_address(module, export, foreign), Some(loader));
             }
         }

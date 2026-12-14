@@ -1,15 +1,15 @@
 //! Opt-in, hash-bound compute capture of real Vulkan commands. No shader execution
 //! is emulated here; first-use and checkpoint bytes come from paired GPU copies.
 use crate::DeviceDispatch;
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use ash::vk::{self, Handle};
-use serde_json::{json, Value};
 use occam_vk_store::{Access, Allocation, Bind, Buffer, Dispatch, Relocation};
+use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc, Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
     },
 };
 
@@ -401,11 +401,12 @@ fn observe_inner(kind: &str, object: u64, p: &Value) -> Result<()> {
         }
         "vkCmdDispatch" => {
             if let Some(c) = s.commands.get_mut(&object)
-                && let Some(i) = c.active {
-                    c.captures[i]
-                        .event
-                        .store(number(p, "sequence")?, Ordering::Release);
-                }
+                && let Some(i) = c.active
+            {
+                c.captures[i]
+                    .event
+                    .store(number(p, "sequence")?, Ordering::Release);
+            }
         }
         "vkCmdExecuteCommands"
         | "vkCmdDispatchIndirect"
@@ -556,7 +557,9 @@ fn prepare(s: &State, cmd: vk::CommandBuffer, groups: [u32; 3]) -> Result<Captur
     let code = blob(&pipeline.shader)?;
     ensure!(code.len() % 4 == 0, "unaligned SPIR-V blob");
     let spirv = code
-        .as_chunks::<4>().0.iter()
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|w| u32::from_le_bytes(*w))
         .collect();
     Ok(Captured {
@@ -688,11 +691,12 @@ pub(super) fn after_dispatch(cmd: vk::CommandBuffer) {
     }
     let mut s = state();
     if let Some(c) = s.commands.get_mut(&cmd.as_raw())
-        && let Some(i) = c.active.take() {
-            unsafe {
-                copies(&c.captures[i], cmd, false);
-            }
+        && let Some(i) = c.active.take()
+    {
+        unsafe {
+            copies(&c.captures[i], cmd, false);
         }
+    }
 }
 
 fn submit_metadata(
@@ -772,7 +776,10 @@ fn submit_metadata(
 
 fn require_pnext_coverage(s: &State, related: &[u64], submission: u64) -> Result<()> {
     for (object, sequence, reason) in &s.pnext_gaps {
-        ensure!(*sequence>submission || !related.contains(object), "unresolved relevant extension metadata at sequence {sequence}, object {object}: {reason}");
+        ensure!(
+            *sequence > submission || !related.contains(object),
+            "unresolved relevant extension metadata at sequence {sequence}, object {object}: {reason}"
+        );
     }
     Ok(())
 }

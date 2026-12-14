@@ -833,7 +833,8 @@ impl<'t, 'a> Tracer<'t, 'a> {
             let last = blk
                 .ops
                 .iter()
-                .filter(|o| before.is_none_or(|v| o.va < v)).rfind(|o| o.loc.as_deref() == Some(loc));
+                .filter(|o| before.is_none_or(|v| o.va < v))
+                .rfind(|o| o.loc.as_deref() == Some(loc));
             if let Some(o) = last {
                 return Some(o.id);
             }
@@ -2234,35 +2235,36 @@ impl<'t, 'a> Tracer<'t, 'a> {
                 args.get("RCX"),
                 args.get("RDX"),
                 args.get("R8").and_then(|&n| fx.konst(n)),
-            ) {
-                let (dk, doff) = self.norm(fx, d, depth);
-                match self.relate(fx, loc, &dk, doff, n as i64) {
-                    Rel::Covers => {
-                        let (sk, soff) = self.norm(fx, s, depth);
-                        let src = Loc {
-                            key: sk,
-                            off: soff + (loc.off - doff),
-                            bytes: loc.bytes,
-                        };
-                        let mut c = self.node(
-                            "copy",
-                            format!(
-                                "copied by {name} from {}",
-                                key_text(self.db, &src.key, src.off)
-                            ),
-                            Some(fx),
-                            Some(o.va),
-                        );
-                        let (children, notes) = self.mem(fx, mem0, &src, depth, summary);
-                        c.children = children;
-                        c.notes = notes;
-                        out.push(c);
-                        return None;
-                    }
-                    Rel::Disjoint => return Some(mem0),
-                    _ => {}
+            )
+        {
+            let (dk, doff) = self.norm(fx, d, depth);
+            match self.relate(fx, loc, &dk, doff, n as i64) {
+                Rel::Covers => {
+                    let (sk, soff) = self.norm(fx, s, depth);
+                    let src = Loc {
+                        key: sk,
+                        off: soff + (loc.off - doff),
+                        bytes: loc.bytes,
+                    };
+                    let mut c = self.node(
+                        "copy",
+                        format!(
+                            "copied by {name} from {}",
+                            key_text(self.db, &src.key, src.off)
+                        ),
+                        Some(fx),
+                        Some(o.va),
+                    );
+                    let (children, notes) = self.mem(fx, mem0, &src, depth, summary);
+                    c.children = children;
+                    c.notes = notes;
+                    out.push(c);
+                    return None;
                 }
+                Rel::Disjoint => return Some(mem0),
+                _ => {}
             }
+        }
         // Which parameter carries a pointer into the object?
         let mut passed: Option<(&str, i64)> = None;
         for p in ["RCX", "RDX", "R8", "R9"] {
@@ -2408,9 +2410,10 @@ impl<'t, 'a> Tracer<'t, 'a> {
             }
         };
         if let Some(reg) = loc.key.input()
-            && !fx.inputs.contains_key(reg) {
-                return (Vec::new(), true);
-            }
+            && !fx.inputs.contains_key(reg)
+        {
+            return (Vec::new(), true);
+        }
         let mut sources = Vec::new();
         let saved = std::mem::replace(&mut self.unchanged_hit, false);
         let exits: Vec<(u64, &'static str, Option<u32>, String)> =
@@ -2670,18 +2673,18 @@ impl<'t, 'a> Tracer<'t, 'a> {
                     ),
                 );
                 if let Key::Val(v) = loc.key
-                    && depth > 0 {
-                        let mut p =
-                            self.node("pointer", "the object pointer".into(), Some(fx), None);
-                        let w = fx.width(v);
-                        let c = self.val(fx, v, 0, w, depth - 1);
-                        p.children.push(c);
-                        n.notes
-                            .push("see the object pointer's sources below".into());
-                        n.children.push(p);
-                        // The lost reason stays visible through the note.
-                        n.kind = "lost";
-                    }
+                    && depth > 0
+                {
+                    let mut p = self.node("pointer", "the object pointer".into(), Some(fx), None);
+                    let w = fx.width(v);
+                    let c = self.val(fx, v, 0, w, depth - 1);
+                    p.children.push(c);
+                    n.notes
+                        .push("see the object pointer's sources below".into());
+                    n.children.push(p);
+                    // The lost reason stays visible through the note.
+                    n.kind = "lost";
+                }
                 n
             }
         }
@@ -3405,13 +3408,14 @@ impl<'t, 'a> Tracer<'t, 'a> {
                 }
             }
             if let Term::Indirect { va: v, target, .. } = &b.term
-                && *v == va {
-                    return Some(Site {
-                        va,
-                        target: *target,
-                        call: None,
-                    });
-                }
+                && *v == va
+            {
+                return Some(Site {
+                    va,
+                    target: *target,
+                    call: None,
+                });
+            }
         }
         None
     }
@@ -3450,25 +3454,29 @@ impl<'t, 'a> Tracer<'t, 'a> {
         };
         let call = site.call.and_then(|c| fx.op(c)).cloned();
         if let Some(t) = call.as_ref().and_then(|c| c.target.as_ref())
-            && t.kind == "import" {
-                ev.shape = "import";
-                ev.certainty = "certain";
-                ev.reason = format!(
-                    "through the import slot of {}",
-                    t.name.clone().unwrap_or_default()
-                );
-                return ev;
-            }
+            && t.kind == "import"
+        {
+            ev.shape = "import";
+            ev.certainty = "certain";
+            ev.reason = format!(
+                "through the import slot of {}",
+                t.name.clone().unwrap_or_default()
+            );
+            return ev;
+        }
         // [vptr + slot*8] with vptr = [obj + o]
         let slot_load = fx.op(site.target).filter(|o| o.op == "load").cloned();
         let mut vptr: Option<(u32, u64)> = None;
         if let Some(l) = &slot_load {
             let (base, off) = norm_val(fx, l.args[1]);
             if let Some(b) = fx.op(base).filter(|o| o.op == "load" && o.bytes == Some(8))
-                && off >= 0 && off % 8 == 0 && fx.konst(l.args[1]).is_none() {
-                    let _ = b;
-                    vptr = Some((base, off as u64));
-                }
+                && off >= 0
+                && off % 8 == 0
+                && fx.konst(l.args[1]).is_none()
+            {
+                let _ = b;
+                vptr = Some((base, off as u64));
+            }
         }
         // A side trace with its own memo: its nodes are not part of the caller's tree.
         let save = self.opts.max_nodes;
@@ -4701,9 +4709,10 @@ fn call_args(fx: &Lifted, va: u64, jmp: bool) -> Option<HashMap<String, u32>> {
     }
     for b in &fx.f.blocks {
         if let Term::TailCall { va: v, state, .. } = &b.term
-            && *v == va {
-                return Some(state.clone().into_iter().collect());
-            }
+            && *v == va
+        {
+            return Some(state.clone().into_iter().collect());
+        }
     }
     None
 }
@@ -4890,11 +4899,13 @@ fn section_name(db: &BinDb, rva: u32) -> String {
 fn const_text(db: &BinDb, v: u64, w: u32) -> String {
     let v = if w < 64 { v & ((1u64 << w) - 1) } else { v };
     let mut s = format!("0x{v:x}");
-    if w >= 32 && v >= 0x10000
+    if w >= 32
+        && v >= 0x10000
         && let Some(rva) = db.pe.ptr_to_rva(v)
-            && db.pe.section_for_rva(rva).is_some() {
-                return format!("{s} ({})", db.label(rva));
-            }
+        && db.pe.section_for_rva(rva).is_some()
+    {
+        return format!("{s} ({})", db.label(rva));
+    }
     if v >= 10 {
         let sv = if w < 64 && w > 0 && v >> (w - 1) & 1 == 1 {
             (v as i64) - (1i64 << w)

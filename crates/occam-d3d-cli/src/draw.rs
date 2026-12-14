@@ -242,7 +242,10 @@ pub struct Lookup {
 type Replayed = Result<(Vec<u8>, String), String>;
 
 impl Lookup {
-    pub fn new(extend: bool, layout: Option<(occam_d3d_capture::rdef::ConstantBuffer, String)>) -> Lookup {
+    pub fn new(
+        extend: bool,
+        layout: Option<(occam_d3d_capture::rdef::ConstantBuffer, String)>,
+    ) -> Lookup {
         Lookup {
             extend,
             layout,
@@ -255,7 +258,12 @@ impl Lookup {
 /// draw's constants were copied, where the frame wrote the buffer on the GPU), from the buffer itself: its contents
 /// as the frame began when nothing wrote it before the draw, else rebuilt by replaying what did, as `export --at`.
 /// With where they came from.
-fn unrecorded(c: &Capture, b: &Row, draw: i64, lookup: &Lookup) -> Result<(Vec<u8>, String), String> {
+fn unrecorded(
+    c: &Capture,
+    b: &Row,
+    draw: i64,
+    lookup: &Lookup,
+) -> Result<(Vec<u8>, String), String> {
     let r = b.resource.ok_or("no buffer is bound")?;
     let event: i64 = c
         .row("SELECT event FROM draws WHERE n = ?1", [draw], |r| r.get(0))
@@ -307,12 +315,15 @@ fn unrecorded(c: &Capture, b: &Row, draw: i64, lookup: &Lookup) -> Result<(Vec<u
         .size
         .map_or(bytes.len(), |s| from + s.max(0) as usize)
         .min(bytes.len());
-    let bytes = bytes.get(from..to).filter(|s| !s.is_empty()).ok_or_else(|| {
-        format!(
-            "#{r} holds {} bytes, none from the binding's offset {from}",
-            bytes.len()
-        )
-    })?;
+    let bytes = bytes
+        .get(from..to)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            format!(
+                "#{r} holds {} bytes, none from the binding's offset {from}",
+                bytes.len()
+            )
+        })?;
     Ok((bytes.to_vec(), source))
 }
 
@@ -429,7 +440,9 @@ pub(crate) fn range_name(
 /// The vertex buffer slots input layout `layout` reads; none known without a layout.
 pub(crate) fn layout_slots(c: &Capture, layout: Option<i64>) -> Option<Vec<u32>> {
     let json: String = c
-        .row("SELECT json FROM states WHERE id = ?1", [layout?], |r| r.get(0))
+        .row("SELECT json FROM states WHERE id = ?1", [layout?], |r| {
+            r.get(0)
+        })
         .flatten()?;
     let elements: Vec<Value> = serde_json::from_str(&json).ok()?;
     elements
@@ -503,7 +516,11 @@ pub(crate) fn files_of(c: &Capture, b: &Row, call: &str, args: &str, vbs: &[Vb])
         0 => m.file.name.clone(),
         n => format!("{} (+{n} with the same bytes)", m.file.name),
     };
-    let about = m.file.about.as_deref().and_then(|a| serde_json::from_str(a).ok());
+    let about = m
+        .file
+        .about
+        .as_deref()
+        .and_then(|a| serde_json::from_str(a).ok());
     let mut files = vec![m.file.name];
     files.extend(m.also);
     Some(Named { text, files, about })
@@ -728,8 +745,14 @@ pub fn describe(
         }
     }
     let unread = |b: &Binding| b.used == Some(false);
-    let unused = bindings.iter().filter(|b| unread(b) && b.kind != "vb").count();
-    let unread_slots = bindings.iter().filter(|b| unread(b) && b.kind == "vb").count();
+    let unused = bindings
+        .iter()
+        .filter(|b| unread(b) && b.kind != "vb")
+        .count();
+    let unread_slots = bindings
+        .iter()
+        .filter(|b| unread(b) && b.kind == "vb")
+        .count();
     if !all {
         bindings.retain(|b| !unread(b));
     }
@@ -842,7 +865,9 @@ pub(crate) fn constants_of(
     };
     let bytes: Vec<u8> = match &b.content {
         Some(key) => c
-            .row("SELECT bytes FROM cb_data WHERE hash = ?1", [key], |r| r.get(0))
+            .row("SELECT bytes FROM cb_data WHERE hash = ?1", [key], |r| {
+                r.get(0)
+            })
             .ok_or_else(|| format!("constant buffer contents {key} missing"))?,
         None => match unrecorded(c, b, draw, lookup) {
             Ok((bytes, source)) => {
@@ -865,12 +890,14 @@ pub(crate) fn constants_of(
     };
     out.declared = cb.map(|cb| cb.size);
     let wide = cb.and_then(|cb| cb.extended(u32::try_from(bytes.len()).unwrap_or(u32::MAX)));
-    out.extended = wide.as_ref().map(|(_, variable, declared, elements)| Extended {
-        variable: variable.clone(),
-        declared: *declared,
-        elements: *elements,
-        named: extend,
-    });
+    out.extended = wide
+        .as_ref()
+        .map(|(_, variable, declared, elements)| Extended {
+            variable: variable.clone(),
+            declared: *declared,
+            elements: *elements,
+            named: extend,
+        });
     let cb = match &wide {
         Some((wide, ..)) if extend => Some(wide),
         _ => cb,
@@ -929,7 +956,11 @@ fn print_constants(k: &Constants) {
         s => format!(" space {s}"),
     };
     if k.why.is_some() {
-        let why = k.why.as_deref().map(|w| format!(": {w}")).unwrap_or_default();
+        let why = k
+            .why
+            .as_deref()
+            .map(|w| format!(": {w}"))
+            .unwrap_or_default();
         out!("{} b{}{space}: contents not captured{why}", k.stage, k.slot);
         return;
     }
@@ -1044,7 +1075,12 @@ fn print(d: &Draw, sections: &[String]) {
     if !d.stack.is_empty() {
         out!(
             "  called from {}",
-            d.stack.iter().take(4).cloned().collect::<Vec<_>>().join(" < ")
+            d.stack
+                .iter()
+                .take(4)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" < ")
         );
     }
     let named: Vec<String> = ["vs", "hs", "ds", "gs", "ps", "cs"]
@@ -1100,7 +1136,9 @@ fn print_state(d: &Draw) {
     if has("blend") || d.blend_factor.is_some() {
         out!(
             "blend factor {}, sample mask 0x{:x}",
-            d.blend_factor.as_ref().map_or(String::new(), Value::to_string),
+            d.blend_factor
+                .as_ref()
+                .map_or(String::new(), Value::to_string),
             d.sample_mask.unwrap_or(u32::MAX)
         );
     }
@@ -1130,7 +1168,12 @@ fn print_state(d: &Draw) {
         let s: Vec<String> = d
             .scissors
             .iter()
-            .map(|s| format!("{}: ({}, {})-({}, {})", s.i, s.left, s.top, s.right, s.bottom))
+            .map(|s| {
+                format!(
+                    "{}: ({}, {})-({}, {})",
+                    s.i, s.left, s.top, s.right, s.bottom
+                )
+            })
             .collect();
         out!("scissors: {}", s.join("; "));
     }
@@ -1427,7 +1470,9 @@ pub fn cb(
         }
         if several && !as_json {
             let at = b.offset.map_or(String::new(), |o| format!(" offset {o}"));
-            let buffer = b.resource.map_or("no buffer".to_string(), |r| format!("#{r}"));
+            let buffer = b
+                .resource
+                .map_or("no buffer".to_string(), |r| format!("#{r}"));
             out!("descriptor {}: {buffer}{at}", i + 1);
         }
         constants_at(c, draw, b, raw, as_json, only)?;
@@ -1436,11 +1481,20 @@ pub fn cb(
 }
 
 /// One constant-buffer binding of `cb`: its registers, or with `raw` its bytes.
-fn constants_at(c: &Capture, draw: i64, b: Row, raw: bool, as_json: bool, only: &Only) -> Result<(), String> {
+fn constants_at(
+    c: &Capture,
+    draw: i64,
+    b: Row,
+    raw: bool,
+    as_json: bool,
+    only: &Only,
+) -> Result<(), String> {
     if raw {
         let key = b.content.ok_or("contents not captured")?;
         let bytes: Vec<u8> = c
-            .row("SELECT bytes FROM cb_data WHERE hash = ?1", [&key], |r| r.get(0))
+            .row("SELECT bytes FROM cb_data WHERE hash = ?1", [&key], |r| {
+                r.get(0)
+            })
             .ok_or("contents missing")?;
         for (i, row) in bytes.chunks(16).enumerate() {
             let hex: Vec<String> = row.iter().map(|b| format!("{b:02x}")).collect();
@@ -1449,13 +1503,12 @@ fn constants_at(c: &Capture, draw: i64, b: Row, raw: bool, as_json: bool, only: 
         return Ok(());
     }
     let mut reflection = Reflection::default();
-    let layout =
-        match &only.layout {
-            Some(name) => Some(reflection.declared_as(c, name).ok_or_else(|| {
-                format!("no program of the capture declares a constant buffer called {name}")
-            })?),
-            None => None,
-        };
+    let layout = match &only.layout {
+        Some(name) => Some(reflection.declared_as(c, name).ok_or_else(|| {
+            format!("no program of the capture declares a constant buffer called {name}")
+        })?),
+        None => None,
+    };
     let lookup = Lookup::new(only.extend, layout);
     let mut k = constants_of(c, &mut reflection, draw, &b, true, &lookup)?;
     if !only.registers.is_empty() || only.name.is_some() {
@@ -1477,7 +1530,12 @@ fn constants_at(c: &Capture, draw: i64, b: Row, raw: bool, as_json: bool, only: 
                 })
         };
         let words = std::mem::take(&mut k.words);
-        k.words = words.chunks(4).filter(|r| keep(r)).flatten().cloned().collect();
+        k.words = words
+            .chunks(4)
+            .filter(|r| keep(r))
+            .flatten()
+            .cloned()
+            .collect();
         k.skipped = 0;
     }
     if as_json {

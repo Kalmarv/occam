@@ -1,10 +1,10 @@
 //! Rebuild a recorded dynamic-rendering scope, then compare its native image checkpoint.
 //! Only commands whose dependencies are reconstructed are accepted.
 use crate::readback::{ImageSlice, Readback};
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use ash::vk::{self, Handle};
-use serde_json::Value;
 use occam_vk_store::Store;
+use serde_json::Value;
 use std::{collections::HashMap, ffi::CString, path::Path};
 
 fn u(v: &Value, k: &str) -> Result<u64> {
@@ -409,7 +409,9 @@ impl Gpu {
         let bytes = store.get_blob(s(&v, "spirv")?)?;
         ensure!(bytes.len() % 4 == 0, "SPIR-V alignment");
         let words: Vec<_> = bytes
-            .as_chunks::<4>().0.iter()
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|x| u32::from_le_bytes(*x))
             .collect();
         validate_spirv(&words)?;
@@ -843,11 +845,9 @@ unsafe fn replay_scope(
             .zip(&expected)
             .enumerate()
             .find(|(_, (a, b))| a != b)
-        {
-            bail!(
-                "graphics checkpoint differs at byte {offset}: got {got:02x}, expected {want:02x}"
-            )
-        }
+    {
+        bail!("graphics checkpoint differs at byte {offset}: got {got:02x}, expected {want:02x}")
+    }
     Ok(actual)
 }
 

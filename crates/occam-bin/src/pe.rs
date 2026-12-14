@@ -326,10 +326,12 @@ impl PeBinary {
             iat_by_rva,
             pdata,
         };
-        if opts.image_base.is_none() && (opts.rebased || layout == Layout::Virtual)
-            && let Some(base) = bin.detect_runtime_base() {
-                bin.image_base = base;
-            }
+        if opts.image_base.is_none()
+            && (opts.rebased || layout == Layout::Virtual)
+            && let Some(base) = bin.detect_runtime_base()
+        {
+            bin.image_base = base;
+        }
         Ok(bin)
     }
 
@@ -349,7 +351,9 @@ impl PeBinary {
     /// Bytes of a section as present in this file (may be shorter than its virtual size).
     pub fn section_bytes(&self, sec: &SectionInfo) -> &[u8] {
         let start = (sec.raw_offset as usize).min(self.data.len());
-        let end = start.saturating_add(sec.raw_size as usize).min(self.data.len());
+        let end = start
+            .saturating_add(sec.raw_size as usize)
+            .min(self.data.len());
         &self.data[start..end]
     }
 
@@ -390,7 +394,10 @@ impl PeBinary {
         }
         let mut by_low: std::collections::HashMap<u16, Vec<u32>> = std::collections::HashMap::new();
         for f in &self.pdata {
-            by_low.entry(f.begin_rva as u16).or_default().push(f.begin_rva);
+            by_low
+                .entry(f.begin_rva as u16)
+                .or_default()
+                .push(f.begin_rva);
         }
         let mut votes: std::collections::HashMap<u64, u32> = std::collections::HashMap::new();
         // Each distinct pointer votes once: a data address referenced many times (a shared
@@ -403,7 +410,9 @@ impl PeBinary {
                 if v < 0x10000 || v >> 48 != 0 {
                     continue;
                 }
-                let Some(cands) = by_low.get(&(v as u16)) else { continue };
+                let Some(cands) = by_low.get(&(v as u16)) else {
+                    continue;
+                };
                 if cands.len() > 4 || !distinct.insert(v) {
                     continue;
                 }
@@ -454,7 +463,9 @@ impl PeBinary {
 
     /// Normalize a user-provided address (either RVA or image-base VA) to an RVA.
     pub fn normalize_to_rva(&self, addr: u64) -> Result<u32> {
-        if addr >= self.image_base && addr < self.image_base.saturating_add(self.size_of_image as u64) {
+        if addr >= self.image_base
+            && addr < self.image_base.saturating_add(self.size_of_image as u64)
+        {
             return Ok((addr - self.image_base) as u32);
         }
         if addr <= u32::MAX as u64 {
@@ -582,13 +593,14 @@ impl PeBinary {
 
         // Try UTF-8 / ASCII C-string first.
         if let Some(nul) = bytes.iter().position(|&b| b == 0)
-            && nul >= 4 {
-                let slice = &bytes[..nul];
-                if slice.iter().all(|&b| is_printable_ascii(b)) {
-                    let s = std::str::from_utf8(slice).ok()?;
-                    return Some(format!("\"{}\"", escape_preview(s, max_chars)));
-                }
+            && nul >= 4
+        {
+            let slice = &bytes[..nul];
+            if slice.iter().all(|&b| is_printable_ascii(b)) {
+                let s = std::str::from_utf8(slice).ok()?;
+                return Some(format!("\"{}\"", escape_preview(s, max_chars)));
             }
+        }
 
         // Try UTF-16LE wide string (common in Win32 binaries).
         let mut units = Vec::new();
@@ -611,9 +623,10 @@ impl PeBinary {
             }
         }
         if units.len() >= 4
-            && let Ok(s) = String::from_utf16(&units) {
-                return Some(format!("L\"{}\"", escape_preview(&s, max_chars)));
-            }
+            && let Ok(s) = String::from_utf16(&units)
+        {
+            return Some(format!("L\"{}\"", escape_preview(&s, max_chars)));
+        }
         None
     }
 
@@ -632,12 +645,13 @@ impl PeBinary {
                 return Some(cv);
             }
             if let Some(name) = cv.file_name()
-                && let Some(parent) = self.path.parent() {
-                    let sibling = parent.join(name);
-                    if sibling.is_file() {
-                        return Some(sibling);
-                    }
+                && let Some(parent) = self.path.parent()
+            {
+                let sibling = parent.join(name);
+                if sibling.is_file() {
+                    return Some(sibling);
                 }
+            }
         }
         None
     }
@@ -675,12 +689,16 @@ fn detect_layout(data: &[u8]) -> Layout {
     };
     let score = |off: Option<usize>| -> usize {
         let Some(off) = off else { return 0 };
-        let end = off.saturating_add((exc.size as usize).min(12 * 256)).min(data.len());
+        let end = off
+            .saturating_add((exc.size as usize).min(12 * 256))
+            .min(data.len());
         if off >= end {
             return 0;
         }
         data[off..end]
-            .as_chunks::<12>().0.iter()
+            .as_chunks::<12>()
+            .0
+            .iter()
             .filter(|c| {
                 let b = u32::from_le_bytes(c[0..4].try_into().unwrap());
                 let e = u32::from_le_bytes(c[4..8].try_into().unwrap());

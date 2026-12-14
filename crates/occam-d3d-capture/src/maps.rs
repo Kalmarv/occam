@@ -54,7 +54,8 @@ pub fn discarded(size: usize, ranges: &[(usize, usize)], bytes: &[u8]) -> Vec<u8
     fill(&mut out);
     let mut at = 0;
     for &(offset, len) in ranges {
-        if let (Some(dst), Some(src)) = (out.get_mut(offset..offset + len), bytes.get(at..at + len)) {
+        if let (Some(dst), Some(src)) = (out.get_mut(offset..offset + len), bytes.get(at..at + len))
+        {
             dst.copy_from_slice(src);
         }
         at += len;
@@ -80,7 +81,10 @@ mod tests {
         reference[52..56].copy_from_slice(&[9, 9, 9, 9]);
         assert_eq!(changed(&shadow, Some(&reference)), vec![(40, 44), (52, 56)]);
         assert_eq!(written(&shadow, Some(&reference)), vec![(40, 56)]);
-        let bytes: Vec<u8> = ranges.iter().flat_map(|&(a, b)| shadow[a..b].to_vec()).collect();
+        let bytes: Vec<u8> = ranges
+            .iter()
+            .flat_map(|&(a, b)| shadow[a..b].to_vec())
+            .collect();
         let spans: Vec<(usize, usize)> = ranges.iter().map(|&(a, b)| (a, b - a)).collect();
         assert_eq!(discarded(1000, &spans, &bytes), shadow);
         // Nothing written: the GPU saw the pattern alone.

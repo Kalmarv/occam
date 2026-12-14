@@ -303,23 +303,18 @@ type PfnCreateDecoder = unsafe extern "C" fn(
     p_decoder: *mut DecoderHandle,
 ) -> u32;
 type PfnDestroyDecoder = unsafe extern "C" fn(decoder: DecoderHandle) -> u32;
-type PfnGetBaseInfo =
-    unsafe extern "C" fn(decoder: DecoderHandle, p_info: *mut RawBaseInfo) -> u32;
+type PfnGetBaseInfo = unsafe extern "C" fn(decoder: DecoderHandle, p_info: *mut RawBaseInfo) -> u32;
 type PfnGetDeviceInfo =
     unsafe extern "C" fn(decoder: DecoderHandle, p_info: *mut RawDeviceInfo) -> u32;
 type PfnGetSystemInfo =
     unsafe extern "C" fn(decoder: DecoderHandle, p_info: *mut RawSystemInfo) -> u32;
-type PfnGetGpuInfoCount =
-    unsafe extern "C" fn(decoder: DecoderHandle, p_count: *mut u32) -> u32;
+type PfnGetGpuInfoCount = unsafe extern "C" fn(decoder: DecoderHandle, p_count: *mut u32) -> u32;
 type PfnGetGpuInfo =
     unsafe extern "C" fn(decoder: DecoderHandle, count: u32, p_info: *mut RawGpuInfo) -> u32;
 type PfnGetPageFaultInfo =
     unsafe extern "C" fn(decoder: DecoderHandle, p_info: *mut RawPageFaultInfo) -> u32;
-type PfnGetPageFaultResourceInfo = unsafe extern "C" fn(
-    decoder: DecoderHandle,
-    count: u32,
-    p_info: *mut RawResourceInfo,
-) -> u32;
+type PfnGetPageFaultResourceInfo =
+    unsafe extern "C" fn(decoder: DecoderHandle, count: u32, p_info: *mut RawResourceInfo) -> u32;
 type PfnGetActiveShadersInfoCount =
     unsafe extern "C" fn(decoder: DecoderHandle, p_count: *mut u32) -> u32;
 type PfnGetActiveShadersInfo =
@@ -402,7 +397,10 @@ fn score_dll_path(path: &Path) -> (u64, u64) {
     let s = path.to_string_lossy().to_ascii_lowercase();
     let mut version_score: u64 = 0;
     for comp in s.split(['\\', '/', '_', '-']) {
-        let parts: Vec<u64> = comp.split('.').filter_map(|p| p.parse::<u64>().ok()).collect();
+        let parts: Vec<u64> = comp
+            .split('.')
+            .filter_map(|p| p.parse::<u64>().ok())
+            .collect();
         if parts.len() >= 2 && parts[0] >= 2020 && parts[0] <= 2099 {
             let v = parts[0] * 1_000_000
                 + parts[1] * 10_000
@@ -521,15 +519,17 @@ pub fn discover_aftermath_dlls(explicit: Option<&Path>) -> Vec<PathBuf> {
 
     // 2. Explicit env var OCCAM_FAULT_AFTERMATH_DLL
     if let Some(env_dll) = std::env::var_os("OCCAM_FAULT_AFTERMATH_DLL")
-        && !env_dll.is_empty() {
-            push_file(PathBuf::from(env_dll), &mut ordered);
-        }
+        && !env_dll.is_empty()
+    {
+        push_file(PathBuf::from(env_dll), &mut ordered);
+    }
 
     // 3. Beside current executable & beside occam_vk_layer.dll
     if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent() {
-            push_file(dir.join(AFTERMATH_DLL_NAME), &mut ordered);
-        }
+        && let Some(dir) = exe.parent()
+    {
+        push_file(dir.join(AFTERMATH_DLL_NAME), &mut ordered);
+    }
     if let Some(dir) = current_module_dir() {
         push_file(dir.join(AFTERMATH_DLL_NAME), &mut ordered);
     }
@@ -538,7 +538,10 @@ pub fn discover_aftermath_dlls(explicit: Option<&Path>) -> Vec<PathBuf> {
     for var in ["AFTERMATH_SDK_DIR", "NSIGHT_AFTERMATH_SDK_DIR"] {
         if let Some(val) = std::env::var_os(var) {
             let base = PathBuf::from(val);
-            push_file(base.join("lib").join("x64").join(AFTERMATH_DLL_NAME), &mut ordered);
+            push_file(
+                base.join("lib").join("x64").join(AFTERMATH_DLL_NAME),
+                &mut ordered,
+            );
             push_file(base.join(AFTERMATH_DLL_NAME), &mut ordered);
         }
     }
@@ -1152,10 +1155,9 @@ pub fn enable_vulkan_crash_dumps(cfg: AftermathCaptureConfig) -> Result<Aftermat
 /// Disable Aftermath GPU crash-dump collection (for clean shutdown).
 pub fn disable_vulkan_crash_dumps() {
     let was_active = AFTERMATH_ACTIVE.swap(false, Ordering::AcqRel);
-    if was_active
-        && let Ok(api) = loaded_api() {
-            let _ = unsafe { (api.disable_gpu_crash_dumps)() };
-        }
+    if was_active && let Ok(api) = loaded_api() {
+        let _ = unsafe { (api.disable_gpu_crash_dumps)() };
+    }
     let mut st = global_capture()
         .state
         .lock()
@@ -1267,7 +1269,11 @@ pub fn spirv_binary_hash(spirv_bytes: &[u8]) -> Option<u64> {
 }
 
 fn append_shader_index_line(index_path: &Path, entry: &RegisteredShaderEntry) {
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(index_path) {
+    if let Ok(mut f) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(index_path)
+    {
         let rec = serde_json::json!({
             "aftermath_hash": format!("{:016x}", entry.aftermath_hash),
             "stage": entry.stage,
@@ -1312,16 +1318,17 @@ pub fn register_spirv(
             st.handle_to_hash.insert(handle, hash);
         }
         let is_new = !st.shaders_by_hash.contains_key(&hash);
-        let rec = st.shaders_by_hash.entry(hash).or_insert_with(|| {
-            RegisteredShaderEntry {
+        let rec = st
+            .shaders_by_hash
+            .entry(hash)
+            .or_insert_with(|| RegisteredShaderEntry {
                 aftermath_hash: hash,
                 stage: stage.to_string(),
                 entry: entry.to_string(),
                 debug_name: debug_name.map(str::to_owned),
                 blake3: blake3.to_string(),
                 word_count: spirv_bytes.len() / 4,
-            }
-        });
+            });
         let mut updated = is_new;
         if rec.stage.is_empty() && !stage.is_empty() {
             rec.stage = stage.to_string();
@@ -1454,13 +1461,11 @@ unsafe extern "C" fn resolve_marker_cb(
                 .unwrap_or_else(|e| e.into_inner());
             st.marker_resolver.clone()
         };
-        let label = resolver
-            .and_then(|res| res(marker_id))
-            .or_else(|| {
-                decode_checkpoint_marker(marker_id).map(|(op_id, is_leave)| {
-                    format!("op#{op_id}({})", if is_leave { "leave" } else { "enter" })
-                })
-            });
+        let label = resolver.and_then(|res| res(marker_id)).or_else(|| {
+            decode_checkpoint_marker(marker_id).map(|(op_id, is_leave)| {
+                format!("op#{op_id}({})", if is_leave { "leave" } else { "enter" })
+            })
+        });
         let Some(mut label) = label else {
             return;
         };
@@ -1679,7 +1684,8 @@ impl DecodeLookupContext {
                     let Some(hash_str) = val.get("aftermath_hash").and_then(|v| v.as_str()) else {
                         continue;
                     };
-                    let Ok(hash) = u64::from_str_radix(hash_str.trim_start_matches("0x"), 16) else {
+                    let Ok(hash) = u64::from_str_radix(hash_str.trim_start_matches("0x"), 16)
+                    else {
                         continue;
                     };
                     let entry = index_meta.entry(hash).or_default();
@@ -1887,7 +1893,10 @@ pub fn resolve_dump_file(path: &Path) -> Result<PathBuf> {
         {
             return Ok(vendor_bin);
         }
-        bail!("no .nv-gpudmp or decodable vendor_fault.bin found in {}", path.display());
+        bail!(
+            "no .nv-gpudmp or decodable vendor_fault.bin found in {}",
+            path.display()
+        );
     }
     bail!("GPU crash dump path not found: {}", path.display())
 }
@@ -1919,8 +1928,8 @@ pub fn decode_crash_dump_file(
     dll_path: Option<&Path>,
 ) -> Result<AftermathDecodedDump> {
     let resolved = resolve_dump_file(dump_path)?;
-    let bytes =
-        fs::read(&resolved).with_context(|| format!("read GPU crash dump {}", resolved.display()))?;
+    let bytes = fs::read(&resolved)
+        .with_context(|| format!("read GPU crash dump {}", resolved.display()))?;
     decode_crash_dump_bytes_internal(
         &bytes,
         Some(&resolved),
@@ -2033,17 +2042,18 @@ fn decode_crash_dump_bytes_internal(
         if unsafe { get_cnt(decoder, &mut cnt) } == RESULT_SUCCESS && cnt > 0 {
             let mut gpus = vec![RawGpuInfo::default(); cnt as usize];
             if unsafe { get_gpu(decoder, cnt, gpus.as_mut_ptr()) } == RESULT_SUCCESS
-                && let Some(g) = gpus.first() {
-                    let name = cbuf_to_string(&g.adapter_name);
-                    if !name.is_empty() {
-                        out.base_info.adapter_name = Some(name);
-                    }
-                    let generation = cbuf_to_string(&g.generation_name);
-                    if !generation.is_empty() {
-                        out.base_info.adapter_generation = Some(generation);
-                    }
-                    out.base_info.adapter_luid = Some(g.adapter_luid);
+                && let Some(g) = gpus.first()
+            {
+                let name = cbuf_to_string(&g.adapter_name);
+                if !name.is_empty() {
+                    out.base_info.adapter_name = Some(name);
                 }
+                let generation = cbuf_to_string(&g.generation_name);
+                if !generation.is_empty() {
+                    out.base_info.adapter_generation = Some(generation);
+                }
+                out.base_info.adapter_luid = Some(g.adapter_luid);
+            }
         }
     }
 
@@ -2112,14 +2122,14 @@ fn decode_crash_dump_bytes_internal(
         {
             for s in raw_shaders {
                 let mut bin_hash = ShaderBinaryHash::default();
-                let bh = if unsafe {
-                    (api.get_shader_hash_for_shader_info)(decoder, &s, &mut bin_hash)
-                } == RESULT_SUCCESS
-                {
-                    Some(bin_hash.hash)
-                } else {
-                    None
-                };
+                let bh =
+                    if unsafe { (api.get_shader_hash_for_shader_info)(decoder, &s, &mut bin_hash) }
+                        == RESULT_SUCCESS
+                    {
+                        Some(bin_hash.hash)
+                    } else {
+                        None
+                    };
                 let matched_spirv = bh
                     .and_then(|h| match_spirv_from_ctx(&lookup_ctx, h))
                     .or_else(|| match_spirv_from_ctx(&lookup_ctx, s.shader_hash));
@@ -2186,9 +2196,10 @@ fn decode_crash_dump_bytes_internal(
                 buf.pop();
             }
             if let Some(jp) = write_raw_json_to
-                && fs::write(jp, &buf).is_ok() {
-                    out.json_path = Some(jp.display().to_string());
-                }
+                && fs::write(jp, &buf).is_ok()
+            {
+                out.json_path = Some(jp.display().to_string());
+            }
             if let Ok(sdk_json) = serde_json::from_slice::<serde_json::Value>(&buf) {
                 merge_sdk_json_into_decoded(&sdk_json, &lookup_ctx, &mut out);
             }
@@ -2297,8 +2308,10 @@ fn merge_sdk_json_into_decoded(
                                 .map(str::to_owned);
                         }
                         if out.base_info.dump_date.is_none() {
-                            out.base_info.dump_date =
-                                m.get("Dump date").and_then(|x| x.as_str()).map(str::to_owned);
+                            out.base_info.dump_date = m
+                                .get("Dump date")
+                                .and_then(|x| x.as_str())
+                                .map(str::to_owned);
                         }
                         if out.base_info.graphics_api.is_none() {
                             out.base_info.graphics_api = m
@@ -2416,11 +2429,9 @@ fn merge_sdk_json_into_decoded(
                             .get("Shader type")
                             .and_then(|x| x.as_str())
                             .unwrap_or("Unknown");
-                        if let Some(idx) = out
-                            .active_shaders
-                            .iter()
-                            .position(|s| s.shader_hash == sh_hash || s.binary_hash == Some(sh_hash))
-                        {
+                        if let Some(idx) = out.active_shaders.iter().position(|s| {
+                            s.shader_hash == sh_hash || s.binary_hash == Some(sh_hash)
+                        }) {
                             let existing = &mut out.active_shaders[idx];
                             if existing.shader_name.is_none() {
                                 existing.shader_name = sh_name.clone();
@@ -2475,7 +2486,9 @@ fn merge_sdk_json_into_decoded(
                     if let Some(s) = v.as_str()
                         && !s.is_empty()
                     {
-                        out.base_info.descriptions.push((key.to_string(), s.to_string()));
+                        out.base_info
+                            .descriptions
+                            .push((key.to_string(), s.to_string()));
                     }
                 }
                 _ => {}
@@ -2483,7 +2496,12 @@ fn merge_sdk_json_into_decoded(
         }
     }
 
-    let resolve_shader = |sh_name: Option<&str>| -> (Option<String>, Option<String>, Option<String>, Option<String>) {
+    let resolve_shader = |sh_name: Option<&str>| -> (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) {
         let Some(n) = sh_name else {
             return (None, None, None, None);
         };
@@ -2492,14 +2510,12 @@ fn merge_sdk_json_into_decoded(
         };
         let sh = &out.active_shaders[idx];
         let matched_name = sh.matched_spirv.as_ref().and_then(|m| {
-            m.debug_name
-                .clone()
-                .or_else(|| {
-                    Path::new(&m.spv_path)
-                        .file_name()
-                        .and_then(|f| f.to_str())
-                        .map(str::to_owned)
-                })
+            m.debug_name.clone().or_else(|| {
+                Path::new(&m.spv_path)
+                    .file_name()
+                    .and_then(|f| f.to_str())
+                    .map(str::to_owned)
+            })
         });
         let matched_entry = sh.matched_spirv.as_ref().and_then(|m| m.entry.clone());
         (
@@ -2531,10 +2547,7 @@ fn merge_sdk_json_into_decoded(
                             let (sh_name, pc_off) = parse_gpu_pc_address(&pc_str);
                             let (sh_hash_hex, bin_hash_hex, matched_name, matched_entry) =
                                 resolve_shader(sh_name.as_deref());
-                            let mapping = m
-                                .get("Shader mapping")
-                                .filter(|x| !x.is_null())
-                                .cloned();
+                            let mapping = m.get("Shader mapping").filter(|x| !x.is_null()).cloned();
                             let warp_count =
                                 m.get("Warp count").and_then(|x| x.as_u64()).unwrap_or(1) as u32;
                             out.active_warps.push(AftermathActiveWarp {
@@ -2567,10 +2580,7 @@ fn merge_sdk_json_into_decoded(
                             let (sh_name, pc_off) = parse_gpu_pc_address(&pc_str);
                             let (sh_hash_hex, bin_hash_hex, matched_name, matched_entry) =
                                 resolve_shader(sh_name.as_deref());
-                            let mapping = m
-                                .get("Shader mapping")
-                                .filter(|x| !x.is_null())
-                                .cloned();
+                            let mapping = m.get("Shader mapping").filter(|x| !x.is_null()).cloned();
                             out.faulted_warps.push(AftermathFaultedWarp {
                                 fault_name: m
                                     .get("Fault Name")
@@ -2597,10 +2607,9 @@ fn merge_sdk_json_into_decoded(
                 "GPU state" => {
                     parse_gpu_state_gpc_tpc(v, &resolve_shader, &mut out.gpc_tpc_warps);
                 }
-                "Aftermath markers"
-                    if out.event_markers.is_empty() => {
-                        parse_aftermath_markers_json(v, &mut out.event_markers);
-                    }
+                "Aftermath markers" if out.event_markers.is_empty() => {
+                    parse_aftermath_markers_json(v, &mut out.event_markers);
+                }
                 _ => {}
             }
         }
@@ -2630,7 +2639,14 @@ fn parse_gpu_state_gpc_tpc<F>(
     resolve_shader: &F,
     out: &mut Vec<AftermathTpcWarpState>,
 ) where
-    F: Fn(Option<&str>) -> (Option<String>, Option<String>, Option<String>, Option<String>),
+    F: Fn(
+        Option<&str>,
+    ) -> (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ),
 {
     let gpcs: Vec<&serde_json::Value> = match v.get("GPC states") {
         Some(serde_json::Value::Array(arr)) => arr.iter().collect(),
@@ -2710,10 +2726,9 @@ fn parse_aftermath_markers_json(v: &serde_json::Value, out: &mut Vec<AftermathEv
             .to_string();
         let pipe = m.get("Pipe").and_then(|x| x.as_str()).map(str::to_owned);
         let events: Vec<&serde_json::Value> = match m.get("Events") {
-            Some(serde_json::Value::Array(arr)) => arr
-                .iter()
-                .map(|e| e.get("Event").unwrap_or(e))
-                .collect(),
+            Some(serde_json::Value::Array(arr)) => {
+                arr.iter().map(|e| e.get("Event").unwrap_or(e)).collect()
+            }
             Some(obj @ serde_json::Value::Object(em)) => match em.get("Event") {
                 Some(serde_json::Value::Array(arr)) => arr.iter().collect(),
                 Some(inner) => vec![inner],
@@ -2876,7 +2891,9 @@ pub fn inspect_spirv_bytes(bytes: &[u8], spv_path: &Path) -> Option<MatchedSpirv
         return None;
     }
     let words: Vec<u32> = bytes
-        .as_chunks::<4>().0.iter()
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|c| u32::from_le_bytes(*c))
         .collect();
     if words[0] != 0x0723_0203 {
@@ -2950,7 +2967,12 @@ pub fn inspect_spirv_bytes(bytes: &[u8], spv_path: &Path) -> Option<MatchedSpirv
 
     let source_file = source_file_id.and_then(|id| strings.get(&id).cloned());
     let debug_name = entry_id
-        .and_then(|eid| names.iter().find(|(id, _)| *id == eid).map(|(_, n)| n.clone()))
+        .and_then(|eid| {
+            names
+                .iter()
+                .find(|(id, _)| *id == eid)
+                .map(|(_, n)| n.clone())
+        })
         .or_else(|| source_file.clone());
     let mut debug_symbols = Vec::new();
     for (_, n) in names {
@@ -3041,16 +3063,8 @@ pub fn format_aftermath_summary(dump: &AftermathDecodedDump) -> String {
         .adapter_name
         .as_deref()
         .unwrap_or("NVIDIA GPU");
-    let drv = dump
-        .base_info
-        .driver_version
-        .as_deref()
-        .unwrap_or("?");
-    let api = dump
-        .base_info
-        .graphics_api
-        .as_deref()
-        .unwrap_or("Vulkan");
+    let drv = dump.base_info.driver_version.as_deref().unwrap_or("?");
+    let api = dump.base_info.graphics_api.as_deref().unwrap_or("Vulkan");
     let _ = writeln!(
         out,
         "OCCAM AFTERMATH DECODE | {} (drv {}) | api={} | app={} | dump={}B",
@@ -3169,7 +3183,11 @@ pub fn format_aftermath_summary(dump: &AftermathDecodedDump) -> String {
     }
 
     if !dump.gpc_tpc_warps.is_empty() {
-        let _ = writeln!(out, "WARPS PER GPC/TPC ({} TPCs):", dump.gpc_tpc_warps.len());
+        let _ = writeln!(
+            out,
+            "WARPS PER GPC/TPC ({} TPCs):",
+            dump.gpc_tpc_warps.len()
+        );
         for tpc in dump.gpc_tpc_warps.iter().take(12) {
             let pcs: Vec<String> = tpc
                 .warps
@@ -3247,11 +3265,7 @@ pub fn format_aftermath_summary(dump: &AftermathDecodedDump) -> String {
     }
 
     if let Some(fp) = &dump.fingerprint {
-        let _ = writeln!(
-            out,
-            "FINGERPRINT: {} (quality={})",
-            fp.hash_hex, fp.quality
-        );
+        let _ = writeln!(out, "FINGERPRINT: {} (quality={})", fp.hash_hex, fp.quality);
     }
     if let Some(err) = &dump.decode_error {
         let _ = writeln!(out, "DECODE NOTE: {err}");
@@ -3507,17 +3521,17 @@ mod tests {
     fn pure_rust_spirv_inspector_extracts_entry_stage_and_local_size() {
         // Minimal valid SPIR-V 1.6 compute shader with OpEntryPoint GLCompute "main" + LocalSize 64,1,1
         let words: &[u32] = &[
-            0x0723_0203, // magic
-            0x0001_0600, // version 1.6
-            0,           // generator
-            10,          // bound
-            0,           // schema
+            0x0723_0203,       // magic
+            0x0001_0600,       // version 1.6
+            0,                 // generator
+            10,                // bound
+            0,                 // schema
             (6u32 << 16) | 15, // OpEntryPoint (wc=6)
             5,                 // GLCompute
             4,                 // %main
             u32::from_le_bytes(*b"main"),
-            0,                 // NUL
-            0,                 // interface/pad (actually 5 words needed; let's use exact wc=5!)
+            0, // NUL
+            0, // interface/pad (actually 5 words needed; let's use exact wc=5!)
         ];
         let _ = words;
         let exact: Vec<u32> = vec![

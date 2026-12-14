@@ -165,7 +165,11 @@ impl Data {
     }
     pub fn close(&self, hr: HRESULT) {
         if hr.is_ok()
-            && let Some(r) = self.recording.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
+            && let Some(r) = self
+                .recording
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_mut()
         {
             r.close();
         }
@@ -178,7 +182,11 @@ impl Data {
         super::passes::retire(self.id);
         super::rays::retire(self.id);
         if hr.is_ok()
-            && let Some(r) = self.recording.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
+            && let Some(r) = self
+                .recording
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_mut()
         {
             r.reset(allocator, pso);
             if let Some(list) = unsafe { ID3D12GraphicsCommandList::from_raw_borrowed(&real) } {
@@ -188,7 +196,12 @@ impl Data {
         RESET_COST.add(start, 0);
     }
     /// Instruments a generation opened with pipeline `pso` while a capture is armed, if the list is a direct one.
-    fn instrument(&self, recording: &mut model::Recording, list: &ID3D12GraphicsCommandList, pso: u64) {
+    fn instrument(
+        &self,
+        recording: &mut model::Recording,
+        list: &ID3D12GraphicsCommandList,
+        pso: u64,
+    ) {
         let pass = if super::passes::instrumenting() {
             unsafe { super::passes::Pass::new(list, pso) }
         } else {
@@ -487,7 +500,9 @@ pub fn constant_buffer(address: u64, bytes: u32) -> super::descriptors::Descript
         } else {
             super::slots::address(address)
         };
-        super::descriptors::Description::Json(json!({"buffer":buffer,"address":address,"bytes":bytes}))
+        super::descriptors::Description::Json(
+            json!({"buffer":buffer,"address":address,"bytes":bytes}),
+        )
     };
     ADDRESS_COST.add(start, 0);
     result
@@ -658,7 +673,8 @@ pub unsafe fn submit(
                 _ => s.constant_buffers.remove(&(d.heap, d.slot)),
             };
             if let Some((begin, end)) = buffer_view_range(d) {
-                s.upload_views.insert((d.heap, d.slot), (d.resource, begin, end));
+                s.upload_views
+                    .insert((d.heap, d.slot), (d.resource, begin, end));
             } else {
                 s.upload_views.remove(&(d.heap, d.slot));
             }
@@ -672,7 +688,10 @@ pub unsafe fn submit(
     let mut lists = Vec::new();
     let mut ordinals = Vec::new();
     let mut diagnostics = Vec::new();
-    for (ordinal, pointer) in unsafe { slice(pointers, count as usize) }.iter().enumerate() {
+    for (ordinal, pointer) in unsafe { slice(pointers, count as usize) }
+        .iter()
+        .enumerate()
+    {
         if let Some(data) = super::data(*pointer) {
             ordinals.push(ordinal);
             lists.push(data.snapshot().unwrap_or_else(|| {
@@ -740,7 +759,10 @@ pub unsafe fn submit(
         // Any resource explicitly pinned by `complete-pass resource=<id>` is pulled in on the first submission while
         // live so it is never missed when referenced only indirectly.
         for pinned in live.selection.explicit_resources() {
-            if !live.used.contains(&pinned) && objects.contains_key(&pinned) && !touched.contains(&pinned) {
+            if !live.used.contains(&pinned)
+                && objects.contains_key(&pinned)
+                && !touched.contains(&pinned)
+            {
                 touched.push(pinned);
             }
         }
@@ -779,8 +801,9 @@ pub unsafe fn submit(
         // Snapshot producer queue/fence wait state before pruning so both satisfied and blocking waits are recorded.
         let queue_waits = waits.entry(queue.id).or_default();
         for &(fence, wait_value) in queue_waits.iter() {
-            let completed_value = super::real::<windows::Win32::Graphics::Direct3D12::ID3D12Fence>(fence)
-                .map(|f| unsafe { f.GetCompletedValue() });
+            let completed_value =
+                super::real::<windows::Win32::Graphics::Direct3D12::ID3D12Fence>(fence)
+                    .map(|f| unsafe { f.GetCompletedValue() });
             let signalled = signals.get(&fence).is_some_and(|&v| v >= wait_value);
             let satisfied = signalled || completed_value.is_some_and(|c| c >= wait_value);
             let prod = producers.get(&fence).copied();
@@ -801,7 +824,9 @@ pub unsafe fn submit(
         // What its DispatchRays' shader tables name, read now: the queue runs everything submitted before first.
         let real_queue = unsafe { ID3D12CommandQueue::from_raw_borrowed(&real) };
         let mut reads = match (&unknown, real_queue) {
-            (None, Some(_)) => super::indirect::at_submission(&live.projection, &live.capture.events, from),
+            (None, Some(_)) => {
+                super::indirect::at_submission(&live.projection, &live.capture.events, from)
+            }
             _ => Vec::new(),
         };
         // Reading the tables records and runs a list on the real device, and a reserved resource's page table is
@@ -822,7 +847,9 @@ pub unsafe fn submit(
                         })
                         .collect();
                     if !live.range_snapshots.is_empty()
-                        && (first || (draws_after > draws_before && live.range_snapshots.has_draw_targets()))
+                        && (first
+                            || (draws_after > draws_before
+                                && live.range_snapshots.has_draw_targets()))
                     {
                         for &r in live.range_snapshots.ranges.keys() {
                             if !tiles.contains_key(&r) && !want_pages.contains(&r) {
@@ -850,7 +877,8 @@ pub unsafe fn submit(
                 unsafe { super::indirect::read_at_submission(&mut reads, queue) };
             }
             for resource in pages {
-                let (pages, mapped_buffer_tiles) = super::tiles::pages_and_mapped_buffer_tiles(resource);
+                let (pages, mapped_buffer_tiles) =
+                    super::tiles::pages_and_mapped_buffer_tiles(resource);
                 tiles.insert(
                     resource,
                     Tiles {
@@ -861,9 +889,15 @@ pub unsafe fn submit(
                 );
             }
             s = state();
-            if let Some(live) = s.capture.as_ref().filter(|live| Some(live.number) == number) {
-                let named =
-                    super::indirect::named_at_submission(&live.projection, std::mem::take(&mut reads));
+            if let Some(live) = s
+                .capture
+                .as_ref()
+                .filter(|live| Some(live.number) == number)
+            {
+                let named = super::indirect::named_at_submission(
+                    &live.projection,
+                    std::mem::take(&mut reads),
+                );
                 for r in named {
                     if !touched.contains(&r) {
                         touched.push(r);
@@ -918,7 +952,9 @@ pub unsafe fn submit(
             }
         }
     }
-    let State { capture, states, .. } = &mut *s;
+    let State {
+        capture, states, ..
+    } = &mut *s;
     // A capture closed while the state was let go (after waiting long enough for this submission) is not this one's.
     let mut other = None;
     let capture = if capture.as_ref().map(|live| live.number) == number {
@@ -933,9 +969,22 @@ pub unsafe fn submit(
     submitted.rays = super::rays::executing(&lists.iter().map(|l| l.id).collect::<Vec<_>>());
     let mut executed = Vec::new();
     let ordinals_of = ordinals.clone();
-    for (at, list) in ordinals.into_iter().zip(&lists).filter(|(_, l)| l.instrumented) {
-        let copied = list.checkpoints.iter().filter(|c| c.gap.is_none()).map(|c| c.id);
-        let copied = copied.chain(list.outputs.iter().filter(|o| o.gap.is_none()).map(|o| o.id));
+    for (at, list) in ordinals
+        .into_iter()
+        .zip(&lists)
+        .filter(|(_, l)| l.instrumented)
+    {
+        let copied = list
+            .checkpoints
+            .iter()
+            .filter(|c| c.gap.is_none())
+            .map(|c| c.id);
+        let copied = copied.chain(
+            list.outputs
+                .iter()
+                .filter(|o| o.gap.is_none())
+                .map(|o| o.id),
+        );
         let range_ids = list
             .range_snapshots
             .iter()
@@ -944,7 +993,11 @@ pub unsafe fn submit(
         submitted.all.extend(copied.clone());
         submitted.all.extend(range_ids);
         if capture.is_some() {
-            let arguments = list.arguments.iter().filter(|a| a.gap.is_none()).map(|a| a.id);
+            let arguments = list
+                .arguments
+                .iter()
+                .filter(|a| a.gap.is_none())
+                .map(|a| a.id);
             submitted.all.extend(arguments.clone());
             submitted.arguments.extend(arguments);
         }
@@ -972,7 +1025,17 @@ pub unsafe fn submit(
     // the state, as above. The Present that closes the capture waits for this submission (see [`present`]).
     drop(s);
     if let Some((range_copies, copies, snapshots, results)) = before {
-        unsafe { super::readback::submit(queue.id, real, id, range_copies, copies, snapshots, &results) };
+        unsafe {
+            super::readback::submit(
+                queue.id,
+                real,
+                id,
+                range_copies,
+                copies,
+                snapshots,
+                &results,
+            )
+        };
     }
     if armed {
         UPLOAD_COST.add(upload_start, 0);
@@ -1075,8 +1138,8 @@ unsafe fn prune(waits: &mut Vec<(u64, u64)>, signals: &HashMap<u64, u64>) {
     use windows::Win32::Graphics::Direct3D12::ID3D12Fence;
     waits.retain(|&(fence, value)| {
         let signalled = signals.get(&fence).is_some_and(|&v| v >= value);
-        let completed =
-            super::real::<ID3D12Fence>(fence).is_none_or(|f| unsafe { f.GetCompletedValue() } >= value);
+        let completed = super::real::<ID3D12Fence>(fence)
+            .is_none_or(|f| unsafe { f.GetCompletedValue() } >= value);
         !(signalled || completed)
     });
 }
@@ -1159,7 +1222,8 @@ fn plan_range_copies(
             } else {
                 None
             };
-            let resolved = super::range_snap::resolve_buffer_ranges(intervals, width, mapped.as_deref());
+            let resolved =
+                super::range_snap::resolve_buffer_ranges(intervals, width, mapped.as_deref());
             if resolved.is_empty() {
                 for &(start, end) in intervals {
                     diagnostics.push(model::RangeSnapshot {
@@ -1172,7 +1236,9 @@ fn plan_range_copies(
                         bytes: end.saturating_sub(start),
                         blob: None,
                         diagnostic: Some(if reserved {
-                            format!("all requested tiles of reserved #{res} were unmapped at {phase}")
+                            format!(
+                                "all requested tiles of reserved #{res} were unmapped at {phase}"
+                            )
                         } else {
                             format!("range past end of #{res} ({width} bytes)")
                         }),
@@ -1310,7 +1376,9 @@ fn first_uses(
         let n = |key: &str| d[key].as_u64().unwrap_or(0) as u32;
         // Upload and readback heaps; and acceleration structures, which a frame begins with as they were built
         // (see `rays`).
-        if matches!(d["heap_properties"]["type"].as_u64(), Some(2 | 3)) || model::acceleration_structures(d) {
+        if matches!(d["heap_properties"]["type"].as_u64(), Some(2 | 3))
+            || model::acceleration_structures(d)
+        {
             continue;
         }
         let texture = n("dimension") > 1;
@@ -1355,7 +1423,10 @@ fn first_uses(
             ));
             continue;
         }
-        let states = states.states(resource).map(<[_]>::to_vec).unwrap_or_default();
+        let states = states
+            .states(resource)
+            .map(<[_]>::to_vec)
+            .unwrap_or_default();
         let planes = if occam_d3d_capture::format::is_depth_stencil(format) {
             2
         } else {
@@ -1371,7 +1442,10 @@ fn first_uses(
         let planned_bytes = if texture {
             occam_d3d_capture::layout::total(&layout)
         } else {
-            super::readback::buffer_copy_bytes(occam_d3d_capture::layout::total(&layout), mapped_tiles.as_deref())
+            super::readback::buffer_copy_bytes(
+                occam_d3d_capture::layout::total(&layout),
+                mapped_tiles.as_deref(),
+            )
         };
         if !texture
             && !pinned
@@ -1386,7 +1460,8 @@ fn first_uses(
         let is_initial_reserved = initial_reserved.contains(&resource);
         if is_initial_reserved
             && !pinned
-            && reserved_snapshot_planned.saturating_add(planned_bytes) > live.snapshot_reserved_bytes
+            && reserved_snapshot_planned.saturating_add(planned_bytes)
+                > live.snapshot_reserved_bytes
         {
             failed.push((
                 resource,
@@ -1547,7 +1622,11 @@ fn upload_copies<'a>(
 
 /// The upload bytes this list and the bundles it executes read, as (resource, begin, end): copy sources, root
 /// CBV/SRV/UAV views, vertex/index buffer views, and ExecuteIndirect argument/count buffers.
-fn read_ranges(list: &model::List, uploads: &BTreeMap<u64, Upload>, ranges: &mut Vec<(u64, u64, u64)>) {
+fn read_ranges(
+    list: &model::List,
+    uploads: &BTreeMap<u64, Upload>,
+    ranges: &mut Vec<(u64, u64, u64)>,
+) {
     for c in &list.commands {
         if let Some(bundle) = &c.bundle {
             read_ranges(bundle, uploads, ranges);
@@ -1614,10 +1693,15 @@ fn read_ranges(list: &model::List, uploads: &BTreeMap<u64, Upload>, ranges: &mut
             }
             "SetGraphicsRootConstantBufferView" | "SetComputeRootConstantBufferView" => {
                 let at = &c.args[1];
-                if let (Some(resource), Some(offset)) = (at["resource"].as_u64(), at["offset"].as_u64())
+                if let (Some(resource), Some(offset)) =
+                    (at["resource"].as_u64(), at["offset"].as_u64())
                     && uploads.contains_key(&resource)
                 {
-                    ranges.push((resource, offset, offset.saturating_add(CONSTANT_BUFFER_BYTES)));
+                    ranges.push((
+                        resource,
+                        offset,
+                        offset.saturating_add(CONSTANT_BUFFER_BYTES),
+                    ));
                 }
             }
             "SetGraphicsRootShaderResourceView"
@@ -1625,7 +1709,8 @@ fn read_ranges(list: &model::List, uploads: &BTreeMap<u64, Upload>, ranges: &mut
             | "SetGraphicsRootUnorderedAccessView"
             | "SetComputeRootUnorderedAccessView" => {
                 let at = &c.args[1];
-                if let (Some(resource), Some(offset)) = (at["resource"].as_u64(), at["offset"].as_u64())
+                if let (Some(resource), Some(offset)) =
+                    (at["resource"].as_u64(), at["offset"].as_u64())
                     && uploads.contains_key(&resource)
                 {
                     // Root SRV/UAV has no explicit size in D3D12: cover from offset to the upload buffer's end.
@@ -1672,7 +1757,10 @@ pub fn tiles_changing(resources: &[u64]) {
     if !super::passes::ARMED.load(std::sync::atomic::Ordering::Acquire) {
         return;
     }
-    let pages: Vec<_> = resources.iter().map(|&r| (r, super::tiles::pages(r))).collect();
+    let pages: Vec<_> = resources
+        .iter()
+        .map(|&r| (r, super::tiles::pages(r)))
+        .collect();
     let mut s = state();
     let cpu_seq = s.cpu_seq;
     if let Some(live) = s.capture.as_mut() {
@@ -1710,7 +1798,14 @@ pub fn tile_mapping(
     }
 }
 
-pub fn sync(queue: &Data, sequence: u64, kind: &'static str, fence: *mut c_void, value: u64, hr: HRESULT) {
+pub fn sync(
+    queue: &Data,
+    sequence: u64,
+    kind: &'static str,
+    fence: *mut c_void,
+    value: u64,
+    hr: HRESULT,
+) {
     if !enabled() || hr.is_err() {
         return;
     }
@@ -1789,13 +1884,14 @@ fn adapter(presented: Option<u64>) -> Result<environment::Adapter, String> {
             devices.first().copied()
         })
         .ok_or("the process has no D3D12 device")?;
-    let device =
-        super::real::<ID3D12Device>(device).ok_or_else(|| format!("device #{device} has no real device"))?;
+    let device = super::real::<ID3D12Device>(device)
+        .ok_or_else(|| format!("device #{device} has no real device"))?;
     let luid = unsafe { device.GetAdapterLuid() };
     type Factory = unsafe extern "system" fn(u32, *const GUID, *mut *mut c_void) -> HRESULT;
-    let create =
-        unsafe { crate::system::export::<Factory>(crate::system::system().dxgi, c"CreateDXGIFactory2") }
-            .ok_or("the system's dxgi.dll has no CreateDXGIFactory2")?;
+    let create = unsafe {
+        crate::system::export::<Factory>(crate::system::system().dxgi, c"CreateDXGIFactory2")
+    }
+    .ok_or("the system's dxgi.dll has no CreateDXGIFactory2")?;
     let mut raw = std::ptr::null_mut();
     unsafe { create(0, &IDXGIFactory4::IID, &mut raw) }
         .ok()
@@ -1929,7 +2025,10 @@ pub fn present(frame_number: u64, presented: Option<u64>) {
             };
             capture.gap(
                 gap,
-                format!("{count} first-use copies ({} MiB) not made: {what}", bytes >> 20),
+                format!(
+                    "{count} first-use copies ({} MiB) not made: {what}",
+                    bytes >> 20
+                ),
                 count,
             );
         }
@@ -1937,10 +2036,14 @@ pub fn present(frame_number: u64, presented: Option<u64>) {
         if let Some(of) = &of {
             capture.meta(
                 "series",
-                serde_json::json!({"label": of.label, "index": of.index, "frames": of.frames}).to_string(),
+                serde_json::json!({"label": of.label, "index": of.index, "frames": of.frames})
+                    .to_string(),
             );
         }
-        capture.meta("name", path.file_name().unwrap_or_default().to_string_lossy());
+        capture.meta(
+            "name",
+            path.file_name().unwrap_or_default().to_string_lossy(),
+        );
         capture.meta("occam", env!("CARGO_PKG_VERSION"));
         capture.meta("frame", frame_number);
         capture.meta("pid", std::process::id());
@@ -1977,7 +2080,8 @@ pub fn present(frame_number: u64, presented: Option<u64>) {
                     environment::Api::D3d12,
                     true,
                 ));
-                for batch in std::mem::take(&mut *results.lock().unwrap_or_else(|e| e.into_inner())) {
+                for batch in std::mem::take(&mut *results.lock().unwrap_or_else(|e| e.into_inner()))
+                {
                     prepared.add_uploads(batch.submission, batch.uploads);
                     for (resource, first) in batch.contents {
                         prepared.set_first_use(resource, first);
@@ -1998,7 +2102,9 @@ pub fn present(frame_number: u64, presented: Option<u64>) {
                         prepared.set_continued(id);
                     }
                 }
-                for batch in std::mem::take(&mut *after_frame.lock().unwrap_or_else(|e| e.into_inner())) {
+                for batch in
+                    std::mem::take(&mut *after_frame.lock().unwrap_or_else(|e| e.into_inner()))
+                {
                     for (resource, copy) in batch.contents {
                         prepared.set_after_frame(resource, copy);
                     }
@@ -2020,7 +2126,9 @@ pub fn present(frame_number: u64, presented: Option<u64>) {
                 prepared.resolve_annotation_draws(&capture.draws);
                 prepared.contents(&mut capture, &crate::settings::settings().blobs);
                 capture.d3d12 = Some(prepared);
-                if let Some((from, sidecar)) = crate::sidecar::captured(&crate::settings::settings().blobs) {
+                if let Some((from, sidecar)) =
+                    crate::sidecar::captured(&crate::settings::settings().blobs)
+                {
                     capture.meta("sidecar", from);
                     capture.sidecar = Some(sidecar);
                 }
@@ -2077,12 +2185,17 @@ pub fn present(frame_number: u64, presented: Option<u64>) {
             log!("D3D12 capture request: {e}");
             return;
         }
-        let label = text.lines().find_map(|l| l.strip_prefix("label ")).unwrap_or("");
+        let label = text
+            .lines()
+            .find_map(|l| l.strip_prefix("label "))
+            .unwrap_or("");
         let label: String = label
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || "-_".contains(*c))
             .collect();
-        let default_frames = crate::settings::settings().capture_frames.clamp(1, MAX_FRAMES);
+        let default_frames = crate::settings::settings()
+            .capture_frames
+            .clamp(1, MAX_FRAMES);
         let frames = match text.lines().find_map(|l| l.strip_prefix("frames ")) {
             None => default_frames,
             Some(n) => match n.trim().parse::<u32>() {
@@ -2206,7 +2319,10 @@ fn arm(root: &std::path::Path, frame_number: u64, series: Series) {
     };
     let path = root.join("captures").join(name);
     if path.exists() {
-        log!("D3D12 capture destination already exists: {}", path.display());
+        log!(
+            "D3D12 capture destination already exists: {}",
+            path.display()
+        );
         lead_ends();
         return;
     }
@@ -2225,8 +2341,13 @@ fn arm(root: &std::path::Path, frame_number: u64, series: Series) {
     traced_paths.extend(series.snapshot_traced.iter().cloned());
     let mut draw_specs = settings.snapshot_draws.clone();
     draw_specs.extend(series.snapshot_draws.iter().cloned());
-    let (range_snap_cfg, rs_errors) =
-        super::range_snap::RangeSnapshotConfig::load(root, &range_specs, &traced_paths, &draw_specs, &specs);
+    let (range_snap_cfg, rs_errors) = super::range_snap::RangeSnapshotConfig::load(
+        root,
+        &range_specs,
+        &traced_paths,
+        &draw_specs,
+        &specs,
+    );
     for err in rs_errors {
         log!("D3D12 snapshot-ranges error: {err}");
     }
@@ -2299,7 +2420,10 @@ fn arm(root: &std::path::Path, frame_number: u64, series: Series) {
     if snapshot_reserved {
         let reserved_objs: Vec<(u64, bool)> = objects
             .iter()
-            .filter(|o| o.kind.starts_with("ID3D12Resource") && !o.description["heap_properties"].is_object())
+            .filter(|o| {
+                o.kind.starts_with("ID3D12Resource")
+                    && !o.description["heap_properties"].is_object()
+            })
             .map(|o| (o.id, o.description["dimension"].as_u64() == Some(1)))
             .collect();
         for (rid, is_buffer) in reserved_objs {
@@ -2397,7 +2521,8 @@ fn record_dispatch_probes(db_path: &std::path::Path, specs: &[String]) {
             },
             None => AliasMap::default(),
         };
-        let mut captured_cpu: std::collections::HashMap<u64, String> = std::collections::HashMap::new();
+        let mut captured_cpu: std::collections::HashMap<u64, String> =
+            std::collections::HashMap::new();
         let results = match probe_capture(
             db_path,
             &query,
@@ -2579,7 +2704,10 @@ mod tests {
         };
         assert!(room.take(60 * MIB, true).is_ok());
         let past = room.take(50 * MIB, true).unwrap_err();
-        assert!(past.contains("past `heap-indexed-mb` 100: 60 MiB"), "{past}");
+        assert!(
+            past.contains("past `heap-indexed-mb` 100: 60 MiB"),
+            "{past}"
+        );
         // A resource an event names is not held to the heap's cap, only to the disk.
         assert!(room.take(80 * MIB, false).is_ok());
         let disk = room.take(20 * MIB, false).unwrap_err();
@@ -2978,11 +3106,15 @@ mod tests {
         assert!(ranges.contains(&(1548, 1024, 1536)), "{ranges:?}");
         assert!(ranges.contains(&(1548, 4096, 4352)), "{ranges:?}");
         assert!(
-            ranges.iter().any(|&(r, b, e)| r == 1548 && b == 8192 && e > b),
+            ranges
+                .iter()
+                .any(|&(r, b, e)| r == 1548 && b == 8192 && e > b),
             "{ranges:?}"
         );
         assert!(
-            ranges.iter().any(|&(r, b, e)| r == 1548 && b == 16384 && e > b),
+            ranges
+                .iter()
+                .any(|&(r, b, e)| r == 1548 && b == 16384 && e > b),
             "{ranges:?}"
         );
         assert!(ranges.contains(&(1548, 32768, 32772)), "{ranges:?}");

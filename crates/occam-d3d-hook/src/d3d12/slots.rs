@@ -70,7 +70,11 @@ impl Heap {
                 *cached = CachedSlot {
                     heap: self.id,
                     slot,
-                    value: entry.value.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+                    value: entry
+                        .value
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone(),
                 };
             }
             cached.value.clone()
@@ -353,9 +357,10 @@ pub fn copy(destinations: &[u64], sources: &[u64]) {
 }
 pub fn copy_simple(count: u32, destination: u64, source: u64) {
     read(|index| {
-        let (Some((src, first_src)), Some((dst, first_dst))) =
-            (index.unique(source, false), index.unique(destination, false))
-        else {
+        let (Some((src, first_src)), Some((dst, first_dst))) = (
+            index.unique(source, false),
+            index.unique(destination, false),
+        ) else {
             return;
         };
         let count = count as usize;
@@ -387,7 +392,9 @@ pub fn changes(known: &mut Known) -> Vec<model::Descriptor> {
         known.retain(|heap, _| index.heaps.contains_key(heap));
         let mut out = Vec::new();
         for heap in index.heaps.values() {
-            let versions = known.entry(heap.id).or_insert_with(|| vec![0; heap.slots.len()]);
+            let versions = known
+                .entry(heap.id)
+                .or_insert_with(|| vec![0; heap.slots.len()]);
             for (slot, entry) in heap.slots.iter().enumerate() {
                 if entry.version.load(Ordering::Acquire) == versions[slot] {
                     continue;
@@ -493,27 +500,41 @@ mod tests {
                                 bytes: 256,
                             },
                         );
-                        versions.push(descriptor(handle, false)["definition"]["id"].as_u64().unwrap());
+                        versions.push(
+                            descriptor(handle, false)["definition"]["id"]
+                                .as_u64()
+                                .unwrap(),
+                        );
                     }
                     versions
                 })
             })
             .collect();
-        let versions: std::collections::HashSet<_> =
-            workers.into_iter().flat_map(|w| w.join().unwrap()).collect();
+        let versions: std::collections::HashSet<_> = workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap())
+            .collect();
         assert_eq!(versions.len(), 800);
         destroy(1_000_001);
         register_address(1_000_002, BASE, 256);
         assert_eq!(address(BASE + 64)["resource"], 1_000_002);
         register_address(1_000_003, BASE + 32, 256);
-        assert_eq!(address(BASE + 64)["candidates"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            address(BASE + 64)["candidates"].as_array().unwrap().len(),
+            2
+        );
         assert_eq!(
             address(BASE + 64)["address"],
             BASE + 64,
             "an ambiguous address keeps its value"
         );
         assert_eq!(address(BASE + 4096)["address"], BASE + 4096);
-        assert!(address(BASE + 4096)["candidates"].as_array().unwrap().is_empty());
+        assert!(
+            address(BASE + 4096)["candidates"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
         destroy(1_000_002);
         assert_eq!(address(BASE + 64)["resource"], 1_000_003);
         assert_eq!(address(BASE + 64)["offset"], 32);

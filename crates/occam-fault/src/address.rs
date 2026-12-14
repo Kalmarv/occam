@@ -536,9 +536,12 @@ impl AddressTracker {
                 freed_ns: None,
             },
         ) && !old.freed
-            && let Some(c) = self.mem_type_counters.get_mut(&(old.device, old.memory_type)) {
-                c.record_free(old.size);
-            }
+            && let Some(c) = self
+                .mem_type_counters
+                .get_mut(&(old.device, old.memory_type))
+        {
+            c.record_free(old.size);
+        }
         self.mem_type_counters
             .entry((device, memory_type))
             .or_default()
@@ -548,9 +551,10 @@ impl AddressTracker {
     pub fn on_free_memory(&mut self, handle: u64, seq: u64, submit_id: u64, ts_ns: u64) {
         let size = if let Some(m) = self.memories.get_mut(&handle) {
             if !m.freed
-                && let Some(c) = self.mem_type_counters.get_mut(&(m.device, m.memory_type)) {
-                    c.record_free(m.size);
-                }
+                && let Some(c) = self.mem_type_counters.get_mut(&(m.device, m.memory_type))
+            {
+                c.record_free(m.size);
+            }
             m.freed = true;
             m.freed_seq = Some(seq);
             m.freed_ns = Some(ts_ns);
@@ -982,12 +986,14 @@ impl AddressTracker {
         for (&base, handles) in self.bda_index.range(..=va).rev() {
             for &h in handles {
                 if let Some(buf) = self.buffers.get(&h)
-                    && va >= base && va < base.saturating_add(buf.size) {
-                        // Prefer the smallest enclosing buffer if overlapping.
-                        if live_hit.is_none_or(|prev| buf.size < prev.size) {
-                            live_hit = Some(buf);
-                        }
+                    && va >= base
+                    && va < base.saturating_add(buf.size)
+                {
+                    // Prefer the smallest enclosing buffer if overlapping.
+                    if live_hit.is_none_or(|prev| buf.size < prev.size) {
+                        live_hit = Some(buf);
                     }
+                }
             }
             // If we already found a non-sparse exact buffer or we've walked > 512 entries, stop.
             if live_hit.is_some() {
@@ -999,10 +1005,12 @@ impl AddressTracker {
         if live_hit.is_none() {
             for buf in self.buffers.values() {
                 if let Some(base) = buf.bda
-                    && va >= base && va < base.saturating_add(buf.size)
-                        && live_hit.is_none_or(|prev| buf.size < prev.size) {
-                            live_hit = Some(buf);
-                        }
+                    && va >= base
+                    && va < base.saturating_add(buf.size)
+                    && live_hit.is_none_or(|prev| buf.size < prev.size)
+                {
+                    live_hit = Some(buf);
+                }
             }
         }
 
@@ -1244,26 +1252,28 @@ impl AddressTracker {
         // Exact match first (newest first).
         for ev in self.recent_unbinds.iter().rev() {
             if let (Some(va_start), Some(va_size)) = (ev.va_start, ev.va_size)
-                && va >= va_start && va < va_start.saturating_add(va_size) {
-                    return Some(make_unbind_match(
-                        ev,
-                        Some(va - va_start),
-                        fault_ns,
-                        current_submit_id,
-                    ));
-                }
+                && va >= va_start
+                && va < va_start.saturating_add(va_size)
+            {
+                return Some(make_unbind_match(
+                    ev,
+                    Some(va - va_start),
+                    fault_ns,
+                    current_submit_id,
+                ));
+            }
             if let Some((buf, off)) = buffer_and_offset
                 && ev.resource_handle == buf
-                    && off >= ev.resource_offset
-                    && off < ev.resource_offset.saturating_add(ev.size)
-                {
-                    return Some(make_unbind_match(
-                        ev,
-                        Some(off - ev.resource_offset),
-                        fault_ns,
-                        current_submit_id,
-                    ));
-                }
+                && off >= ev.resource_offset
+                && off < ev.resource_offset.saturating_add(ev.size)
+            {
+                return Some(make_unbind_match(
+                    ev,
+                    Some(off - ev.resource_offset),
+                    fault_ns,
+                    current_submit_id,
+                ));
+            }
         }
         // Fallback: precision window overlap (when hardware reports page-aligned VA).
         if precision > 1 {
@@ -1288,10 +1298,7 @@ impl AddressTracker {
         None
     }
 
-    fn find_nearest_neighbors(
-        &self,
-        va: u64,
-    ) -> (Option<NeighborBuffer>, Option<NeighborBuffer>) {
+    fn find_nearest_neighbors(&self, va: u64) -> (Option<NeighborBuffer>, Option<NeighborBuffer>) {
         let mut best_below: Option<NeighborBuffer> = None;
         let mut best_above: Option<NeighborBuffer> = None;
 

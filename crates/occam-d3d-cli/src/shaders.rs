@@ -14,12 +14,19 @@ use crate::out;
 
 /// The frame's programs, with the draws using each and their names: of stage `stage`, and whose name holds `name`
 /// (any case), when given; with `bindings`, each with the registers its reflection declares.
-pub fn shaders(c: &Capture, stage: Option<&str>, name: Option<&str>, bindings: bool) -> Result<(), String> {
+pub fn shaders(
+    c: &Capture,
+    stage: Option<&str>,
+    name: Option<&str>,
+    bindings: bool,
+) -> Result<(), String> {
     let wanted = name.map(str::to_lowercase);
     let mut uses: HashMap<String, i64> = HashMap::new();
     for stage in ["vs", "hs", "ds", "gs", "ps", "cs"] {
         let counts: Vec<(String, i64)> = c.rows(
-            &format!("SELECT {stage}, count(*) FROM draws WHERE {stage} IS NOT NULL GROUP BY {stage}"),
+            &format!(
+                "SELECT {stage}, count(*) FROM draws WHERE {stage} IS NOT NULL GROUP BY {stage}"
+            ),
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         );
@@ -277,7 +284,9 @@ pub fn shader(
     out!(
         "{stage} {h}: {} bytes, blob {key}, code {}",
         code.len(),
-        occam_d3d_capture::dxbc::code_key(&code).as_deref().unwrap_or("-")
+        occam_d3d_capture::dxbc::code_key(&code)
+            .as_deref()
+            .unwrap_or("-")
     );
     show(
         &code,
@@ -290,7 +299,12 @@ pub fn shader(
 }
 
 /// `shader-file`: the same for a shader on disk, with `--evidence` writing a DXIL program's evidence to a file.
-pub fn file(path: &Path, disassemble: bool, wgsl: bool, evidence: Option<&Path>) -> Result<(), String> {
+pub fn file(
+    path: &Path,
+    disassemble: bool,
+    wgsl: bool,
+    evidence: Option<&Path>,
+) -> Result<(), String> {
     let code = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     out!("{}: {} bytes", path.display(), code.len());
     let program = reflected(&crate::join::Names::default(), &code);
@@ -315,7 +329,9 @@ fn show(
     evidence: Option<&Path>,
 ) -> Result<(), String> {
     match (&program.name, program.source) {
-        (Some(name), "index") => out!("name: {name} (from the index; its bytecode has no reflection)"),
+        (Some(name), "index") => {
+            out!("name: {name} (from the index; its bytecode has no reflection)")
+        }
         (Some(name), _) => out!("debug name: {name}"),
         _ => {}
     }
@@ -346,7 +362,9 @@ fn show(
             }
         }
     } else if evidence.is_some() {
-        return Err(format!("{source} is DXBC: --evidence compares DXIL reflection"));
+        return Err(format!(
+            "{source} is DXBC: --evidence compares DXIL reflection"
+        ));
     } else {
         constant_buffers_and_bindings(program);
     }
@@ -394,7 +412,12 @@ fn constant_buffers_and_bindings(program: &Program) {
         ),
     }
     // The resources it reads and writes other than constant buffers.
-    for b in program.bindings.iter().flatten().filter(|b| b.class() != "cb") {
+    for b in program
+        .bindings
+        .iter()
+        .flatten()
+        .filter(|b| b.class() != "cb")
+    {
         let count = match b.count {
             1 => String::new(),
             0 => "[]".into(),
@@ -422,9 +445,12 @@ pub fn disassembly(code: &[u8]) -> Result<String, String> {
     }
     let blob = unsafe { D3DDisassemble(code.as_ptr().cast(), code.len(), 0, None) }
         .map_err(|e| format!("D3DDisassemble: {e}"))?;
-    let text =
-        unsafe { core::slice::from_raw_parts(blob.GetBufferPointer() as *const u8, blob.GetBufferSize()) };
-    Ok(String::from_utf8_lossy(text).trim_end_matches('\0').to_string())
+    let text = unsafe {
+        core::slice::from_raw_parts(blob.GetBufferPointer() as *const u8, blob.GetBufferSize())
+    };
+    Ok(String::from_utf8_lossy(text)
+        .trim_end_matches('\0')
+        .to_string())
 }
 
 /// Compiles a shader for `target` (`ps_5_0`) with the system's shader compiler.

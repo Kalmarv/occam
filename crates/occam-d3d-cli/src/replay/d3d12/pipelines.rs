@@ -49,7 +49,12 @@ pub fn subobjects(desc: &Value) -> Vec<(u32, Value)> {
             .as_array()
             .into_iter()
             .flatten()
-            .map(|s| (s["type"].as_u64().unwrap_or(u64::MAX) as u32, s["value"].clone()))
+            .map(|s| {
+                (
+                    s["type"].as_u64().unwrap_or(u64::MAX) as u32,
+                    s["value"].clone(),
+                )
+            })
             .collect(),
         Some("compute") => vec![
             (ROOT, desc["root"].clone()),
@@ -80,8 +85,7 @@ pub fn subobjects(desc: &Value) -> Vec<(u32, Value)> {
                 "NumRenderTargets": desc["render_target_count"],
                 "RTFormats": desc["rt_formats"],
             });
-            let sample =
-                serde_json::json!({"count": desc["sample_count"], "quality": desc["sample_quality"]});
+            let sample = serde_json::json!({"count": desc["sample_count"], "quality": desc["sample_quality"]});
             out.extend([
                 (BLEND, desc["blend"].clone()),
                 (SAMPLE_MASK, desc["sample_mask"].clone()),
@@ -306,7 +310,10 @@ pub fn make(
                 *ty,
                 D3D12_INDEX_BUFFER_STRIP_CUT_VALUE(v.as_u64().unwrap_or(0) as i32),
             ),
-            TOPOLOGY => s.push(*ty, D3D12_PRIMITIVE_TOPOLOGY_TYPE(v.as_u64().unwrap_or(0) as i32)),
+            TOPOLOGY => s.push(
+                *ty,
+                D3D12_PRIMITIVE_TOPOLOGY_TYPE(v.as_u64().unwrap_or(0) as i32),
+            ),
             RT_FORMATS => {
                 let mut f = D3D12_RT_FORMAT_ARRAY {
                     NumRenderTargets: u(v, "NumRenderTargets"),
@@ -335,7 +342,10 @@ pub fn make(
             NODE_MASK => s.push(*ty, D3D12_NODE_MASK { NodeMask: 0 }),
             // A cached blob is the game's driver's; the state is made from its description.
             CACHED => {}
-            FLAGS => s.push(*ty, D3D12_PIPELINE_STATE_FLAGS(v.as_u64().unwrap_or(0) as i32)),
+            FLAGS => s.push(
+                *ty,
+                D3D12_PIPELINE_STATE_FLAGS(v.as_u64().unwrap_or(0) as i32),
+            ),
             other => return Err(format!("pipeline subobject type {other} is not replayed")),
         }
     }
@@ -362,10 +372,16 @@ pub fn cb_at(root: &Value, stage: usize, slot: u32) -> Option<CbAt> {
             continue;
         }
         match p["type"].as_u64() {
-            Some(2) if u(&p["value"], "ShaderRegister") == slot && u(&p["value"], "RegisterSpace") == 0 => {
+            Some(2)
+                if u(&p["value"], "ShaderRegister") == slot
+                    && u(&p["value"], "RegisterSpace") == 0 =>
+            {
                 return Some(CbAt::Root(i as u32));
             }
-            Some(1) if u(&p["value"], "ShaderRegister") == slot && u(&p["value"], "RegisterSpace") == 0 => {
+            Some(1)
+                if u(&p["value"], "ShaderRegister") == slot
+                    && u(&p["value"], "RegisterSpace") == 0 =>
+            {
                 return Some(CbAt::Constants {
                     parameter: i as u32,
                     words: u(&p["value"], "Num32BitValues"),

@@ -16,7 +16,9 @@ impl Object {
         Self(unsafe { IUnknown::from_raw_borrowed(&raw) }.cloned())
     }
     pub fn raw(&self) -> *mut c_void {
-        self.0.as_ref().map_or(core::ptr::null_mut(), Interface::as_raw)
+        self.0
+            .as_ref()
+            .map_or(core::ptr::null_mut(), Interface::as_raw)
     }
 }
 
@@ -63,7 +65,8 @@ impl Recorder {
                 Tape::default()
             });
             if s.inherited && s.so.is_some() {
-                s.gaps.push("inherited stream-output cursor is not observable");
+                s.gaps
+                    .push("inherited stream-output cursor is not observable");
             }
         }
     }

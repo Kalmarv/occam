@@ -4,7 +4,7 @@
 //! extensions, descriptor set/binding layout hints, push-constant hints,
 //! register/stack/LMEM/SMEM risk counters, and a full opcode histogram.
 
-use anyhow::{bail, ensure, Result};
+use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
@@ -208,11 +208,11 @@ pub fn analyze_words(
                 var_storage.insert(inst[2], sc);
                 var_type.insert(inst[2], inst[1]);
                 match sc {
-                    4 => indicators.workgroup_vars += 1,      // Workgroup
-                    6 => indicators.private_vars += 1,        // Private
-                    7 => indicators.function_vars += 1,       // Function
-                    9 => indicators.push_constant_vars += 1,  // PushConstant
-                    5349 => indicators.bda_ops += 1,          // PhysicalStorageBuffer
+                    4 => indicators.workgroup_vars += 1,     // Workgroup
+                    6 => indicators.private_vars += 1,       // Private
+                    7 => indicators.function_vars += 1,      // Function
+                    9 => indicators.push_constant_vars += 1, // PushConstant
+                    5349 => indicators.bda_ops += 1,         // PhysicalStorageBuffer
                     _ => {}
                 }
             }

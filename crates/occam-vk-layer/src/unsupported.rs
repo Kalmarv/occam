@@ -4,7 +4,7 @@
 // widths and opaque data pointers (no pointer dereferencing or driver guesses).
 #![allow(non_snake_case, unused_imports)]
 use ash::vk::{self, *};
-use std::ffi::{c_char, c_int, c_void, CStr};
+use std::ffi::{CStr, c_char, c_int, c_void};
 const _: () = assert!(
     vk::HEADER_VERSION == 281,
     "regenerate when changing ash header"

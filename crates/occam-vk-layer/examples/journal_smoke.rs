@@ -1,4 +1,4 @@
-use ash::{vk, Entry};
+use ash::{Entry, vk};
 fn main() {
     unsafe {
         let entry = Entry::load().expect("Vulkan loader");
@@ -182,6 +182,8 @@ fn main() {
         assert!(rows.iter().any(|(k, _)| k == "vkCreateFence"));
         assert!(rows.iter().any(|(k, _)| k == "vkResetFences"));
         assert!(rows.iter().any(|(k, _)| k == "vkBindBufferMemory"));
-        println!("PASS: real Vulkan resource forwarding, stored push bytes, two command generations and submitted stream references");
+        println!(
+            "PASS: real Vulkan resource forwarding, stored push bytes, two command generations and submitted stream references"
+        );
     }
 }

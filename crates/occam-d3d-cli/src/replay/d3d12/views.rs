@@ -301,7 +301,11 @@ pub fn sampler(desc: &Value) -> D3D12_SAMPLER_DESC {
 /// The resource a constant buffer description reads, the offset into it and the bytes, or None for a null view.
 pub fn cbv(desc: &Value) -> Option<(i64, u64, u32)> {
     let b = &desc["buffer"];
-    Some((b["resource"].as_i64()?, b["offset"].as_u64()?, u(desc, "bytes")))
+    Some((
+        b["resource"].as_i64()?,
+        b["offset"].as_u64()?,
+        u(desc, "bytes"),
+    ))
 }
 
 /// What a resource is made of, as subresources count them.

@@ -161,22 +161,30 @@ fn srv_json(d: &D3D11_SHADER_RESOURCE_VIEW_DESC) -> Value {
                 json!({"first_element": a.Buffer.Anonymous1.FirstElement, "elements": a.Buffer.Anonymous2.NumElements})
             }
             2 => json!({"first_mip": a.Texture1D.MostDetailedMip, "mips": a.Texture1D.MipLevels}),
-            3 => json!({"first_mip": a.Texture1DArray.MostDetailedMip, "mips": a.Texture1DArray.MipLevels,
-                "first_slice": a.Texture1DArray.FirstArraySlice, "slices": a.Texture1DArray.ArraySize}),
+            3 => {
+                json!({"first_mip": a.Texture1DArray.MostDetailedMip, "mips": a.Texture1DArray.MipLevels,
+                "first_slice": a.Texture1DArray.FirstArraySlice, "slices": a.Texture1DArray.ArraySize})
+            }
             4 => json!({"first_mip": a.Texture2D.MostDetailedMip, "mips": a.Texture2D.MipLevels}),
-            5 => json!({"first_mip": a.Texture2DArray.MostDetailedMip, "mips": a.Texture2DArray.MipLevels,
-                "first_slice": a.Texture2DArray.FirstArraySlice, "slices": a.Texture2DArray.ArraySize}),
+            5 => {
+                json!({"first_mip": a.Texture2DArray.MostDetailedMip, "mips": a.Texture2DArray.MipLevels,
+                "first_slice": a.Texture2DArray.FirstArraySlice, "slices": a.Texture2DArray.ArraySize})
+            }
             7 => {
                 json!({"first_slice": a.Texture2DMSArray.FirstArraySlice, "slices": a.Texture2DMSArray.ArraySize})
             }
             8 => json!({"first_mip": a.Texture3D.MostDetailedMip, "mips": a.Texture3D.MipLevels}),
-            9 => json!({"first_mip": a.TextureCube.MostDetailedMip, "mips": a.TextureCube.MipLevels}),
+            9 => {
+                json!({"first_mip": a.TextureCube.MostDetailedMip, "mips": a.TextureCube.MipLevels})
+            }
             10 => {
                 json!({"first_mip": a.TextureCubeArray.MostDetailedMip, "mips": a.TextureCubeArray.MipLevels,
                 "first_cube": a.TextureCubeArray.First2DArrayFace, "cubes": a.TextureCubeArray.NumCubes})
             }
-            11 => json!({"first_element": a.BufferEx.FirstElement, "elements": a.BufferEx.NumElements,
-                "flags": a.BufferEx.Flags}),
+            11 => {
+                json!({"first_element": a.BufferEx.FirstElement, "elements": a.BufferEx.NumElements,
+                "flags": a.BufferEx.Flags})
+            }
             _ => json!({}),
         }
     };
@@ -206,11 +214,15 @@ fn rtv_json(d: &D3D11_RENDER_TARGET_VIEW_DESC) -> Value {
                 json!({"first_element": a.Buffer.Anonymous1.FirstElement, "elements": a.Buffer.Anonymous2.NumElements})
             }
             2 => json!({"mip": a.Texture1D.MipSlice}),
-            3 => json!({"mip": a.Texture1DArray.MipSlice, "first_slice": a.Texture1DArray.FirstArraySlice,
-                "slices": a.Texture1DArray.ArraySize}),
+            3 => {
+                json!({"mip": a.Texture1DArray.MipSlice, "first_slice": a.Texture1DArray.FirstArraySlice,
+                "slices": a.Texture1DArray.ArraySize})
+            }
             4 => json!({"mip": a.Texture2D.MipSlice}),
-            5 => json!({"mip": a.Texture2DArray.MipSlice, "first_slice": a.Texture2DArray.FirstArraySlice,
-                "slices": a.Texture2DArray.ArraySize}),
+            5 => {
+                json!({"mip": a.Texture2DArray.MipSlice, "first_slice": a.Texture2DArray.FirstArraySlice,
+                "slices": a.Texture2DArray.ArraySize})
+            }
             7 => {
                 json!({"first_slice": a.Texture2DMSArray.FirstArraySlice, "slices": a.Texture2DMSArray.ArraySize})
             }
@@ -239,11 +251,15 @@ fn dsv_json(d: &D3D11_DEPTH_STENCIL_VIEW_DESC) -> Value {
     let range = unsafe {
         match d.ViewDimension.0 {
             1 => json!({"mip": a.Texture1D.MipSlice}),
-            2 => json!({"mip": a.Texture1DArray.MipSlice, "first_slice": a.Texture1DArray.FirstArraySlice,
-                "slices": a.Texture1DArray.ArraySize}),
+            2 => {
+                json!({"mip": a.Texture1DArray.MipSlice, "first_slice": a.Texture1DArray.FirstArraySlice,
+                "slices": a.Texture1DArray.ArraySize})
+            }
             3 => json!({"mip": a.Texture2D.MipSlice}),
-            4 => json!({"mip": a.Texture2DArray.MipSlice, "first_slice": a.Texture2DArray.FirstArraySlice,
-                "slices": a.Texture2DArray.ArraySize}),
+            4 => {
+                json!({"mip": a.Texture2DArray.MipSlice, "first_slice": a.Texture2DArray.FirstArraySlice,
+                "slices": a.Texture2DArray.ArraySize})
+            }
             6 => {
                 json!({"first_slice": a.Texture2DMSArray.FirstArraySlice, "slices": a.Texture2DMSArray.ArraySize})
             }
@@ -270,11 +286,15 @@ fn uav_json(d: &D3D11_UNORDERED_ACCESS_VIEW_DESC) -> Value {
             1 => json!({"first_element": a.Buffer.FirstElement, "elements": a.Buffer.NumElements,
                 "flags": a.Buffer.Flags}),
             2 => json!({"mip": a.Texture1D.MipSlice}),
-            3 => json!({"mip": a.Texture1DArray.MipSlice, "first_slice": a.Texture1DArray.FirstArraySlice,
-                "slices": a.Texture1DArray.ArraySize}),
+            3 => {
+                json!({"mip": a.Texture1DArray.MipSlice, "first_slice": a.Texture1DArray.FirstArraySlice,
+                "slices": a.Texture1DArray.ArraySize})
+            }
             4 => json!({"mip": a.Texture2D.MipSlice}),
-            5 => json!({"mip": a.Texture2DArray.MipSlice, "first_slice": a.Texture2DArray.FirstArraySlice,
-                "slices": a.Texture2DArray.ArraySize}),
+            5 => {
+                json!({"mip": a.Texture2DArray.MipSlice, "first_slice": a.Texture2DArray.FirstArraySlice,
+                "slices": a.Texture2DArray.ArraySize})
+            }
             8 => {
                 json!({"mip": a.Texture3D.MipSlice, "first_w": a.Texture3D.FirstWSlice, "w": a.Texture3D.WSize})
             }
@@ -446,5 +466,7 @@ pub unsafe fn input_layout_created(
         Some(key)
     };
     let text = json!({"elements": elements, "signature": signature}).to_string();
-    let _ = unsafe { layout.SetPrivateData(&LAYOUT_KEY, text.len() as u32, Some(text.as_ptr().cast())) };
+    let _ = unsafe {
+        layout.SetPrivateData(&LAYOUT_KEY, text.len() as u32, Some(text.as_ptr().cast()))
+    };
 }

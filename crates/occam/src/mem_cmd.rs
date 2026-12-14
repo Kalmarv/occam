@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use clap::{Args, Subcommand};
-use serde::Serialize;
 use occam_mem::capture_join::join_capture;
 use occam_mem::diff::{diff_reports, format_diff_text, load_report_or_etl};
 use occam_mem::etw::{
-    DXGKRNL_KEYWORDS_ALLOCS_ONLY, DXGKRNL_KEYWORDS_DEFAULT, LiveTraceOptions, TraceSession, parse_etl,
+    DXGKRNL_KEYWORDS_ALLOCS_ONLY, DXGKRNL_KEYWORDS_DEFAULT, LiveTraceOptions, TraceSession,
+    parse_etl,
 };
 use occam_mem::flight::{
     DEFAULT_LAUNCH_ON, FlightRecorderOptions, FlightTriggers, run_flight_recorder_with_callback,
@@ -23,13 +23,14 @@ use occam_mem::reconcile::{
 };
 use occam_mem::symbols::Symbolizer;
 use occam_mem::timeline::{
-    LiveTimelineOptions, TimelineCutOptions, TimelineEventKind, TimelineFormatOptions, capture_live_timeline,
-    format_capabilities_text, format_timeline_text, parse_timeline_etl_with_options, probe_etw_capabilities,
+    LiveTimelineOptions, TimelineCutOptions, TimelineEventKind, TimelineFormatOptions,
+    capture_live_timeline, format_capabilities_text, format_timeline_text,
+    parse_timeline_etl_with_options, probe_etw_capabilities,
 };
 use occam_mem::win32::{
     ChildProcessGuard, InspectOptions, inspect_process, resolve_best_descendant, resolve_target_pid,
 };
-
+use serde::Serialize;
 
 #[derive(Args)]
 pub struct TargetArgs {
@@ -413,7 +414,10 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                 let (pid, followed_from, follow_note) =
                     resolve_active_pid_for_snapshot(base_pid, &target, launched);
 
-                let mut etw_rep = etl.as_deref().map(|p| parse_etl(p, Some(pid))).transpose()?;
+                let mut etw_rep = etl
+                    .as_deref()
+                    .map(|p| parse_etl(p, Some(pid)))
+                    .transpose()?;
                 let win32 = match inspect_process(pid, InspectOptions { sample_step }) {
                     Ok(w) => Some(w),
                     Err(e) if etw_rep.is_some() => {
@@ -444,9 +448,7 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                     rep.warnings.push(note);
                 }
 
-                if multi_mode
-                    && let Some(ref out_target) = report_out
-                {
+                if multi_mode && let Some(ref out_target) = report_out {
                     let per_file = stamped_report_path(out_target, target_s, filter.json);
                     write_single_report(&per_file, &rep, Some(&label_map), &fmt_opts, filter.json)?;
                 }
@@ -618,9 +620,7 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                     rep.warnings.push(note);
                 }
 
-                if multi_mode
-                    && let Some(ref out_target) = report_out
-                {
+                if multi_mode && let Some(ref out_target) = report_out {
                     let per_file = stamped_report_path(out_target, target_s, filter.json);
                     write_single_report(&per_file, &rep, Some(&label_map), &fmt_opts, filter.json)?;
                 }
@@ -702,7 +702,8 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                 &label_map,
             );
             if filter.json {
-                let s = serde_json::to_string_pretty(&diff).map_err(|e| format!("serialize diff: {e}"))?;
+                let s = serde_json::to_string_pretty(&diff)
+                    .map_err(|e| format!("serialize diff: {e}"))?;
                 println!("{s}");
             } else {
                 println!("{}", format_diff_text(&diff, &fmt_opts));
@@ -724,7 +725,11 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                 limit: args.view.limit,
                 list_pids: args.view.list_pids,
             };
-            let alloc_size_bytes = args.alloc_size.as_deref().map(parse_byte_size).transpose()?;
+            let alloc_size_bytes = args
+                .alloc_size
+                .as_deref()
+                .map(parse_byte_size)
+                .transpose()?;
             let cut = TimelineCutOptions {
                 between_presents: args.between_presents || args.frame.is_some(),
                 frame_index: args.frame,
@@ -765,7 +770,8 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                 })?
             };
             if args.view.json {
-                let s = serde_json::to_string_pretty(&rep).map_err(|e| format!("serialize timeline: {e}"))?;
+                let s = serde_json::to_string_pretty(&rep)
+                    .map_err(|e| format!("serialize timeline: {e}"))?;
                 println!("{s}");
             } else {
                 println!("{}", format_timeline_text(&rep, &fmt_opts));
@@ -883,7 +889,8 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
         MemCommand::EtwCaps { json } => {
             let rep = probe_etw_capabilities()?;
             if json {
-                let s = serde_json::to_string_pretty(&rep).map_err(|e| format!("serialize etw-caps: {e}"))?;
+                let s = serde_json::to_string_pretty(&rep)
+                    .map_err(|e| format!("serialize etw-caps: {e}"))?;
                 println!("{s}");
             } else {
                 println!("{}", format_capabilities_text(&rep));
@@ -900,7 +907,11 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
             sample_step,
             json,
         } => {
-            let min_bytes = min.as_deref().map(parse_byte_size).transpose()?.unwrap_or(0);
+            let min_bytes = min
+                .as_deref()
+                .map(parse_byte_size)
+                .transpose()?
+                .unwrap_or(0);
             let rep = build_memory_map(
                 pid,
                 &MapOptions {
@@ -913,7 +924,8 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                 },
             )?;
             if json {
-                let s = serde_json::to_string_pretty(&rep).map_err(|e| format!("serialize map: {e}"))?;
+                let s = serde_json::to_string_pretty(&rep)
+                    .map_err(|e| format!("serialize map: {e}"))?;
                 println!("{s}");
             } else {
                 print!("{}", format_memory_map_text(&rep));
@@ -930,12 +942,18 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
             let va = occam_bin::parse_hex_or_dec_u64(&address).map_err(|e| e.to_string())?;
             let res = peek_process_memory(pid, va, len, &format)?;
             if json {
-                let s = serde_json::to_string_pretty(&res).map_err(|e| format!("serialize peek: {e}"))?;
+                let s = serde_json::to_string_pretty(&res)
+                    .map_err(|e| format!("serialize peek: {e}"))?;
                 println!("{s}");
             } else {
                 println!(
                     "PEEK pid={} addr={} read={}/{}B format={} suspends={}",
-                    res.pid, res.address_hex, res.bytes_read, res.requested_len, res.format, res.thread_suspends
+                    res.pid,
+                    res.address_hex,
+                    res.bytes_read,
+                    res.requested_len,
+                    res.format,
+                    res.thread_suspends
                 );
                 if res.format == "hex" {
                     let bytes: Vec<u8> = (0..res.hex.len())
@@ -944,7 +962,10 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                         .collect();
                     print!("{}", format_hex_dump(res.address, &bytes));
                 } else {
-                    println!("{}", serde_json::to_string_pretty(&res.decoded).unwrap_or_default());
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&res.decoded).unwrap_or_default()
+                    );
                 }
             }
             Ok(())
@@ -964,7 +985,10 @@ struct ResolvedFlightPolicy {
     always_number_dumps: bool,
 }
 
-fn resolve_flight_policy(args: &FlightArgs, launched: bool) -> Result<ResolvedFlightPolicy, String> {
+fn resolve_flight_policy(
+    args: &FlightArgs,
+    launched: bool,
+) -> Result<ResolvedFlightPolicy, String> {
     if args.max_dumps == Some(0) {
         return Err("--max-dumps must be >= 1".into());
     }
@@ -1007,7 +1031,10 @@ fn resolve_flight_policy(args: &FlightArgs, launched: bool) -> Result<ResolvedFl
 
 fn flight_dump_path(base: &Path, dump_idx: usize, always_number: bool) -> PathBuf {
     if always_number || dump_idx > 1 {
-        let stem = base.file_stem().and_then(|s| s.to_str()).unwrap_or("flight");
+        let stem = base
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("flight");
         let ext = base.extension().and_then(|s| s.to_str());
         let name = match ext {
             Some(e) => format!("{stem}.{dump_idx}.{e}"),
@@ -1077,7 +1104,10 @@ struct MultiSnapshotReport {
 fn parse_at_s_schedule(spec: &str) -> Result<Vec<f64>, String> {
     let mut times = Vec::new();
     for raw in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-        let trimmed = raw.strip_suffix('s').or_else(|| raw.strip_suffix('S')).unwrap_or(raw);
+        let trimmed = raw
+            .strip_suffix('s')
+            .or_else(|| raw.strip_suffix('S'))
+            .unwrap_or(raw);
         let t: f64 = trimmed
             .parse()
             .map_err(|e| format!("invalid --at-s value {raw:?}: {e}"))?;
@@ -1087,7 +1117,9 @@ fn parse_at_s_schedule(spec: &str) -> Result<Vec<f64>, String> {
         times.push(t);
     }
     if times.is_empty() {
-        return Err("--at-s must specify at least one timestamp in seconds (e.g. --at-s 64,130)".into());
+        return Err(
+            "--at-s must specify at least one timestamp in seconds (e.g. --at-s 64,130)".into(),
+        );
     }
     times.sort_by(|a, b| a.total_cmp(b));
     Ok(times)
@@ -1154,7 +1186,8 @@ fn resolve_active_pid_for_snapshot(
     let res = resolve_best_descendant(base_pid, target.exe_name.as_deref(), prefer_child);
     if res.followed {
         let exe = res.exe_name.as_deref().unwrap_or("?");
-        let vram_mib = (res.d3dkmt_local_bytes + res.d3dkmt_non_local_bytes) as f64 / (1024.0 * 1024.0);
+        let vram_mib =
+            (res.d3dkmt_local_bytes + res.d3dkmt_non_local_bytes) as f64 / (1024.0 * 1024.0);
         let note = format!(
             "auto-followed child pid={} ({exe}, D3DKMT={vram_mib:.1} MiB) from outer pid={base_pid} (pass --no-follow-child to target outer pid)",
             res.pid
@@ -1189,8 +1222,14 @@ fn stamped_report_path(base: &Path, t_s: f64, json: bool) -> PathBuf {
     if base.is_dir() || base.to_string_lossy().ends_with(['\\', '/']) {
         return base.join(format!("snapshot_{tag}.{default_ext}"));
     }
-    let stem = base.file_stem().and_then(|s| s.to_str()).unwrap_or("snapshot");
-    let ext = base.extension().and_then(|s| s.to_str()).unwrap_or(default_ext);
+    let stem = base
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("snapshot");
+    let ext = base
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or(default_ext);
     base.with_file_name(format!("{stem}.{tag}.{ext}"))
 }
 
@@ -1249,7 +1288,8 @@ fn emit_snapshot_results(
         let rendered = serde_json::to_string_pretty(&combined)
             .map_err(|e| format!("serialize multi-snapshot report: {e}"))?;
         if let Some(out_target) = report_out {
-            let dest = if out_target.is_dir() || out_target.to_string_lossy().ends_with(['\\', '/']) {
+            let dest = if out_target.is_dir() || out_target.to_string_lossy().ends_with(['\\', '/'])
+            {
                 out_target.join("snapshots.json")
             } else {
                 out_target.to_path_buf()
@@ -1259,7 +1299,8 @@ fn emit_snapshot_results(
             {
                 let _ = std::fs::create_dir_all(parent);
             }
-            std::fs::write(&dest, &rendered).map_err(|e| format!("write {}: {e}", dest.display()))?;
+            std::fs::write(&dest, &rendered)
+                .map_err(|e| format!("write {}: {e}", dest.display()))?;
         }
         println!("{rendered}");
     } else {
@@ -1285,7 +1326,8 @@ fn emit_snapshot_results(
             combined_txt.push('\n');
         }
         if let Some(out_target) = report_out {
-            let dest = if out_target.is_dir() || out_target.to_string_lossy().ends_with(['\\', '/']) {
+            let dest = if out_target.is_dir() || out_target.to_string_lossy().ends_with(['\\', '/'])
+            {
                 out_target.join("snapshots.txt")
             } else {
                 out_target.to_path_buf()
@@ -1315,12 +1357,17 @@ mod tests {
     }
 
     fn parse_flight(argv: &[&str]) -> FlightArgs {
-        TestFlightCli::try_parse_from(argv).expect("parse flight args").args
+        TestFlightCli::try_parse_from(argv)
+            .expect("parse flight args")
+            .args
     }
 
     #[test]
     fn parses_at_s_schedule_sorted() {
-        assert_eq!(parse_at_s_schedule("130, 64, 1.5s").unwrap(), vec![1.5, 64.0, 130.0]);
+        assert_eq!(
+            parse_at_s_schedule("130, 64, 1.5s").unwrap(),
+            vec![1.5, 64.0, 130.0]
+        );
         assert!(parse_at_s_schedule("").is_err());
         assert!(parse_at_s_schedule("-5").is_err());
         assert!(parse_at_s_schedule("abc").is_err());
@@ -1340,7 +1387,16 @@ mod tests {
 
     #[test]
     fn flight_launch_defaults_exclude_stall_and_keep_running() {
-        let args = parse_flight(&["flight", "--out", "flight.json", "--", "cmd", "/c", "exit", "0"]);
+        let args = parse_flight(&[
+            "flight",
+            "--out",
+            "flight.json",
+            "--",
+            "cmd",
+            "/c",
+            "exit",
+            "0",
+        ]);
         let pol = resolve_flight_policy(&args, true).unwrap();
         assert_eq!(pol.effective_on, DEFAULT_LAUNCH_ON);
         assert_eq!(pol.triggers, FlightTriggers::launch_default());
@@ -1357,7 +1413,16 @@ mod tests {
 
     #[test]
     fn flight_launch_explicit_stall_still_keeps_running_unless_opted_in() {
-        let args = parse_flight(&["flight", "--on", "stall,tdr", "--", "cmd", "/c", "exit", "0"]);
+        let args = parse_flight(&[
+            "flight",
+            "--on",
+            "stall,tdr",
+            "--",
+            "cmd",
+            "/c",
+            "exit",
+            "0",
+        ]);
         let pol = resolve_flight_policy(&args, true).unwrap();
         assert!(pol.triggers.stall);
         assert!(pol.triggers.removal_tdr);
@@ -1381,13 +1446,15 @@ mod tests {
         assert!(!stop_pol.keep_running_until_exit);
         assert_eq!(stop_pol.max_dumps, Some(1));
 
-        let capped_args = parse_flight(&["flight", "--max-dumps", "3", "--", "cmd", "/c", "exit", "0"]);
+        let capped_args =
+            parse_flight(&["flight", "--max-dumps", "3", "--", "cmd", "/c", "exit", "0"]);
         let capped_pol = resolve_flight_policy(&capped_args, true).unwrap();
         assert!(capped_pol.rearm);
         assert!(capped_pol.keep_running_until_exit);
         assert_eq!(capped_pol.max_dumps, Some(3));
 
-        let zero_args = parse_flight(&["flight", "--max-dumps", "0", "--", "cmd", "/c", "exit", "0"]);
+        let zero_args =
+            parse_flight(&["flight", "--max-dumps", "0", "--", "cmd", "/c", "exit", "0"]);
         assert!(resolve_flight_policy(&zero_args, true).is_err());
     }
 
@@ -1411,9 +1478,21 @@ mod tests {
     #[test]
     fn flight_dump_path_preserves_exact_first_path_unless_rearm_flag() {
         let base = Path::new("out/flight.json");
-        assert_eq!(flight_dump_path(base, 1, false), PathBuf::from("out/flight.json"));
-        assert_eq!(flight_dump_path(base, 2, false), PathBuf::from("out/flight.2.json"));
-        assert_eq!(flight_dump_path(base, 1, true), PathBuf::from("out/flight.1.json"));
-        assert_eq!(flight_dump_path(base, 2, true), PathBuf::from("out/flight.2.json"));
+        assert_eq!(
+            flight_dump_path(base, 1, false),
+            PathBuf::from("out/flight.json")
+        );
+        assert_eq!(
+            flight_dump_path(base, 2, false),
+            PathBuf::from("out/flight.2.json")
+        );
+        assert_eq!(
+            flight_dump_path(base, 1, true),
+            PathBuf::from("out/flight.1.json")
+        );
+        assert_eq!(
+            flight_dump_path(base, 2, true),
+            PathBuf::from("out/flight.2.json")
+        );
     }
 }

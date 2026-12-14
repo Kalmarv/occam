@@ -131,15 +131,31 @@ pub enum Find {
     /// The match's address plus an offset.
     Code { pattern: Pattern, offset: i64 },
     /// The target of a RIP-relative operand in the match.
-    Global { pattern: Pattern, at: usize, end: usize },
+    Global {
+        pattern: Pattern,
+        at: usize,
+        end: usize,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
-    Buffer { name: String, size: usize },
-    Set { ty: Type, address: Expr, value: Expr },
-    Call { function: Expr, args: Vec<Expr> },
-    Wait { ms: u64 },
+    Buffer {
+        name: String,
+        size: usize,
+    },
+    Set {
+        ty: Type,
+        address: Expr,
+        value: Expr,
+    },
+    Call {
+        function: Expr,
+        args: Vec<Expr>,
+    },
+    Wait {
+        ms: u64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -162,7 +178,8 @@ pub const MAX_ARGS: usize = 8;
 fn name(t: &str) -> Result<String, String> {
     let ok = !t.is_empty()
         && !t.starts_with(|c: char| c.is_ascii_digit())
-        && t.chars().all(|c| c.is_ascii_alphanumeric() || "_.:".contains(c));
+        && t.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_.:".contains(c));
     if ok {
         Ok(t.to_string())
     } else {
@@ -220,9 +237,12 @@ pub fn parse(text: &str) -> Result<Table, String> {
                 }
                 "call" => {
                     let mut parts = rest.split_whitespace();
-                    let function =
-                        Expr::parse(parts.next().ok_or_else(|| at("call ADDRESS [ARG ...]".into()))?)
-                            .map_err(at)?;
+                    let function = Expr::parse(
+                        parts
+                            .next()
+                            .ok_or_else(|| at("call ADDRESS [ARG ...]".into()))?,
+                    )
+                    .map_err(at)?;
                     let args = parts
                         .map(Expr::parse)
                         .collect::<Result<Vec<_>, _>>()
@@ -286,7 +306,8 @@ pub fn parse(text: &str) -> Result<Table, String> {
                 };
                 if at_ + 4 > pattern.len() || end > pattern.len() || end < at_ + 4 {
                     return Err(at(
-                        "the operand must lie inside the pattern, before its instruction's end".into(),
+                        "the operand must lie inside the pattern, before its instruction's end"
+                            .into(),
                     ));
                 }
                 table.symbols.push((
@@ -353,7 +374,9 @@ fn check(table: &Table) -> Result<(), String> {
                 Ref::Name(n) | Ref::Value(n) if value(n).is_some() => on.extend(value(n)),
                 Ref::Name(n) if symbol(n) => {}
                 Ref::Name(n) => return Err(format!("table.txt: value {name}: {n} is not defined")),
-                Ref::Value(n) => return Err(format!("table.txt: value {name}: {{{n}}} is not a value")),
+                Ref::Value(n) => {
+                    return Err(format!("table.txt: value {name}: {{{n}}} is not a value"));
+                }
                 Ref::Param(p) => {
                     return Err(format!(
                         "table.txt: value {name}: ${p}: values take no parameters"
@@ -384,7 +407,9 @@ fn check(table: &Table) -> Result<(), String> {
         let uses = |e: &Expr, buffers: &[&str]| -> Result<(), String> {
             for r in e.refs() {
                 let ok = match r {
-                    Ref::Name(n) => n == "result" || symbol(n) || value(n).is_some() || buffers.contains(&n),
+                    Ref::Name(n) => {
+                        n == "result" || symbol(n) || value(n).is_some() || buffers.contains(&n)
+                    }
                     Ref::Value(n) => value(n).is_some(),
                     Ref::Param(p) => action.params.iter().any(|q| q == p),
                 };
@@ -453,9 +478,14 @@ mod tests {
             Some("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff")
         );
         assert_eq!(t.symbols.len(), 3);
-        assert!(matches!(&t.symbols[0].1, Find::Code { offset: 16, pattern } if pattern[3].is_none()));
+        assert!(
+            matches!(&t.symbols[0].1, Find::Code { offset: 16, pattern } if pattern[3].is_none())
+        );
         assert!(matches!(&t.symbols[1].1, Find::Code { offset: -13, .. }));
-        assert!(matches!(&t.symbols[2].1, Find::Global { at: 3, end: 7, .. }));
+        assert!(matches!(
+            &t.symbols[2].1,
+            Find::Global { at: 3, end: 7, .. }
+        ));
         assert_eq!(t.values[0].1, Type::F32);
         let (n, a) = &t.actions[0];
         assert_eq!((n.as_str(), a.params.len(), a.steps.len()), ("spawn", 4, 5));
@@ -476,8 +506,14 @@ mod tests {
             ("value v f32 = Nowhere+4", "Nowhere is not defined"),
             ("value v f32 = {w}", "{w} is not a value"),
             ("value v f32 = $p", "take no parameters"),
-            ("value v u64 = [w]\nvalue w u64 = {v}+8", "depends on itself"),
-            ("action a x\n set u8 b 1\n buffer b 8\nend", "b is not defined"),
+            (
+                "value v u64 = [w]\nvalue w u64 = {v}+8",
+                "depends on itself",
+            ),
+            (
+                "action a x\n set u8 b 1\n buffer b 8\nend",
+                "b is not defined",
+            ),
             (
                 "action a x\n call 0x10 $y\nend",
                 "$y is not one of its parameters",
@@ -505,8 +541,14 @@ mod tests {
         let ty = Type::parse("bit9").unwrap();
         assert_eq!((ty, ty.size()), (Type::Bit(9), 2));
         assert_eq!(ty.decode(&[0xff, 0x02]), Num::Int(1));
-        assert_eq!(ty.encode(Num::Int(0), &[0xff, 0x03]).unwrap(), vec![0xff, 0x01]);
-        assert_eq!(Type::Bit(1).encode(Num::Int(1), &[0x01]).unwrap(), vec![0x03]);
+        assert_eq!(
+            ty.encode(Num::Int(0), &[0xff, 0x03]).unwrap(),
+            vec![0xff, 0x01]
+        );
+        assert_eq!(
+            Type::Bit(1).encode(Num::Int(1), &[0x01]).unwrap(),
+            vec![0x03]
+        );
         assert!(Type::Bit(1).encode(Num::Int(2), &[0]).is_err());
         assert!(Type::parse("bit64").is_err());
     }

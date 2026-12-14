@@ -3,9 +3,9 @@
 //! complete reachable ranges, and a GPU transfer readback callback (never expected data).
 //! This is an opt-in boundary, not automatic discovery of arbitrary shader BDA accesses.
 pub use anyhow::Error;
-use anyhow::{ensure, Context, Result};
-pub use serde_json::json;
+use anyhow::{Context, Result, ensure};
 pub use occam_vk_store::{Access, Allocation, Bind, Buffer, Dispatch, Relocation, Store};
+pub use serde_json::json;
 
 /// Capture both sides of an actual synchronous operation. `issue` must issue the
 /// supplied shader/push/groups unchanged and wait for completion. `gpu_read` must
@@ -80,10 +80,7 @@ pub fn capture(
 
 /// Reviewed access declaration for the exact original xcl-vk copy/XOR shader.
 pub fn copy_xor_contract() -> serde_json::Value {
-    serde_json::from_str(include_str!(
-        "../copy-xor.json"
-    ))
-    .unwrap()
+    serde_json::from_str(include_str!("../copy-xor.json")).unwrap()
 }
 
 fn validate(d: &Dispatch) -> Result<()> {

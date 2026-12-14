@@ -1,5 +1,5 @@
 //! Negative checks derived from a real capture, never synthetic replay recipes.
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().collect();
     ensure!(args.len() == 3, "usage: audit <capture.sqlite> <event-id>");

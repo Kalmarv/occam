@@ -184,7 +184,9 @@ impl Index {
 
     /// Writes what was added since the index was opened (or since the last call).
     pub fn commit(&mut self) -> Result<(), String> {
-        self.db.execute_batch("COMMIT; BEGIN").map_err(|e| e.to_string())
+        self.db
+            .execute_batch("COMMIT; BEGIN")
+            .map_err(|e| e.to_string())
     }
 
     /// Adds a DDS file under `name`, keyed whole and by subresource.
@@ -258,7 +260,9 @@ impl Index {
     /// Adds a program's bytes (a shader container, as the game passes it to the API) under `name`.
     pub fn add_program(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         self.db
-            .prepare_cached("INSERT INTO files(name, kind, bytes, key) VALUES (?1, 'program', ?2, ?3)")
+            .prepare_cached(
+                "INSERT INTO files(name, kind, bytes, key) VALUES (?1, 'program', ?2, ?3)",
+            )
             .and_then(|mut s| s.execute(params![name, bytes.len() as i64, key(bytes)]))
             .map(|_| ())
             .map_err(|e| e.to_string())
@@ -277,7 +281,9 @@ impl Index {
         let json = serde_json::to_string(reflected).map_err(|e| e.to_string())?;
         let e = |e: rusqlite::Error| e.to_string();
         self.db
-            .prepare_cached("INSERT INTO files(name, kind, bytes, key) VALUES (?1, 'program', ?2, ?3)")
+            .prepare_cached(
+                "INSERT INTO files(name, kind, bytes, key) VALUES (?1, 'program', ?2, ?3)",
+            )
             .and_then(|mut s| s.execute(params![reflected.name, bytes as i64, key]))
             .map_err(e)?;
         self.db
@@ -292,7 +298,9 @@ impl Index {
     pub fn reflection(&self, key: &str) -> Option<crate::rdef::Reflected> {
         let json: String = self
             .db
-            .query_row("SELECT json FROM reflections WHERE key = ?1", [key], |r| r.get(0))
+            .query_row("SELECT json FROM reflections WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
             .ok()?;
         serde_json::from_str(&json).ok()
     }
@@ -308,12 +316,15 @@ impl Index {
     ) -> Result<(), String> {
         check_key(key)?;
         if let Some(about) = about {
-            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(about)
-                .map_err(|e| format!("{name}: what it says of the bytes is not a JSON object: {e}"))?;
+            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(about).map_err(
+                |e| format!("{name}: what it says of the bytes is not a JSON object: {e}"),
+            )?;
         }
         let e = |e: rusqlite::Error| e.to_string();
         self.db
-            .prepare_cached("INSERT INTO files(name, kind, bytes, key) VALUES (?1, 'buffer', ?2, ?3)")
+            .prepare_cached(
+                "INSERT INTO files(name, kind, bytes, key) VALUES (?1, 'buffer', ?2, ?3)",
+            )
             .and_then(|mut s| s.execute(params![name, bytes as i64, key]))
             .map_err(e)?;
         if let Some(about) = about {
@@ -455,7 +466,9 @@ mod tests {
             let mut index = Index::create(&path).unwrap();
             index.add_dds("a/b.dds", &dds::file(&t, &payload)).unwrap();
             index.add_buffer("a/vertices", b"vertex bytes").unwrap();
-            index.add_program("shader/p.ppo", b"DXBC program bytes").unwrap();
+            index
+                .add_program("shader/p.ppo", b"DXBC program bytes")
+                .unwrap();
             assert!(
                 index
                     .add_dds("short.dds", &dds::file(&t, &payload[..20]))
@@ -474,17 +487,31 @@ mod tests {
             index.whole(&key(b"vertex bytes"), &Like::Buffer, 10).0[0].kind,
             "buffer"
         );
-        assert!(index.sub(&key(b"nothing"), &Like::texture(87, 2, 1)).is_none());
+        assert!(
+            index
+                .sub(&key(b"nothing"), &Like::texture(87, 2, 1))
+                .is_none()
+        );
         // A program is found as a program, not as a buffer of the same bytes.
         assert_eq!(
-            index.whole(&key(b"DXBC program bytes"), &Like::Program, 10).0[0].name,
+            index
+                .whole(&key(b"DXBC program bytes"), &Like::Program, 10)
+                .0[0]
+                .name,
             "shader/p.ppo"
         );
-        assert_eq!(index.whole(&key(b"DXBC program bytes"), &Like::Buffer, 10).1, 0);
+        assert_eq!(
+            index
+                .whole(&key(b"DXBC program bytes"), &Like::Buffer, 10)
+                .1,
+            0
+        );
         // The same bytes are not the same data as a buffer, in another layout, or at another size.
         assert_eq!(index.whole(&key(&payload), &Like::Buffer, 10).1, 0);
         assert_eq!(
-            index.whole(&key(b"vertex bytes"), &Like::texture(87, 4, 2), 10).1,
+            index
+                .whole(&key(b"vertex bytes"), &Like::texture(87, 4, 2), 10)
+                .1,
             0
         );
         assert!(
@@ -526,7 +553,11 @@ mod tests {
                 )
                 .unwrap();
             assert!(index.add_buffer_key("bad", 1, "not a key", None).is_err());
-            assert!(index.add_buffer_key("list", 1, &key(b"x"), Some("[1]")).is_err());
+            assert!(
+                index
+                    .add_buffer_key("list", 1, &key(b"x"), Some("[1]"))
+                    .is_err()
+            );
             // a quad's indices, in two models: the part of each is found by its file
             for file in ["a.flver", "b.flver"] {
                 index
@@ -555,7 +586,8 @@ mod tests {
 
     #[test]
     fn a_reflection_kept_outside_the_bytecode_is_read_back_by_key() {
-        let path = std::env::temp_dir().join(format!("occam-index-programs-{}.db", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("occam-index-programs-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let code = b"DXBC a program stripped of RDEF";
         // a line as unity-formats' program_keys writes it, `space` left out

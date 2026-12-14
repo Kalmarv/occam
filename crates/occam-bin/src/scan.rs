@@ -37,8 +37,9 @@ impl AobPattern {
                 if tok == "?" || tok == "??" || tok == "*" || tok == "**" {
                     bytes.push(None);
                 } else {
-                    let b = u8::from_str_radix(tok, 16)
-                        .map_err(|_| anyhow::anyhow!("invalid hex byte token '{tok}' in AOB pattern"))?;
+                    let b = u8::from_str_radix(tok, 16).map_err(|_| {
+                        anyhow::anyhow!("invalid hex byte token '{tok}' in AOB pattern")
+                    })?;
                     bytes.push(Some(b));
                 }
             }
@@ -91,9 +92,10 @@ pub fn scan_aob(
 
     for sec in &pe.sections {
         if let Some(filter) = section_filter
-            && !sec.name.eq_ignore_ascii_case(filter) {
-                continue;
-            }
+            && !sec.name.eq_ignore_ascii_case(filter)
+        {
+            continue;
+        }
         let start = sec.raw_offset as usize;
         let end = start
             .saturating_add(sec.raw_size as usize)

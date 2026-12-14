@@ -7,7 +7,8 @@ use clap::{Args, Subcommand};
 use occam_mem::capture_join::join_capture;
 use occam_mem::diff::{diff_reports, format_diff_text, load_report_or_etl};
 use occam_mem::etw::{
-    DXGKRNL_KEYWORDS_ALLOCS_ONLY, DXGKRNL_KEYWORDS_DEFAULT, LiveTraceOptions, TraceSession, parse_etl,
+    DXGKRNL_KEYWORDS_ALLOCS_ONLY, DXGKRNL_KEYWORDS_DEFAULT, LiveTraceOptions, TraceSession,
+    parse_etl,
 };
 use occam_mem::flight::{FlightRecorderOptions, FlightTriggers, run_flight_recorder_with_callback};
 use occam_mem::labels::LabelMap;
@@ -16,8 +17,9 @@ use occam_mem::reconcile::{
 };
 use occam_mem::symbols::Symbolizer;
 use occam_mem::timeline::{
-    LiveTimelineOptions, TimelineCutOptions, TimelineEventKind, TimelineFormatOptions, capture_live_timeline,
-    format_capabilities_text, format_timeline_text, parse_timeline_etl_with_options, probe_etw_capabilities,
+    LiveTimelineOptions, TimelineCutOptions, TimelineEventKind, TimelineFormatOptions,
+    capture_live_timeline, format_capabilities_text, format_timeline_text,
+    parse_timeline_etl_with_options, probe_etw_capabilities,
 };
 use occam_mem::win32::{InspectOptions, inspect_process, resolve_target_pid};
 
@@ -282,9 +284,13 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                 filter,
             } = *args;
             let fmt_opts = build_format_options(&filter)?;
-            let pid = resolve_target_pid(target.pid, target.pid_of_child, target.exe_name.as_deref())?;
+            let pid =
+                resolve_target_pid(target.pid, target.pid_of_child, target.exe_name.as_deref())?;
             let label_map = load_labels(labels.as_deref())?;
-            let mut etw_rep = etl.as_deref().map(|p| parse_etl(p, Some(pid))).transpose()?;
+            let mut etw_rep = etl
+                .as_deref()
+                .map(|p| parse_etl(p, Some(pid)))
+                .transpose()?;
             let win32 = match inspect_process(pid, InspectOptions { sample_step }) {
                 Ok(w) => Some(w),
                 Err(e) if etw_rep.is_some() => {
@@ -318,7 +324,8 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                 filter,
             } = *args;
             let fmt_opts = build_format_options(&filter)?;
-            let pid = resolve_target_pid(target.pid, target.pid_of_child, target.exe_name.as_deref())?;
+            let pid =
+                resolve_target_pid(target.pid, target.pid_of_child, target.exe_name.as_deref())?;
             let label_map = load_labels(labels.as_deref())?;
             let is_temp = etl_out.is_none();
             let etl_path = etl_out.unwrap_or_else(|| {
@@ -407,7 +414,8 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                 &label_map,
             );
             if filter.json {
-                let s = serde_json::to_string_pretty(&diff).map_err(|e| format!("serialize diff: {e}"))?;
+                let s = serde_json::to_string_pretty(&diff)
+                    .map_err(|e| format!("serialize diff: {e}"))?;
                 out!("{s}");
             } else {
                 out!("{}", format_diff_text(&diff, &fmt_opts));
@@ -429,7 +437,11 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                 limit: args.view.limit,
                 list_pids: args.view.list_pids,
             };
-            let alloc_size_bytes = args.alloc_size.as_deref().map(parse_byte_size).transpose()?;
+            let alloc_size_bytes = args
+                .alloc_size
+                .as_deref()
+                .map(parse_byte_size)
+                .transpose()?;
             let cut = TimelineCutOptions {
                 between_presents: args.between_presents || args.frame.is_some(),
                 frame_index: args.frame,
@@ -470,7 +482,8 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                 })?
             };
             if args.view.json {
-                let s = serde_json::to_string_pretty(&rep).map_err(|e| format!("serialize timeline: {e}"))?;
+                let s = serde_json::to_string_pretty(&rep)
+                    .map_err(|e| format!("serialize timeline: {e}"))?;
                 out!("{s}");
             } else {
                 out!("{}", format_timeline_text(&rep, &fmt_opts));
@@ -541,7 +554,10 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
                     };
                     if let Some(ref base) = out_base {
                         let dest = if rearm {
-                            let stem = base.file_stem().and_then(|s| s.to_str()).unwrap_or("flight");
+                            let stem = base
+                                .file_stem()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("flight");
                             let ext = base.extension().and_then(|s| s.to_str());
                             let name = match ext {
                                 Some(e) => format!("{stem}.{dump_idx}.{e}"),
@@ -585,7 +601,8 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
         MemCommand::EtwCaps { json } => {
             let rep = probe_etw_capabilities()?;
             if json {
-                let s = serde_json::to_string_pretty(&rep).map_err(|e| format!("serialize etw-caps: {e}"))?;
+                let s = serde_json::to_string_pretty(&rep)
+                    .map_err(|e| format!("serialize etw-caps: {e}"))?;
                 out!("{s}");
             } else {
                 out!("{}", format_capabilities_text(&rep));

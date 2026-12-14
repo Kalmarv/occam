@@ -37,7 +37,8 @@ impl Addresses {
             let Ok(d) = serde_json::from_str::<Value>(&d) else {
                 continue;
             };
-            let (Some(start), Some(width)) = (d["gpu_address"].as_u64(), d["width"].as_u64()) else {
+            let (Some(start), Some(width)) = (d["gpu_address"].as_u64(), d["width"].as_u64())
+            else {
                 continue;
             };
             out.insert(id, start, width);
@@ -194,7 +195,8 @@ impl D3d12 {
             if self.resources.contains_key(&buffer) {
                 let width = self.made(buffer)?.desc.Width;
                 let stride = layout.stride.max(1) as u64;
-                let bytes = (effective_max.saturating_mul(stride)).min(width.saturating_sub(offset));
+                let bytes =
+                    (effective_max.saturating_mul(stride)).min(width.saturating_sub(offset));
                 if bytes == 0 {
                     self.warn(format!(
                         "ExecuteIndirect (event {seq}): argument buffer #{buffer} (+{offset}) has 0 bytes \
@@ -253,7 +255,9 @@ impl D3d12 {
             max
         } else {
             let n = self.read_range(count, count_offset, 4)?;
-            max.min(u64::from(u32::from_le_bytes(n[..4].try_into().expect("4 bytes"))))
+            max.min(u64::from(u32::from_le_bytes(
+                n[..4].try_into().expect("4 bytes"),
+            )))
         };
         // The copy holds as many records as the call may run (the debug layer checks the buffer holds them); only
         // those the count lets it run are patched.
@@ -312,7 +316,9 @@ impl D3d12 {
             placed.insert(game, mine);
         });
         if let Some(why) = unplaced {
-            self.warn(format!("ExecuteIndirect (event {seq}) is not replayed: {why}"));
+            self.warn(format!(
+                "ExecuteIndirect (event {seq}) is not replayed: {why}"
+            ));
             return Ok(Arguments::Skip);
         }
         // The tables each DispatchRays argument names, as the game's records name them.
@@ -341,7 +347,9 @@ impl D3d12 {
             let staged = match self.indirect_tables(c, seq, state_object, &rays) {
                 Ok(s) => s,
                 Err(why) => {
-                    self.warn(format!("ExecuteIndirect (event {seq}) is not replayed: {why}"));
+                    self.warn(format!(
+                        "ExecuteIndirect (event {seq}) is not replayed: {why}"
+                    ));
                     return Ok(Arguments::Skip);
                 }
             };
@@ -381,7 +389,8 @@ impl D3d12 {
                 r.Map(0, Some(&range), Some(&mut p))
                     .map_err(|e| format!("#{id} Map: {e}"))?;
                 let out =
-                    core::slice::from_raw_parts(p.cast::<u8>().add(offset as usize), len as usize).to_vec();
+                    core::slice::from_raw_parts(p.cast::<u8>().add(offset as usize), len as usize)
+                        .to_vec();
                 r.Unmap(0, Some(&D3D12_RANGE::default()));
                 return Ok(out);
             }

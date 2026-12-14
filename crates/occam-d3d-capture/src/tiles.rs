@@ -64,7 +64,11 @@ impl Layout {
             array: n(&v["array"])?,
             packed: row(&v["packed"])?,
             shape: [n(&v["shape"][0])?, n(&v["shape"][1])?, n(&v["shape"][2])?],
-            subs: v["subs"].as_array()?.iter().map(row).collect::<Option<_>>()?,
+            subs: v["subs"]
+                .as_array()?
+                .iter()
+                .map(row)
+                .collect::<Option<_>>()?,
         })
     }
 
@@ -108,14 +112,24 @@ impl Layout {
         let per_slice = self.total / self.array;
         let slice = index / per_slice;
         let local = index % per_slice;
-        if self.packed[1] != 0 && local >= self.packed[3] && local - self.packed[3] < self.packed[2] {
-            return Ok([local - self.packed[3], 0, 0, slice * self.mips + self.packed[0]]);
+        if self.packed[1] != 0 && local >= self.packed[3] && local - self.packed[3] < self.packed[2]
+        {
+            return Ok([
+                local - self.packed[3],
+                0,
+                0,
+                slice * self.mips + self.packed[0],
+            ]);
         }
         Err("tile is outside the reported subresources and packed mip groups".into())
     }
 
     /// None/None describes the entire resource; a supplied coordinate with no size describes one tile.
-    pub fn region(&self, start: Option<[u32; 4]>, size: Option<Region>) -> Result<Vec<u32>, String> {
+    pub fn region(
+        &self,
+        start: Option<[u32; 4]>,
+        size: Option<Region>,
+    ) -> Result<Vec<u32>, String> {
         if start.is_none() && size.is_none() {
             return Ok((0..self.total).collect());
         }
@@ -172,7 +186,12 @@ pub struct Range {
     pub count: u32,
 }
 impl Mappings {
-    pub fn update(&mut self, pool: Option<u64>, locations: &[u32], ranges: &[Range]) -> Result<(), String> {
+    pub fn update(
+        &mut self,
+        pool: Option<u64>,
+        locations: &[u32],
+        ranges: &[Range],
+    ) -> Result<(), String> {
         if ranges.iter().map(|r| u64::from(r.count)).sum::<u64>() != locations.len() as u64 {
             return Err("tile ranges and resource regions differ in length".into());
         }
@@ -210,7 +229,10 @@ impl Mappings {
                         let tile = if flag == 4 {
                             range.offset
                         } else {
-                            range.offset.checked_add(offset).ok_or("pool tile overflow")?
+                            range
+                                .offset
+                                .checked_add(offset)
+                                .ok_or("pool tile overflow")?
                         };
                         self.tiles.insert(location, tile);
                     }
@@ -221,12 +243,20 @@ impl Mappings {
     }
     /// The pool tiles `locations` map to, `None` where they are unmapped: what [`Mappings::copy`] copies.
     pub fn at(&self, locations: &[u32]) -> Vec<Option<u32>> {
-        locations.iter().map(|i| self.tiles.get(i).copied()).collect()
+        locations
+            .iter()
+            .map(|i| self.tiles.get(i).copied())
+            .collect()
     }
 
     /// Maps `dst` as the source's locations were (`values`, from [`Mappings::at`], read before this so an overlapping
     /// copy within one resource works), in the source's `pool`.
-    pub fn copy(&mut self, dst: &[u32], pool: Option<u64>, values: &[Option<u32>]) -> Result<(), String> {
+    pub fn copy(
+        &mut self,
+        dst: &[u32],
+        pool: Option<u64>,
+        values: &[Option<u32>],
+    ) -> Result<(), String> {
         if dst.len() != values.len() {
             return Err("tile copy regions differ in length".into());
         }
@@ -261,7 +291,12 @@ pub struct Pages {
 impl Pages {
     /// An UpdateTileMappings of `locations` (the resource's tiles its regions name, in order) by `ranges` into `heap`;
     /// nothing changes when the call is invalid.
-    pub fn update(&mut self, heap: Option<u64>, locations: &[u32], ranges: &[Range]) -> Result<(), String> {
+    pub fn update(
+        &mut self,
+        heap: Option<u64>,
+        locations: &[u32],
+        ranges: &[Range],
+    ) -> Result<(), String> {
         if ranges.iter().map(|r| u64::from(r.count)).sum::<u64>() != locations.len() as u64 {
             return Err("tile ranges and resource regions differ in length".into());
         }
@@ -299,7 +334,10 @@ impl Pages {
 
     /// The pages `locations` map to, `None` where they are unmapped: what [`Pages::copy`] copies.
     pub fn at(&self, locations: &[u32]) -> Vec<Option<Page>> {
-        locations.iter().map(|i| self.tiles.get(i).copied()).collect()
+        locations
+            .iter()
+            .map(|i| self.tiles.get(i).copied())
+            .collect()
     }
 
     /// A CopyTileMappings onto `dst` of the source's pages `values` (from [`Pages::at`], read before this so an
@@ -324,7 +362,9 @@ impl Pages {
         for (&tile, &(heap, page)) in &self.tiles {
             match runs.last_mut() {
                 Some(r)
-                    if r[0] + r[1] == u64::from(tile) && r[2] == heap && r[3] + r[1] == u64::from(page) =>
+                    if r[0] + r[1] == u64::from(tile)
+                        && r[2] == heap
+                        && r[3] + r[1] == u64::from(page) =>
                 {
                     r[1] += 1
                 }
@@ -365,7 +405,9 @@ pub fn d3d12(resource: &ID3D12Resource) -> Result<Layout, String> {
     let mut device: Option<ID3D12Device> = None;
     unsafe { resource.GetDevice(&mut device) }.map_err(|e| format!("GetDevice: {e}"))?;
     let device = device.ok_or("GetDevice gave no device")?;
-    let mut count = mips.checked_mul(array).ok_or("subresource count overflow")?;
+    let mut count = mips
+        .checked_mul(array)
+        .ok_or("subresource count overflow")?;
     let mut subs = vec![D3D12_SUBRESOURCE_TILING::default(); count as usize];
     let mut total = 0;
     let mut packed = D3D12_PACKED_MIP_INFO::default();
@@ -395,7 +437,11 @@ pub fn d3d12(resource: &ID3D12Resource) -> Result<Layout, String> {
             packed.NumTilesForPackedMips,
             packed.StartTileIndexInOverallResource,
         ],
-        shape: [shape.WidthInTexels, shape.HeightInTexels, shape.DepthInTexels],
+        shape: [
+            shape.WidthInTexels,
+            shape.HeightInTexels,
+            shape.DepthInTexels,
+        ],
         subs: subs
             .iter()
             .map(|s| {
@@ -416,7 +462,11 @@ mod tests {
     #[test]
     fn reserved_pages_map_several_heaps_and_round_trip_as_runs() {
         let mut p = Pages::default();
-        let r = |flag, offset, count| Range { flag, offset, count };
+        let r = |flag, offset, count| Range {
+            flag,
+            offset,
+            count,
+        };
         p.update(Some(7), &[0, 1, 2, 3], &[r(0, 10, 4)]).unwrap();
         // Another heap for two tiles leaves the rest on the first: no pool switch as in D3D11.
         p.update(Some(8), &[2, 3], &[r(4, 5, 2)]).unwrap();
@@ -436,7 +486,10 @@ mod tests {
         // A copy within one resource reads its source first.
         let values = p.at(&[1, 2]);
         p.copy(&[2, 3], &values).unwrap();
-        assert_eq!(p.at(&[1, 2, 3]), [Some((7, 11)), Some((7, 11)), Some((8, 5))]);
+        assert_eq!(
+            p.at(&[1, 2, 3]),
+            [Some((7, 11)), Some((7, 11)), Some((8, 5))]
+        );
     }
     #[test]
     fn a_layout_round_trips_through_its_json() {

@@ -157,7 +157,9 @@ fn encode_str(s: &str) -> Vec<u32> {
         bytes.push(0);
     }
     bytes
-        .as_chunks::<4>().0.iter()
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
         .collect()
 }
@@ -245,7 +247,11 @@ fn emit_common(b: &mut SpvBuilder, out_binding: u32, local_x: u32) -> CommonIds 
 
     // BuiltIn GlobalInvocationId
     let v_gid = b.id();
-    emit(&mut b.types_consts, OP_VARIABLE, &[t_ptr_in_uvec3, v_gid, SC_INPUT]);
+    emit(
+        &mut b.types_consts,
+        OP_VARIABLE,
+        &[t_ptr_in_uvec3, v_gid, SC_INPUT],
+    );
     b.decorate(v_gid, DEC_BUILTIN, &[BUILTIN_GLOBAL_INVOCATION_ID]);
 
     // PushConstant struct { u32 iters, mask, stride, seed }
@@ -275,10 +281,18 @@ fn emit_common(b: &mut SpvBuilder, out_binding: u32, local_x: u32) -> CommonIds 
 
     // Output u32[] StorageBuffer at (set=0, binding=out_binding)
     let t_rt_u32 = b.id();
-    emit(&mut b.types_consts, OP_TYPE_RUNTIME_ARRAY, &[t_rt_u32, t_u32]);
+    emit(
+        &mut b.types_consts,
+        OP_TYPE_RUNTIME_ARRAY,
+        &[t_rt_u32, t_u32],
+    );
     b.decorate(t_rt_u32, DEC_ARRAY_STRIDE, &[4]);
     let t_out_struct = b.id();
-    emit(&mut b.types_consts, OP_TYPE_STRUCT, &[t_out_struct, t_rt_u32]);
+    emit(
+        &mut b.types_consts,
+        OP_TYPE_STRUCT,
+        &[t_out_struct, t_rt_u32],
+    );
     b.decorate(t_out_struct, DEC_BLOCK, &[]);
     b.member_decorate(t_out_struct, 0, DEC_OFFSET, &[0]);
     let t_ptr_out = b.id();
@@ -356,13 +370,21 @@ pub fn build_alu_spv() -> Vec<u32> {
     let c_mul4 = cf(&mut b, 0.999_999_3);
     let c_add4 = cf(&mut b, 0.141_593);
 
-    emit(&mut b.body, OP_FUNCTION, &[c.t_void, c.fn_main, 0, c.t_fn_void]);
+    emit(
+        &mut b.body,
+        OP_FUNCTION,
+        &[c.t_void, c.fn_main, 0, c.t_fn_void],
+    );
     let lbl_entry = b.id();
     emit(&mut b.body, OP_LABEL, &[lbl_entry]);
 
     // Function-scope locals MUST come right after entry label
     let v_i = b.id();
-    emit(&mut b.body, OP_VARIABLE, &[c.t_ptr_fn_u32, v_i, SC_FUNCTION]);
+    emit(
+        &mut b.body,
+        OP_VARIABLE,
+        &[c.t_ptr_fn_u32, v_i, SC_FUNCTION],
+    );
     let v_a = b.id();
     emit(&mut b.body, OP_VARIABLE, &[t_ptr_fn_f32, v_a, SC_FUNCTION]);
     let v_b = b.id();
@@ -406,7 +428,11 @@ pub fn build_alu_spv() -> Vec<u32> {
     let cond = b.id();
     emit(&mut b.body, OP_U_LESS_THAN, &[c.t_bool, cond, cur_i, iters]);
     emit(&mut b.body, OP_LOOP_MERGE, &[lbl_merge, lbl_cont, 0]);
-    emit(&mut b.body, OP_BRANCH_CONDITIONAL, &[cond, lbl_body, lbl_merge]);
+    emit(
+        &mut b.body,
+        OP_BRANCH_CONDITIONAL,
+        &[cond, lbl_body, lbl_merge],
+    );
 
     emit(&mut b.body, OP_LABEL, &[lbl_body]);
     let mut a = b.id();
@@ -498,10 +524,18 @@ pub fn build_stream_uvec4_spv() -> Vec<u32> {
     let t_uvec4 = b.id();
     emit(&mut b.types_consts, OP_TYPE_VECTOR, &[t_uvec4, c.t_u32, 4]);
     let t_rt_uvec4 = b.id();
-    emit(&mut b.types_consts, OP_TYPE_RUNTIME_ARRAY, &[t_rt_uvec4, t_uvec4]);
+    emit(
+        &mut b.types_consts,
+        OP_TYPE_RUNTIME_ARRAY,
+        &[t_rt_uvec4, t_uvec4],
+    );
     b.decorate(t_rt_uvec4, DEC_ARRAY_STRIDE, &[16]);
     let t_in_struct = b.id();
-    emit(&mut b.types_consts, OP_TYPE_STRUCT, &[t_in_struct, t_rt_uvec4]);
+    emit(
+        &mut b.types_consts,
+        OP_TYPE_STRUCT,
+        &[t_in_struct, t_rt_uvec4],
+    );
     b.decorate(t_in_struct, DEC_BLOCK, &[]);
     b.member_decorate(t_in_struct, 0, DEC_OFFSET, &[0]);
     let t_ptr_in_sb = b.id();
@@ -526,18 +560,38 @@ pub fn build_stream_uvec4_spv() -> Vec<u32> {
     b.decorate(v_in, DEC_BINDING, &[0]);
 
     let c_sink_mask = b.id();
-    emit(&mut b.types_consts, OP_CONSTANT, &[c.t_u32, c_sink_mask, 1023]);
+    emit(
+        &mut b.types_consts,
+        OP_CONSTANT,
+        &[c.t_u32, c_sink_mask, 1023],
+    );
 
-    emit(&mut b.body, OP_FUNCTION, &[c.t_void, c.fn_main, 0, c.t_fn_void]);
+    emit(
+        &mut b.body,
+        OP_FUNCTION,
+        &[c.t_void, c.fn_main, 0, c.t_fn_void],
+    );
     let lbl_entry = b.id();
     emit(&mut b.body, OP_LABEL, &[lbl_entry]);
 
     let v_i = b.id();
-    emit(&mut b.body, OP_VARIABLE, &[c.t_ptr_fn_u32, v_i, SC_FUNCTION]);
+    emit(
+        &mut b.body,
+        OP_VARIABLE,
+        &[c.t_ptr_fn_u32, v_i, SC_FUNCTION],
+    );
     let v_idx = b.id();
-    emit(&mut b.body, OP_VARIABLE, &[c.t_ptr_fn_u32, v_idx, SC_FUNCTION]);
+    emit(
+        &mut b.body,
+        OP_VARIABLE,
+        &[c.t_ptr_fn_u32, v_idx, SC_FUNCTION],
+    );
     let v_acc = b.id();
-    emit(&mut b.body, OP_VARIABLE, &[c.t_ptr_fn_u32, v_acc, SC_FUNCTION]);
+    emit(
+        &mut b.body,
+        OP_VARIABLE,
+        &[c.t_ptr_fn_u32, v_acc, SC_FUNCTION],
+    );
 
     let gid = load_u32_field(&mut b, &c, c.v_gid, c.t_ptr_in_u32, c.c_u32_0);
     let iters = load_u32_field(&mut b, &c, c.v_pc, c.t_ptr_pc_u32, c.c_u32_0);
@@ -548,7 +602,11 @@ pub fn build_stream_uvec4_spv() -> Vec<u32> {
     let start_idx_raw = b.id();
     emit(&mut b.body, OP_I_ADD, &[c.t_u32, start_idx_raw, gid, seed]);
     let start_idx = b.id();
-    emit(&mut b.body, OP_BITWISE_AND, &[c.t_u32, start_idx, start_idx_raw, mask]);
+    emit(
+        &mut b.body,
+        OP_BITWISE_AND,
+        &[c.t_u32, start_idx, start_idx_raw, mask],
+    );
 
     emit(&mut b.body, OP_STORE, &[v_i, c.c_u32_0]);
     emit(&mut b.body, OP_STORE, &[v_idx, start_idx]);
@@ -566,7 +624,11 @@ pub fn build_stream_uvec4_spv() -> Vec<u32> {
     let cond = b.id();
     emit(&mut b.body, OP_U_LESS_THAN, &[c.t_bool, cond, cur_i, iters]);
     emit(&mut b.body, OP_LOOP_MERGE, &[lbl_merge, lbl_cont, 0]);
-    emit(&mut b.body, OP_BRANCH_CONDITIONAL, &[cond, lbl_body, lbl_merge]);
+    emit(
+        &mut b.body,
+        OP_BRANCH_CONDITIONAL,
+        &[cond, lbl_body, lbl_merge],
+    );
 
     emit(&mut b.body, OP_LABEL, &[lbl_body]);
     let mut idx = b.id();
@@ -605,7 +667,11 @@ pub fn build_stream_uvec4_spv() -> Vec<u32> {
         let idx_add = b.id();
         emit(&mut b.body, OP_I_ADD, &[c.t_u32, idx_add, idx, stride]);
         let next_idx = b.id();
-        emit(&mut b.body, OP_BITWISE_AND, &[c.t_u32, next_idx, idx_add, mask]);
+        emit(
+            &mut b.body,
+            OP_BITWISE_AND,
+            &[c.t_u32, next_idx, idx_add, mask],
+        );
         idx = next_idx;
     }
 
@@ -623,7 +689,11 @@ pub fn build_stream_uvec4_spv() -> Vec<u32> {
     let final_acc = b.id();
     emit(&mut b.body, OP_LOAD, &[c.t_u32, final_acc, v_acc]);
     let sink_idx = b.id();
-    emit(&mut b.body, OP_BITWISE_AND, &[c.t_u32, sink_idx, gid, c_sink_mask]);
+    emit(
+        &mut b.body,
+        OP_BITWISE_AND,
+        &[c.t_u32, sink_idx, gid, c_sink_mask],
+    );
     let out_ptr = b.id();
     emit(
         &mut b.body,
@@ -646,14 +716,30 @@ pub fn build_lmem_spill_spv() -> Vec<u32> {
 
     const ARR_LEN: u32 = 512;
     let c_arr_len = b.id();
-    emit(&mut b.types_consts, OP_CONSTANT, &[c.t_u32, c_arr_len, ARR_LEN]);
+    emit(
+        &mut b.types_consts,
+        OP_CONSTANT,
+        &[c.t_u32, c_arr_len, ARR_LEN],
+    );
     let c_arr_mask = b.id();
-    emit(&mut b.types_consts, OP_CONSTANT, &[c.t_u32, c_arr_mask, ARR_LEN - 1]);
+    emit(
+        &mut b.types_consts,
+        OP_CONSTANT,
+        &[c.t_u32, c_arr_mask, ARR_LEN - 1],
+    );
     let c_hash_mul = b.id();
-    emit(&mut b.types_consts, OP_CONSTANT, &[c.t_u32, c_hash_mul, 2654435761]);
+    emit(
+        &mut b.types_consts,
+        OP_CONSTANT,
+        &[c.t_u32, c_hash_mul, 2654435761],
+    );
 
     let t_arr = b.id();
-    emit(&mut b.types_consts, OP_TYPE_ARRAY, &[t_arr, c.t_u32, c_arr_len]);
+    emit(
+        &mut b.types_consts,
+        OP_TYPE_ARRAY,
+        &[t_arr, c.t_u32, c_arr_len],
+    );
     let t_ptr_fn_arr = b.id();
     emit(
         &mut b.types_consts,
@@ -661,19 +747,39 @@ pub fn build_lmem_spill_spv() -> Vec<u32> {
         &[t_ptr_fn_arr, SC_FUNCTION, t_arr],
     );
 
-    emit(&mut b.body, OP_FUNCTION, &[c.t_void, c.fn_main, 0, c.t_fn_void]);
+    emit(
+        &mut b.body,
+        OP_FUNCTION,
+        &[c.t_void, c.fn_main, 0, c.t_fn_void],
+    );
     let lbl_entry = b.id();
     emit(&mut b.body, OP_LABEL, &[lbl_entry]);
 
     // Function variables
     let v_arr = b.id();
-    emit(&mut b.body, OP_VARIABLE, &[t_ptr_fn_arr, v_arr, SC_FUNCTION]);
+    emit(
+        &mut b.body,
+        OP_VARIABLE,
+        &[t_ptr_fn_arr, v_arr, SC_FUNCTION],
+    );
     let v_j = b.id();
-    emit(&mut b.body, OP_VARIABLE, &[c.t_ptr_fn_u32, v_j, SC_FUNCTION]);
+    emit(
+        &mut b.body,
+        OP_VARIABLE,
+        &[c.t_ptr_fn_u32, v_j, SC_FUNCTION],
+    );
     let v_k = b.id();
-    emit(&mut b.body, OP_VARIABLE, &[c.t_ptr_fn_u32, v_k, SC_FUNCTION]);
+    emit(
+        &mut b.body,
+        OP_VARIABLE,
+        &[c.t_ptr_fn_u32, v_k, SC_FUNCTION],
+    );
     let v_acc = b.id();
-    emit(&mut b.body, OP_VARIABLE, &[c.t_ptr_fn_u32, v_acc, SC_FUNCTION]);
+    emit(
+        &mut b.body,
+        OP_VARIABLE,
+        &[c.t_ptr_fn_u32, v_acc, SC_FUNCTION],
+    );
 
     let gid = load_u32_field(&mut b, &c, c.v_gid, c.t_ptr_in_u32, c.c_u32_0);
     let iters = load_u32_field(&mut b, &c, c.v_pc, c.t_ptr_pc_u32, c.c_u32_0);
@@ -697,7 +803,11 @@ pub fn build_lmem_spill_spv() -> Vec<u32> {
     let cur_j = b.id();
     emit(&mut b.body, OP_LOAD, &[c.t_u32, cur_j, v_j]);
     let c1 = b.id();
-    emit(&mut b.body, OP_U_LESS_THAN, &[c.t_bool, c1, cur_j, c_arr_len]);
+    emit(
+        &mut b.body,
+        OP_U_LESS_THAN,
+        &[c.t_bool, c1, cur_j, c_arr_len],
+    );
     emit(&mut b.body, OP_LOOP_MERGE, &[l1_merge, l1_cont, 0]);
     emit(&mut b.body, OP_BRANCH_CONDITIONAL, &[c1, l1_body, l1_merge]);
 
@@ -707,7 +817,11 @@ pub fn build_lmem_spill_spv() -> Vec<u32> {
     let val = b.id();
     emit(&mut b.body, OP_BITWISE_XOR, &[c.t_u32, val, hm, init_acc]);
     let p_el = b.id();
-    emit(&mut b.body, OP_ACCESS_CHAIN, &[c.t_ptr_fn_u32, p_el, v_arr, cur_j]);
+    emit(
+        &mut b.body,
+        OP_ACCESS_CHAIN,
+        &[c.t_ptr_fn_u32, p_el, v_arr, cur_j],
+    );
     emit(&mut b.body, OP_STORE, &[p_el, val]);
     emit(&mut b.body, OP_BRANCH, &[l1_cont]);
 
@@ -742,24 +856,44 @@ pub fn build_lmem_spill_spv() -> Vec<u32> {
     // 4 dynamic indexed LMEM read-modify-write steps per iteration
     for step in 0..4u32 {
         let k_shift = b.id();
-        emit(&mut b.body, OP_SHIFT_LEFT_LOGICAL, &[c.t_u32, k_shift, cur_k, c.c_u32_2]);
+        emit(
+            &mut b.body,
+            OP_SHIFT_LEFT_LOGICAL,
+            &[c.t_u32, k_shift, cur_k, c.c_u32_2],
+        );
         let raw1 = b.id();
         emit(&mut b.body, OP_BITWISE_XOR, &[c.t_u32, raw1, acc, k_shift]);
         let idx1 = b.id();
-        emit(&mut b.body, OP_BITWISE_AND, &[c.t_u32, idx1, raw1, c_arr_mask]);
+        emit(
+            &mut b.body,
+            OP_BITWISE_AND,
+            &[c.t_u32, idx1, raw1, c_arr_mask],
+        );
 
         let raw2 = b.id();
         emit(&mut b.body, OP_I_ADD, &[c.t_u32, raw2, idx1, stride]);
         let idx2 = b.id();
-        emit(&mut b.body, OP_BITWISE_AND, &[c.t_u32, idx2, raw2, c_arr_mask]);
+        emit(
+            &mut b.body,
+            OP_BITWISE_AND,
+            &[c.t_u32, idx2, raw2, c_arr_mask],
+        );
 
         let p1 = b.id();
-        emit(&mut b.body, OP_ACCESS_CHAIN, &[c.t_ptr_fn_u32, p1, v_arr, idx1]);
+        emit(
+            &mut b.body,
+            OP_ACCESS_CHAIN,
+            &[c.t_ptr_fn_u32, p1, v_arr, idx1],
+        );
         let v1 = b.id();
         emit(&mut b.body, OP_LOAD, &[c.t_u32, v1, p1]);
 
         let p2 = b.id();
-        emit(&mut b.body, OP_ACCESS_CHAIN, &[c.t_ptr_fn_u32, p2, v_arr, idx2]);
+        emit(
+            &mut b.body,
+            OP_ACCESS_CHAIN,
+            &[c.t_ptr_fn_u32, p2, v_arr, idx2],
+        );
         let v2 = b.id();
         emit(&mut b.body, OP_LOAD, &[c.t_u32, v2, p2]);
 
@@ -771,7 +905,11 @@ pub fn build_lmem_spill_spv() -> Vec<u32> {
         emit(&mut b.body, OP_STORE, &[p1, mixed]);
 
         let next_acc = b.id();
-        emit(&mut b.body, OP_BITWISE_XOR, &[c.t_u32, next_acc, acc, mixed]);
+        emit(
+            &mut b.body,
+            OP_BITWISE_XOR,
+            &[c.t_u32, next_acc, acc, mixed],
+        );
         acc = next_acc;
     }
 
@@ -815,7 +953,10 @@ mod tests {
         while idx < words.len() {
             let wc = (words[idx] >> 16) as usize;
             assert!(wc >= 1, "zero word count at word {idx}");
-            assert!(idx + wc <= words.len(), "truncated instruction at word {idx}");
+            assert!(
+                idx + wc <= words.len(),
+                "truncated instruction at word {idx}"
+            );
             idx += wc;
         }
         assert_eq!(idx, words.len());

@@ -38,7 +38,10 @@ impl Range {
             "tonemap" => Some(Range::Tonemap),
             _ => {
                 let (lo, hi) = s.split_once(':')?;
-                Some(Range::Fixed(lo.trim().parse().ok()?, hi.trim().parse().ok()?))
+                Some(Range::Fixed(
+                    lo.trim().parse().ok()?,
+                    hi.trim().parse().ok()?,
+                ))
             }
         }
     }
@@ -181,7 +184,8 @@ pub fn decode(format: u32, width: u32, height: u32, bytes: &[u8]) -> Result<Imag
         (bytes.len() >= n * size).then(|| (0..n).map(|i| bytes[i * size + at]).collect())
     });
     let format = format::readable(format);
-    let layout = format::layout(format).ok_or_else(|| format!("{} has no layout", format::name(format)))?;
+    let layout =
+        format::layout(format).ok_or_else(|| format!("{} has no layout", format::name(format)))?;
     let need = u64::from(layout.row_bytes(width)) * u64::from(layout.rows(height));
     if (bytes.len() as u64) < need {
         return Err(format!("{} bytes, {need} needed", bytes.len()));
@@ -358,7 +362,12 @@ pub fn element(format: u32, bytes: &[u8]) -> Result<Vec<Number>, String> {
     let size = format::layout(format)
         .filter(|l| l.block_width == 1 && l.block_height == 1)
         .map(|l| l.block_bytes as usize)
-        .ok_or_else(|| format!("{} is not a format of single elements", format::name(format)))?;
+        .ok_or_else(|| {
+            format!(
+                "{} is not a format of single elements",
+                format::name(format)
+            )
+        })?;
     let bytes = bytes
         .get(..size)
         .ok_or_else(|| format!("{} bytes, {size} needed", bytes.len()))?;
@@ -368,12 +377,16 @@ pub fn element(format: u32, bytes: &[u8]) -> Result<Vec<Number>, String> {
             .map(|c| {
                 let b = &bytes[c * width..];
                 match (bits, kind) {
-                    (32, Kind::Uint) => Number::Uint(u32::from_le_bytes(b[..4].try_into().unwrap())),
+                    (32, Kind::Uint) => {
+                        Number::Uint(u32::from_le_bytes(b[..4].try_into().unwrap()))
+                    }
                     (32, _) => Number::Sint(i32::from_le_bytes(b[..4].try_into().unwrap())),
                     (16, Kind::Uint) => {
                         Number::Uint(u32::from(u16::from_le_bytes(b[..2].try_into().unwrap())))
                     }
-                    (16, _) => Number::Sint(i32::from(i16::from_le_bytes(b[..2].try_into().unwrap()))),
+                    (16, _) => {
+                        Number::Sint(i32::from(i16::from_le_bytes(b[..2].try_into().unwrap())))
+                    }
                     (_, Kind::Uint) => Number::Uint(u32::from(b[0])),
                     _ => Number::Sint(i32::from(b[0] as i8)),
                 }
@@ -402,7 +415,11 @@ impl Image {
             height: self.height,
             channels: 1,
             float: self.float,
-            texels: self.texels.iter().map(|t| [t[c.min(3)], 0.0, 0.0, 1.0]).collect(),
+            texels: self
+                .texels
+                .iter()
+                .map(|t| [t[c.min(3)], 0.0, 0.0, 1.0])
+                .collect(),
             stencil: None,
         }
     }
@@ -514,13 +531,19 @@ mod tests {
         for v in [1.5f32, -2.0, 0.25] {
             b.extend(v.to_le_bytes());
         }
-        assert_eq!(element(6, &b).unwrap(), [Float(1.5), Float(-2.0), Float(0.25)]);
+        assert_eq!(
+            element(6, &b).unwrap(),
+            [Float(1.5), Float(-2.0), Float(0.25)]
+        );
         // R32_UINT past what a float holds exactly, R16G16_SINT, R8G8B8A8_UINT
         assert_eq!(
             element(42, &16_777_217u32.to_le_bytes()).unwrap(),
             [Uint(16_777_217)]
         );
-        assert_eq!(element(38, &[0xff, 0xff, 2, 0]).unwrap(), [Sint(-1), Sint(2)]);
+        assert_eq!(
+            element(38, &[0xff, 0xff, 2, 0]).unwrap(),
+            [Sint(-1), Sint(2)]
+        );
         assert_eq!(
             element(30, &[1, 2, 3, 250]).unwrap(),
             [Uint(1), Uint(2), Uint(3), Uint(250)]
@@ -577,7 +600,10 @@ mod tests {
         let depth = decode(46, 2, 1, &[0, 0, 0, 0xab, 0xff, 0xff, 0xff, 0]).unwrap();
         assert_eq!(depth.channels, 1);
         assert_eq!(depth.texels[1][0], 1.0);
-        assert_eq!(depth.rgba8(Range::Auto), vec![0, 0, 0, 255, 255, 255, 255, 255]);
+        assert_eq!(
+            depth.rgba8(Range::Auto),
+            vec![0, 0, 0, 255, 255, 255, 255, 255]
+        );
     }
 
     #[test]
@@ -589,12 +615,18 @@ mod tests {
             bytes.extend_from_slice(&[stencil, 0, 0, 0]);
         }
         let img = decode(20, 2, 1, &bytes).unwrap();
-        assert_eq!((img.channels, img.texels[0][0], img.texels[1][0]), (1, 0.5, 1.0));
+        assert_eq!(
+            (img.channels, img.texels[0][0], img.texels[1][0]),
+            (1, 0.5, 1.0)
+        );
         assert_eq!(img.stencil.as_deref(), Some(&[17, 16][..]));
         assert_eq!(img.crop([1, 0, 1, 1]).stencil.as_deref(), Some(&[16][..]));
         // D24_UNORM_S8_UINT: the stencil in the top byte.
         let img = decode(45, 1, 1, &[0xff, 0xff, 0xff, 5]).unwrap();
-        assert_eq!((img.texels[0][0], img.stencil.as_deref()), (1.0, Some(&[5][..])));
+        assert_eq!(
+            (img.texels[0][0], img.stencil.as_deref()),
+            (1.0, Some(&[5][..]))
+        );
         assert!(decode(46, 1, 1, &[0, 0, 0, 5]).unwrap().stencil.is_none());
     }
 

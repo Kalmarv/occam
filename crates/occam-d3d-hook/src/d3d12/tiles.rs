@@ -28,7 +28,11 @@ fn entries() -> MutexGuard<'static, BTreeMap<u64, Entry>> {
 }
 
 /// Runs `f` on the entry of reserved resource `id` (`resource`, real), made first if it has none.
-fn with_entry<R>(id: u64, resource: &ID3D12Resource, f: impl FnOnce(&mut Entry) -> R) -> Result<R, String> {
+fn with_entry<R>(
+    id: u64,
+    resource: &ID3D12Resource,
+    f: impl FnOnce(&mut Entry) -> R,
+) -> Result<R, String> {
     let fresh = if entries().contains_key(&id) {
         None
     } else {
@@ -39,7 +43,9 @@ fn with_entry<R>(id: u64, resource: &ID3D12Resource, f: impl FnOnce(&mut Entry) 
         })
     };
     let mut all = entries();
-    Ok(f(all.entry(id).or_insert_with(|| fresh.expect("made above"))))
+    Ok(f(all
+        .entry(id)
+        .or_insert_with(|| fresh.expect("made above"))))
 }
 
 /// The real resource behind a wrapped pointer an application passed.
@@ -155,7 +161,10 @@ pub unsafe fn update(
     let n = ranges as usize;
     let (flag_values, offset_values, count_values) = unsafe {
         (
-            slice(flags, n).iter().map(|f| f.0 as u32).collect::<Vec<_>>(),
+            slice(flags, n)
+                .iter()
+                .map(|f| f.0 as u32)
+                .collect::<Vec<_>>(),
             slice(offsets, n).to_vec(),
             slice(counts, n).to_vec(),
         )
@@ -178,26 +187,35 @@ pub unsafe fn update(
     let after = match real(resource) {
         None => Err("no live resource".to_string()),
         Some(r) => with_entry(id, &r, |e| {
-            let changed = unsafe { locations(&e.layout, regions, starts, sizes) }.and_then(|locations| {
-                // Null counts: one range covers every location, several cover one tile each.
-                let ranges: Vec<_> = (0..n)
-                    .map(|i| Range {
-                        flag: flag_values.get(i).copied().unwrap_or(0),
-                        offset: offset_values.get(i).copied().unwrap_or(0),
-                        count: count_values.get(i).copied().unwrap_or(if n == 1 {
-                            locations.len() as u32
-                        } else {
-                            1
-                        }),
-                    })
-                    .collect();
-                e.pages.update(heap, &locations, &ranges)
-            });
+            let changed =
+                unsafe { locations(&e.layout, regions, starts, sizes) }.and_then(|locations| {
+                    // Null counts: one range covers every location, several cover one tile each.
+                    let ranges: Vec<_> = (0..n)
+                        .map(|i| Range {
+                            flag: flag_values.get(i).copied().unwrap_or(0),
+                            offset: offset_values.get(i).copied().unwrap_or(0),
+                            count: count_values.get(i).copied().unwrap_or(if n == 1 {
+                                locations.len() as u32
+                            } else {
+                                1
+                            }),
+                        })
+                        .collect();
+                    e.pages.update(heap, &locations, &ranges)
+                });
             settle(e, changed)
         })
         .and_then(|r| r),
     };
-    journal::tile_mapping(queue.id, queue_seq, "UpdateTileMappings", id, None, args, after);
+    journal::tile_mapping(
+        queue.id,
+        queue_seq,
+        "UpdateTileMappings",
+        id,
+        None,
+        args,
+        after,
+    );
 }
 
 /// After the application's `CopyTileMappings` on `queue` (see [`update`]).
@@ -242,9 +260,9 @@ pub unsafe fn copy(
         // The source's pages are read before the destination changes: they can be the same resource.
         let values = with_entry(src_id, &src, |e| match &e.error {
             Some(error) => Err(error.clone()),
-            None => Ok(e
-                .pages
-                .at(&e.layout.region(Some(coordinate(src_at)), Some(region(size)))?)),
+            None => Ok(e.pages.at(&e
+                .layout
+                .region(Some(coordinate(src_at)), Some(region(size)))?)),
         })??;
         with_entry(dst_id, &dst, |e| {
             let changed = e

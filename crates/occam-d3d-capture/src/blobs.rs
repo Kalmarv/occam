@@ -279,7 +279,12 @@ impl Blobs {
     /// For a pieced blob `key`, returns `(covered_bytes, captured_spans)` within `[offset, offset + len)` where
     /// `captured_spans` are the merged non-[`ZEROS`] piece byte intervals clipped to `[offset, offset + len)`.
     /// Returns `Ok(None)` when `key` is a regular (non-pieced) blob or not in the store.
-    pub fn piece_coverage(&self, key: &str, offset: u64, len: u64) -> io::Result<Option<PieceCoverage>> {
+    pub fn piece_coverage(
+        &self,
+        key: &str,
+        offset: u64,
+        len: u64,
+    ) -> io::Result<Option<PieceCoverage>> {
         let Some(pieces) = self.pieces(key)? else {
             return Ok(None);
         };
@@ -352,12 +357,20 @@ impl Blobs {
         if store.pending.contains_key(key) {
             store.flush()?;
         }
-        let missing = || io::Error::new(io::ErrorKind::NotFound, format!("blob {key} is not in the store"));
+        let missing = || {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("blob {key} is not in the store"),
+            )
+        };
         let place = store.find(key).ok_or_else(missing)?;
         // The span asked for, within the blob's `total` bytes.
         let span = |total: u64| {
             let from = offset.min(total);
-            (from, size.unwrap_or(total - from).min(total - from) as usize)
+            (
+                from,
+                size.unwrap_or(total - from).min(total - from) as usize,
+            )
         };
         if let Place::Pack {
             pack,
@@ -438,7 +451,9 @@ impl Blobs {
                     .prepare(&format!("SELECT key, size FROM {table}"))
                     .map_err(sql)?;
                 let rows = s
-                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))
+                    .query_map([], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64))
+                    })
                     .map_err(sql)?;
                 for row in rows {
                     let (key, size) = row.map_err(sql)?;
@@ -451,7 +466,10 @@ impl Blobs {
                 e.insert(std::fs::metadata(path)?.len());
             }
         }
-        Ok(out.into_iter().map(|(key, size)| Entry { key, size }).collect())
+        Ok(out
+            .into_iter()
+            .map(|(key, size)| Entry { key, size })
+            .collect())
     }
 
     /// Lists `capture` (a `capture.db`) among the captures using the store, so [`Blobs::collect`] keeps what it names.
@@ -579,7 +597,9 @@ impl Blobs {
         let mut store = self.store();
         store.flush().unwrap();
         if let Some(index) = store.index(false).unwrap() {
-            index.execute("DELETE FROM packed WHERE key = ?1", [key]).unwrap();
+            index
+                .execute("DELETE FROM packed WHERE key = ?1", [key])
+                .unwrap();
         }
     }
 }
@@ -600,7 +620,10 @@ fn files(root: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     for dir in dirs {
         let dir = dir?;
         let name = dir.file_name().to_string_lossy().into_owned();
-        if name.len() != 2 || !name.bytes().all(|b| b.is_ascii_hexdigit()) || !dir.file_type()?.is_dir() {
+        if name.len() != 2
+            || !name.bytes().all(|b| b.is_ascii_hexdigit())
+            || !dir.file_type()?.is_dir()
+        {
             continue;
         }
         for file in std::fs::read_dir(dir.path())? {
@@ -732,7 +755,9 @@ fn collect(root: &Path, keep: &dyn Fn(&str) -> bool, count_only: bool) -> io::Re
     index
         .busy_timeout(std::time::Duration::from_secs(30))
         .map_err(sql)?;
-    index.pragma_update(None, "journal_mode", "WAL").map_err(sql)?;
+    index
+        .pragma_update(None, "journal_mode", "WAL")
+        .map_err(sql)?;
     index.execute_batch(SCHEMA).map_err(sql)?;
     let present = tables(&index).map_err(sql)?;
     let mut packs: BTreeMap<String, Vec<Row>> = BTreeMap::new();
@@ -821,8 +846,9 @@ fn collect(root: &Path, keep: &dyn Fn(&str) -> bool, count_only: bool) -> io::Re
         let on_disk = std::fs::metadata(&path)?.len();
         done.disk_before += on_disk;
         // A legacy row without a key is a second copy of a blob the current table has: dropped with its pack.
-        let (kept, dropped): (Vec<Row>, Vec<Row>) =
-            rows.into_iter().partition(|r| !r.key.is_empty() && keep(&r.key));
+        let (kept, dropped): (Vec<Row>, Vec<Row>) = rows
+            .into_iter()
+            .partition(|r| !r.key.is_empty() && keep(&r.key));
         let dropped_named = dropped.iter().filter(|r| !r.key.is_empty());
         done.kept += kept.len() as u64;
         // (a pieced blob's bytes are its pieces', counted with them)
@@ -1042,12 +1068,14 @@ impl Store {
                 OpenFlags::SQLITE_OPEN_READ_ONLY
             };
             self.hold()?;
-            let c =
-                Connection::open_with_flags(&path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(sql)?;
-            c.busy_timeout(std::time::Duration::from_secs(30)).map_err(sql)?;
+            let c = Connection::open_with_flags(&path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+                .map_err(sql)?;
+            c.busy_timeout(std::time::Duration::from_secs(30))
+                .map_err(sql)?;
             if write {
                 c.pragma_update(None, "journal_mode", "WAL").map_err(sql)?;
-                c.pragma_update(None, "synchronous", "NORMAL").map_err(sql)?;
+                c.pragma_update(None, "synchronous", "NORMAL")
+                    .map_err(sql)?;
                 c.execute_batch(SCHEMA).map_err(sql)?;
             }
             self.tables = tables(&c).map_err(sql)?;
@@ -1073,7 +1101,9 @@ impl Store {
             let mut found = None;
             if tables.packed {
                 found = index
-                    .prepare_cached("SELECT pack, offset, stored, size, codec FROM packed WHERE key = ?1")
+                    .prepare_cached(
+                        "SELECT pack, offset, stored, size, codec FROM packed WHERE key = ?1",
+                    )
                     .and_then(|mut s| {
                         s.query_row([key], |r| {
                             Ok(Place::Pack {
@@ -1126,7 +1156,13 @@ impl Store {
     }
 
     /// Appends `stored` bytes that decode by `codec` to `size` under `key`, unless it is there already.
-    fn append_stored(&mut self, key: &str, stored: &[u8], codec: Codec, size: u64) -> io::Result<bool> {
+    fn append_stored(
+        &mut self,
+        key: &str,
+        stored: &[u8],
+        codec: Codec,
+        size: u64,
+    ) -> io::Result<bool> {
         if self.find(key).is_some() {
             return Ok(false);
         }
@@ -1287,7 +1323,10 @@ mod tests {
         blobs.put(&kb, &b).unwrap();
         let mut other = Store::new(dir.clone());
         let Some(Place::Pack {
-            stored, size, codec, ..
+            stored,
+            size,
+            codec,
+            ..
         }) = other.find(&ka)
         else {
             panic!("not indexed")
@@ -1314,7 +1353,9 @@ mod tests {
     fn append_flush_and_older_stores() {
         let dir = fresh("pack");
         let blobs = Blobs::new(&dir);
-        let keys: Vec<String> = (0..100u32).map(|i| crate::hash::key(&i.to_le_bytes())).collect();
+        let keys: Vec<String> = (0..100u32)
+            .map(|i| crate::hash::key(&i.to_le_bytes()))
+            .collect();
         for (i, k) in keys.iter().enumerate() {
             assert!(blobs.append(k, &(i as u32).to_le_bytes()).unwrap());
         }
@@ -1373,7 +1414,12 @@ mod tests {
         let keep = |k: &str| k != keys[3];
         let done = blobs.collect(&keep, false).unwrap();
         assert_eq!(
-            (done.kept, done.dropped, done.converted, done.packs_rewritten),
+            (
+                done.kept,
+                done.dropped,
+                done.converted,
+                done.packs_rewritten
+            ),
             (3, 1, 3, 1)
         );
         assert!(done.disk_after * 10 < done.disk_before, "{done:?}");
@@ -1537,7 +1583,10 @@ mod tests {
             .collect();
         let keep = |k: &str| kept.contains(k);
         let counted = blobs.collect(&keep, true).unwrap();
-        assert_eq!((counted.kept, counted.dropped, counted.orphan_packs), (26, 26, 1));
+        assert_eq!(
+            (counted.kept, counted.dropped, counted.orphan_packs),
+            (26, 26, 1)
+        );
         assert!(blobs.has(&keys[1]), "counting changes nothing");
         let done = blobs.collect(&keep, false).unwrap();
         assert_eq!(
@@ -1572,7 +1621,10 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.join("packs")).unwrap().count(), 1);
         // Nothing left to drop or convert.
         let again = blobs.collect(&keep, false).unwrap();
-        assert_eq!((again.dropped, again.packs_rewritten, again.kept), (0, 0, 26));
+        assert_eq!(
+            (again.dropped, again.packs_rewritten, again.kept),
+            (0, 0, 26)
+        );
         blobs.close().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }

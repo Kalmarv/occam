@@ -44,19 +44,61 @@ pub fn export_nvml_sample_to_timeline(
     };
 
     let ts = s.ts_qpc;
-    push_nvml(writer, ts, "gpu.sm_util_pct", s.sm_util_pct.map(f64::from), "%")?;
-    push_nvml(writer, ts, "gpu.mem_util_pct", s.mem_util_pct.map(f64::from), "%")?;
+    push_nvml(
+        writer,
+        ts,
+        "gpu.sm_util_pct",
+        s.sm_util_pct.map(f64::from),
+        "%",
+    )?;
+    push_nvml(
+        writer,
+        ts,
+        "gpu.mem_util_pct",
+        s.mem_util_pct.map(f64::from),
+        "%",
+    )?;
     push_nvml(writer, ts, "gpu.pcie_rx_gb_s", s.pcie_rx_gb_s, "GB/s")?;
     push_nvml(writer, ts, "gpu.pcie_tx_gb_s", s.pcie_tx_gb_s, "GB/s")?;
-    push_nvml(writer, ts, "gpu.clock_gr_mhz", s.graphics_clock_mhz.map(f64::from), "MHz")?;
-    push_nvml(writer, ts, "gpu.clock_mem_mhz", s.memory_clock_mhz.map(f64::from), "MHz")?;
+    push_nvml(
+        writer,
+        ts,
+        "gpu.clock_gr_mhz",
+        s.graphics_clock_mhz.map(f64::from),
+        "MHz",
+    )?;
+    push_nvml(
+        writer,
+        ts,
+        "gpu.clock_mem_mhz",
+        s.memory_clock_mhz.map(f64::from),
+        "MHz",
+    )?;
     push_nvml(writer, ts, "gpu.power_w", s.power_watts, "W")?;
-    push_nvml(writer, ts, "gpu.temp_c", s.temperature_c.map(f64::from), "C")?;
+    push_nvml(
+        writer,
+        ts,
+        "gpu.temp_c",
+        s.temperature_c.map(f64::from),
+        "C",
+    )?;
     push_nvml(writer, ts, "gpu.vram_used_mib", s.vram_used_mib, "MiB")?;
     push_nvml(writer, ts, "gpu.bar1_used_mib", s.bar1_used_mib, "MiB")?;
-    push_nvml(writer, ts, "gpu.shared_ddr5_mib", s.dxgi_non_local_used_mib, "MiB")?;
+    push_nvml(
+        writer,
+        ts,
+        "gpu.shared_ddr5_mib",
+        s.dxgi_non_local_used_mib,
+        "MiB",
+    )?;
     push_nvml(writer, ts, "gpu.pid_vram_mib", s.pid_vram_mib, "MiB")?;
-    push_nvml(writer, ts, "gpu.pid_non_local_mib", s.pid_non_local_mib, "MiB")?;
+    push_nvml(
+        writer,
+        ts,
+        "gpu.pid_non_local_mib",
+        s.pid_non_local_mib,
+        "MiB",
+    )?;
 
     if let Some(ref p) = s.proc {
         let pts = if p.ts_qpc != 0 { p.ts_qpc } else { ts };
@@ -78,7 +120,11 @@ pub fn export_nvml_sample_to_timeline(
             }
             Ok(())
         };
-        push_proc("proc.page_faults_per_sec", p.page_faults_per_sec, "faults/s")?;
+        push_proc(
+            "proc.page_faults_per_sec",
+            p.page_faults_per_sec,
+            "faults/s",
+        )?;
         push_proc("proc.kernel_cpu_pct", p.kernel_cpu_pct, "%")?;
         push_proc("proc.user_cpu_pct", p.user_cpu_pct, "%")?;
         push_proc("proc.total_cpu_pct", p.total_cpu_pct, "%")?;
@@ -118,9 +164,17 @@ pub fn export_cupti_rows_to_timeline(
 ) -> Result<u64> {
     let mut written = 0u64;
     for row in rows {
-        let ts = if row.end_qpc != 0 { row.end_qpc } else { row.start_qpc };
+        let ts = if row.end_qpc != 0 {
+            row.end_qpc
+        } else {
+            row.start_qpc
+        };
         let dur_qpc = row.end_qpc.saturating_sub(row.start_qpc).max(0);
-        if dur_qpc > 0 && row.values.contains_key("gr__cycles_active.avg.pct_of_peak_sustained_elapsed") {
+        if dur_qpc > 0
+            && row
+                .values
+                .contains_key("gr__cycles_active.avg.pct_of_peak_sustained_elapsed")
+        {
             let gr = row.values["gr__cycles_active.avg.pct_of_peak_sustained_elapsed"];
             let args = json!({"gr_active_pct": gr});
             writer.insert_slice(&SliceEvent {
@@ -259,16 +313,20 @@ mod tests {
         let mut store = TimelineStore::create(&db_path).expect("create store");
         {
             let mut w = store.writer().expect("writer");
-            let (nvml_n, proc_n) = export_nvml_and_proc_to_timeline(&rep, Some(999), &mut w).unwrap();
+            let (nvml_n, proc_n) =
+                export_nvml_and_proc_to_timeline(&rep, Some(999), &mut w).unwrap();
             assert_eq!(nvml_n, 13);
             assert_eq!(proc_n, 9);
             w.commit().unwrap();
         }
         let page = store
-            .query_bounded("SELECT producer, COUNT(*) AS n FROM counters GROUP BY producer ORDER BY producer", 10, 0)
+            .query_bounded(
+                "SELECT producer, COUNT(*) AS n FROM counters GROUP BY producer ORDER BY producer",
+                10,
+                0,
+            )
             .unwrap();
         assert_eq!(page.returned, 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-

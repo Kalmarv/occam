@@ -69,7 +69,8 @@ static RANGE_SNAP_ACTIVE: AtomicBool = AtomicBool::new(false);
 static FRAME_DRAWS: AtomicU64 = AtomicU64::new(0);
 
 fn active_range_snap() -> MutexGuard<'static, Option<Arc<super::range_snap::RangeSnapshotConfig>>> {
-    static ACTIVE: OnceLock<Mutex<Option<Arc<super::range_snap::RangeSnapshotConfig>>>> = OnceLock::new();
+    static ACTIVE: OnceLock<Mutex<Option<Arc<super::range_snap::RangeSnapshotConfig>>>> =
+        OnceLock::new();
     ACTIVE
         .get_or_init(Default::default)
         .lock()
@@ -111,7 +112,9 @@ pub fn configure_range_snapshots(cfg: Option<Arc<super::range_snap::RangeSnapsho
 /// Whether lists reset or created now are instrumented: while a capture is armed, in a request's lead, and from the
 /// process's start with `arm-early on`, so that lists recorded before the captured frame copy their passes too.
 pub fn instrumenting() -> bool {
-    ARMED.load(Ordering::Acquire) || EARLY.load(Ordering::Acquire) || crate::settings::settings().arm_early
+    ARMED.load(Ordering::Acquire)
+        || EARLY.load(Ordering::Acquire)
+        || crate::settings::settings().arm_early
 }
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -166,7 +169,9 @@ impl Readback {
                 let dst = D3D12_TEXTURE_COPY_LOCATION {
                     pResource: borrowed(&self.readback),
                     Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: *f },
+                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                        PlacedFootprint: *f,
+                    },
                 };
                 let src = D3D12_TEXTURE_COPY_LOCATION {
                     pResource: borrowed(reader.images()),
@@ -191,9 +196,18 @@ impl Readback {
         unsafe { self.readback.Map(0, Some(&whole), Some(&mut p)) }
             .map_err(|e| format!("checkpoint Map: {e}"))?;
         let out = unsafe {
-            super::readback::canonical(&self.layout, self.joined, &self.footprints, p.cast(), self.bytes)
+            super::readback::canonical(
+                &self.layout,
+                self.joined,
+                &self.footprints,
+                p.cast(),
+                self.bytes,
+            )
         };
-        unsafe { self.readback.Unmap(0, Some(&D3D12_RANGE { Begin: 0, End: 0 })) };
+        unsafe {
+            self.readback
+                .Unmap(0, Some(&D3D12_RANGE { Begin: 0, End: 0 }))
+        };
         out
     }
 }
@@ -357,13 +371,21 @@ pub unsafe fn read_now(
                 read: Read::AsIs,
             })
             .collect();
-        let (made, _) = ranges_into(&device, &list, &ranges, D3D12_BARRIER_ACCESS_COPY_SOURCE, None)?;
+        let (made, _) = ranges_into(
+            &device,
+            &list,
+            &ranges,
+            D3D12_BARRIER_ACCESS_COPY_SOURCE,
+            None,
+        )?;
         list.Close().map_err(|e| format!("Close: {e}"))?;
         queue.ExecuteCommandLists(&[Some(list.cast().map_err(|e| e.to_string())?)]);
         let fence: ID3D12Fence = device
             .CreateFence(0, D3D12_FENCE_FLAG_NONE)
             .map_err(|e| format!("CreateFence: {e}"))?;
-        queue.Signal(&fence, 1).map_err(|e| format!("Signal: {e}"))?;
+        queue
+            .Signal(&fence, 1)
+            .map_err(|e| format!("Signal: {e}"))?;
         let deadline = Instant::now() + patience;
         while fence.GetCompletedValue() < 1 {
             if Instant::now() >= deadline {
@@ -480,7 +502,11 @@ impl Submitted {
     ///
     /// # Safety
     /// `lists` points at `count` list pointers.
-    pub unsafe fn arrange(&mut self, count: u32, lists: *const *mut c_void) -> (u32, *const *mut c_void) {
+    pub unsafe fn arrange(
+        &mut self,
+        count: u32,
+        lists: *const *mut c_void,
+    ) -> (u32, *const *mut c_void) {
         if self.inserted.is_empty() || lists.is_null() {
             return (count, lists);
         }
@@ -571,9 +597,9 @@ pub unsafe fn ends(s: &mut Submitted, lists: &[Executed]) -> Vec<u64> {
         for (id, end) in ends {
             let key = (end.target.resource, end.target.subs[0]);
             // The first later list that draws to the target or writes it otherwise.
-            let next = lists[i + 1..]
-                .iter()
-                .find(|n| n.list.continues.iter().any(|(k, _)| *k == key) || n.list.written.contains(&key.0));
+            let next = lists[i + 1..].iter().find(|n| {
+                n.list.continues.iter().any(|(k, _)| *k == key) || n.list.written.contains(&key.0)
+            });
             let continues = |n: &&Executed| {
                 n.list
                     .continues
@@ -672,7 +698,9 @@ pub unsafe fn mark(queue_id: u64, queue: *mut c_void) -> Result<(ID3D12Fence, u6
             let mut device: Option<ID3D12Device> = None;
             let fence = unsafe { queue.GetDevice(&mut device) }
                 .ok()
-                .and_then(|()| unsafe { device?.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_NONE) }.ok())
+                .and_then(|()| {
+                    unsafe { device?.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_NONE) }.ok()
+                })
                 .ok_or("no fence")?;
             e.insert((fence, 0))
         }
@@ -756,7 +784,8 @@ pub unsafe fn submitted(queue_id: u64, queue: *mut c_void, s: Submitted) {
         _lists: inserted,
         _allocator: allocator,
     };
-    let Some(results) = results.filter(|_| !read.is_empty() || !gaps.is_empty() || !read_ranges.is_empty())
+    let Some(results) =
+        results.filter(|_| !read.is_empty() || !gaps.is_empty() || !read_ranges.is_empty())
     else {
         if !idle {
             super::readback::collector(Box::new(move || {
@@ -769,8 +798,9 @@ pub unsafe fn submitted(queue_id: u64, queue: *mut c_void, s: Submitted) {
         return;
     };
     super::readback::collector(Box::new(move || {
-        let wait =
-            unsafe { fence.SetEventOnCompletion(value, windows::Win32::Foundation::HANDLE::default()) };
+        let wait = unsafe {
+            fence.SetEventOnCompletion(value, windows::Win32::Foundation::HANDLE::default())
+        };
         drop(lists);
         let checkpoints = read
             .into_iter()
@@ -929,7 +959,9 @@ impl Range {
                 planes: p,
             } => {
                 let (mip, slice, plane) = (sub % mips, sub / mips % slices, sub / (mips * slices));
-                (m.0..m.1).contains(&mip) && (s.0..s.1).contains(&slice) && (p.0..p.1).contains(&plane)
+                (m.0..m.1).contains(&mip)
+                    && (s.0..s.1).contains(&slice)
+                    && (p.0..p.1).contains(&plane)
             }
         }
     }
@@ -1127,7 +1159,9 @@ impl Pass {
                 if !same {
                     unsafe { self.end_pass(list, at, false, &mut out) };
                     // A target bound again is drawn to again: what it held is copied first.
-                    unsafe { self.flush(list, |r| targets.iter().any(|t| t.resource == r), &mut out) };
+                    unsafe {
+                        self.flush(list, |r| targets.iter().any(|t| t.resource == r), &mut out)
+                    };
                     self.targets = targets;
                 }
             }
@@ -1229,7 +1263,8 @@ impl Pass {
                         continue;
                     };
                     let range = Range::legacy(sub);
-                    let (before, after) = (Access::State(before as i32), Access::State(after as i32));
+                    let (before, after) =
+                        (Access::State(before as i32), Access::State(after as i32));
                     // A split barrier's beginning leaves the resource in transition until its end: no copy can wait.
                     let wait = b["flags"] != 1 && waits_in(after);
                     unsafe { self.leaving(list, at, r, &range, before, wait, &mut out) };
@@ -1237,7 +1272,12 @@ impl Pass {
                 }
             }
             "Barrier" => {
-                for g in a[0].as_array().into_iter().flatten().filter(|g| g["type"] == 1) {
+                for g in a[0]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|g| g["type"] == 1)
+                {
                     for b in g["barriers"].as_array().into_iter().flatten() {
                         let (Some(r), Some(before), Some(after)) = (
                             b["resource"].as_u64(),
@@ -1247,17 +1287,23 @@ impl Pass {
                             continue;
                         };
                         let range = Range::enhanced(&b["subresources"]);
-                        let (before, after) = (Access::Layout(before as i32), Access::Layout(after as i32));
-                        unsafe { self.leaving(list, at, r, &range, before, waits_in(after), &mut out) };
+                        let (before, after) =
+                            (Access::Layout(before as i32), Access::Layout(after as i32));
+                        unsafe {
+                            self.leaving(list, at, r, &range, before, waits_in(after), &mut out)
+                        };
                         self.learn(r, range, after);
                     }
                 }
             }
             "SetPredication" => {
-                self.predicate = a[0]
-                    .as_u64()
-                    .filter(|r| *r != 0)
-                    .map(|r| (r, a[1].as_u64().unwrap_or(0), a[2].as_i64().unwrap_or(0) as i32));
+                self.predicate = a[0].as_u64().filter(|r| *r != 0).map(|r| {
+                    (
+                        r,
+                        a[1].as_u64().unwrap_or(0),
+                        a[2].as_i64().unwrap_or(0) as i32,
+                    )
+                });
             }
             _ => {}
         }
@@ -1362,7 +1408,8 @@ impl Pass {
         match now {
             None if !t.simultaneous => self.waiting.push(Ended { target: t, at, set }),
             now => {
-                let states = now.unwrap_or_else(|| (0..t.subs.len()).map(|p| self.state(&t, p)).collect());
+                let states =
+                    now.unwrap_or_else(|| (0..t.subs.len()).map(|p| self.state(&t, p)).collect());
                 unsafe { self.copy(list, at, &t, &states, out) };
             }
         }
@@ -1408,7 +1455,8 @@ impl Pass {
         for i in 0..self.targets.len() {
             let t = &self.targets[i];
             let shape = shape(&t.real);
-            if !t.drawn || t.resource != resource || !t.subs.iter().any(|&s| range.holds(s, shape)) {
+            if !t.drawn || t.resource != resource || !t.subs.iter().any(|&s| range.holds(s, shape))
+            {
                 continue;
             }
             let t = t.clone();
@@ -1455,7 +1503,10 @@ impl Pass {
         out: &mut Vec<model::Checkpoint>,
     ) {
         let set = views(&self.targets);
-        for t in std::mem::take(&mut self.targets).into_iter().filter(|t| t.drawn) {
+        for t in std::mem::take(&mut self.targets)
+            .into_iter()
+            .filter(|t| t.drawn)
+        {
             if suspended {
                 if !t.reads_only() {
                     out.push(checkpoint(
@@ -1502,7 +1553,8 @@ impl Pass {
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
             let (resource, sub, range, gap) = match written {
                 Ok(w) => {
-                    let copied = unsafe { self.copy_output(list, &w) }.map(|readback| keep(id, readback));
+                    let copied =
+                        unsafe { self.copy_output(list, &w) }.map(|readback| keep(id, readback));
                     (w.resource, w.sub, w.range, copied.err())
                 }
                 Err(why) => (0, None, None, Some(why)),
@@ -1525,7 +1577,8 @@ impl Pass {
         list: &ID3D12GraphicsCommandList,
         w: &super::outputs::Written,
     ) -> Result<Readback, String> {
-        let real = super::real::<ID3D12Resource>(w.resource).ok_or("destroyed before it was copied")?;
+        let real =
+            super::real::<ID3D12Resource>(w.resource).ok_or("destroyed before it was copied")?;
         let desc = unsafe { real.GetDesc() };
         let buffer = desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
         let sub = w.sub.unwrap_or(0);
@@ -1534,7 +1587,9 @@ impl Pass {
             .get(&w.resource)
             .and_then(|k| k.iter().rev().find(|(r, _)| r.holds(sub, shape(&real))))
             .map(|(_, access)| *access);
-        let simultaneous = desc.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS);
+        let simultaneous = desc
+            .Flags
+            .contains(D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS);
         // A buffer has no layout: one an enhanced barrier moves is written with no state to leave.
         let access = known.unwrap_or(
             if (buffer && self.enhanced) || (!buffer && layouts().contains(&w.resource)) {
@@ -1629,10 +1684,13 @@ impl Pass {
                 let (Some(resource), Some(offset)) =
                     (address["resource"].as_u64(), address["offset"].as_u64())
                 else {
-                    return Err(format!("its {which:?} table's address is in no one live buffer"));
+                    return Err(format!(
+                        "its {which:?} table's address is in no one live buffer"
+                    ));
                 };
-                let real = super::real::<ID3D12Resource>(resource)
-                    .ok_or_else(|| format!("its {which:?} table's buffer #{resource} was destroyed"))?;
+                let real = super::real::<ID3D12Resource>(resource).ok_or_else(|| {
+                    format!("its {which:?} table's buffer #{resource} was destroyed")
+                })?;
                 if offset.saturating_add(bytes) > unsafe { real.GetDesc() }.Width {
                     return Err(format!(
                         "its {which:?} table runs past the end of its buffer #{resource}"
@@ -1701,12 +1759,14 @@ impl Pass {
         };
         let address = &a[0]["inputs"]["content"]["instances"];
         let copied = (|| {
-            let (Some(resource), Some(offset)) = (address["resource"].as_u64(), address["offset"].as_u64())
+            let (Some(resource), Some(offset)) =
+                (address["resource"].as_u64(), address["offset"].as_u64())
             else {
                 return Err("its instance pointers' address is in no one live buffer".to_string());
             };
-            let real = super::real::<ID3D12Resource>(resource)
-                .ok_or_else(|| format!("its instance pointers' buffer #{resource} was destroyed"))?;
+            let real = super::real::<ID3D12Resource>(resource).ok_or_else(|| {
+                format!("its instance pointers' buffer #{resource} was destroyed")
+            })?;
             if offset.saturating_add(bytes) > unsafe { real.GetDesc() }.Width {
                 return Err(format!(
                     "its instance pointers run past the end of their buffer #{resource}"
@@ -1887,14 +1947,20 @@ impl Pass {
                 continue;
             }
             let mapped = super::tiles::mapped_buffer_tiles(res);
-            let resolved = super::range_snap::resolve_buffer_ranges(intervals, desc.Width, mapped.as_deref());
+            let resolved =
+                super::range_snap::resolve_buffer_ranges(intervals, desc.Width, mapped.as_deref());
             let read = self.read_access(res, &real);
             for (start, end) in resolved {
                 let mut cur = start;
                 while cur < end {
                     let step = (end - cur).min(cap);
                     if pending_bytes > 0 && pending_bytes.saturating_add(step) > cap {
-                        flush_chunk(self, &mut pending_sources, &mut pending_specs, &mut pending_bytes);
+                        flush_chunk(
+                            self,
+                            &mut pending_sources,
+                            &mut pending_specs,
+                            &mut pending_bytes,
+                        );
                     }
                     pending_sources.push(Source {
                         resource: res,
@@ -1909,7 +1975,12 @@ impl Pass {
                 }
             }
         }
-        flush_chunk(self, &mut pending_sources, &mut pending_specs, &mut pending_bytes);
+        flush_chunk(
+            self,
+            &mut pending_sources,
+            &mut pending_specs,
+            &mut pending_bytes,
+        );
     }
 }
 
@@ -1982,7 +2053,12 @@ fn mentions(call: &str, a: &Value) -> Vec<u64> {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .flat_map(|t| [resource_of(&t["view"]), resource_of(&t["end"]["resolve"]["dst"])])
+                .flat_map(|t| {
+                    [
+                        resource_of(&t["view"]),
+                        resource_of(&t["end"]["resolve"]["dst"]),
+                    ]
+                })
                 .flatten()
                 .collect();
             out.extend(resource_of(&a[1]["view"]));
@@ -2141,7 +2217,8 @@ unsafe fn copy_into(
     let mut footprints = Vec::new();
     let mut bytes = 0u64;
     for &sub in &copied_subs {
-        let (mut f, mut rows, mut row_bytes) = (D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(), 0u32, 0u64);
+        let (mut f, mut rows, mut row_bytes) =
+            (D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(), 0u32, 0u64);
         unsafe {
             device.GetCopyableFootprints(
                 &copied,
@@ -2176,7 +2253,9 @@ unsafe fn copy_into(
             let dst = D3D12_TEXTURE_COPY_LOCATION {
                 pResource: borrowed(&readback),
                 Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: *f },
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                    PlacedFootprint: *f,
+                },
             };
             let src = D3D12_TEXTURE_COPY_LOCATION {
                 pResource: borrowed(&t.real),
@@ -2212,7 +2291,11 @@ unsafe fn copy_into(
 
 /// New readback memory of `bytes` bytes, while the live copies hold no more than `limit` with it; a [`Readback`]
 /// made of it gives the bytes back.
-unsafe fn readback_buffer(device: &ID3D12Device, bytes: u64, limit: u64) -> Result<ID3D12Resource, String> {
+unsafe fn readback_buffer(
+    device: &ID3D12Device,
+    bytes: u64,
+    limit: u64,
+) -> Result<ID3D12Resource, String> {
     if BYTES.fetch_add(bytes, Ordering::AcqRel) + bytes > limit {
         BYTES.fetch_sub(bytes, Ordering::AcqRel);
         return Err(format!("readback budget of {} GiB spent", limit >> 30));
@@ -2223,7 +2306,10 @@ unsafe fn readback_buffer(device: &ID3D12Device, bytes: u64, limit: u64) -> Resu
 }
 
 /// A new buffer of `bytes` bytes in readback memory, in COPY_DEST.
-pub(super) unsafe fn readback_resource(device: &ID3D12Device, bytes: u64) -> Result<ID3D12Resource, String> {
+pub(super) unsafe fn readback_resource(
+    device: &ID3D12Device,
+    bytes: u64,
+) -> Result<ID3D12Resource, String> {
     let mut readback: Option<ID3D12Resource> = None;
     let created = unsafe {
         device.CreateCommittedResource(
@@ -2238,7 +2324,10 @@ pub(super) unsafe fn readback_resource(device: &ID3D12Device, bytes: u64) -> Res
                 Height: 1,
                 DepthOrArraySize: 1,
                 MipLevels: 1,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
                 Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
                 ..Default::default()
             },
@@ -2279,7 +2368,11 @@ unsafe fn output_into(
                 max_output >> 20
             ));
         }
-        (occam_d3d_capture::layout::buffer_of(bytes), Vec::new(), bytes)
+        (
+            occam_d3d_capture::layout::buffer_of(bytes),
+            Vec::new(),
+            bytes,
+        )
     } else {
         let sub = sub.unwrap_or(0);
         let (mips, _) = shape(real);
@@ -2307,7 +2400,8 @@ unsafe fn output_into(
                 max_output >> 20
             ));
         }
-        let (mut f, mut rows, mut row_bytes) = (D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(), 0u32, 0u64);
+        let (mut f, mut rows, mut row_bytes) =
+            (D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(), 0u32, 0u64);
         let mut total = 0u64;
         unsafe {
             device.GetCopyableFootprints(
@@ -2535,7 +2629,8 @@ fn bound(view: &Value, target: String) -> Option<Bound> {
     let resource = d["resource"].as_u64().filter(|r| *r != 0)?;
     let real = super::real::<ID3D12Resource>(resource)?;
     let desc = unsafe { real.GetDesc() };
-    if desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER || desc.Dimension == D3D12_RESOURCE_DIMENSION_UNKNOWN
+    if desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER
+        || desc.Dimension == D3D12_RESOURCE_DIMENSION_UNKNOWN
     {
         return None;
     }
@@ -2579,7 +2674,9 @@ fn bound(view: &Value, target: String) -> Option<Bound> {
         read_only: [flags & 1 != 0, flags & 2 != 0],
         discard: false,
         drawn: false,
-        simultaneous: desc.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS),
+        simultaneous: desc
+            .Flags
+            .contains(D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS),
     })
 }
 
@@ -2635,7 +2732,8 @@ impl Barriers {
         }
         if !groups.is_empty() {
             // Checked by `possible` before anything was recorded.
-            let list7: ID3D12GraphicsCommandList7 = list.cast().expect("ID3D12GraphicsCommandList7");
+            let list7: ID3D12GraphicsCommandList7 =
+                list.cast().expect("ID3D12GraphicsCommandList7");
             unsafe { list7.Barrier(&groups) };
         }
     }
@@ -2713,7 +2811,9 @@ fn barriers(
                     LAYOUT_RENDER_TARGET => D3D12_BARRIER_ACCESS_RENDER_TARGET,
                     LAYOUT_DEPTH_WRITE => D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE,
                     LAYOUT_DEPTH_READ => D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ,
-                    LAYOUT_SHADER_RESOURCE | LAYOUT_GENERIC_READ => D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
+                    LAYOUT_SHADER_RESOURCE | LAYOUT_GENERIC_READ => {
+                        D3D12_BARRIER_ACCESS_SHADER_RESOURCE
+                    }
                     LAYOUT_UNORDERED_ACCESS => D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
                     LAYOUT_COMMON => common,
                     _ => return Err(format!("layout {l} where the copy is made")),
@@ -2726,7 +2826,11 @@ fn barriers(
                 };
                 let copy = (copy.0, copy.1, copy_layout);
                 let target = (D3D12_BARRIER_SYNC_ALL, access, D3D12_BARRIER_LAYOUT(l));
-                let (before, after) = if to_copy { (target, copy) } else { (copy, target) };
+                let (before, after) = if to_copy {
+                    (target, copy)
+                } else {
+                    (copy, target)
+                };
                 out.enhanced.push(D3D12_TEXTURE_BARRIER {
                     SyncBefore: before.0,
                     SyncAfter: after.0,

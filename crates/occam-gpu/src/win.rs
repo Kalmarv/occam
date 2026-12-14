@@ -68,7 +68,6 @@ struct NvmlPciInfo {
     bus_id: [c_char; 32],
 }
 
-
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct NvmlProcessInfoV2 {
@@ -143,9 +142,7 @@ pub fn query_gpus() -> Result<GpuReport> {
             pci_bus_id: None,
             vram_total_bytes: d.dedicated_vram,
             vram_used_bytes: d.local_usage,
-            vram_free_bytes: d
-                .local_usage
-                .map(|u| d.dedicated_vram.saturating_sub(u)),
+            vram_free_bytes: d.local_usage.map(|u| d.dedicated_vram.saturating_sub(u)),
             vram_budget_bytes: d.local_budget,
             dxgi_local_usage_bytes: d.local_usage,
             dxgi_non_local_usage_bytes: d.non_local_usage,
@@ -245,7 +242,10 @@ fn load_nvml() -> Option<LibGuard> {
         r"C:\Program Files\NVIDIA Corporation\NVSMI\nvml.dll",
     ];
     for c in candidates {
-        let wide: Vec<u16> = OsStr::new(c).encode_wide().chain(std::iter::once(0)).collect();
+        let wide: Vec<u16> = OsStr::new(c)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
         if let Ok(h) = unsafe { LoadLibraryW(PCWSTR(wide.as_ptr())) } {
             return Some(LibGuard(h));
         }
@@ -272,20 +272,21 @@ fn query_nvml_devices(
             return None;
         }
 
-        let driver_ver: Option<String> = get_fn::<unsafe extern "C" fn(*mut c_char, c_uint) -> c_int>(
-            lib.0,
-            &windows::core::s!("nvmlSystemGetDriverVersion"),
-        )
-        .and_then(|f| {
-            let mut buf = [0u8; 80];
-            if f(buf.as_mut_ptr() as *mut c_char, buf.len() as c_uint) == NVML_SUCCESS {
-                CStr::from_bytes_until_nul(&buf)
-                    .ok()
-                    .map(|c| c.to_string_lossy().into_owned())
-            } else {
-                None
-            }
-        });
+        let driver_ver: Option<String> =
+            get_fn::<unsafe extern "C" fn(*mut c_char, c_uint) -> c_int>(
+                lib.0,
+                &windows::core::s!("nvmlSystemGetDriverVersion"),
+            )
+            .and_then(|f| {
+                let mut buf = [0u8; 80];
+                if f(buf.as_mut_ptr() as *mut c_char, buf.len() as c_uint) == NVML_SUCCESS {
+                    CStr::from_bytes_until_nul(&buf)
+                        .ok()
+                        .map(|c| c.to_string_lossy().into_owned())
+                } else {
+                    None
+                }
+            });
 
         let get_count: Option<unsafe extern "C" fn(*mut c_uint) -> c_int> =
             get_fn(lib.0, &windows::core::s!("nvmlDeviceGetCount_v2"));
@@ -310,8 +311,10 @@ fn query_nvml_devices(
             get_fn(lib.0, &windows::core::s!("nvmlDeviceGetTemperature"));
         let get_pwr: Option<unsafe extern "C" fn(*mut c_void, *mut c_uint) -> c_int> =
             get_fn(lib.0, &windows::core::s!("nvmlDeviceGetPowerUsage"));
-        let get_pwr_lim: Option<unsafe extern "C" fn(*mut c_void, *mut c_uint) -> c_int> =
-            get_fn(lib.0, &windows::core::s!("nvmlDeviceGetPowerManagementLimit"));
+        let get_pwr_lim: Option<unsafe extern "C" fn(*mut c_void, *mut c_uint) -> c_int> = get_fn(
+            lib.0,
+            &windows::core::s!("nvmlDeviceGetPowerManagementLimit"),
+        );
         let get_comp_procs: Option<
             unsafe extern "C" fn(*mut c_void, *mut c_uint, *mut NvmlProcessInfoV2) -> c_int,
         > = get_fn(
@@ -419,42 +422,41 @@ fn query_nvml_devices(
             });
 
             let mut by_pid: HashMap<u32, GpuProcessUsage> = HashMap::new();
-            let mut collect_procs =
-                |func: Option<
-                    unsafe extern "C" fn(*mut c_void, *mut c_uint, *mut NvmlProcessInfoV2) -> c_int,
-                >,
-                 kind: &str| {
-                    let Some(f) = func else { return };
-                    let mut n = 0u32;
-                    let rc = f(dev, &mut n, std::ptr::null_mut());
-                    if rc == NVML_ERROR_INSUFFICIENT_SIZE && n > 0 {
-                        let cap = (n as usize).saturating_add(16);
-                        let mut buf = vec![NvmlProcessInfoV2::default(); cap];
-                        let mut actual = cap as u32;
-                        if f(dev, &mut actual, buf.as_mut_ptr()) == NVML_SUCCESS {
-                            for p in buf.into_iter().take(actual as usize) {
-                                let mem = (p.used_gpu_memory != NVML_VALUE_NOT_AVAILABLE)
-                                    .then_some(p.used_gpu_memory);
-                                by_pid
-                                    .entry(p.pid)
-                                    .and_modify(|e| {
-                                        if e.kind != kind && e.kind != "gfx+comp" {
-                                            e.kind = "gfx+comp".to_string();
-                                        }
-                                        if e.used_vram_bytes.is_none() {
-                                            e.used_vram_bytes = mem;
-                                        }
-                                    })
-                                    .or_insert_with(|| GpuProcessUsage {
-                                        pid: p.pid,
-                                        exe_name: pid_names.get(&p.pid).cloned(),
-                                        used_vram_bytes: mem,
-                                        kind: kind.to_string(),
-                                    });
-                            }
+            let mut collect_procs = |func: Option<
+                unsafe extern "C" fn(*mut c_void, *mut c_uint, *mut NvmlProcessInfoV2) -> c_int,
+            >,
+                                     kind: &str| {
+                let Some(f) = func else { return };
+                let mut n = 0u32;
+                let rc = f(dev, &mut n, std::ptr::null_mut());
+                if rc == NVML_ERROR_INSUFFICIENT_SIZE && n > 0 {
+                    let cap = (n as usize).saturating_add(16);
+                    let mut buf = vec![NvmlProcessInfoV2::default(); cap];
+                    let mut actual = cap as u32;
+                    if f(dev, &mut actual, buf.as_mut_ptr()) == NVML_SUCCESS {
+                        for p in buf.into_iter().take(actual as usize) {
+                            let mem = (p.used_gpu_memory != NVML_VALUE_NOT_AVAILABLE)
+                                .then_some(p.used_gpu_memory);
+                            by_pid
+                                .entry(p.pid)
+                                .and_modify(|e| {
+                                    if e.kind != kind && e.kind != "gfx+comp" {
+                                        e.kind = "gfx+comp".to_string();
+                                    }
+                                    if e.used_vram_bytes.is_none() {
+                                        e.used_vram_bytes = mem;
+                                    }
+                                })
+                                .or_insert_with(|| GpuProcessUsage {
+                                    pid: p.pid,
+                                    exe_name: pid_names.get(&p.pid).cloned(),
+                                    used_vram_bytes: mem,
+                                    kind: kind.to_string(),
+                                });
                         }
                     }
-                };
+                }
+            };
             collect_procs(get_gfx_procs, "graphics");
             collect_procs(get_comp_procs, "compute");
             let mut processes: Vec<GpuProcessUsage> = by_pid.into_values().collect();

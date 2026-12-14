@@ -181,7 +181,12 @@ pub(super) unsafe fn copy(c: &ID3D11DeviceContext4, targets: &[Bound]) -> Vec<Ta
         let count = t.slices.min(layers.saturating_sub(t.slice));
         for slice in t.slice..t.slice + count {
             let name = if count > 1 || t.volume {
-                format!("{}[{}{}]", t.target, if t.volume { "z" } else { "slice" }, slice)
+                format!(
+                    "{}[{}{}]",
+                    t.target,
+                    if t.volume { "z" } else { "slice" },
+                    slice
+                )
             } else {
                 t.target.clone()
             };
@@ -278,7 +283,10 @@ unsafe fn copy_one(
         MipLevels: 1,
         ArraySize: 1,
         Format: d.Format,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
         Usage: D3D11_USAGE_STAGING,
         CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
         ..Default::default()
@@ -305,7 +313,10 @@ unsafe fn copy_one(
     let staging = match staging {
         Ok(s) => s,
         Err(e) => {
-            skip(&format!("no staging texture of format {} ({e})", d.Format.0));
+            skip(&format!(
+                "no staging texture of format {} ({e})",
+                d.Format.0
+            ));
             return None;
         }
     };
@@ -380,7 +391,10 @@ impl Target {
 
     /// Maps the copy (waiting for the GPU) and hands its rows, tightly packed, to the blob store. Returns the key and
     /// the bytes read.
-    pub(super) unsafe fn read(&mut self, immediate: &ID3D11DeviceContext4) -> Option<(String, u64)> {
+    pub(super) unsafe fn read(
+        &mut self,
+        immediate: &ID3D11DeviceContext4,
+    ) -> Option<(String, u64)> {
         let staging = self.staging.take()?;
         let bits = bits_per_pixel(DXGI_FORMAT(self.format)).expect("checked when copied");
         let row = (self.width * bits / 8) as usize;
@@ -421,7 +435,9 @@ fn file_format(view: DXGI_FORMAT, resource: DXGI_FORMAT, depth: bool) -> DXGI_FO
                 DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS
             }
             DXGI_FORMAT_R32_TYPELESS | DXGI_FORMAT_D32_FLOAT => DXGI_FORMAT_R32_FLOAT,
-            DXGI_FORMAT_R24G8_TYPELESS | DXGI_FORMAT_D24_UNORM_S8_UINT => DXGI_FORMAT_R24_UNORM_X8_TYPELESS,
+            DXGI_FORMAT_R24G8_TYPELESS | DXGI_FORMAT_D24_UNORM_S8_UINT => {
+                DXGI_FORMAT_R24_UNORM_X8_TYPELESS
+            }
             DXGI_FORMAT_R16_TYPELESS | DXGI_FORMAT_D16_UNORM => DXGI_FORMAT_R16_UNORM,
             other => other,
         };
@@ -462,7 +478,11 @@ mod tests {
 
     #[test]
     fn depth_is_written_as_colour() {
-        let f = file_format(DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_R24G8_TYPELESS, true);
+        let f = file_format(
+            DXGI_FORMAT_D24_UNORM_S8_UINT,
+            DXGI_FORMAT_R24G8_TYPELESS,
+            true,
+        );
         assert_eq!(f, DXGI_FORMAT_R24_UNORM_X8_TYPELESS);
         assert_eq!(bits_per_pixel(f), Some(32));
         assert_eq!(bits_per_pixel(DXGI_FORMAT_R11G11B10_FLOAT), Some(32));

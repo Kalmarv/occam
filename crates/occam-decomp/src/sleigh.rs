@@ -496,11 +496,12 @@ impl<'a> Parse<'a> {
                 w.breadcrumb[w.depth] = 0;
                 self.states[child as usize].offset = off;
                 if let Some(t) = sym.triple
-                    && let Some(subct) = self.resolve_symbol(t, Point::State(child))? {
-                        self.states[child as usize].ct = subct;
-                        self.apply_context(subct, child)?;
-                        break;
-                    }
+                    && let Some(subct) = self.resolve_symbol(t, Point::State(child))?
+                {
+                    self.states[child as usize].ct = subct;
+                    self.apply_context(subct, child)?;
+                    break;
+                }
                 self.states[child as usize].length = sym.minlen;
                 w.point = self.states[child as usize].parent;
                 w.depth -= 1;
@@ -521,9 +522,10 @@ impl<'a> Parse<'a> {
                 w.point = self.states[p].parent;
                 w.depth = w.depth.saturating_sub(1);
                 if let Some(t) = &ctor.templ
-                    && t.delayslot > 0 {
-                        bail!("delay slots are not supported");
-                    }
+                    && t.delayslot > 0
+                {
+                    bail!("delay slots are not supported");
+                }
             }
         }
         self.naddr = self
@@ -890,10 +892,11 @@ impl<'p, 'a> Builder<'p, 'a> {
         }
         let mut relative = None;
         if let Some(first) = op.ins.first()
-            && first.offset.kind == ConstKind::Relative {
-                ins[0].offset = ins[0].offset.wrapping_add(self.labelbase as u64);
-                relative = Some(self.ops.len());
-            }
+            && first.offset.kind == ConstKind::Relative
+        {
+            ins[0].offset = ins[0].offset.wrapping_add(self.labelbase as u64);
+            relative = Some(self.ops.len());
+        }
         let mut out = None;
         let mut store = None;
         if let Some(t) = &op.out {

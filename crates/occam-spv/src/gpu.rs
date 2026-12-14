@@ -364,10 +364,14 @@ impl VulkanShaderProfiler {
             .context("VK_KHR_pipeline_executable_properties not enabled")?;
         let words = census::bytes_to_words(bytes)?;
         let hash = blake3::hash(bytes).to_hex().to_string();
-        let meta = census::analyze_words(&words, census::sha256_hex(bytes), bytes.len(), path.clone())?;
+        let meta =
+            census::analyze_words(&words, census::sha256_hex(bytes), bytes.len(), path.clone())?;
 
-        let (stage_name, stage_flag, entry_name) =
-            resolve_stage_and_entry(&meta, opts.stage_override.as_deref(), opts.entry_override.as_deref())?;
+        let (stage_name, stage_flag, entry_name) = resolve_stage_and_entry(
+            &meta,
+            opts.stage_override.as_deref(),
+            opts.entry_override.as_deref(),
+        )?;
 
         let (set_layouts, layout) = self.build_layout(&meta)?;
         let module = unsafe {
@@ -434,8 +438,11 @@ impl VulkanShaderProfiler {
 
         let baseline = self.sample_memory_budget();
         let mut entries = Vec::with_capacity(files.len());
-        let mut live_pipelines: Vec<(vk::Pipeline, vk::PipelineLayout, Vec<vk::DescriptorSetLayout>)> =
-            Vec::new();
+        let mut live_pipelines: Vec<(
+            vk::Pipeline,
+            vk::PipelineLayout,
+            Vec<vk::DescriptorSetLayout>,
+        )> = Vec::new();
         let mut live_shaders: Vec<(vk::ShaderEXT, Vec<vk::DescriptorSetLayout>)> = Vec::new();
         let mut compiled_ok = 0usize;
         let mut failed = 0usize;
@@ -475,8 +482,14 @@ impl VulkanShaderProfiler {
 
             let outcome: Result<(String, String)> = if is_spirv {
                 let words = census::bytes_to_words(&bytes)?;
-                let meta = census::analyze_words(&words, census::sha256_hex(&bytes), bytes.len(), Some(path_str.clone()))?;
-                let (stage_name, stage_flag, entry_name) = resolve_stage_and_entry(&meta, None, None)?;
+                let meta = census::analyze_words(
+                    &words,
+                    census::sha256_hex(&bytes),
+                    bytes.len(),
+                    Some(path_str.clone()),
+                )?;
+                let (stage_name, stage_flag, entry_name) =
+                    resolve_stage_and_entry(&meta, None, None)?;
                 let (set_layouts, layout) = self.build_layout(&meta)?;
 
                 if opts.use_shader_object {
@@ -590,7 +603,9 @@ impl VulkanShaderProfiler {
                     )
                 };
                 if r != vk::Result::SUCCESS || sh == vk::ShaderEXT::null() {
-                    Err(anyhow::anyhow!("BINARY_EXT vkCreateShadersEXT returned {r:?}"))
+                    Err(anyhow::anyhow!(
+                        "BINARY_EXT vkCreateShadersEXT returned {r:?}"
+                    ))
                 } else {
                     if opts.keep_live {
                         live_shaders.push((sh, Vec::new()));
@@ -606,7 +621,9 @@ impl VulkanShaderProfiler {
                     Ok(("binary_ext".into(), "main".into()))
                 }
             } else {
-                Err(anyhow::anyhow!("not a SPIR-V file (pass --shader-object for BINARY_EXT)"))
+                Err(anyhow::anyhow!(
+                    "not a SPIR-V file (pass --shader-object for BINARY_EXT)"
+                ))
             };
 
             let compile_ms = t0.elapsed().as_secs_f64() * 1000.0;
@@ -708,16 +725,13 @@ impl VulkanShaderProfiler {
                 "uniform_buffer" => vk::DescriptorType::UNIFORM_BUFFER,
                 _ => vk::DescriptorType::STORAGE_BUFFER,
             };
-            by_set
-                .entry(b.set)
-                .or_default()
-                .push(
-                    vk::DescriptorSetLayoutBinding::default()
-                        .binding(b.binding)
-                        .descriptor_type(ty)
-                        .descriptor_count(1)
-                        .stage_flags(vk::ShaderStageFlags::ALL),
-                );
+            by_set.entry(b.set).or_default().push(
+                vk::DescriptorSetLayoutBinding::default()
+                    .binding(b.binding)
+                    .descriptor_type(ty)
+                    .descriptor_count(1)
+                    .stage_flags(vk::ShaderStageFlags::ALL),
+            );
         }
         let max_set = by_set.keys().next_back().copied();
         let mut set_layouts = Vec::new();
@@ -802,8 +816,8 @@ impl VulkanShaderProfiler {
         let mut rendering =
             vk::PipelineRenderingCreateInfo::default().color_attachment_formats(&color_fmt);
 
-        let is_mesh = stage == vk::ShaderStageFlags::MESH_EXT
-            || stage == vk::ShaderStageFlags::TASK_EXT;
+        let is_mesh =
+            stage == vk::ShaderStageFlags::MESH_EXT || stage == vk::ShaderStageFlags::TASK_EXT;
         let mut gci = vk::GraphicsPipelineCreateInfo::default()
             .flags(flags)
             .stages(&stages)
@@ -883,7 +897,10 @@ impl VulkanShaderProfiler {
                         highlights.registers = Some(n);
                     } else if lower.contains("stack") {
                         highlights.stack_bytes = Some(n);
-                    } else if lower.contains("lmem") || lower.contains("local memory") || lower.contains("spill") {
+                    } else if lower.contains("lmem")
+                        || lower.contains("local memory")
+                        || lower.contains("spill")
+                    {
                         highlights.lmem_bytes = Some(highlights.lmem_bytes.unwrap_or(0).max(n));
                     } else if lower.contains("smem") || lower.contains("shared memory") {
                         highlights.smem_bytes = Some(n);
@@ -903,10 +920,8 @@ impl VulkanShaderProfiler {
                 ext.get_pipeline_executable_internal_representations(&exec_info)
                     .unwrap_or_default()
             };
-            let mut ir_buffers: Vec<Vec<u8>> = raw_irs
-                .iter()
-                .map(|ir| vec![0u8; ir.data_size])
-                .collect();
+            let mut ir_buffers: Vec<Vec<u8>> =
+                raw_irs.iter().map(|ir| vec![0u8; ir.data_size]).collect();
             for (ir, buf) in raw_irs.iter_mut().zip(ir_buffers.iter_mut()) {
                 if !buf.is_empty() {
                     ir.p_data = buf.as_mut_ptr().cast();
@@ -915,7 +930,8 @@ impl VulkanShaderProfiler {
             if !raw_irs.is_empty() {
                 let mut count = raw_irs.len() as u32;
                 let _ = unsafe {
-                    (ext.fp().get_pipeline_executable_internal_representations_khr)(
+                    (ext.fp()
+                        .get_pipeline_executable_internal_representations_khr)(
                         self.device.handle(),
                         &exec_info,
                         &mut count,
@@ -942,7 +958,13 @@ impl VulkanShaderProfiler {
                 if let Some(dir) = &opts.out_sass_dir {
                     let _ = fs::create_dir_all(dir);
                     let ext_name = if is_text { "sass.txt" } else { "ir.bin" };
-                    let file = dir.join(format!("{}_e{}_ir{}.{}", &hash[..12], idx, ir_idx, ext_name));
+                    let file = dir.join(format!(
+                        "{}_e{}_ir{}.{}",
+                        &hash[..12],
+                        idx,
+                        ir_idx,
+                        ext_name
+                    ));
                     if let Some(t) = &text_full {
                         let _ = fs::write(&file, t.as_bytes());
                     } else {
@@ -1009,10 +1031,9 @@ pub fn format_stats_text(r: &ShaderStatsReport, show_sass: bool) -> String {
                 "    IR '{}' ({} bytes, text={})",
                 ir.name, ir.byte_size, ir.is_text
             );
-            if show_sass
-                && let Some(txt) = &ir.text {
-                    let _ = writeln!(out, "{txt}");
-                }
+            if show_sass && let Some(txt) = &ir.text {
+                let _ = writeln!(out, "{txt}");
+            }
         }
     }
     out
@@ -1024,7 +1045,14 @@ pub fn format_vram_scan_text(r: &VramScanReport, top: usize) -> String {
     let _ = writeln!(
         out,
         "SPV VRAM-SCAN | {} ({}) | mode={} keep_live={} | files={} ok={} fail={} | total_compile={:.1}ms",
-        r.gpu_name, r.driver_info, r.mode, r.keep_live, r.total_files, r.compiled_ok, r.failed, r.total_compile_ms
+        r.gpu_name,
+        r.driver_info,
+        r.mode,
+        r.keep_live,
+        r.total_files,
+        r.compiled_ok,
+        r.failed,
+        r.total_compile_ms
     );
     let _ = writeln!(
         out,

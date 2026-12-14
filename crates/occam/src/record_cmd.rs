@@ -135,10 +135,7 @@ pub struct RecordArgs {
 }
 
 enum StreamMsg {
-    SetTarget {
-        pid: u32,
-        launch_qpc: i64,
-    },
+    SetTarget { pid: u32, launch_qpc: i64 },
     NvmlSample(Box<NvmlSample>),
     CuptiRows(Vec<PmuSampleRow>),
     CpuSamples(Vec<occam_profile::SampleRecord>),
@@ -265,7 +262,8 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
          -> Result<()> {
             let mut w = store.writer()?;
             for s in pending_nvml.drain(..) {
-                let (n, p) = occam_pmu::timeline::export_nvml_sample_to_timeline(&s, target_pid, &mut w)?;
+                let (n, p) =
+                    occam_pmu::timeline::export_nvml_sample_to_timeline(&s, target_pid, &mut w)?;
                 stats.nvml_events += n;
                 stats.proc_events += p;
             }
@@ -307,19 +305,44 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
             }
             w.set_meta("end_qpc", qpc_now())?;
             if stats.nvml_events > 0 {
-                w.record_producer("pmu_nvml", ProducerStatus::Active, "recording...", stats.nvml_events)?;
+                w.record_producer(
+                    "pmu_nvml",
+                    ProducerStatus::Active,
+                    "recording...",
+                    stats.nvml_events,
+                )?;
             }
             if stats.proc_events > 0 {
-                w.record_producer("proc_os", ProducerStatus::Active, "recording...", stats.proc_events)?;
+                w.record_producer(
+                    "proc_os",
+                    ProducerStatus::Active,
+                    "recording...",
+                    stats.proc_events,
+                )?;
             }
             if stats.cupti_events > 0 {
-                w.record_producer("pmu_cupti", ProducerStatus::Active, "recording...", stats.cupti_events)?;
+                w.record_producer(
+                    "pmu_cupti",
+                    ProducerStatus::Active,
+                    "recording...",
+                    stats.cupti_events,
+                )?;
             }
             if stats.cpu_events > 0 {
-                w.record_producer("cpu_profile", ProducerStatus::Active, "recording...", stats.cpu_events)?;
+                w.record_producer(
+                    "cpu_profile",
+                    ProducerStatus::Active,
+                    "recording...",
+                    stats.cpu_events,
+                )?;
             }
             if stats.vk_events > 0 {
-                w.record_producer("vk_fault", ProducerStatus::Active, "recording...", stats.vk_events)?;
+                w.record_producer(
+                    "vk_fault",
+                    ProducerStatus::Active,
+                    "recording...",
+                    stats.vk_events,
+                )?;
             }
             w.commit()?;
             Ok(())
@@ -342,7 +365,10 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
             }
 
             let pending_total = pending_nvml.len() + pending_cupti.len() + pending_cpu.len();
-            if finished || pending_total >= 200 || last_flush.elapsed() >= Duration::from_millis(250) {
+            if finished
+                || pending_total >= 200
+                || last_flush.elapsed() >= Duration::from_millis(250)
+            {
                 let _ = flush_once(
                     &mut store,
                     &mut stats,
@@ -464,11 +490,8 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                     exit_code = status.code();
                     // A launcher wrapper may exit after spawning the real child process.
                     if follow_child_enabled {
-                        let res = occam_mem::win32::resolve_best_descendant(
-                            root_pid,
-                            None,
-                            prefer_child,
-                        );
+                        let res =
+                            occam_mem::win32::resolve_best_descendant(root_pid, None, prefer_child);
                         if res.followed {
                             active_pid = res.pid;
                             followed_from_pid = Some(root_pid);
@@ -490,11 +513,8 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                 let (alive, _) = occam_mem::timeline::probe_process_alive(active_pid);
                 if !alive {
                     if follow_child_enabled {
-                        let res = occam_mem::win32::resolve_best_descendant(
-                            root_pid,
-                            None,
-                            prefer_child,
-                        );
+                        let res =
+                            occam_mem::win32::resolve_best_descendant(root_pid, None, prefer_child);
                         if res.followed {
                             active_pid = res.pid;
                             followed_from_pid = Some(root_pid);
@@ -533,7 +553,12 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
         duration_expired: bool,
         nvml_res: Option<Result<occam_pmu::nvml_watch::NvmlWatchReport>>,
         etw_res: Option<std::result::Result<occam_mem::timeline::TimelineReport, String>>,
-        profile_res: Option<Result<(occam_profile::ProfileReport, Vec<occam_profile::SampleRecord>)>>,
+        profile_res: Option<
+            Result<(
+                occam_profile::ProfileReport,
+                Vec<occam_profile::SampleRecord>,
+            )>,
+        >,
         vk_producer_note: (ProducerStatus, String),
     }
 
@@ -545,7 +570,10 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
             ctl.disarm();
         }
         let reason = if interrupted {
-            format!("interrupted by Ctrl+C before --delay-ms {} elapsed", args.delay_ms)
+            format!(
+                "interrupted by Ctrl+C before --delay-ms {} elapsed",
+                args.delay_ms
+            )
         } else {
             format!("target exited before --delay-ms {} elapsed", args.delay_ms)
         };
@@ -772,9 +800,10 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
             include_samples: false,
         };
         let tx_cupti = tx.clone();
-        let on_rows: occam_pmu::cupti_pm::CuptiRowCallback = Arc::new(move |rows: &[PmuSampleRow]| {
-            let _ = tx_cupti.send(StreamMsg::CuptiRows(rows.to_vec()));
-        });
+        let on_rows: occam_pmu::cupti_pm::CuptiRowCallback =
+            Arc::new(move |rows: &[PmuSampleRow]| {
+                let _ = tx_cupti.send(StreamMsg::CuptiRows(rows.to_vec()));
+            });
         let rep = sample_cupti_pmu_around_streaming(
             &cupti_opts,
             Some(stop_flag.clone()),
@@ -876,7 +905,12 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                     ProducerStatus::Skipped
                 };
                 let nvml_detail = format!("{} ({} samples)", rep.device_name, rep.sample_count);
-                w.record_producer("pmu_nvml", nvml_status, &nvml_detail, live_stats.nvml_events)?;
+                w.record_producer(
+                    "pmu_nvml",
+                    nvml_status,
+                    &nvml_detail,
+                    live_stats.nvml_events,
+                )?;
                 producer_rows.push(ProducerRow {
                     name: "pmu_nvml".into(),
                     status: nvml_status.as_str().into(),
@@ -906,7 +940,12 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
             }
             Some(Err(e)) => {
                 let msg = format!("{e:#}");
-                w.record_producer("pmu_nvml", ProducerStatus::Error, &msg, live_stats.nvml_events)?;
+                w.record_producer(
+                    "pmu_nvml",
+                    ProducerStatus::Error,
+                    &msg,
+                    live_stats.nvml_events,
+                )?;
                 producer_rows.push(ProducerRow {
                     name: "pmu_nvml".into(),
                     status: "error".into(),
@@ -927,7 +966,10 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                 });
             }
             None => {
-                let reason = format!("skipped (target exited before --delay-ms {} elapsed)", args.delay_ms);
+                let reason = format!(
+                    "skipped (target exited before --delay-ms {} elapsed)",
+                    args.delay_ms
+                );
                 w.record_producer("pmu_nvml", ProducerStatus::Skipped, &reason, 0)?;
                 producer_rows.push(ProducerRow {
                     name: "pmu_nvml".into(),
@@ -948,7 +990,12 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
         // CUPTI hardware PMU (already streamed live with hardware `cuptiGetTimestamp` calibration!)
         let mut cupti_report_opt = None;
         if args.no_cupti {
-            w.record_producer("pmu_cupti", ProducerStatus::Skipped, "disabled by --no-cupti", 0)?;
+            w.record_producer(
+                "pmu_cupti",
+                ProducerStatus::Skipped,
+                "disabled by --no-cupti",
+                0,
+            )?;
             producer_rows.push(ProducerRow {
                 name: "pmu_cupti".into(),
                 status: "skipped".into(),
@@ -975,7 +1022,12 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                         rep.total_samples,
                         cal_note
                     );
-                    w.record_producer("pmu_cupti", ProducerStatus::Active, &detail, live_stats.cupti_events)?;
+                    w.record_producer(
+                        "pmu_cupti",
+                        ProducerStatus::Active,
+                        &detail,
+                        live_stats.cupti_events,
+                    )?;
                     producer_rows.push(ProducerRow {
                         name: "pmu_cupti".into(),
                         status: "active".into(),
@@ -1050,7 +1102,12 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                 end_qpc,
                 &mut w,
             )?;
-            w.record_producer("pmu_diagnose", ProducerStatus::Active, &verdict.primary_label, n)?;
+            w.record_producer(
+                "pmu_diagnose",
+                ProducerStatus::Active,
+                &verdict.primary_label,
+                n,
+            )?;
             producer_rows.push(ProducerRow {
                 name: "pmu_diagnose".into(),
                 status: "active".into(),
@@ -1061,7 +1118,12 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
 
         // ETW (`occam-mem`)
         if args.no_etw {
-            w.record_producer("etw_mem", ProducerStatus::Skipped, "disabled by --no-etw", 0)?;
+            w.record_producer(
+                "etw_mem",
+                ProducerStatus::Skipped,
+                "disabled by --no-etw",
+                0,
+            )?;
             producer_rows.push(ProducerRow {
                 name: "etw_mem".into(),
                 status: "skipped".into(),
@@ -1112,7 +1174,12 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
 
         // CPU stack profiler (already streamed live into WAL!)
         if args.no_profile {
-            w.record_producer("cpu_profile", ProducerStatus::Skipped, "disabled by --no-profile", 0)?;
+            w.record_producer(
+                "cpu_profile",
+                ProducerStatus::Skipped,
+                "disabled by --no-profile",
+                0,
+            )?;
             producer_rows.push(ProducerRow {
                 name: "cpu_profile".into(),
                 status: "skipped".into(),
@@ -1141,7 +1208,12 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                 }
                 Err(e) => {
                     let detail = format!("{e:#}");
-                    w.record_producer("cpu_profile", ProducerStatus::Error, &detail, live_stats.cpu_events)?;
+                    w.record_producer(
+                        "cpu_profile",
+                        ProducerStatus::Error,
+                        &detail,
+                        live_stats.cpu_events,
+                    )?;
                     producer_rows.push(ProducerRow {
                         name: "cpu_profile".into(),
                         status: "error".into(),

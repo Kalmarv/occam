@@ -31,7 +31,9 @@ pub fn folder() -> Option<PathBuf> {
     match std::env::var_os("OCCAM_DIR") {
         Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
         // Unit tests must not truncate a real application's default log.
-        _ if cfg!(test) => Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/test-log")),
+        _ if cfg!(test) => {
+            Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/test-log"))
+        }
         _ => std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("occam")),
     }
 }

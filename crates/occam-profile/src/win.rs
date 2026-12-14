@@ -19,12 +19,12 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     TH32CS_SNAPMODULE32, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
 };
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-use windows::Win32::System::WindowsProgramming::QueryThreadCycleTime;
 use windows::Win32::System::Threading::{
     GetExitCodeProcess, OpenProcess, OpenThread, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
     ResumeThread, SuspendThread, THREAD_GET_CONTEXT, THREAD_QUERY_INFORMATION,
     THREAD_SUSPEND_RESUME,
 };
+use windows::Win32::System::WindowsProgramming::QueryThreadCycleTime;
 use windows::core::PCWSTR;
 
 use crate::{
@@ -156,8 +156,8 @@ impl SamplerDbgHelp {
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
-        let hmod = unsafe { LoadLibraryW(PCWSTR(wide.as_ptr())) }
-            .context("failed to load dbghelp.dll")?;
+        let hmod =
+            unsafe { LoadLibraryW(PCWSTR(wide.as_ptr())) }.context("failed to load dbghelp.dll")?;
         let sw_ex = unsafe { GetProcAddress(hmod, windows::core::s!("StackWalkEx")) }
             .map(|f| unsafe { std::mem::transmute::<_, StackWalkExFn>(f) });
         let sw64 = unsafe { GetProcAddress(hmod, windows::core::s!("StackWalk64")) }
@@ -172,15 +172,27 @@ impl SamplerDbgHelp {
             .context("SymCleanup missing from dbghelp.dll")?;
         Ok(Self {
             stack_walk_ex: sw_ex,
-            stack_walk64: unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, StackWalk64Fn>(sw64) },
+            stack_walk64: unsafe {
+                std::mem::transmute::<unsafe extern "system" fn() -> isize, StackWalk64Fn>(sw64)
+            },
             sym_function_table_access64: fta as *const c_void,
             sym_get_module_base64: gmb as *const c_void,
-            sym_initialize_w: unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, SymInitializeWFn>(si) },
-            sym_cleanup: unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, SymCleanupFn>(sc) },
+            sym_initialize_w: unsafe {
+                std::mem::transmute::<unsafe extern "system" fn() -> isize, SymInitializeWFn>(si)
+            },
+            sym_cleanup: unsafe {
+                std::mem::transmute::<unsafe extern "system" fn() -> isize, SymCleanupFn>(sc)
+            },
         })
     }
 
-    fn walk(&self, hproc: HANDLE, hthread: HANDLE, ctx: &mut CONTEXT, max_depth: usize) -> Vec<u64> {
+    fn walk(
+        &self,
+        hproc: HANDLE,
+        hthread: HANDLE,
+        ctx: &mut CONTEXT,
+        max_depth: usize,
+    ) -> Vec<u64> {
         let mut frame = StackFrameEx {
             stack_frame_size: std::mem::size_of::<StackFrameEx>() as u32,
             addr_pc: Address64 {
@@ -293,7 +305,11 @@ where
 
     let hz = opts.hz.clamp(1, 2000);
     let period = Duration::from_secs_f64(1.0 / hz as f64);
-    let max_depth = if opts.max_depth == 0 { 64 } else { opts.max_depth };
+    let max_depth = if opts.max_depth == 0 {
+        64
+    } else {
+        opts.max_depth
+    };
     let qpc_freq = occam_timeline::qpc_freq();
     let start_qpc = occam_timeline::qpc_now();
     let t_start = Instant::now();
@@ -341,7 +357,8 @@ where
         }
         let tick_start = Instant::now();
         let mut exit_code = 0u32;
-        if unsafe { GetExitCodeProcess(hproc, &mut exit_code).is_ok() } && exit_code != STILL_ACTIVE {
+        if unsafe { GetExitCodeProcess(hproc, &mut exit_code).is_ok() } && exit_code != STILL_ACTIVE
+        {
             break;
         }
         ticks += 1;
@@ -415,7 +432,13 @@ where
                         addr_cache
                             .entry(ip)
                             .or_insert_with(|| {
-                                resolve_ip(ip, &modules, &opts.sym_paths, opts.raw_rva, &mut sym_cache)
+                                resolve_ip(
+                                    ip,
+                                    &modules,
+                                    &opts.sym_paths,
+                                    opts.raw_rva,
+                                    &mut sym_cache,
+                                )
                             })
                             .clone()
                     })
@@ -456,7 +479,8 @@ where
     unsafe {
         let _ = (dbghelp.sym_cleanup)(hproc);
     }
-    let duration_ms = occam_timeline::qpc_delta_to_ms(occam_timeline::qpc_now() - start_qpc, qpc_freq);
+    let duration_ms =
+        occam_timeline::qpc_delta_to_ms(occam_timeline::qpc_now() - start_qpc, qpc_freq);
 
     if let Some(mut child) = child_opt {
         let _ = child.wait();
@@ -491,7 +515,14 @@ where
 
     let resolved_stacks: Vec<Vec<ResolvedFrame>> =
         streamed_records.iter().map(|r| r.frames.clone()).collect();
-    let report = aggregate_samples(pid, duration_ms, opts, ticks, skipped_idle, &resolved_stacks);
+    let report = aggregate_samples(
+        pid,
+        duration_ms,
+        opts,
+        ticks,
+        skipped_idle,
+        &resolved_stacks,
+    );
     if let Some(ref folded_path) = opts.folded_out {
         write_folded(folded_path, &report.folded)?;
     }
@@ -533,12 +564,13 @@ fn resolve_ip(
         cache.insert(key.clone(), loaded);
     }
     if let Some(Some(sym_idx)) = cache.get(&key)
-        && let Some(sym) = sym_idx.resolve_rva(rva, false) {
-            return ResolvedFrame {
-                module: Some(m.name.clone()),
-                label: format!("{}!{}", m.name, sym.name),
-            };
-        }
+        && let Some(sym) = sym_idx.resolve_rva(rva, false)
+    {
+        return ResolvedFrame {
+            module: Some(m.name.clone()),
+            label: format!("{}!{}", m.name, sym.name),
+        };
+    }
     ResolvedFrame {
         module: Some(m.name.clone()),
         label: format!("{}+0x{rva:x}", m.name),
@@ -549,10 +581,7 @@ fn load_module_index(path: &str, name: &str, sym_paths: &[PathBuf]) -> Option<Sy
     let pe_path = if Path::new(path).is_file() {
         Some(PathBuf::from(path))
     } else {
-        sym_paths
-            .iter()
-            .map(|d| d.join(name))
-            .find(|p| p.is_file())
+        sym_paths.iter().map(|d| d.join(name)).find(|p| p.is_file())
     }?;
     let pe = PeBinary::load(&pe_path).ok()?;
     SymbolIndex::load(&pe, None).ok()

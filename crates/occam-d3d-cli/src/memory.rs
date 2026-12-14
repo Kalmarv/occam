@@ -8,15 +8,15 @@ use std::path::{Path, PathBuf};
 use memmap2::Mmap;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, S_FALSE, WAIT_OBJECT_0};
 use windows::Win32::System::Diagnostics::Debug::{
-    EXCEPTION_POINTERS, MINIDUMP_CALLBACK_INFORMATION, MINIDUMP_CALLBACK_INPUT, MINIDUMP_CALLBACK_OUTPUT,
-    MINIDUMP_EXCEPTION_INFORMATION, MINIDUMP_TYPE, MiniDumpIgnoreInaccessibleMemory, MiniDumpWithFullMemory,
-    MiniDumpWithFullMemoryInfo, MiniDumpWithThreadInfo, MiniDumpWithUnloadedModules, MiniDumpWriteDump,
-    ReadProcessMemory,
+    EXCEPTION_POINTERS, MINIDUMP_CALLBACK_INFORMATION, MINIDUMP_CALLBACK_INPUT,
+    MINIDUMP_CALLBACK_OUTPUT, MINIDUMP_EXCEPTION_INFORMATION, MINIDUMP_TYPE,
+    MiniDumpIgnoreInaccessibleMemory, MiniDumpWithFullMemory, MiniDumpWithFullMemoryInfo,
+    MiniDumpWithThreadInfo, MiniDumpWithUnloadedModules, MiniDumpWriteDump, ReadProcessMemory,
 };
 use windows::Win32::System::Diagnostics::ProcessSnapshotting::*;
 use windows::Win32::System::Threading::{
-    EVENT_MODIFY_STATE, INFINITE, OpenEventW, OpenProcess, PROCESS_ALL_ACCESS, SYNCHRONIZATION_SYNCHRONIZE,
-    SetEvent, WaitForMultipleObjects,
+    EVENT_MODIFY_STATE, INFINITE, OpenEventW, OpenProcess, PROCESS_ALL_ACCESS,
+    SYNCHRONIZATION_SYNCHRONIZE, SetEvent, WaitForMultipleObjects,
 };
 use windows::core::{BOOL, HSTRING};
 
@@ -55,8 +55,9 @@ pub fn dump(
         .map_err(|e| format!("open process {pid}: {e}"))?;
     let result = (|| {
         if let Some(name) = wait_event {
-            let event = unsafe { OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, &HSTRING::from(name)) }
-                .map_err(|e| format!("open crash request event: {e}"))?;
+            let event =
+                unsafe { OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, &HSTRING::from(name)) }
+                    .map_err(|e| format!("open crash request event: {e}"))?;
             if let Some(name) = ready_event {
                 let ready = unsafe { OpenEventW(EVENT_MODIFY_STATE, false, &HSTRING::from(name)) };
                 let signalled = ready.and_then(|ready| {
@@ -79,28 +80,30 @@ pub fn dump(
             }
         }
         let exception = exception_info
-            .map(|address| -> Result<MINIDUMP_EXCEPTION_INFORMATION, String> {
-                let mut words = [0usize; 2];
-                let mut read = 0;
-                unsafe {
-                    ReadProcessMemory(
-                        process,
-                        address as *const _,
-                        words.as_mut_ptr().cast(),
-                        size_of_val(&words),
-                        Some(&mut read),
-                    )
-                }
-                .map_err(|e| format!("read crash exception info: {e}"))?;
-                if read != size_of_val(&words) || words[0] == 0 || words[1] == 0 {
-                    return Err("incomplete crash exception info".into());
-                }
-                Ok(MINIDUMP_EXCEPTION_INFORMATION {
-                    ThreadId: u32::try_from(words[0]).map_err(|_| "invalid crash thread ID")?,
-                    ExceptionPointers: words[1] as *mut EXCEPTION_POINTERS,
-                    ClientPointers: BOOL(1),
-                })
-            })
+            .map(
+                |address| -> Result<MINIDUMP_EXCEPTION_INFORMATION, String> {
+                    let mut words = [0usize; 2];
+                    let mut read = 0;
+                    unsafe {
+                        ReadProcessMemory(
+                            process,
+                            address as *const _,
+                            words.as_mut_ptr().cast(),
+                            size_of_val(&words),
+                            Some(&mut read),
+                        )
+                    }
+                    .map_err(|e| format!("read crash exception info: {e}"))?;
+                    if read != size_of_val(&words) || words[0] == 0 || words[1] == 0 {
+                        return Err("incomplete crash exception info".into());
+                    }
+                    Ok(MINIDUMP_EXCEPTION_INFORMATION {
+                        ThreadId: u32::try_from(words[0]).map_err(|_| "invalid crash thread ID")?,
+                        ExceptionPointers: words[1] as *mut EXCEPTION_POINTERS,
+                        ClientPointers: BOOL(1),
+                    })
+                },
+            )
             .transpose()?;
         dump_process(process, pid, out, signal, exception.as_ref())
     })();
@@ -258,9 +261,15 @@ impl Dump {
                     let mut offset = u64_at(b, rva + 8).ok_or_else(bad)?;
                     for k in 0..n {
                         let d = rva + 16 + k * 16;
-                        let (start, size) =
-                            (u64_at(b, d).ok_or_else(bad)?, u64_at(b, d + 8).ok_or_else(bad)?);
-                        ranges.push(Range { start, size, offset });
+                        let (start, size) = (
+                            u64_at(b, d).ok_or_else(bad)?,
+                            u64_at(b, d + 8).ok_or_else(bad)?,
+                        );
+                        ranges.push(Range {
+                            start,
+                            size,
+                            offset,
+                        });
                         offset += size;
                     }
                 }
@@ -319,7 +328,10 @@ impl Dump {
             }
         }
         if ranges.is_empty() {
-            return Err(format!("{} holds no full memory (Memory64List)", path.display()));
+            return Err(format!(
+                "{} holds no full memory (Memory64List)",
+                path.display()
+            ));
         }
         ranges.sort_by_key(|r| r.start);
         info.sort_by_key(|i| i.base);
@@ -365,7 +377,10 @@ impl Dump {
             .iter()
             .find(|(_, s, n)| (*s..s + n).contains(&address))
         {
-            return format!("stack of thread {id} +0x{:x} of 0x{size:x}", address - start);
+            return format!(
+                "stack of thread {id} +0x{:x} of 0x{size:x}",
+                address - start
+            );
         }
         let i = self.info.partition_point(|i| i.base <= address);
         match i.checked_sub(1).map(|i| &self.info[i]) {
@@ -471,7 +486,10 @@ pub fn open(arg: &str, blobs: Option<&Path>) -> Result<(Dump, Option<Capture>), 
     if !path.is_file() {
         let part = PathBuf::from(format!("{}.part", path.display()));
         return Err(if part.is_file() {
-            format!("{} is still being written (or its writer died)", path.display())
+            format!(
+                "{} is still being written (or its writer died)",
+                path.display()
+            )
         } else {
             format!("{} is gone", path.display())
         });
@@ -520,7 +538,9 @@ pub fn memfind(d: &Dump, c: Option<&Capture>, needle: &Needle, limit: usize) -> 
                 )
                 .ok_or_else(|| format!("draw {draw} has no {stage} b{slot}"))?;
             let bytes: Vec<u8> = c
-                .row("SELECT bytes FROM cb_data WHERE hash = ?1", [&key], |r| r.get(0))
+                .row("SELECT bytes FROM cb_data WHERE hash = ?1", [&key], |r| {
+                    r.get(0)
+                })
                 .ok_or("its contents were not captured")?;
             let shader = crate::draws::shader_of(c, *draw, stage);
             let mut reflection = Reflection::default();
@@ -581,7 +601,10 @@ pub fn memdiff(
         };
         let mine = a.bytes(r);
         let skip = ((4 - (r.start % 4)) % 4) as usize;
-        let (x, y) = (mine.get(skip..).unwrap_or(&[]), other.get(skip..).unwrap_or(&[]));
+        let (x, y) = (
+            mine.get(skip..).unwrap_or(&[]),
+            other.get(skip..).unwrap_or(&[]),
+        );
         if x == y {
             continue;
         }

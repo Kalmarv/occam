@@ -64,7 +64,13 @@ impl Stage {
 ///
 /// # Safety
 /// `code` must point to `len` readable bytes; `out` is the call's out pointer.
-pub unsafe fn created(stage: Stage, code: *const c_void, len: usize, hr: HRESULT, out: *mut *mut c_void) {
+pub unsafe fn created(
+    stage: Stage,
+    code: *const c_void,
+    len: usize,
+    hr: HRESULT,
+    out: *mut *mut c_void,
+) {
     if hr.is_err() || out.is_null() || code.is_null() || unsafe { (*out).is_null() } {
         return;
     }
@@ -139,7 +145,8 @@ pub unsafe fn hash_of(shader: *mut c_void) -> Option<u64> {
     let shader = unsafe { ID3D11DeviceChild::from_raw_borrowed(&shader) }?;
     let mut h = 0u64;
     let mut size = 8u32;
-    unsafe { shader.GetPrivateData(&HASH_KEY, &mut size, Some((&mut h as *mut u64).cast())) }.ok()?;
+    unsafe { shader.GetPrivateData(&HASH_KEY, &mut size, Some((&mut h as *mut u64).cast())) }
+        .ok()?;
     (size == 8).then_some(h)
 }
 

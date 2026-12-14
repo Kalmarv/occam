@@ -195,7 +195,8 @@ struct Version {
     description: Value,
 }
 
-const VERSION_COLUMNS: &str = "v.id, v.heap, v.slot, v.kind, v.resource, v.counter_resource, v.description";
+const VERSION_COLUMNS: &str =
+    "v.id, v.heap, v.slot, v.kind, v.resource, v.counter_resource, v.description";
 
 fn version(r: &rusqlite::Row) -> rusqlite::Result<Version> {
     Ok(Version {
@@ -337,16 +338,17 @@ pub fn acceleration_structures(c: &Capture) -> BTreeSet<i64> {
         )
         .into_iter()
         .filter(|(_, d)| {
-            serde_json::from_str::<Value>(d).is_ok_and(|d| occam_d3d_capture::d3d12::acceleration_structures(&d))
+            serde_json::from_str::<Value>(d)
+                .is_ok_and(|d| occam_d3d_capture::d3d12::acceleration_structures(&d))
         })
         .map(|(id, _)| id)
         .collect();
     if c.has_table("d12_acceleration_structures") {
-        out.extend(
-            c.rows("SELECT resource FROM d12_acceleration_structures", [], |r| {
-                r.get::<_, i64>(0)
-            }),
-        );
+        out.extend(c.rows(
+            "SELECT resource FROM d12_acceleration_structures",
+            [],
+            |r| r.get::<_, i64>(0),
+        ));
     }
     out
 }
@@ -428,7 +430,8 @@ impl D3d12 {
         unsafe {
             if debug {
                 let mut d: Option<ID3D12Debug> = None;
-                D3D12GetDebugInterface(&mut d).map_err(|e| format!("D3D12GetDebugInterface: {e}"))?;
+                D3D12GetDebugInterface(&mut d)
+                    .map_err(|e| format!("D3D12GetDebugInterface: {e}"))?;
                 let d = d.ok_or("no debug interface")?;
                 d.EnableDebugLayer();
                 // The layer stays in the process once enabled: say each time whether shaders are patched too.
@@ -483,7 +486,10 @@ impl D3d12 {
                     .cast::<ID3D12InfoQueue>()
                     .map_err(|e| format!("ID3D12InfoQueue: {e}"))?;
                 // Only errors are reported: keep them all, and nothing else.
-                let mut severities = [D3D12_MESSAGE_SEVERITY_CORRUPTION, D3D12_MESSAGE_SEVERITY_ERROR];
+                let mut severities = [
+                    D3D12_MESSAGE_SEVERITY_CORRUPTION,
+                    D3D12_MESSAGE_SEVERITY_ERROR,
+                ];
                 let filter = D3D12_INFO_QUEUE_FILTER {
                     AllowList: D3D12_INFO_QUEUE_FILTER_DESC {
                         NumSeverities: severities.len() as u32,
@@ -577,7 +583,8 @@ impl D3d12 {
             self.fenced += 1;
             self.queue.Signal(&self.fence, self.fenced)?;
             // Without an event the call returns once the fence has the value.
-            self.fence.SetEventOnCompletion(self.fenced, HANDLE::default())
+            self.fence
+                .SetEventOnCompletion(self.fenced, HANDLE::default())
         });
         let removed = unsafe { self.device.GetDeviceRemovedReason() };
         if let Some(t) = &mut self.timing {
@@ -709,8 +716,10 @@ impl D3d12 {
                     message.Severity,
                     D3D12_MESSAGE_SEVERITY_ERROR | D3D12_MESSAGE_SEVERITY_CORRUPTION
                 ) {
-                    let text =
-                        std::slice::from_raw_parts(message.pDescription, message.DescriptionByteLength);
+                    let text = std::slice::from_raw_parts(
+                        message.pDescription,
+                        message.DescriptionByteLength,
+                    );
                     let text = String::from_utf8_lossy(text);
                     let text = text.trim_end_matches('\0');
                     if !self.allowed_in_common(message.ID, text) {
@@ -742,14 +751,21 @@ impl D3d12 {
     }
 
     /// A committed buffer of `size` bytes on an upload or readback heap, mapped; kept until the open list completes.
-    fn staging(&mut self, heap: D3D12_HEAP_TYPE, size: u64) -> Result<(ID3D12Resource, *mut u8), String> {
+    fn staging(
+        &mut self,
+        heap: D3D12_HEAP_TYPE,
+        size: u64,
+    ) -> Result<(ID3D12Resource, *mut u8), String> {
         let desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
             Width: size.max(1),
             Height: 1,
             DepthOrArraySize: 1,
             MipLevels: 1,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
             ..Default::default()
         };
@@ -1038,7 +1054,11 @@ impl D3d12 {
                     let step = (len - done).min(self.limit);
                     let (upload, p) = self.staging(D3D12_HEAP_TYPE_UPLOAD, step)?;
                     unsafe {
-                        core::ptr::copy_nonoverlapping(slice.as_ptr().add(done as usize), p, step as usize);
+                        core::ptr::copy_nonoverlapping(
+                            slice.as_ptr().add(done as usize),
+                            p,
+                            step as usize,
+                        );
                     }
                     self.copy_to_buffer(res, offset + done, &upload, 0, step)?;
                     done += step;
@@ -1142,7 +1162,11 @@ impl D3d12 {
             m.resource
                 .Map(0, Some(&D3D12_RANGE::default()), Some(&mut p))
                 .map_err(|e| format!("#{id} Map: {e}"))?;
-            core::ptr::copy_nonoverlapping(bytes.as_ptr(), p.cast::<u8>().add(offset as usize), bytes.len());
+            core::ptr::copy_nonoverlapping(
+                bytes.as_ptr(),
+                p.cast::<u8>().add(offset as usize),
+                bytes.len(),
+            );
             m.resource.Unmap(0, None);
         }
         self.resources.get_mut(&id).expect("made").from = None;
@@ -1163,8 +1187,8 @@ impl D3d12 {
                 Some(d) if d["flags"].as_u64().unwrap_or(0) & 1 != 0 => {
                     let kind = D3D12_DESCRIPTOR_HEAP_TYPE(d["type"].as_i64().unwrap_or(0) as i32);
                     let count = d["count"].as_u64().unwrap_or(0) as u32;
-                    let tracing_cbv =
-                        self.bindless_tracer.is_some() && kind == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+                    let tracing_cbv = self.bindless_tracer.is_some()
+                        && kind == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
                     let (mirror_count, trace_slot) = if tracing_cbv {
                         const D3D12_MAX_SHADER_VISIBLE_CBV_SRV_UAV: u32 = 1_000_000;
                         if count < D3D12_MAX_SHADER_VISIBLE_CBV_SRV_UAV {
@@ -1178,8 +1202,10 @@ impl D3d12 {
                     match mirror(&self.device, kind, mirror_count, true) {
                         Ok(m) => {
                             if let Some(log_slot) = trace_slot {
-                                let raw_loads =
-                                    self.bindless_tracer.as_ref().is_some_and(|t| t.trace_raw_loads);
+                                let raw_loads = self
+                                    .bindless_tracer
+                                    .as_ref()
+                                    .is_some_and(|t| t.trace_raw_loads);
                                 match self.make_bindless_log(log_slot, m.cpu(log_slot), raw_loads) {
                                     Ok(log) => {
                                         if let Some(t) = &mut self.bindless_tracer {
@@ -1187,7 +1213,9 @@ impl D3d12 {
                                         }
                                     }
                                     Err(e) => {
-                                        self.warn(format!("bindless trace buffer for heap #{id}: {e}"));
+                                        self.warn(format!(
+                                            "bindless trace buffer for heap #{id}: {e}"
+                                        ));
                                     }
                                 }
                             }
@@ -1203,7 +1231,9 @@ impl D3d12 {
                 }
                 Some(_) => None,
                 None => {
-                    self.warn(format!("descriptor heap #{id} is not described in the capture"));
+                    self.warn(format!(
+                        "descriptor heap #{id} is not described in the capture"
+                    ));
                     None
                 }
             };
@@ -1233,7 +1263,10 @@ impl D3d12 {
                 Height: 1,
                 DepthOrArraySize: 1,
                 MipLevels: 1,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
                 Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
                 Flags: flags,
                 ..Default::default()
@@ -1357,7 +1390,9 @@ impl D3d12 {
             match kind {
                 // Made where they are written (`descriptor`), naming replay's storage.
                 "srv" if desc["dimension"] == 11 => {
-                    self.warn("acceleration structure views a call names by definition are not replayed");
+                    self.warn(
+                        "acceleration structure views a call names by definition are not replayed",
+                    );
                 }
                 "srv" if default => {
                     if let Some(r) = &r {
@@ -1378,14 +1413,19 @@ impl D3d12 {
                             4
                         } else {
                             u64::from(
-                                occam_d3d_capture::format::layout(d.Format.0 as u32).map_or(4, |l| l.block_bytes),
+                                occam_d3d_capture::format::layout(d.Format.0 as u32)
+                                    .map_or(4, |l| l.block_bytes),
                             )
                         };
                         let avail = m.desc.Width / stride.max(1);
-                        let max_elems = avail.saturating_sub(b.FirstElement).min(u64::from(u32::MAX)) as u32;
+                        let max_elems = avail
+                            .saturating_sub(b.FirstElement)
+                            .min(u64::from(u32::MAX))
+                            as u32;
                         b.NumElements = b.NumElements.min(max_elems);
                     }
-                    self.device.CreateShaderResourceView(r.as_ref(), Some(&d), handle)
+                    self.device
+                        .CreateShaderResourceView(r.as_ref(), Some(&d), handle)
                 }
                 "uav" => {
                     let counter = self.resources.get(&counter).map(|m| m.resource.clone());
@@ -1413,12 +1453,18 @@ impl D3d12 {
                                 )
                             };
                             let avail = m.desc.Width / stride.max(1);
-                            let max_elems =
-                                avail.saturating_sub(b.FirstElement).min(u64::from(u32::MAX)) as u32;
+                            let max_elems = avail
+                                .saturating_sub(b.FirstElement)
+                                .min(u64::from(u32::MAX))
+                                as u32;
                             b.NumElements = b.NumElements.min(max_elems);
                         }
-                        self.device
-                            .CreateUnorderedAccessView(r.as_ref(), counter.as_ref(), Some(&d), handle)
+                        self.device.CreateUnorderedAccessView(
+                            r.as_ref(),
+                            counter.as_ref(),
+                            Some(&d),
+                            handle,
+                        )
                     }
                 }
                 "cb" => {
@@ -1439,13 +1485,15 @@ impl D3d12 {
                 }
                 "sampler" => self.device.CreateSampler(&views::sampler(desc), handle),
                 "rtv" if default => self.device.CreateRenderTargetView(r.as_ref(), None, handle),
-                "rtv" => self
-                    .device
-                    .CreateRenderTargetView(r.as_ref(), Some(&views::rtv(desc)), handle),
+                "rtv" => {
+                    self.device
+                        .CreateRenderTargetView(r.as_ref(), Some(&views::rtv(desc)), handle)
+                }
                 "dsv" if default => self.device.CreateDepthStencilView(r.as_ref(), None, handle),
-                "dsv" => self
-                    .device
-                    .CreateDepthStencilView(r.as_ref(), Some(&views::dsv(desc)), handle),
+                "dsv" => {
+                    self.device
+                        .CreateDepthStencilView(r.as_ref(), Some(&views::dsv(desc)), handle)
+                }
                 // A slot the game left without a descriptor: whatever it held stays.
                 "empty" => {}
                 other => self.warn(format!("descriptors of kind {other} are not replayed")),
@@ -1471,8 +1519,11 @@ impl D3d12 {
             );
             let made = match row {
                 Some((key, decoded)) => match c.blob(&key).and_then(|blob| {
-                    unsafe { self.device.CreateRootSignature::<ID3D12RootSignature>(0, &blob) }
-                        .map_err(|e| e.to_string())
+                    unsafe {
+                        self.device
+                            .CreateRootSignature::<ID3D12RootSignature>(0, &blob)
+                    }
+                    .map_err(|e| e.to_string())
                 }) {
                     Ok(signature) => Some(Root {
                         signature,
@@ -1506,9 +1557,11 @@ impl D3d12 {
         let k = (id, texts);
         if !self.psos.contains_key(&k) {
             let desc: Option<Value> = c
-                .row("SELECT description FROM d12_psos WHERE id = ?1", [id], |r| {
-                    r.get::<_, String>(0)
-                })
+                .row(
+                    "SELECT description FROM d12_psos WHERE id = ?1",
+                    [id],
+                    |r| r.get::<_, String>(0),
+                )
                 .and_then(|d| serde_json::from_str(&d).ok());
             let made = match desc {
                 Some(desc) => {
@@ -1517,19 +1570,21 @@ impl D3d12 {
                         .find(|(t, _)| *t == 0)
                         .and_then(|(_, v)| v.as_i64());
                     match root.and_then(|r| self.root(c, r).map(|r| r.signature.clone())) {
-                        Some(root) => match pipelines::make(c, &self.device, &desc, &root, replaced) {
-                            Ok(p) => {
-                                name(&p, format!("pipeline #{id}"));
-                                Some(p)
+                        Some(root) => {
+                            match pipelines::make(c, &self.device, &desc, &root, replaced) {
+                                Ok(p) => {
+                                    name(&p, format!("pipeline #{id}"));
+                                    Some(p)
+                                }
+                                Err(e) => {
+                                    self.warn(format!(
+                                        "pipeline state #{id} could not be made: {e}{}",
+                                        self.validation()
+                                    ));
+                                    None
+                                }
                             }
-                            Err(e) => {
-                                self.warn(format!(
-                                    "pipeline state #{id} could not be made: {e}{}",
-                                    self.validation()
-                                ));
-                                None
-                            }
-                        },
+                        }
                         None => {
                             self.warn(format!(
                                 "pipeline state #{id} has no root signature replay could make"
@@ -1539,7 +1594,9 @@ impl D3d12 {
                     }
                 }
                 None => {
-                    self.warn(format!("pipeline state #{id} is not described in the capture"));
+                    self.warn(format!(
+                        "pipeline state #{id} is not described in the capture"
+                    ));
                     None
                 }
             };
@@ -1566,7 +1623,9 @@ impl D3d12 {
                         .map(|a| {
                             let n = |k: &str| a[k].as_u64().unwrap_or(0) as u32;
                             let root = n("root_parameter");
-                            let t = D3D12_INDIRECT_ARGUMENT_TYPE(a["type"].as_i64().unwrap_or(-1) as i32);
+                            let t = D3D12_INDIRECT_ARGUMENT_TYPE(
+                                a["type"].as_i64().unwrap_or(-1) as i32
+                            );
                             D3D12_INDIRECT_ARGUMENT_DESC {
                                 Type: t,
                                 Anonymous: match t {
@@ -1577,19 +1636,22 @@ impl D3d12 {
                                             },
                                         }
                                     }
-                                    D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT => D3D12_INDIRECT_ARGUMENT_DESC_0 {
-                                        Constant: D3D12_INDIRECT_ARGUMENT_DESC_0_1 {
-                                            RootParameterIndex: root,
-                                            DestOffsetIn32BitValues: n("offset"),
-                                            Num32BitValuesToSet: n("count"),
-                                        },
-                                    },
-                                    D3D12_INDIRECT_ARGUMENT_TYPE_INCREMENTING_CONSTANT => {
+                                    D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT => {
                                         D3D12_INDIRECT_ARGUMENT_DESC_0 {
-                                            IncrementingConstant: D3D12_INDIRECT_ARGUMENT_DESC_0_5 {
+                                            Constant: D3D12_INDIRECT_ARGUMENT_DESC_0_1 {
                                                 RootParameterIndex: root,
                                                 DestOffsetIn32BitValues: n("offset"),
+                                                Num32BitValuesToSet: n("count"),
                                             },
+                                        }
+                                    }
+                                    D3D12_INDIRECT_ARGUMENT_TYPE_INCREMENTING_CONSTANT => {
+                                        D3D12_INDIRECT_ARGUMENT_DESC_0 {
+                                            IncrementingConstant:
+                                                D3D12_INDIRECT_ARGUMENT_DESC_0_5 {
+                                                    RootParameterIndex: root,
+                                                    DestOffsetIn32BitValues: n("offset"),
+                                                },
                                         }
                                     }
                                     D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW
@@ -1607,7 +1669,9 @@ impl D3d12 {
                         })
                         .collect();
                     // A signature that sets root arguments is made against the root signature it was made with.
-                    let sets_root = args.iter().any(|a| (5..=8).contains(&a.Type.0) || a.Type.0 == 11);
+                    let sets_root = args
+                        .iter()
+                        .any(|a| (5..=8).contains(&a.Type.0) || a.Type.0 == 11);
                     let root_id = d["root_signature"].as_i64().unwrap_or(0);
                     let root = if sets_root {
                         self.root(c, root_id).map(|r| r.signature.clone())
@@ -1631,18 +1695,21 @@ impl D3d12 {
                             NodeMask: 0,
                         };
                         let mut s: Option<ID3D12CommandSignature> = None;
-                        match unsafe { self.device.CreateCommandSignature(&desc, root.as_ref(), &mut s) } {
+                        match unsafe {
+                            self.device
+                                .CreateCommandSignature(&desc, root.as_ref(), &mut s)
+                        } {
                             Ok(()) => s,
                             Err(e) => {
-                                let tier = if args
-                                    .iter()
-                                    .any(|a| a.Type == D3D12_INDIRECT_ARGUMENT_TYPE_INCREMENTING_CONSTANT)
-                                {
+                                let tier = if args.iter().any(|a| {
+                                    a.Type == D3D12_INDIRECT_ARGUMENT_TYPE_INCREMENTING_CONSTANT
+                                }) {
                                     let mut o = D3D12_FEATURE_DATA_D3D12_OPTIONS21::default();
                                     let known = unsafe {
                                         self.device.CheckFeatureSupport(
                                             D3D12_FEATURE_D3D12_OPTIONS21,
-                                            (&mut o as *mut D3D12_FEATURE_DATA_D3D12_OPTIONS21).cast(),
+                                            (&mut o as *mut D3D12_FEATURE_DATA_D3D12_OPTIONS21)
+                                                .cast(),
                                             size_of::<D3D12_FEATURE_DATA_D3D12_OPTIONS21>() as u32,
                                         )
                                     }
@@ -1662,14 +1729,18 @@ impl D3d12 {
                                 } else {
                                     String::new()
                                 };
-                                self.warn(format!("command signature #{id} could not be made: {e}{tier}"));
+                                self.warn(format!(
+                                    "command signature #{id} could not be made: {e}{tier}"
+                                ));
                                 None
                             }
                         }
                     }
                 }
                 None => {
-                    self.warn(format!("command signature #{id} is not described in the capture"));
+                    self.warn(format!(
+                        "command signature #{id} is not described in the capture"
+                    ));
                     None
                 }
             };
@@ -1683,8 +1754,12 @@ impl D3d12 {
         let key = format!("{dxil} {}", rule.text);
         if !self.replaced.contains_key(&key) {
             let code = match &rule.action {
-                Action::Solid(colour) if dxil => crate::dxil::compile(&rules::solid_source(colour), "ps_6_0"),
-                Action::Solid(colour) => crate::shaders::compile(&rules::solid_source(colour), c"ps_5_0"),
+                Action::Solid(colour) if dxil => {
+                    crate::dxil::compile(&rules::solid_source(colour), "ps_6_0")
+                }
+                Action::Solid(colour) => {
+                    crate::shaders::compile(&rules::solid_source(colour), c"ps_5_0")
+                }
                 Action::Shader(code) => Ok(code.clone()),
                 _ => Err("not a shader rule".into()),
             };
@@ -1756,7 +1831,14 @@ impl D3d12 {
                 |r| {
                     Ok((
                         r.get(0)?,
-                        [r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?],
+                        [
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                            r.get(6)?,
+                        ],
                     ))
                 },
             )
@@ -1779,7 +1861,8 @@ impl D3d12 {
             .iter()
             .filter(|r| r.applies(compute) && r.holds(bound))
             .collect();
-        if applying.iter().any(|r| r.action == Action::Skip) || matches!(arguments, indirect::Arguments::Skip)
+        if applying.iter().any(|r| r.action == Action::Skip)
+            || matches!(arguments, indirect::Arguments::Skip)
         {
             return Ok(());
         }
@@ -1813,9 +1896,11 @@ impl D3d12 {
         let directly_indexed = decoded["flags"].as_u64().is_some_and(|f| f & 0x400 != 0);
         let pso_desc: Option<Value> =
             if pso_id != 0 && directly_indexed && (self.warp || self.bindless_tracer.is_some()) {
-                c.row("SELECT description FROM d12_psos WHERE id = ?1", [pso_id], |r| {
-                    r.get::<_, String>(0)
-                })
+                c.row(
+                    "SELECT description FROM d12_psos WHERE id = ?1",
+                    [pso_id],
+                    |r| r.get::<_, String>(0),
+                )
                 .and_then(|d| serde_json::from_str::<Value>(&d).ok())
             } else {
                 None
@@ -1864,9 +1949,17 @@ impl D3d12 {
             let mut active_trace_heap = None;
             for hid in heap_ids {
                 let _ = self.heap(c, hid);
-                if let Some(log) = self.bindless_tracer.as_ref().and_then(|t| t.heaps.get(&hid)) {
-                    active_trace_heap =
-                        Some((hid, log.log_slot, log.max_slots, log.raw_base.map(|b| b as u32)));
+                if let Some(log) = self
+                    .bindless_tracer
+                    .as_ref()
+                    .and_then(|t| t.heaps.get(&hid))
+                {
+                    active_trace_heap = Some((
+                        hid,
+                        log.log_slot,
+                        log.max_slots,
+                        log.raw_base.map(|b| b as u32),
+                    ));
                     break;
                 }
             }
@@ -1934,7 +2027,9 @@ impl D3d12 {
                 self.warn("rules that put in shaders do not apply to DispatchRays");
             }
             let Some(object) = self.state_object(c, state_object) else {
-                self.warn(format!("dispatches of state object #{state_object} were not run"));
+                self.warn(format!(
+                    "dispatches of state object #{state_object} were not run"
+                ));
                 return Ok(());
             };
             Pipeline::Rays(object)
@@ -1969,8 +2064,11 @@ impl D3d12 {
             t.pending = Some((n, seq, trace_heap, max_slots));
         }
         // Each root argument as recorded: a view's `value`, or a constants parameter's `words` (null where unset).
-        let mut root_args: Vec<(u32, String, Value)> = state
-            [if compute { "compute_args" } else { "graphics_args" }]
+        let mut root_args: Vec<(u32, String, Value)> = state[if compute {
+            "compute_args"
+        } else {
+            "graphics_args"
+        }]
         .as_object()
         .into_iter()
         .flatten()
@@ -2005,7 +2103,10 @@ impl D3d12 {
                 pipelines::CbAt::Constants { parameter, words } => {
                     let at = index as usize * 4;
                     if at + 4 > words as usize {
-                        self.warn(format!("rule {:?}: c{index} is past the root constants", r.text));
+                        self.warn(format!(
+                            "rule {:?}: c{index} is past the root constants",
+                            r.text
+                        ));
                         continue;
                     }
                     if !root_args.iter().any(|a| a.0 == parameter) {
@@ -2052,7 +2153,10 @@ impl D3d12 {
                         .and_then(|d| serde_json::from_str(&d).ok())
                     });
                     let Some((resource, offset, bytes)) = desc.as_ref().and_then(views::cbv) else {
-                        self.warn(format!("rule {:?}: b{slot} has no constant buffer bound", r.text));
+                        self.warn(format!(
+                            "rule {:?}: b{slot} has no constant buffer bound",
+                            r.text
+                        ));
                         continue;
                     };
                     (resource, offset, bytes, Ok((heap, slot)))
@@ -2063,7 +2167,10 @@ impl D3d12 {
             let mut bytes = all[start..(start + size as usize).min(all.len())].to_vec();
             let at = index as usize * 16;
             if at + 16 > bytes.len() {
-                self.warn(format!("rule {:?}: c{index} is past the bound range", r.text));
+                self.warn(format!(
+                    "rule {:?}: c{index} is past the bound range",
+                    r.text
+                ));
                 continue;
             }
             for (k, b) in bits.iter().enumerate() {
@@ -2165,7 +2272,9 @@ impl D3d12 {
                 (Pipeline::State(pso), _) => list.SetPipelineState(pso),
                 (Pipeline::Rays(object), Some(list4)) => list4.SetPipelineState1(object),
                 (Pipeline::Rays(_), None) => {
-                    self.warn("this device's command lists do no raytracing (ID3D12GraphicsCommandList4)");
+                    self.warn(
+                        "this device's command lists do no raytracing (ID3D12GraphicsCommandList4)",
+                    );
                     return Ok(());
                 }
             }
@@ -2244,9 +2353,19 @@ impl D3d12 {
                             if !run.is_empty() {
                                 let p = run.as_ptr().cast();
                                 if compute {
-                                    list.SetComputeRoot32BitConstants(*i, run.len() as u32, p, at as u32);
+                                    list.SetComputeRoot32BitConstants(
+                                        *i,
+                                        run.len() as u32,
+                                        p,
+                                        at as u32,
+                                    );
                                 } else {
-                                    list.SetGraphicsRoot32BitConstants(*i, run.len() as u32, p, at as u32);
+                                    list.SetGraphicsRoot32BitConstants(
+                                        *i,
+                                        run.len() as u32,
+                                        p,
+                                        at as u32,
+                                    );
                                 }
                             }
                             at += run.len().max(1);
@@ -2295,10 +2414,16 @@ impl D3d12 {
         self.barriers(&needs, false);
         let a = |i: usize| u(args, i);
         if let Some(t) = &mut self.timing {
-            let program = hashes[5].as_ref().or(hashes[4].as_ref()).or(hashes[0].as_ref());
+            let program = hashes[5]
+                .as_ref()
+                .or(hashes[4].as_ref())
+                .or(hashes[0].as_ref());
             t.begin(
                 &self.list,
-                format!("{seq}	{n}	{call}	{args}	{}", program.map_or("-", |h| h.as_str())),
+                format!(
+                    "{seq}	{n}	{call}	{args}	{}",
+                    program.map_or("-", |h| h.as_str())
+                ),
             );
         }
         unsafe {
@@ -2341,8 +2466,14 @@ impl D3d12 {
                         0 => None,
                         id => Some(self.resource(id as i64)?),
                     };
-                    self.list
-                        .ExecuteIndirect(&signature, a(1) as u32, &buffer, offset, count.as_ref(), a(5));
+                    self.list.ExecuteIndirect(
+                        &signature,
+                        a(1) as u32,
+                        &buffer,
+                        offset,
+                        count.as_ref(),
+                        a(5),
+                    );
                 }
                 other => self.warn(format!("{other} is not replayed")),
             }
@@ -2355,10 +2486,18 @@ impl D3d12 {
     }
 
     /// A draw's input assembly, targets, viewports and output merger state, and the transitions its targets need.
-    fn graphics(&mut self, c: &Capture, seq: i64, g: &Value, needs: &mut Vec<Need>) -> Result<(), String> {
+    fn graphics(
+        &mut self,
+        c: &Capture,
+        seq: i64,
+        g: &Value,
+        needs: &mut Vec<Need>,
+    ) -> Result<(), String> {
         let list = self.list.clone();
         unsafe {
-            list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY(g["topology"].as_i64().unwrap_or(0) as i32));
+            list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY(
+                g["topology"].as_i64().unwrap_or(0) as i32,
+            ));
             let slots: Vec<(u32, &Value)> = g["vertex"]
                 .as_object()
                 .into_iter()
@@ -2390,12 +2529,21 @@ impl D3d12 {
                     Format: DXGI_FORMAT(ib["format"].as_i64().unwrap_or(0) as i32),
                 }));
             }
-            if g["stream_output"].as_object().is_some_and(|o| !o.is_empty()) {
+            if g["stream_output"]
+                .as_object()
+                .is_some_and(|o| !o.is_empty())
+            {
                 self.warn("stream output targets are not replayed");
             }
             // Targets, made from their definitions in replay's own heaps.
             let mut handles = Vec::new();
-            for (i, t) in g["rtvs"].as_array().into_iter().flatten().take(8).enumerate() {
+            for (i, t) in g["rtvs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(8)
+                .enumerate()
+            {
                 let handle = self.rtvs.cpu(i as u32);
                 let d = &t["definition"];
                 let resource = d["resource"].as_i64().unwrap_or(0);
@@ -2413,7 +2561,8 @@ impl D3d12 {
                         ViewDimension: D3D12_RTV_DIMENSION_TEXTURE2D,
                         ..Default::default()
                     };
-                    self.device.CreateRenderTargetView(None, Some(&null), handle);
+                    self.device
+                        .CreateRenderTargetView(None, Some(&null), handle);
                 }
                 handles.push(handle);
             }
@@ -2428,8 +2577,11 @@ impl D3d12 {
                     // Plane 0 is depth, plane 1 stencil; a read-only flag leaves its plane readable.
                     let per_plane = m.extent.mips * m.extent.slices;
                     for (plane, read_only) in [(0, flags & 1 != 0), (1, flags & 2 != 0)] {
-                        let subs: Vec<u32> =
-                            subs.iter().copied().filter(|s| s / per_plane == plane).collect();
+                        let subs: Vec<u32> = subs
+                            .iter()
+                            .copied()
+                            .filter(|s| s / per_plane == plane)
+                            .collect();
                         if !subs.is_empty() {
                             needs.push(Need {
                                 resource,
@@ -2602,9 +2754,9 @@ impl D3d12 {
                     let (dst, src) = (self.location(&a[0])?, self.location(&a[4])?);
                     let side = |v: &Value, state| {
                         let id = v["resource"].as_i64().unwrap_or(0);
-                        v["footprint"]
-                            .is_null()
-                            .then(|| self.need(id, v["subresource"].as_u64().map(|s| s as u32), state))
+                        v["footprint"].is_null().then(|| {
+                            self.need(id, v["subresource"].as_u64().map(|s| s as u32), state)
+                        })
                     };
                     let needs: Vec<Need> = [side(&a[0], 0x400), side(&a[4], 0x800)]
                         .into_iter()
@@ -2655,7 +2807,14 @@ impl D3d12 {
         Ok(())
     }
 
-    fn clear(&mut self, c: &Capture, seq: i64, call: &str, a: &Value, rules: &[Rule]) -> Result<(), String> {
+    fn clear(
+        &mut self,
+        c: &Capture,
+        seq: i64,
+        call: &str,
+        a: &Value,
+        rules: &[Rule],
+    ) -> Result<(), String> {
         let list = self.list.clone();
         let skip_for = |resource: i64| {
             rules.iter().any(|r| {
@@ -2712,7 +2871,9 @@ impl D3d12 {
                 }];
                 let r = rects(&a[2]);
                 self.barriers(&needs, false);
-                unsafe { list.ClearRenderTargetView(handle, &color, (!r.is_empty()).then_some(&r[..])) };
+                unsafe {
+                    list.ClearRenderTargetView(handle, &color, (!r.is_empty()).then_some(&r[..]))
+                };
                 self.barriers(&needs, true);
             }
             "ClearDepthStencilView" => {
@@ -2790,7 +2951,9 @@ impl D3d12 {
                     a[0]["heap"].as_i64().unwrap_or(0),
                     a[0]["slot"].as_u64().unwrap_or(0) as u32,
                 );
-                let Some((visible, gpu)) = self.heap(c, heap).map(|m| (m.heap.clone(), m.gpu(slot))) else {
+                let Some((visible, gpu)) =
+                    self.heap(c, heap).map(|m| (m.heap.clone(), m.gpu(slot)))
+                else {
                     self.warn(format!(
                         "a UAV clear names heap #{heap}, which replay has no mirror of"
                     ));
@@ -2900,7 +3063,12 @@ impl D3d12 {
     /// Emits an explicit D3D12 transition barrier sequence on `resource`, flushing first so any prior implicit
     /// promotion in the open list decays back to `COMMON`, then returning the resource to `COMMON` so replay's
     /// per-event state invariant remains valid under D3D12 validation.
-    fn emit_transition_barrier(&mut self, resource: i64, before: i32, after: i32) -> Result<(), String> {
+    fn emit_transition_barrier(
+        &mut self,
+        resource: i64,
+        before: i32,
+        after: i32,
+    ) -> Result<(), String> {
         self.flush()?;
         let r = self.resource(resource)?;
         let emit = |from: i32, to: i32| {
@@ -2963,8 +3131,11 @@ impl D3d12 {
             None
         };
         unsafe {
-            self.device
-                .CreateRenderTargetView(&r, rtv_desc.as_ref().map(|d| d as *const _), handle);
+            self.device.CreateRenderTargetView(
+                &r,
+                rtv_desc.as_ref().map(|d| d as *const _),
+                handle,
+            );
         }
         let needs = [self.need_all(resource, 0x4)];
         self.barriers(&needs, false);
@@ -2974,7 +3145,12 @@ impl D3d12 {
     }
 
     /// Injects a `ClearDepthStencilView` on texture `resource` (typeless depth formats mapped to typed DSV format).
-    fn inject_clear_depth(&mut self, resource: i64, depth: f32, stencil: Option<u8>) -> Result<(), String> {
+    fn inject_clear_depth(
+        &mut self,
+        resource: i64,
+        depth: f32,
+        stencil: Option<u8>,
+    ) -> Result<(), String> {
         self.first_use_now(resource)?;
         let m = self.made(resource)?;
         if m.desc.Flags.0 & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL.0 == 0 {
@@ -3011,8 +3187,11 @@ impl D3d12 {
             }
         });
         unsafe {
-            self.device
-                .CreateDepthStencilView(&r, dsv_desc.as_ref().map(|d| d as *const _), handle);
+            self.device.CreateDepthStencilView(
+                &r,
+                dsv_desc.as_ref().map(|d| d as *const _),
+                handle,
+            );
         }
         let flags = if stencil.is_some() {
             D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL
@@ -3057,9 +3236,9 @@ impl D3d12 {
         } else {
             let mut cur = self.read(resource)?;
             if let Some(sub_idx) = sub {
-                let s = layout
-                    .get(sub_idx as usize)
-                    .ok_or_else(|| format!("seed #{resource}: subresource {sub_idx} out of range"))?;
+                let s = layout.get(sub_idx as usize).ok_or_else(|| {
+                    format!("seed #{resource}: subresource {sub_idx} out of range")
+                })?;
                 let start = s.offset as usize;
                 let len = (s.size as usize)
                     .min(src_bytes.len())
@@ -3075,7 +3254,8 @@ impl D3d12 {
                         let db = depth_bytes as usize;
                         let texels = (cur.len() / stride).min(src_bytes.len() / db.max(1));
                         for i in 0..texels {
-                            cur[i * stride..i * stride + db].copy_from_slice(&src_bytes[i * db..i * db + db]);
+                            cur[i * stride..i * stride + db]
+                                .copy_from_slice(&src_bytes[i * db..i * db + db]);
                         }
                     }
                     (rules::SeedPlane::Stencil, Some(depth_bytes)) => {
@@ -3118,15 +3298,21 @@ impl D3d12 {
     ) -> Result<(), String> {
         let handle = if let Some(Some(m)) = self.heaps.get(&heap) {
             if slot >= m.count {
-                return Err(format!("descriptor #{heap}[{slot}]: past heap count {}", m.count));
+                return Err(format!(
+                    "descriptor #{heap}[{slot}]: past heap count {}",
+                    m.count
+                ));
             }
             m.cpu(slot)
         } else if let Some(cap) = c {
-            let m = self
-                .heap(cap, heap)
-                .ok_or_else(|| format!("descriptor #{heap}: heap is not shader-visible or not described"))?;
+            let m = self.heap(cap, heap).ok_or_else(|| {
+                format!("descriptor #{heap}: heap is not shader-visible or not described")
+            })?;
             if slot >= m.count {
-                return Err(format!("descriptor #{heap}[{slot}]: past heap count {}", m.count));
+                return Err(format!(
+                    "descriptor #{heap}[{slot}]: past heap count {}",
+                    m.count
+                ));
             }
             m.cpu(slot)
         } else {
@@ -3178,7 +3364,8 @@ impl D3d12 {
                         self.device
                             .CreateShaderResourceView(&m.resource, Some(&d), handle);
                     } else {
-                        self.device.CreateShaderResourceView(&m.resource, None, handle);
+                        self.device
+                            .CreateShaderResourceView(&m.resource, None, handle);
                     }
                 }
                 rules::DescKind::Uav => {
@@ -3568,8 +3755,12 @@ impl Backend for D3d12 {
         self.apply_range_snapshots(c, "draw", None, Some(seq))?;
         let clear_target = if kind == "clear" {
             match call.as_str() {
-                "ClearRenderTargetView" | "ClearDepthStencilView" => a[0]["definition"]["resource"].as_i64(),
-                "ClearUnorderedAccessViewUint" | "ClearUnorderedAccessViewFloat" => Some(u(&a, 2) as i64),
+                "ClearRenderTargetView" | "ClearDepthStencilView" => {
+                    a[0]["definition"]["resource"].as_i64()
+                }
+                "ClearUnorderedAccessViewUint" | "ClearUnorderedAccessViewFloat" => {
+                    Some(u(&a, 2) as i64)
+                }
                 _ => None,
             }
         } else {
@@ -3594,8 +3785,12 @@ impl Backend for D3d12 {
             }
             "copy" if call == "ResolveQueryData" => self.resolve_queries(&a)?,
             "copy" if call == "BuildRaytracingAccelerationStructure" => self.build(c, &a)?,
-            "copy" if call == "CopyRaytracingAccelerationStructure" => self.copy_structure(c, &a)?,
-            "copy" if call == "EmitRaytracingAccelerationStructurePostbuildInfo" => self.postbuild(c, &a)?,
+            "copy" if call == "CopyRaytracingAccelerationStructure" => {
+                self.copy_structure(c, &a)?
+            }
+            "copy" if call == "EmitRaytracingAccelerationStructurePostbuildInfo" => {
+                self.postbuild(c, &a)?
+            }
             "copy" => self.copy(&call, &a)?,
             "clear" => self.clear(c, seq, &call, &a, rules)?,
             "update" if call == "WriteBufferImmediate" => {
@@ -3627,7 +3822,11 @@ impl Backend for D3d12 {
                 let (params, modes): (Vec<_>, Vec<_>) = writes.into_iter().unzip();
                 if !params.is_empty() {
                     unsafe {
-                        list.WriteBufferImmediate(params.len() as u32, params.as_ptr(), Some(modes.as_ptr()))
+                        list.WriteBufferImmediate(
+                            params.len() as u32,
+                            params.as_ptr(),
+                            Some(modes.as_ptr()),
+                        )
                     };
                 }
             }
@@ -3698,13 +3897,15 @@ impl Backend for D3d12 {
             && let Some(t) = &mut self.bindless_tracer
             && let Some(log) = t.heaps.get(&trace_heap)
         {
-            let slice = unsafe { core::slice::from_raw_parts(log.readback_ptr, log.bytes as usize) };
+            let slice =
+                unsafe { core::slice::from_raw_parts(log.readback_ptr, log.bytes as usize) };
             for (slot, is_write) in crate::dxil::decode_bindless_log(slice, max_slots) {
                 t.hits.push((draw_n, ev_seq, trace_heap, slot, is_write));
             }
             if let Some(raw_base) = log.raw_base {
                 for (source, start, end) in crate::dxil::decode_raw_load_log(slice, raw_base) {
-                    t.raw_hits.push((draw_n, ev_seq, trace_heap, source, start, end));
+                    t.raw_hits
+                        .push((draw_n, ev_seq, trace_heap, source, start, end));
                 }
             }
         }
@@ -3712,7 +3913,9 @@ impl Backend for D3d12 {
         for (heap, slot) in std::mem::take(&mut self.changed) {
             if let Some(v) = self.versions.get(&(heap, slot)).and_then(|id| {
                 c.row(
-                    &format!("SELECT {VERSION_COLUMNS} FROM d12_descriptor_versions v WHERE v.id = ?1"),
+                    &format!(
+                        "SELECT {VERSION_COLUMNS} FROM d12_descriptor_versions v WHERE v.id = ?1"
+                    ),
                     [id],
                     version,
                 )
@@ -3738,7 +3941,14 @@ impl Backend for D3d12 {
             let width = m.desc.Width as usize;
             unsafe {
                 m.resource
-                    .Map(0, Some(&D3D12_RANGE { Begin: 0, End: width }), Some(&mut p))
+                    .Map(
+                        0,
+                        Some(&D3D12_RANGE {
+                            Begin: 0,
+                            End: width,
+                        }),
+                        Some(&mut p),
+                    )
                     .map_err(|e| format!("#{id} Map: {e}"))?;
                 let out = core::slice::from_raw_parts(p.cast::<u8>(), width).to_vec();
                 m.resource.Unmap(0, Some(&D3D12_RANGE::default()));
@@ -3750,8 +3960,10 @@ impl Backend for D3d12 {
         // flush below has run them.
         let samples = if m.desc.SampleDesc.Count > 1 {
             Some(
-                unsafe { occam_d3d_capture::d3d12::samples::Reader::new(&self.device, &m.desc, None) }
-                    .map_err(|e| format!("#{id}, its samples: {e}"))?,
+                unsafe {
+                    occam_d3d_capture::d3d12::samples::Reader::new(&self.device, &m.desc, None)
+                }
+                .map_err(|e| format!("#{id}, its samples: {e}"))?,
             )
         } else {
             None
@@ -3878,7 +4090,13 @@ impl Backend for D3d12 {
         Ok(data)
     }
 
-    fn write_bytes(&mut self, _c: &Capture, id: i64, offset: u64, bytes: &[u8]) -> Result<(), String> {
+    fn write_bytes(
+        &mut self,
+        _c: &Capture,
+        id: i64,
+        offset: u64,
+        bytes: &[u8],
+    ) -> Result<(), String> {
         // The rest of it as the frame began, first.
         self.first_use_now(id)?;
         let (_, mapped, actual_width) = self.bytes_of(id, offset, bytes.len() as u64)?;
@@ -4067,7 +4285,9 @@ impl D3d12 {
             && desc.Width >= memory::SPARSE_COMMITTED_BUFFER_BYTES
             && !self.memory.upload_versioned.contains(&id)
             && match placement {
-                memory::Placement::Placed { heap: gh, .. } => !self.memory.shared_content_heaps.contains(&gh),
+                memory::Placement::Placed { heap: gh, .. } => {
+                    !self.memory.shared_content_heaps.contains(&gh)
+                }
                 _ => true,
             };
         let sparse_extra_tiles = if can_sparse_non_reserved && source.is_some() {
@@ -4077,7 +4297,8 @@ impl D3d12 {
         } else {
             None
         };
-        let prefer_sparse = can_sparse_non_reserved && (source.is_none() || sparse_extra_tiles.is_some());
+        let prefer_sparse =
+            can_sparse_non_reserved && (source.is_none() || sparse_extra_tiles.is_some());
         let sparse_made = if prefer_sparse {
             match self.make_sparse_buffer(id, &desc, COMMON, sparse_extra_tiles.as_ref()) {
                 Ok(r) => {
@@ -4196,10 +4417,13 @@ impl D3d12 {
             self.populated.insert(id);
         }
         if heap.mapped() {
-            self.resources.get_mut(&id).expect("made").from = key_hint.map(str::to_string).or_else(|| {
-                c.row("SELECT content FROM resources WHERE id = ?1", [id], |r| r.get(0))
+            self.resources.get_mut(&id).expect("made").from =
+                key_hint.map(str::to_string).or_else(|| {
+                    c.row("SELECT content FROM resources WHERE id = ?1", [id], |r| {
+                        r.get(0)
+                    })
                     .flatten()
-            });
+                });
         }
         Ok(())
     }
@@ -4331,12 +4555,20 @@ impl D3d12 {
 
     /// Buffer `id`, whether the CPU reaches it through a mapping, and its actual width on this device
     /// (which may be clamped below `recorded_width` on WARP for 4 GiB buffers).
-    fn bytes_of(&self, id: i64, offset: u64, len: u64) -> Result<(ID3D12Resource, bool, u64), String> {
+    fn bytes_of(
+        &self,
+        id: i64,
+        offset: u64,
+        len: u64,
+    ) -> Result<(ID3D12Resource, bool, u64), String> {
         let m = self.made(id)?;
         if !m.buffer() {
             return Err(format!("#{id} is not a buffer"));
         }
-        if offset.checked_add(len).is_none_or(|end| end > m.recorded_width) {
+        if offset
+            .checked_add(len)
+            .is_none_or(|end| end > m.recorded_width)
+        {
             return Err(format!(
                 "#{id}: bytes {offset}..{} run past its {} bytes",
                 offset.saturating_add(len),
@@ -4366,14 +4598,23 @@ impl D3d12 {
             Height: 1,
             DepthOrArraySize: 1,
             MipLevels: 1,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
             ..Default::default()
         };
         let mut r: Option<ID3D12Resource> = None;
         unsafe {
-            self.device
-                .CreatePlacedResource(&run.heap, run.heap_offset, &desc, COMMON, None, &mut r)
+            self.device.CreatePlacedResource(
+                &run.heap,
+                run.heap_offset,
+                &desc,
+                COMMON,
+                None,
+                &mut r,
+            )
         }
         .map_err(|e| {
             format!(
@@ -4403,14 +4644,22 @@ impl D3d12 {
             for run in runs {
                 let alias = self.placed_alias(&run)?;
                 unsafe {
-                    self.list
-                        .CopyBufferRegion(&alias, run.at, src, src_offset + run.slice_offset, run.len)
+                    self.list.CopyBufferRegion(
+                        &alias,
+                        run.at,
+                        src,
+                        src_offset + run.slice_offset,
+                        run.len,
+                    )
                 };
             }
             return Ok(());
         }
         let dst = self.resource(dst_id)?;
-        unsafe { self.list.CopyBufferRegion(&dst, dst_offset, src, src_offset, len) };
+        unsafe {
+            self.list
+                .CopyBufferRegion(&dst, dst_offset, src, src_offset, len)
+        };
         Ok(())
     }
 
@@ -4431,14 +4680,22 @@ impl D3d12 {
             for run in runs {
                 let alias = self.placed_alias(&run)?;
                 unsafe {
-                    self.list
-                        .CopyBufferRegion(dst, dst_offset + run.slice_offset, &alias, run.at, run.len)
+                    self.list.CopyBufferRegion(
+                        dst,
+                        dst_offset + run.slice_offset,
+                        &alias,
+                        run.at,
+                        run.len,
+                    )
                 };
             }
             return Ok(());
         }
         let src = self.resource(src_id)?;
-        unsafe { self.list.CopyBufferRegion(dst, dst_offset, &src, src_offset, len) };
+        unsafe {
+            self.list
+                .CopyBufferRegion(dst, dst_offset, &src, src_offset, len)
+        };
         Ok(())
     }
 
@@ -4484,7 +4741,10 @@ impl D3d12 {
                 Height: 1,
                 DepthOrArraySize: 1,
                 MipLevels: 1,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
                 Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
                 ..Default::default()
             };
@@ -4584,25 +4844,38 @@ impl D3d12 {
         let mapped_heap = self.made(id)?.heap.mapped();
         if mapped_heap {
             for piece in &to_upload {
-                let chunk = blobs
-                    .read(key, piece.from, Some(piece.len))
-                    .map_err(|e| format!("blob {key} at {}..{}: {e}", piece.from, piece.from + piece.len))?;
+                let chunk = blobs.read(key, piece.from, Some(piece.len)).map_err(|e| {
+                    format!(
+                        "blob {key} at {}..{}: {e}",
+                        piece.from,
+                        piece.from + piece.len
+                    )
+                })?;
                 self.map_write(id, piece.from, &chunk)?;
             }
             return Ok(());
         }
         let last = to_upload.len().saturating_sub(1);
         for (k, piece) in to_upload.iter().enumerate() {
-            let chunk = blobs
-                .read(key, piece.from, Some(piece.len))
-                .map_err(|e| format!("blob {key} at {}..{}: {e}", piece.from, piece.from + piece.len))?;
+            let chunk = blobs.read(key, piece.from, Some(piece.len)).map_err(|e| {
+                format!(
+                    "blob {key} at {}..{}: {e}",
+                    piece.from,
+                    piece.from + piece.len
+                )
+            })?;
             let (upload, p) = self.staging(D3D12_HEAP_TYPE_UPLOAD, piece.len)?;
             let staged = unsafe { core::slice::from_raw_parts_mut(p, piece.len as usize) };
             staged.copy_from_slice(&chunk);
             self.copy_to_buffer(id, piece.from, &upload, 0, piece.len)?;
             if k < last {
-                self.flush()
-                    .map_err(|e| format!("upload #{id} {}..{}: {e}", piece.from, piece.from + piece.len))?;
+                self.flush().map_err(|e| {
+                    format!(
+                        "upload #{id} {}..{}: {e}",
+                        piece.from,
+                        piece.from + piece.len
+                    )
+                })?;
             }
         }
         self.flush().map_err(|e| format!("upload #{id} final: {e}"))
@@ -4645,7 +4918,9 @@ impl D3d12 {
         };
         let laid = laid.as_deref().unwrap_or(contents);
         let needs = [self.need_all(id, 0x400)];
-        let target = samples.as_ref().map_or_else(|| r.clone(), |w| w.images().clone());
+        let target = samples
+            .as_ref()
+            .map_or_else(|| r.clone(), |w| w.images().clone());
         if tracked {
             self.barriers(&needs, false);
         }
@@ -4660,7 +4935,11 @@ impl D3d12 {
                         self.copy_to_buffer(id, *at, &upload, 0, piece.len)?;
                     }
                     staging::Copy::Texture {
-                        sub, footprint, y, z, ..
+                        sub,
+                        footprint,
+                        y,
+                        z,
+                        ..
                     } => {
                         let dst = D3D12_TEXTURE_COPY_LOCATION {
                             pResource: borrowed(&target),
@@ -4732,7 +5011,10 @@ mod tests {
             DepthOrArraySize: size[2] as u16,
             MipLevels: mips,
             Format: format,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             ..Default::default()
         }
     }
@@ -4756,7 +5038,10 @@ mod tests {
             Height: 1,
             DepthOrArraySize: 1,
             MipLevels: 1,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
             ..Default::default()
         };
@@ -4808,9 +5093,16 @@ mod tests {
 
         // Four tiles, the first and third mapped.
         let tiles = 4 * occam_d3d_capture::tiles::TILE_BYTES;
-        let reserved = D3D12_RESOURCE_DESC { Width: tiles, ..desc };
+        let reserved = D3D12_RESOURCE_DESC {
+            Width: tiles,
+            ..desc
+        };
         let mut r: Option<ID3D12Resource> = None;
-        unsafe { d.device.CreateReservedResource(&reserved, COMMON, None, &mut r) }.unwrap();
+        unsafe {
+            d.device
+                .CreateReservedResource(&reserved, COMMON, None, &mut r)
+        }
+        .unwrap();
         let r = r.unwrap();
         let mut heap: Option<ID3D12Heap> = None;
         unsafe {
@@ -4856,7 +5148,8 @@ mod tests {
                 tiles: [0, 2].into(),
             },
         );
-        d.adopt(4, r, Heap::Default, 0, layout::buffer_of(tiles)).unwrap();
+        d.adopt(4, r, Heap::Default, 0, layout::buffer_of(tiles))
+            .unwrap();
         let contents = pattern(tiles);
         d.put(4, &contents).unwrap();
         let read = d.read(4).unwrap();
@@ -4885,7 +5178,10 @@ mod tests {
             Height: 1,
             DepthOrArraySize: 1,
             MipLevels: 1,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
             Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
             ..Default::default()
@@ -4964,9 +5260,15 @@ mod tests {
         let pieces = vec![
             (occam_d3d_capture::blobs::ZEROS.to_owned(), 17 * tile),
             (low_key, tile),
-            (occam_d3d_capture::blobs::ZEROS.to_owned(), (40000 - 18) * tile),
+            (
+                occam_d3d_capture::blobs::ZEROS.to_owned(),
+                (40000 - 18) * tile,
+            ),
             (high_key, tile),
-            (occam_d3d_capture::blobs::ZEROS.to_owned(), gib4 - 40001 * tile),
+            (
+                occam_d3d_capture::blobs::ZEROS.to_owned(),
+                gib4 - 40001 * tile,
+            ),
         ];
         let key = occam_d3d_capture::blobs::pieces_key(&pieces);
         blobs.put_pieces(&key, &pieces).unwrap();
@@ -4992,7 +5294,10 @@ mod tests {
             Height: 1,
             DepthOrArraySize: 1,
             MipLevels: 1,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
             Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
             ..Default::default()
@@ -5034,7 +5339,10 @@ mod tests {
             DepthOrArraySize: 1,
             MipLevels: 1,
             Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
             Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
             ..Default::default()
@@ -5056,7 +5364,10 @@ mod tests {
             DepthOrArraySize: 1,
             MipLevels: 1,
             Format: DXGI_FORMAT_R32_TYPELESS,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
             Flags: D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
             ..Default::default()
@@ -5158,7 +5469,11 @@ mod tests {
         d.apply_state_rules(None, 200, None, &rules, true).unwrap();
         d.flush().unwrap();
         assert!(d.read_bytes(6, 0, 256).unwrap().iter().all(|&b| b == 0));
-        assert!(d.messages().is_empty(), "D3D12 debug errors: {:?}", d.messages());
+        assert!(
+            d.messages().is_empty(),
+            "D3D12 debug errors: {:?}",
+            d.messages()
+        );
         drop(heap);
     }
 
@@ -5173,7 +5488,10 @@ mod tests {
             Height: 1,
             DepthOrArraySize: 1,
             MipLevels: 1,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
             Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
             ..Default::default()
@@ -5181,7 +5499,11 @@ mod tests {
         // Two initially unmapped reserved buffers (#10 and #11).
         for id in [10, 11] {
             let mut r: Option<ID3D12Resource> = None;
-            unsafe { d.device.CreateReservedResource(&res_desc, COMMON, None, &mut r) }.unwrap();
+            unsafe {
+                d.device
+                    .CreateReservedResource(&res_desc, COMMON, None, &mut r)
+            }
+            .unwrap();
             let r = r.unwrap();
             let tiled = occam_d3d_capture::tiles::d3d12(&r).unwrap();
             d.memory.mapped.insert(
@@ -5191,7 +5513,9 @@ mod tests {
                     tiles: BTreeSet::new(),
                 },
             );
-            d.memory.tile_map.insert(id, std::collections::BTreeMap::new());
+            d.memory
+                .tile_map
+                .insert(id, std::collections::BTreeMap::new());
             d.adopt(id, r, Heap::Default, 0, layout::buffer_of(2 * tile))
                 .unwrap();
         }
@@ -5203,12 +5527,16 @@ mod tests {
             DepthOrArraySize: 1,
             MipLevels: 1,
             Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
             Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
             ..Default::default()
         };
-        let rt_subs = layout::texture(DXGI_FORMAT_R32G32B32A32_FLOAT.0 as u32, 2, 2, 1, 1, 1).unwrap();
+        let rt_subs =
+            layout::texture(DXGI_FORMAT_R32G32B32A32_FLOAT.0 as u32, 2, 2, 1, 1, 1).unwrap();
         for id in [12, 13] {
             d.adopt(
                 id,
@@ -5243,13 +5571,18 @@ mod tests {
         d.apply_state_rules(None, 50, None, &rules, true).unwrap();
         let rt12 = d.read(12).unwrap();
         let rt13 = d.read(13).unwrap();
-        let w = |buf: &[u8], i: usize| u32::from_le_bytes(buf[i * 4..i * 4 + 4].try_into().unwrap());
+        let w =
+            |buf: &[u8], i: usize| u32::from_le_bytes(buf[i * 4..i * 4 + 4].try_into().unwrap());
         assert_eq!(w(&rt12, 0), 0x7fc01234);
         assert_eq!(w(&rt12, 1), 0x3f800000);
         assert_eq!(w(&rt12, 2), 0xbf000000);
         assert_eq!(w(&rt12, 3), 0x00000000);
         assert_eq!(rt13, rt12);
-        assert!(d.messages().is_empty(), "D3D12 debug errors: {:?}", d.messages());
+        assert!(
+            d.messages().is_empty(),
+            "D3D12 debug errors: {:?}",
+            d.messages()
+        );
     }
 
     /// Tests sparse tile-pool backing of a 4 GiB buffer (only touched tiles backed, both below and above WARP's
@@ -5269,7 +5602,10 @@ mod tests {
             Height: 1,
             DepthOrArraySize: 1,
             MipLevels: 1,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
             Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
             ..Default::default()
@@ -5299,15 +5635,23 @@ mod tests {
             DepthOrArraySize: 1,
             MipLevels: 1,
             Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Layout: D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE,
             Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
             ..Default::default()
         };
-        let tex_subs = layout::texture(DXGI_FORMAT_R8G8B8A8_UNORM.0 as u32, 256, 256, 1, 1, 1).unwrap();
+        let tex_subs =
+            layout::texture(DXGI_FORMAT_R8G8B8A8_UNORM.0 as u32, 256, 256, 1, 1, 1).unwrap();
         for id in [50i64, 51i64] {
             let mut tr: Option<ID3D12Resource> = None;
-            unsafe { d.device.CreateReservedResource(&tex_desc, COMMON, None, &mut tr) }.unwrap();
+            unsafe {
+                d.device
+                    .CreateReservedResource(&tex_desc, COMMON, None, &mut tr)
+            }
+            .unwrap();
             let tr = tr.unwrap();
             let layout = occam_d3d_capture::tiles::d3d12(&tr).unwrap();
             assert_eq!(layout.total, 4);
@@ -5404,7 +5748,11 @@ mod tests {
         assert_eq!(&d.read(51).unwrap()[..256], &init_tex[..256]);
         d.put(50, &init_tex).unwrap();
         assert_eq!(d.read(50).unwrap(), init_tex);
-        assert!(d.messages().is_empty(), "D3D12 debug errors: {:?}", d.messages());
+        assert!(
+            d.messages().is_empty(),
+            "D3D12 debug errors: {:?}",
+            d.messages()
+        );
         drop(h51);
     }
 
@@ -5449,8 +5797,10 @@ mod tests {
             Flags: D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED,
         };
         let mut blob = None;
-        unsafe { D3D12SerializeRootSignature(&rs_desc, D3D_ROOT_SIGNATURE_VERSION_1_0, &mut blob, None) }
-            .expect("serialize root sig");
+        unsafe {
+            D3D12SerializeRootSignature(&rs_desc, D3D_ROOT_SIGNATURE_VERSION_1_0, &mut blob, None)
+        }
+        .expect("serialize root sig");
         let blob = blob.unwrap();
         let rs_bytes = unsafe {
             core::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize())
@@ -5466,8 +5816,8 @@ mod tests {
             },
             ..Default::default()
         };
-        let pso: ID3D12PipelineState =
-            unsafe { d.device.CreateComputePipelineState(&pso_desc) }.expect("CreateComputePipelineState");
+        let pso: ID3D12PipelineState = unsafe { d.device.CreateComputePipelineState(&pso_desc) }
+            .expect("CreateComputePipelineState");
         let _ = ManuallyDrop::into_inner(pso_desc.pRootSignature);
 
         // Resources: CBV (#1) holding [7, 13], SRV source (#2) holding 0x42, UAV dest (#3) holding 0.
@@ -5477,7 +5827,10 @@ mod tests {
             Height: 1,
             DepthOrArraySize: 1,
             MipLevels: 1,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
             Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
             ..Default::default()
@@ -5532,10 +5885,16 @@ mod tests {
         unsafe {
             d.device
                 .CreateShaderResourceView(&d.resource(2).unwrap(), Some(&srv_d), heap.cpu(7));
-            d.device
-                .CreateUnorderedAccessView(&d.resource(3).unwrap(), None, Some(&uav_d), heap.cpu(13));
+            d.device.CreateUnorderedAccessView(
+                &d.resource(3).unwrap(),
+                None,
+                Some(&uav_d),
+                heap.cpu(13),
+            );
         }
-        let log = d.make_bindless_log(log_slot, heap.cpu(log_slot), false).unwrap();
+        let log = d
+            .make_bindless_log(log_slot, heap.cpu(log_slot), false)
+            .unwrap();
         unsafe {
             d.list
                 .CopyBufferRegion(&log.gpu_buf, 0, &log.zero_buf, 0, log.bytes);
@@ -5591,12 +5950,17 @@ mod tests {
         // Check shader output was preserved (0x42 + 0x100 = 0x142) AND exact runtime bindless slots were logged!
         let out3 = d.read_bytes(3, 0, 4).unwrap();
         assert_eq!(u32::from_le_bytes(out3.try_into().unwrap()), 0x142);
-        let log_slice = unsafe { core::slice::from_raw_parts(log.readback_ptr, log.bytes as usize) };
+        let log_slice =
+            unsafe { core::slice::from_raw_parts(log.readback_ptr, log.bytes as usize) };
         assert_eq!(
             crate::dxil::decode_bindless_log(log_slice, log_slot),
             vec![(7, false), (13, true)]
         );
-        assert!(d.messages().is_empty(), "D3D12 debug errors: {:?}", d.messages());
+        assert!(
+            d.messages().is_empty(),
+            "D3D12 debug errors: {:?}",
+            d.messages()
+        );
     }
 
     #[test]
@@ -5638,9 +6002,13 @@ mod tests {
         unsafe { D3D12SerializeVersionedRootSignature(&root_desc, &mut sig_blob, None) }.unwrap();
         let sig_blob = sig_blob.unwrap();
         let sig_bytes = unsafe {
-            core::slice::from_raw_parts(sig_blob.GetBufferPointer().cast::<u8>(), sig_blob.GetBufferSize())
+            core::slice::from_raw_parts(
+                sig_blob.GetBufferPointer().cast::<u8>(),
+                sig_blob.GetBufferSize(),
+            )
         };
-        let root_sig: ID3D12RootSignature = unsafe { d.device.CreateRootSignature(0, sig_bytes) }.unwrap();
+        let root_sig: ID3D12RootSignature =
+            unsafe { d.device.CreateRootSignature(0, sig_bytes) }.unwrap();
         let mut pso_desc = D3D12_GRAPHICS_PIPELINE_STATE_DESC {
             pRootSignature: ManuallyDrop::new(Some(root_sig.clone())),
             VS: D3D12_SHADER_BYTECODE {
@@ -5659,14 +6027,24 @@ mod tests {
             },
             PrimitiveTopologyType: D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
             NumRenderTargets: 1,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             ..Default::default()
         };
         pso_desc.BlendState.RenderTarget[0].RenderTargetWriteMask = 0xF;
         pso_desc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
-        let pso: ID3D12PipelineState = unsafe { d.device.CreateGraphicsPipelineState(&pso_desc) }.unwrap();
+        let pso: ID3D12PipelineState =
+            unsafe { d.device.CreateGraphicsPipelineState(&pso_desc) }.unwrap();
 
-        let heap = mirror(&d.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1_000_000, true).unwrap();
+        let heap = mirror(
+            &d.device,
+            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+            1_000_000,
+            true,
+        )
+        .unwrap();
         let rtv_heap = mirror(&d.device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, false).unwrap();
         let rt_desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
@@ -5675,7 +6053,10 @@ mod tests {
             DepthOrArraySize: 1,
             MipLevels: 1,
             Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
             ..Default::default()
         };
@@ -5706,7 +6087,10 @@ mod tests {
                 Height: 1,
                 DepthOrArraySize: 1,
                 MipLevels: 1,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
                 Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
                 ..Default::default()
             };
@@ -5745,11 +6129,14 @@ mod tests {
             },
         };
         unsafe {
-            d.device.CreateShaderResourceView(&b5, Some(&srv_d), heap.cpu(5));
+            d.device
+                .CreateShaderResourceView(&b5, Some(&srv_d), heap.cpu(5));
             d.device
                 .CreateShaderResourceView(&b11, Some(&srv_d), heap.cpu(11));
         }
-        let log = d.make_bindless_log(log_slot, heap.cpu(log_slot), false).unwrap();
+        let log = d
+            .make_bindless_log(log_slot, heap.cpu(log_slot), false)
+            .unwrap();
         let vp = D3D12_VIEWPORT {
             Width: 8.0,
             Height: 8.0,
@@ -5780,7 +6167,8 @@ mod tests {
             d.list.SetDescriptorHeaps(&[Some(heap.heap.clone())]);
             d.list.SetGraphicsRootSignature(&root_sig);
             d.list.SetPipelineState(&pso);
-            d.list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            d.list
+                .IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             d.list.RSSetViewports(&[vp]);
             d.list.RSSetScissorRects(&[sc]);
             let rtv_h = rtv_heap.cpu(0);
@@ -5802,12 +6190,17 @@ mod tests {
                 .CopyBufferRegion(&log.readback_buf, 0, &log.gpu_buf, 0, log.bytes);
         }
         d.flush().unwrap();
-        let log_slice = unsafe { core::slice::from_raw_parts(log.readback_ptr, log.bytes as usize) };
+        let log_slice =
+            unsafe { core::slice::from_raw_parts(log.readback_ptr, log.bytes as usize) };
         assert_eq!(
             crate::dxil::decode_bindless_log(log_slice, log_slot),
             vec![(5, false), (11, false)]
         );
-        assert!(d.messages().is_empty(), "D3D12 debug errors: {:?}", d.messages());
+        assert!(
+            d.messages().is_empty(),
+            "D3D12 debug errors: {:?}",
+            d.messages()
+        );
     }
 
     /// Verifies that `ExecuteIndirect` whose argument buffer had no captured contents (and was not written earlier in
@@ -5835,7 +6228,11 @@ mod tests {
             "expected missing indirect-arg warning, got {:?}",
             d.warnings
         );
-        assert!(d.messages().is_empty(), "D3D12 debug errors: {:?}", d.messages());
+        assert!(
+            d.messages().is_empty(),
+            "D3D12 debug errors: {:?}",
+            d.messages()
+        );
     }
 
     /// Verifies that WARP+GBV skips large directly-indexed shaders (like P1LEVEL draw 16068's 193 KiB PS `43b649be`)
@@ -5866,11 +6263,16 @@ mod tests {
         assert!(
             d.warnings
                 .iter()
-                .any(|w| w.contains("43b649bed15f98568c4f613872d6ac4f") && w.contains("d3d10warp.dll")),
+                .any(|w| w.contains("43b649bed15f98568c4f613872d6ac4f")
+                    && w.contains("d3d10warp.dll")),
             "expected WARP+GBV guard warning, got {:?}",
             d.warnings
         );
-        assert!(d.messages().is_empty(), "D3D12 debug errors: {:?}", d.messages());
+        assert!(
+            d.messages().is_empty(),
+            "D3D12 debug errors: {:?}",
+            d.messages()
+        );
     }
 
     /// Verifies that a `seed` rule applied before an instrumented bindless dispatch populates a gate buffer so a
@@ -5920,9 +6322,13 @@ mod tests {
         unsafe { D3D12SerializeVersionedRootSignature(&root_desc, &mut sig_blob, None) }.unwrap();
         let sig_blob = sig_blob.unwrap();
         let sig_bytes = unsafe {
-            core::slice::from_raw_parts(sig_blob.GetBufferPointer().cast::<u8>(), sig_blob.GetBufferSize())
+            core::slice::from_raw_parts(
+                sig_blob.GetBufferPointer().cast::<u8>(),
+                sig_blob.GetBufferSize(),
+            )
         };
-        let root_sig: ID3D12RootSignature = unsafe { d.device.CreateRootSignature(0, sig_bytes) }.unwrap();
+        let root_sig: ID3D12RootSignature =
+            unsafe { d.device.CreateRootSignature(0, sig_bytes) }.unwrap();
         let pso_desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
             pRootSignature: ManuallyDrop::new(Some(root_sig.clone())),
             CS: D3D12_SHADER_BYTECODE {
@@ -5931,7 +6337,8 @@ mod tests {
             },
             ..Default::default()
         };
-        let pso: ID3D12PipelineState = unsafe { d.device.CreateComputePipelineState(&pso_desc) }.unwrap();
+        let pso: ID3D12PipelineState =
+            unsafe { d.device.CreateComputePipelineState(&pso_desc) }.unwrap();
 
         let mk_buf = |d: &mut D3d12, id: i64| {
             let desc = D3D12_RESOURCE_DESC {
@@ -5940,7 +6347,10 @@ mod tests {
                 Height: 1,
                 DepthOrArraySize: 1,
                 MipLevels: 1,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
                 Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
                 Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                 ..Default::default()
@@ -5994,10 +6404,16 @@ mod tests {
         unsafe {
             d.device
                 .CreateShaderResourceView(&d.resource(2).unwrap(), Some(&srv_d), heap.cpu(5));
-            d.device
-                .CreateUnorderedAccessView(&d.resource(3).unwrap(), None, Some(&uav_d), heap.cpu(9));
+            d.device.CreateUnorderedAccessView(
+                &d.resource(3).unwrap(),
+                None,
+                Some(&uav_d),
+                heap.cpu(9),
+            );
         }
-        let log = d.make_bindless_log(log_slot, heap.cpu(log_slot), false).unwrap();
+        let log = d
+            .make_bindless_log(log_slot, heap.cpu(log_slot), false)
+            .unwrap();
 
         let run_once = |d: &mut D3d12| -> Vec<(u32, bool)> {
             unsafe {
@@ -6048,7 +6464,8 @@ mod tests {
                 }]);
             }
             d.flush().unwrap();
-            let slice = unsafe { core::slice::from_raw_parts(log.readback_ptr, log.bytes as usize) };
+            let slice =
+                unsafe { core::slice::from_raw_parts(log.readback_ptr, log.bytes as usize) };
             crate::dxil::decode_bindless_log(slice, log_slot)
         };
 
@@ -6067,11 +6484,16 @@ mod tests {
             &|_, _| Err(String::new()),
         )
         .unwrap();
-        d.apply_state_rules(None, 100, None, &[rule], false).unwrap();
+        d.apply_state_rules(None, 100, None, &[rule], false)
+            .unwrap();
         let _ = std::fs::remove_file(&seed_path);
 
         assert_eq!(run_once(&mut d), vec![(5, false), (9, true)]);
-        assert!(d.messages().is_empty(), "D3D12 debug errors: {:?}", d.messages());
+        assert!(
+            d.messages().is_empty(),
+            "D3D12 debug errors: {:?}",
+            d.messages()
+        );
     }
 
     /// End-to-end WARP proof of `rawBufferLoad` 4 KiB-page address tracing: instruments an SM 6.6 compute shader
@@ -6127,9 +6549,13 @@ mod tests {
         unsafe { D3D12SerializeVersionedRootSignature(&root_desc, &mut sig_blob, None) }.unwrap();
         let sig_blob = sig_blob.unwrap();
         let sig_bytes = unsafe {
-            core::slice::from_raw_parts(sig_blob.GetBufferPointer().cast::<u8>(), sig_blob.GetBufferSize())
+            core::slice::from_raw_parts(
+                sig_blob.GetBufferPointer().cast::<u8>(),
+                sig_blob.GetBufferSize(),
+            )
         };
-        let root_sig: ID3D12RootSignature = unsafe { d.device.CreateRootSignature(0, sig_bytes) }.unwrap();
+        let root_sig: ID3D12RootSignature =
+            unsafe { d.device.CreateRootSignature(0, sig_bytes) }.unwrap();
         let pso_desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
             pRootSignature: ManuallyDrop::new(Some(root_sig.clone())),
             CS: D3D12_SHADER_BYTECODE {
@@ -6138,7 +6564,8 @@ mod tests {
             },
             ..Default::default()
         };
-        let pso: ID3D12PipelineState = unsafe { d.device.CreateComputePipelineState(&pso_desc) }.unwrap();
+        let pso: ID3D12PipelineState =
+            unsafe { d.device.CreateComputePipelineState(&pso_desc) }.unwrap();
 
         let mk_buf = |d: &mut D3d12, id: i64, width: u64| {
             let desc = D3D12_RESOURCE_DESC {
@@ -6147,7 +6574,10 @@ mod tests {
                 Height: 1,
                 DepthOrArraySize: 1,
                 MipLevels: 1,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
                 Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
                 Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                 ..Default::default()
@@ -6168,8 +6598,14 @@ mod tests {
                     )
                     .unwrap();
             }
-            d.adopt(id, r.unwrap(), Heap::Default, 0, layout::buffer(width as u32))
-                .unwrap();
+            d.adopt(
+                id,
+                r.unwrap(),
+                Heap::Default,
+                0,
+                layout::buffer(width as u32),
+            )
+            .unwrap();
         };
         mk_buf(&mut d, 1, 0x4000);
         mk_buf(&mut d, 2, 0x40000);
@@ -6186,10 +6622,16 @@ mod tests {
             },
         };
         unsafe {
-            d.device
-                .CreateUnorderedAccessView(&d.resource(2).unwrap(), None, Some(&uav_d), heap.cpu(4));
+            d.device.CreateUnorderedAccessView(
+                &d.resource(2).unwrap(),
+                None,
+                Some(&uav_d),
+                heap.cpu(4),
+            );
         }
-        let log = d.make_bindless_log(log_slot, heap.cpu(log_slot), true).unwrap();
+        let log = d
+            .make_bindless_log(log_slot, heap.cpu(log_slot), true)
+            .unwrap();
         unsafe {
             d.list
                 .CopyBufferRegion(&log.gpu_buf, 0, &log.zero_buf, 0, log.bytes);
@@ -6239,7 +6681,10 @@ mod tests {
         }
         d.flush().unwrap();
         let slice = unsafe { core::slice::from_raw_parts(log.readback_ptr, log.bytes as usize) };
-        assert_eq!(crate::dxil::decode_bindless_log(slice, log_slot), vec![(4, true)]);
+        assert_eq!(
+            crate::dxil::decode_bindless_log(slice, log_slot),
+            vec![(4, true)]
+        );
         assert_eq!(
             crate::dxil::decode_raw_load_log(slice, raw_base),
             vec![
@@ -6247,15 +6692,22 @@ mod tests {
                 (crate::dxil::RawLoadSource::RootUav(0), 0x1000, 0x2000),
             ]
         );
-        assert!(d.messages().is_empty(), "D3D12 debug errors: {:?}", d.messages());
+        assert!(
+            d.messages().is_empty(),
+            "D3D12 debug errors: {:?}",
+            d.messages()
+        );
     }
 
     #[test]
     fn range_snapshots_populate_sparse_reserved_buffer_and_draw_override_on_warp() {
         use super::super::Backend as _;
-        use occam_d3d_capture::d3d12::{Command, Frame, Object, RangeSnapshot, Recording, Submission};
+        use occam_d3d_capture::d3d12::{
+            Command, Frame, Object, RangeSnapshot, Recording, Submission,
+        };
         use serde_json::json;
-        let dir = std::env::temp_dir().join(format!("occam_replay_range_snap_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("occam_replay_range_snap_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let blobs = occam_d3d_capture::blobs::Blobs::new(dir.join("blobs"));
@@ -6264,8 +6716,12 @@ mod tests {
         // 256 MiB reserved buffer with 4096 mapped tiles; only one 4 KiB range at 0x12561000 is captured.
         let buf_width: u64 = 256 << 20;
         let off: u64 = 0x0256_1000;
-        let start_data: Vec<u8> = (0..0x1000usize).map(|i| ((i * 7 + 3) & 0xFF) as u8).collect();
-        let draw_data: Vec<u8> = (0..0x1000usize).map(|i| ((i * 13 + 9) & 0xFF) as u8).collect();
+        let start_data: Vec<u8> = (0..0x1000usize)
+            .map(|i| ((i * 7 + 3) & 0xFF) as u8)
+            .collect();
+        let draw_data: Vec<u8> = (0..0x1000usize)
+            .map(|i| ((i * 13 + 9) & 0xFF) as u8)
+            .collect();
         let ks = occam_d3d_capture::hash::key(&start_data);
         let kd = occam_d3d_capture::hash::key(&draw_data);
         blobs.put(&ks, &start_data).unwrap();
@@ -6327,7 +6783,10 @@ mod tests {
                             Height: 1,
                             DepthOrArraySize: 1,
                             MipLevels: 1,
-                            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                            SampleDesc: DXGI_SAMPLE_DESC {
+                                Count: 1,
+                                Quality: 0,
+                            },
                             Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
                             Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                             ..Default::default()
@@ -6394,7 +6853,9 @@ mod tests {
 
         let opened = crate::open::open(&db_path.to_string_lossy(), None).unwrap();
         let pieced_key: String = opened
-            .row("SELECT content FROM resources WHERE id = 27", [], |r| r.get(0))
+            .row("SELECT content FROM resources WHERE id = 27", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         let mut plan = super::super::Plan {
             events: vec![draw_event as i64],

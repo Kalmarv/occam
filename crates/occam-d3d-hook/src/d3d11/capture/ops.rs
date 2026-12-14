@@ -136,12 +136,18 @@ pub unsafe fn map(
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .as_ref()
-                    .and_then(|m| m.get(&(context, id, sub)).filter(|v| v.len() == size).cloned())
+                    .and_then(|m| {
+                        m.get(&(context, id, sub))
+                            .filter(|v| v.len() == size)
+                            .cloned()
+                    })
             })
             .flatten();
         match mirror {
             Some(v) => data = v,
-            None => unsafe { core::ptr::copy_nonoverlapping(m.pData.cast::<u8>(), data.as_mut_ptr(), size) },
+            None => unsafe {
+                core::ptr::copy_nonoverlapping(m.pData.cast::<u8>(), data.as_mut_ptr(), size)
+            },
         }
         Some(data.clone())
     };
@@ -170,7 +176,12 @@ pub unsafe fn map(
 ///
 /// # Safety
 /// The arguments are the call's.
-pub unsafe fn unmap(c: &ID3D11DeviceContext4, resource: *mut c_void, sub: u32, real: impl FnOnce()) {
+pub unsafe fn unmap(
+    c: &ID3D11DeviceContext4,
+    resource: *mut c_void,
+    sub: u32,
+    real: impl FnOnce(),
+) {
     if OUTSTANDING.load(Ordering::Relaxed) == 0 {
         return real();
     }
@@ -185,7 +196,11 @@ pub unsafe fn unmap(c: &ID3D11DeviceContext4, resource: *mut c_void, sub: u32, r
     // wrote nothing); any other map gets back only the words the game wrote, and the rest stays as it was.
     match &shadow.reference {
         None => unsafe {
-            core::ptr::copy_nonoverlapping(shadow.data.as_ptr(), shadow.real.cast::<u8>(), shadow.data.len())
+            core::ptr::copy_nonoverlapping(
+                shadow.data.as_ptr(),
+                shadow.real.cast::<u8>(),
+                shadow.data.len(),
+            )
         },
         Some(reference) => {
             for (a, b) in maps::changed(&shadow.data, Some(reference)) {
@@ -423,7 +438,8 @@ pub unsafe fn update(
     } else {
         Some(unsafe { &*region })
     };
-    let bytes = unsafe { registry::updated(&d, sub, region_ref, data, row_pitch, depth_pitch, true) };
+    let bytes =
+        unsafe { registry::updated(&d, sub, region_ref, data, row_pitch, depth_pitch, true) };
     let mut e = new_event(
         "update",
         call,
@@ -454,7 +470,9 @@ pub fn clear_rtv(
     rtv: *mut c_void,
     color: *const f32,
 ) {
-    let Some((v, r)) = view_target(rtv) else { return };
+    let Some((v, r)) = view_target(rtv) else {
+        return;
+    };
     let color: [f32; 4] = if color.is_null() {
         [0.0; 4]
     } else {
@@ -485,7 +503,9 @@ pub fn clear_dsv(
     depth: f32,
     stencil: u8,
 ) {
-    let Some((v, r)) = view_target(dsv) else { return };
+    let Some((v, r)) = view_target(dsv) else {
+        return;
+    };
     op(
         Ctx {
             c,
@@ -510,7 +530,9 @@ pub fn clear_uav(
     uav: *mut c_void,
     values: Value,
 ) {
-    let Some((v, r)) = view_target(uav) else { return };
+    let Some((v, r)) = view_target(uav) else {
+        return;
+    };
     op(
         Ctx {
             c,
@@ -536,7 +558,9 @@ pub fn clear_view(
     rects: *const windows::Win32::Foundation::RECT,
     count: u32,
 ) {
-    let Some((v, r)) = view_target(target) else { return };
+    let Some((v, r)) = view_target(target) else {
+        return;
+    };
     let color: [f32; 4] = if color.is_null() {
         [0.0; 4]
     } else {
@@ -602,7 +626,9 @@ pub fn generate_mips(
     }: Ctx,
     srv: *mut c_void,
 ) {
-    let Some((v, r)) = view_target(srv) else { return };
+    let Some((v, r)) = view_target(srv) else {
+        return;
+    };
     op(
         Ctx {
             c,

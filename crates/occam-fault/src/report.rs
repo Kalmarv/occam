@@ -1,12 +1,10 @@
 //! Agent-first `fault_report.json` schema, atomic writer, SPIR-V dumper,
 //! and optional compact SQLite snapshot export/import.
 
-use crate::address::{
-    AddressLookup, LiveMemorySample, MemoryTypeBreakdown, RecentUnbind,
-};
+use crate::address::{AddressLookup, LiveMemorySample, MemoryTypeBreakdown, RecentUnbind};
 use crate::aftermath::AftermathReportSection;
 use anyhow::{Context, Result};
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,

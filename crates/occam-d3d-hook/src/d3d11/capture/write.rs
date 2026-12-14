@@ -120,10 +120,16 @@ pub(super) fn finish(immediate: &ID3D11DeviceContext4) {
     // Constant-buffer copies (waits for the GPU to finish the frame).
     let mut chunks: Vec<Vec<u8>> = Vec::new();
     for (i, buffer) in staging.iter().enumerate() {
-        let len = if i + 1 == staging.len() { used_bytes } else { CHUNK } as usize;
+        let len = if i + 1 == staging.len() {
+            used_bytes
+        } else {
+            CHUNK
+        } as usize;
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         if unsafe { immediate.Map(buffer, 0, D3D11_MAP_READ, 0, Some(&mut mapped)) }.is_ok() {
-            chunks.push(unsafe { core::slice::from_raw_parts(mapped.pData as *const u8, len) }.to_vec());
+            chunks.push(
+                unsafe { core::slice::from_raw_parts(mapped.pData as *const u8, len) }.to_vec(),
+            );
             unsafe { immediate.Unmap(buffer, 0) };
         } else {
             chunks.push(Vec::new());
@@ -272,7 +278,9 @@ pub(super) fn finish(immediate: &ID3D11DeviceContext4) {
                 }
             }
         }
-        let Some(d) = e.draw.as_deref_mut() else { continue };
+        let Some(d) = e.draw.as_deref_mut() else {
+            continue;
+        };
         for rule in &d.overrides {
             *gaps
                 .entry((
@@ -314,7 +322,12 @@ pub(super) fn finish(immediate: &ID3D11DeviceContext4) {
             .bindings
             .iter()
             .filter(|b| b.kind == "rtv" || b.kind == "dsv")
-            .map(|b| (if b.kind == "dsv" { 99 } else { b.slot }, b.view.unwrap_or(0)))
+            .map(|b| {
+                (
+                    if b.kind == "dsv" { 99 } else { b.slot },
+                    b.view.unwrap_or(0),
+                )
+            })
             .collect();
         target_set.sort();
         let graphics = e.kind == "draw";
@@ -346,7 +359,9 @@ pub(super) fn finish(immediate: &ID3D11DeviceContext4) {
         }
         let after = seq + u64::from(d.after_events);
         for t in &mut d.after {
-            if t.copy_id().is_some_and(|id| last_target.get(&id) != Some(&index)) {
+            if t.copy_id()
+                .is_some_and(|id| last_target.get(&id) != Some(&index))
+            {
                 targets_repeated += 1;
                 continue;
             }
@@ -485,7 +500,10 @@ pub(super) fn finish(immediate: &ID3D11DeviceContext4) {
             }
             None => {}
         }
-        for (sub, hash) in occam_d3d_capture::layout::subresources(&subs).iter().zip(sub_hashes) {
+        for (sub, hash) in occam_d3d_capture::layout::subresources(&subs)
+            .iter()
+            .zip(sub_hashes)
+        {
             if row.used || hash.is_some() {
                 capture.subresources.push(db::Subresource {
                     resource: id,
@@ -702,7 +720,8 @@ pub(super) fn finish(immediate: &ID3D11DeviceContext4) {
             environment::Api::D3d11,
             true,
         ));
-        if let Some((from, sidecar)) = crate::sidecar::captured(&crate::settings::settings().blobs) {
+        if let Some((from, sidecar)) = crate::sidecar::captured(&crate::settings::settings().blobs)
+        {
             capture.meta("sidecar", from);
             capture.sidecar = Some(sidecar);
         }

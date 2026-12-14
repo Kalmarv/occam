@@ -139,7 +139,11 @@ pub fn addresses(bytes: &[u8], layout: &Layout, records: usize, mut f: impl FnMu
 /// The shader tables the DispatchRays argument of each of the first `records` records of `bytes` names (see
 /// [`super::tables::Table::of_desc`]), where the signature's records hold one; records past the end of `bytes` name
 /// none.
-pub fn shader_tables(bytes: &[u8], layout: &Layout, records: usize) -> Vec<Vec<super::tables::Table>> {
+pub fn shader_tables(
+    bytes: &[u8],
+    layout: &Layout,
+    records: usize,
+) -> Vec<Vec<super::tables::Table>> {
     // The ray generation record's range starts the argument.
     let Some(start) = layout
         .addresses
@@ -231,8 +235,7 @@ mod tests {
         assert_eq!(root_parameters(&incrementing), vec![0, 4]);
         // A DispatchRays argument (104 bytes) names its four tables, after a root constant's 4 bytes.
         assert_eq!((DISPATCH_RAYS, SHADER_TABLES), (104, [0, 16, 40, 64]));
-        let rays =
-            json!({"stride": 108, "arguments": [{"type": 5, "root_parameter": 1, "count": 1}, {"type": 9}]});
+        let rays = json!({"stride": 108, "arguments": [{"type": 5, "root_parameter": 1, "count": 1}, {"type": 9}]});
         assert_eq!(
             layout(&rays).unwrap(),
             Layout {
@@ -241,7 +244,8 @@ mod tests {
             }
         );
         assert!(
-            layout(&json!({"stride": 104, "arguments": [{"type": 5, "count": 1}, {"type": 9}]})).is_err()
+            layout(&json!({"stride": 104, "arguments": [{"type": 5, "count": 1}, {"type": 9}]}))
+                .is_err()
         );
         // Each record's argument gives its tables: here one record's ray generation record and hit group table.
         let mut record = vec![0u8; 108 * 2];
@@ -296,7 +300,9 @@ mod tests {
         );
         // The third record's second address would run past the bytes.
         seen.clear();
-        addresses(&bytes, &layout, 3, |a, _| seen.push((a, Kind::VertexBuffer)));
+        addresses(&bytes, &layout, 3, |a, _| {
+            seen.push((a, Kind::VertexBuffer))
+        });
         assert_eq!(seen.len(), 4);
     }
 

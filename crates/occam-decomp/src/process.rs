@@ -72,9 +72,10 @@ fn context_defaults(pspec: &str) -> Vec<(String, u32)> {
             })
         };
         if let (Some(n), Some(v)) = (attr("name"), attr("val"))
-            && let Ok(v) = v.parse::<u32>() {
-                out.push((n, v));
-            }
+            && let Ok(v) = v.parse::<u32>()
+        {
+            out.push((n, v));
+        }
     }
     out
 }
@@ -763,7 +764,9 @@ impl Decompiler {
                 let wide = ty.contains("wchar") || ty == "short" || ty == "ushort";
                 let s = if wide {
                     let units: Vec<u16> = buf
-                        .as_chunks::<2>().0.iter()
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|c| u16::from_le_bytes([c[0], c[1]]))
                         .take_while(|&u| u != 0)
                         .collect();

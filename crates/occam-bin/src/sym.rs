@@ -76,10 +76,11 @@ impl SymbolIndex {
 
         // 2. Load PDB public + module procedure symbols if a PDB exists.
         if let Some(ref p) = pdb_path
-            && p.is_file() {
-                load_pdb_symbols(p, &mut by_rva)
-                    .with_context(|| format!("failed to parse PDB {}", p.display()))?;
-            }
+            && p.is_file()
+        {
+            load_pdb_symbols(p, &mut by_rva)
+                .with_context(|| format!("failed to parse PDB {}", p.display()))?;
+        }
 
         let entries: Vec<SymbolEntry> = by_rva.into_values().collect();
         Ok(Self { pdb_path, entries })
@@ -171,7 +172,11 @@ impl SymbolIndex {
     }
 
     /// Batch-resolve a slice of RVAs with a single PDB open for `file:line` lookups.
-    pub fn resolve_rvas_batch(&self, rvas: &[u32], with_lines: bool) -> Vec<(u32, Option<ResolvedSymbol>)> {
+    pub fn resolve_rvas_batch(
+        &self,
+        rvas: &[u32],
+        with_lines: bool,
+    ) -> Vec<(u32, Option<ResolvedSymbol>)> {
         let line_map = if with_lines {
             self.pdb_path
                 .as_deref()
@@ -252,19 +257,20 @@ fn load_pdb_symbols(pdb_path: &Path, by_rva: &mut BTreeMap<u32, SymbolEntry>) ->
         let mut msyms = info.symbols()?;
         while let Some(sym) = msyms.next()? {
             if let Ok(SymbolData::Procedure(data)) = sym.parse()
-                && let Some(Rva(rva)) = data.offset.to_rva(&address_map) {
-                    let raw = data.name.to_string().into_owned();
-                    by_rva.insert(
+                && let Some(Rva(rva)) = data.offset.to_rva(&address_map)
+            {
+                let raw = data.name.to_string().into_owned();
+                by_rva.insert(
+                    rva,
+                    SymbolEntry {
                         rva,
-                        SymbolEntry {
-                            rva,
-                            len: Some(data.len),
-                            name: demangle_name(&raw),
-                            raw_name: raw,
-                            source: SymbolSource::PdbProcedure,
-                        },
-                    );
-                }
+                        len: Some(data.len),
+                        name: demangle_name(&raw),
+                        raw_name: raw,
+                        source: SymbolSource::PdbProcedure,
+                    },
+                );
+            }
         }
     }
 
@@ -291,7 +297,11 @@ fn lookup_pdb_lines_batch(pdb_path: &Path, rvas: &[u32]) -> Result<BTreeMap<u32,
     // Pre-convert target RVAs into internal section offsets for fast filtering.
     let targets: Vec<(u32, PdbInternalSectionOffset)> = rvas
         .iter()
-        .filter_map(|&rva| Rva(rva).to_internal_offset(&address_map).map(|iso| (rva, iso)))
+        .filter_map(|&rva| {
+            Rva(rva)
+                .to_internal_offset(&address_map)
+                .map(|iso| (rva, iso))
+        })
         .collect();
     if targets.is_empty() {
         return Ok(out);
@@ -316,11 +326,16 @@ fn lookup_pdb_lines_batch(pdb_path: &Path, rvas: &[u32]) -> Result<BTreeMap<u32,
                 }
                 if line_info.offset.section == target_iso.section
                     && target_iso.offset >= line_info.offset.offset
-                    && target_iso.offset < line_info.offset.offset.saturating_add(line_info.length.unwrap_or(1))
+                    && target_iso.offset
+                        < line_info
+                            .offset
+                            .offset
+                            .saturating_add(line_info.length.unwrap_or(1))
                     && let Ok(file_info) = program.get_file_info(line_info.file_index)
-                        && let Ok(name) = file_info.name.to_raw_string(&string_table) {
-                            out.insert(rva, (name.to_string().into_owned(), line_info.line_start));
-                        }
+                    && let Ok(name) = file_info.name.to_raw_string(&string_table)
+                {
+                    out.insert(rva, (name.to_string().into_owned(), line_info.line_start));
+                }
             }
         }
     }

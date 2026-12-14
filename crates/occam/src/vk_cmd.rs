@@ -275,7 +275,11 @@ fn default_layer_candidates(
         // 3. Ancestor workspace roots (target/occam and crates/occam-vk-layer)
         for anc in exe_dir.ancestors().skip(1).take(4) {
             push_unique(anc.join("target").join("occam").join(manifest_name));
-            push_unique(anc.join("crates").join("occam-vk-layer").join(manifest_name));
+            push_unique(
+                anc.join("crates")
+                    .join("occam-vk-layer")
+                    .join(manifest_name),
+            );
         }
     }
 
@@ -297,7 +301,11 @@ fn default_layer_candidates(
         let base = PathBuf::from(val);
         push_unique(base.join(manifest_name));
         push_unique(base.join("target").join("occam").join(manifest_name));
-        push_unique(base.join("crates").join("occam-vk-layer").join(manifest_name));
+        push_unique(
+            base.join("crates")
+                .join("occam-vk-layer")
+                .join(manifest_name),
+        );
         if let Some(parent) = base.parent() {
             push_unique(parent.join("occam-vk-layer").join(manifest_name));
             push_unique(parent.join("target").join("occam").join(manifest_name));
@@ -309,7 +317,11 @@ fn default_layer_candidates(
 
     // 5. CWD-relative fallbacks
     push_unique(cwd.join("target").join("occam").join(manifest_name));
-    push_unique(cwd.join("crates").join("occam-vk-layer").join(manifest_name));
+    push_unique(
+        cwd.join("crates")
+            .join("occam-vk-layer")
+            .join(manifest_name),
+    );
     candidates
 }
 
@@ -373,10 +385,18 @@ fn resolve_layer_directory_with_context(
 pub fn resolve_layer_directory(layer: Option<&Path>) -> Result<(PathBuf, String)> {
     let exe = env::current_exe().ok();
     let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    resolve_layer_directory_with_context(layer, exe.as_deref(), &cwd, &LayerSearchEnv::from_process())
+    resolve_layer_directory_with_context(
+        layer,
+        exe.as_deref(),
+        &cwd,
+        &LayerSearchEnv::from_process(),
+    )
 }
 
-pub(crate) fn layer_env(directory: &Path, layer_name: &str) -> Result<(std::ffi::OsString, std::ffi::OsString)> {
+pub(crate) fn layer_env(
+    directory: &Path,
+    layer_name: &str,
+) -> Result<(std::ffi::OsString, std::ffi::OsString)> {
     let mut paths = vec![directory.to_owned()];
     if let Some(existing) = env::var_os("VK_LAYER_PATH") {
         paths.extend(env::split_paths(&existing));
@@ -655,9 +675,24 @@ pub fn run(cmd: VkCommand, out: &mut impl Write) -> Result<()> {
         }
         VkCommand::Submit { db, id } => {
             let store = Store::read(db)?;
-            query(&store, "SELECT * FROM native_submissions WHERE submit_id=? ORDER BY batch", [id], out)?;
-            query(&store, "SELECT * FROM queue_dependencies WHERE submit_id=? ORDER BY batch", [id], out)?;
-            query(&store, "SELECT * FROM executed_commands WHERE submit_id=? ORDER BY batch,path", [id], out)?;
+            query(
+                &store,
+                "SELECT * FROM native_submissions WHERE submit_id=? ORDER BY batch",
+                [id],
+                out,
+            )?;
+            query(
+                &store,
+                "SELECT * FROM queue_dependencies WHERE submit_id=? ORDER BY batch",
+                [id],
+                out,
+            )?;
+            query(
+                &store,
+                "SELECT * FROM executed_commands WHERE submit_id=? ORDER BY batch,path",
+                [id],
+                out,
+            )?;
         }
         VkCommand::Draw {
             db,
@@ -674,9 +709,24 @@ pub fn run(cmd: VkCommand, out: &mut impl Write) -> Result<()> {
                     |r| r.get(0),
                 )
                 .context("draw execution not found; list submit_id,batch,path in native_draws")?;
-            query(&store, "SELECT * FROM native_draws WHERE submit_id=? AND batch=? AND path=?", rusqlite::params![submit, batch, path], out)?;
-            query(&store, "SELECT * FROM native_shader_binds WHERE submit_id=?1 AND batch=?2 AND substr(path,1,length(path)-8)=substr(?3,1,length(?3)-8) AND record_sequence<?4 AND bind_point=0 ORDER BY path,stage", rusqlite::params![submit, batch, path, seq], out)?;
-            query(&store, "SELECT record_id,path,kind,payload FROM executed_commands WHERE submit_id=?1 AND batch=?2 AND substr(path,1,length(path)-8)=substr(?3,1,length(?3)-8) AND record_sequence<?4 AND kind='vkCmdPushConstants' ORDER BY path", rusqlite::params![submit, batch, path, seq], out)?;
+            query(
+                &store,
+                "SELECT * FROM native_draws WHERE submit_id=? AND batch=? AND path=?",
+                rusqlite::params![submit, batch, path],
+                out,
+            )?;
+            query(
+                &store,
+                "SELECT * FROM native_shader_binds WHERE submit_id=?1 AND batch=?2 AND substr(path,1,length(path)-8)=substr(?3,1,length(?3)-8) AND record_sequence<?4 AND bind_point=0 ORDER BY path,stage",
+                rusqlite::params![submit, batch, path, seq],
+                out,
+            )?;
+            query(
+                &store,
+                "SELECT record_id,path,kind,payload FROM executed_commands WHERE submit_id=?1 AND batch=?2 AND substr(path,1,length(path)-8)=substr(?3,1,length(?3)-8) AND record_sequence<?4 AND kind='vkCmdPushConstants' ORDER BY path",
+                rusqlite::params![submit, batch, path, seq],
+                out,
+            )?;
         }
         VkCommand::AddressAt {
             db,
@@ -704,7 +754,10 @@ pub fn run(cmd: VkCommand, out: &mut impl Write) -> Result<()> {
                     out,
                 )?;
             }
-            ensure!(count > 0, "address outside all live observed buffers at journal sequence {sequence}");
+            ensure!(
+                count > 0,
+                "address outside all live observed buffers at journal sequence {sequence}"
+            );
         }
         VkCommand::Address {
             db,
@@ -712,7 +765,9 @@ pub fn run(cmd: VkCommand, out: &mut impl Write) -> Result<()> {
             address,
         } => {
             let store = Store::read(db)?;
-            let mut buffers = store.db.prepare("SELECT id,address,size FROM buffers WHERE dispatch=?")?;
+            let mut buffers = store
+                .db
+                .prepare("SELECT id,address,size FROM buffers WHERE dispatch=?")?;
             let mut rows = buffers.query([dispatch])?;
             let mut matches = 0;
             while let Some(row) = rows.next()? {
@@ -730,7 +785,10 @@ pub fn run(cmd: VkCommand, out: &mut impl Write) -> Result<()> {
                     out,
                 )?;
             }
-            ensure!(matches > 0, "address outside every observed buffer at dispatch {dispatch}");
+            ensure!(
+                matches > 0,
+                "address outside every observed buffer at dispatch {dispatch}"
+            );
         }
         VkCommand::VerifyDescriptors { db, id } => {
             occam_vk_descriptors::verify(&db, id)?;
@@ -745,9 +803,16 @@ pub fn run(cmd: VkCommand, out: &mut impl Write) -> Result<()> {
             let outputs = occam_vk_replay::replay(&db, dispatch)?;
             fs::create_dir(&dir)?;
             for (i, output) in outputs.iter().enumerate() {
-                let path = dir.join(format!("{i}-{:016x}-{:x}.bin", output.buffer, output.offset));
+                let path = dir.join(format!(
+                    "{i}-{:016x}-{:x}.bin",
+                    output.buffer, output.offset
+                ));
                 fs::write(&path, &output.bytes)?;
-                writeln!(out, "{}", json!({"buffer": output.buffer, "offset": output.offset, "bytes": output.bytes.len(), "path": path}))?;
+                writeln!(
+                    out,
+                    "{}",
+                    json!({"buffer": output.buffer, "offset": output.offset, "bytes": output.bytes.len(), "path": path})
+                )?;
             }
         }
         VkCommand::Replay {
@@ -775,7 +840,9 @@ pub fn run(cmd: VkCommand, out: &mut impl Write) -> Result<()> {
                 occam_vk_frame::verify(&db, id)?;
                 ("frame", id)
             } else {
-                let id = selection.blit_frame.context("select a verification target")?;
+                let id = selection
+                    .blit_frame
+                    .context("select a verification target")?;
                 occam_vk_present::verify(&db, id)?;
                 ("blit frame", id)
             };
@@ -867,7 +934,10 @@ pub fn run(cmd: VkCommand, out: &mut impl Write) -> Result<()> {
                 .env("OCCAM_FRAME_DUMP_MODE", parsed_mode.as_str())
                 .env("OCCAM_FRAME_DUMP_MAX_CAPTURES", max_captures.to_string())
                 .env("OCCAM_FRAME_DUMP_DEPTH", if no_depth { "0" } else { "1" })
-                .env("OCCAM_FRAME_DUMP_AUTO_EXIT", if auto_exit { "1" } else { "0" })
+                .env(
+                    "OCCAM_FRAME_DUMP_AUTO_EXIT",
+                    if auto_exit { "1" } else { "0" },
+                )
                 .env(
                     "OCCAM_FRAME_DUMP_HIDE_UNIFIED_LAYOUTS",
                     if allow_unified_layouts { "0" } else { "1" },
@@ -1053,6 +1123,9 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(err.contains("VkLayer_occam.json"), "unexpected err: {err}");
-        assert!(err.contains("Searched:"), "expected searched paths in err: {err}");
+        assert!(
+            err.contains("Searched:"),
+            "expected searched paths in err: {err}"
+        );
     }
 }

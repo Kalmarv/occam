@@ -1,7 +1,7 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 //! Offline compute replay. No original process or external replay tool is used.
-use anyhow::{bail, ensure, Context, Result};
-use ash::{vk, Entry};
+use anyhow::{Context, Result, bail, ensure};
+use ash::{Entry, vk};
 use occam_vk_store::{Buffer, Dispatch, Store};
 use std::{
     collections::{HashMap, HashSet},
@@ -76,7 +76,13 @@ pub fn compare(capture: &Dispatch, outputs: &[ReplayOutput]) -> Result<()> {
             "output checkpoint length mismatch"
         );
         if let Some(j) = output.bytes.iter().zip(expected).position(|(x, y)| x != y) {
-            bail!("output mismatch access {index}, buffer {}, byte {:#x}: expected {:02x}, got {:02x}",a.buffer,a.offset+j as u64,expected[j],output.bytes[j]);
+            bail!(
+                "output mismatch access {index}, buffer {}, byte {:#x}: expected {:02x}, got {:02x}",
+                a.buffer,
+                a.offset + j as u64,
+                expected[j],
+                output.bytes[j]
+            );
         }
     }
     Ok(())
@@ -186,7 +192,10 @@ fn validate_impl(d: &Dispatch, expected: bool) -> Result<()> {
         d.accesses.iter().any(|a| a.write),
         "no writable output checkpoint"
     );
-    ensure!(d.push.len().is_multiple_of(4), "push constants are not word aligned");
+    ensure!(
+        d.push.len().is_multiple_of(4),
+        "push constants are not word aligned"
+    );
     ensure!(!d.entry.is_empty(), "empty shader entry");
     CString::new(d.entry.as_str())?;
     ensure!(
@@ -736,9 +745,11 @@ unsafe fn replay_gpu(c: &Dispatch) -> Result<Vec<ReplayOutput>> {
     let ranges = if push.is_empty() {
         vec![]
     } else {
-        vec![vk::PushConstantRange::default()
-            .stage_flags(vk::ShaderStageFlags::COMPUTE)
-            .size(push.len() as u32)]
+        vec![
+            vk::PushConstantRange::default()
+                .stage_flags(vk::ShaderStageFlags::COMPUTE)
+                .size(push.len() as u32),
+        ]
     };
     gpu.layout = device.create_pipeline_layout(
         &vk::PipelineLayoutCreateInfo::default().push_constant_ranges(&ranges),
@@ -885,7 +896,13 @@ unsafe fn replay_gpu(c: &Dispatch) -> Result<Vec<ReplayOutput>> {
             let actual =
                 std::slice::from_raw_parts(mapped.add(total as usize + cursor), a.size as usize);
             if let Some(j) = actual.iter().zip(expected).position(|(x, y)| x != y) {
-                bail!("input mismatch access {index}, buffer {}, byte {:#x}: expected {:02x}, got {:02x}",a.buffer,a.offset+j as u64,expected[j],actual[j]);
+                bail!(
+                    "input mismatch access {index}, buffer {}, byte {:#x}: expected {:02x}, got {:02x}",
+                    a.buffer,
+                    a.offset + j as u64,
+                    expected[j],
+                    actual[j]
+                );
             }
         }
         let bytes =

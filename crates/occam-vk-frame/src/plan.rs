@@ -1,7 +1,7 @@
 //! Resolve the captured submission stream before allocating any replay resources.
-use anyhow::{bail, ensure, Context, Result};
-use serde_json::Value;
+use anyhow::{Context, Result, bail, ensure};
 use occam_vk_store::Store;
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Debug)]
@@ -258,7 +258,8 @@ fn resolve(events: &BTreeMap<u64, Event>, reference: &Value, submit: u64) -> Res
         begin.data["result"].as_i64() == Some(0),
         "unsuccessful begin"
     );
-    for (expected, (&sequence, _)) in (begin.sequence..).zip(events.range(begin.sequence..=submit)) {
+    for (expected, (&sequence, _)) in (begin.sequence..).zip(events.range(begin.sequence..=submit))
+    {
         ensure!(
             sequence == expected,
             "missing journal event between recorded generation and execution"

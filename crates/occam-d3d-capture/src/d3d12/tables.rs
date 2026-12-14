@@ -46,7 +46,11 @@ impl Table {
             bytes: u64_at(8),
             stride: u64_at(8),
         }];
-        for (which, at) in [(Which::Miss, 16), (Which::HitGroups, 40), (Which::Callable, 64)] {
+        for (which, at) in [
+            (Which::Miss, 16),
+            (Which::HitGroups, 40),
+            (Which::Callable, 64),
+        ] {
             out.push(Table {
                 which,
                 address: u64_at(at),
@@ -154,7 +158,10 @@ pub fn walk(
     let mut start = 0usize;
     for table in tables {
         let Some(table_bytes) = bytes.get(start..start + table.bytes as usize) else {
-            count(format!("{:?} table: its bytes were not all copied", table.which));
+            count(format!(
+                "{:?} table: its bytes were not all copied",
+                table.which
+            ));
             break;
         };
         let base = start;
@@ -260,14 +267,19 @@ pub fn read(
 
 /// The heap slot GPU descriptor handle `handle` is in, among the shader-visible heaps `heaps` describes (by id:
 /// their `gpu_start`, `count` and `stride`).
-pub fn slot<'a>(heaps: impl IntoIterator<Item = (u64, &'a Value)>, handle: u64) -> Option<(u64, u32)> {
+pub fn slot<'a>(
+    heaps: impl IntoIterator<Item = (u64, &'a Value)>,
+    handle: u64,
+) -> Option<(u64, u32)> {
     heaps.into_iter().find_map(|(id, d)| {
         let (start, count, stride) = (
             d["gpu_start"].as_u64()?,
             d["count"].as_u64()?,
             d["stride"].as_u64()?,
         );
-        let offset = handle.checked_sub(start).filter(|_| start != 0 && stride != 0)?;
+        let offset = handle
+            .checked_sub(start)
+            .filter(|_| start != 0 && stride != 0)?;
         (offset < count * stride && offset % stride == 0).then(|| (id, (offset / stride) as u32))
     })
 }
@@ -278,8 +290,14 @@ pub fn ranges(ranges: &Value, base: u32, count: u32) -> Vec<(u32, u32, &'static 
     let mut append = 0u64;
     let mut out = Vec::new();
     for range in ranges.as_array().into_iter().flatten() {
-        let offset = range["OffsetInDescriptorsFromTableStart"].as_u64().unwrap_or(0);
-        let offset = if offset == u32::MAX as u64 { append } else { offset };
+        let offset = range["OffsetInDescriptorsFromTableStart"]
+            .as_u64()
+            .unwrap_or(0);
+        let offset = if offset == u32::MAX as u64 {
+            append
+        } else {
+            offset
+        };
         let n = range["NumDescriptors"].as_u64().unwrap_or(0);
         let start = u64::from(base).saturating_add(offset);
         let end = if n == u32::MAX as u64 {
@@ -391,7 +409,8 @@ mod tests {
         assert_eq!(
             named.unplaced,
             BTreeMap::from([(
-                "a record's shader identifier is none the application asked the state object for".to_string(),
+                "a record's shader identifier is none the application asked the state object for"
+                    .to_string(),
                 1
             )])
         );
@@ -426,7 +445,10 @@ mod tests {
         let unplaced = walk(&One(so), 1, &[table], &bytes, &mut decode, &mut |r| {
             visited.push((r.at, r.placed.map(|p| p.export.to_string())))
         });
-        assert_eq!(visited, [(0, Some("miss".to_string())), (64, None), (96, None)]);
+        assert_eq!(
+            visited,
+            [(0, Some("miss".to_string())), (64, None), (96, None)]
+        );
         assert_eq!(unplaced.values().sum::<u64>(), 2);
     }
 

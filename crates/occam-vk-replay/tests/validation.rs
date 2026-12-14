@@ -82,10 +82,12 @@ fn adjacent_bindings_cover_access() {
 fn rejects_holes_and_capture_gaps() {
     let mut c = capture();
     c.buffers[0].binds.pop();
-    assert!(occam_vk_replay::validate(&c)
-        .unwrap_err()
-        .to_string()
-        .contains("unbound"));
+    assert!(
+        occam_vk_replay::validate(&c)
+            .unwrap_err()
+            .to_string()
+            .contains("unbound")
+    );
     let mut c = capture();
     c.gaps.push("unknown descriptor".into());
     assert!(occam_vk_replay::validate(&c).is_err());
@@ -104,10 +106,12 @@ fn rejects_bad_relocations() {
     assert!(occam_vk_replay::validate(&c).is_err());
     let mut c = capture();
     c.push.extend_from_slice(&0x10008u64.to_le_bytes());
-    assert!(occam_vk_replay::validate(&c)
-        .unwrap_err()
-        .to_string()
-        .contains("unrecorded"));
+    assert!(
+        occam_vk_replay::validate(&c)
+            .unwrap_err()
+            .to_string()
+            .contains("unrecorded")
+    );
 }
 
 #[test]
@@ -147,10 +151,12 @@ fn rejects_aliases_overflows_and_unsupported_features() {
 fn requires_writable_checkpoint() {
     let mut d = capture();
     d.accesses[0].write = false;
-    assert!(occam_vk_replay::validate(&d)
-        .unwrap_err()
-        .to_string()
-        .contains("writable output"));
+    assert!(
+        occam_vk_replay::validate(&d)
+            .unwrap_err()
+            .to_string()
+            .contains("writable output")
+    );
 }
 
 #[test]

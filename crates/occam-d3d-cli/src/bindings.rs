@@ -69,7 +69,15 @@ pub fn bindings(c: &Capture, f: &Filter, json: bool) -> Result<(), String> {
     // D3D12 captures from before the queue's record have no list locations.
     let d3d12 = c.meta("api").as_deref() == Some("d3d12") && c.has_table("d12_event_locations");
     // n, event, pass, list, call, args, input layout
-    type Head = (i64, i64, Option<i64>, Option<i64>, String, String, Option<i64>);
+    type Head = (
+        i64,
+        i64,
+        Option<i64>,
+        Option<i64>,
+        String,
+        String,
+        Option<i64>,
+    );
     let draws: Vec<Head> = c.rows(
         &format!(
             "SELECT d.n, d.event, d.pass, {}, d.call, coalesce(d.args, ''), d.layout FROM draws d \
@@ -192,7 +200,10 @@ pub fn bindings(c: &Capture, f: &Filter, json: bool) -> Result<(), String> {
             };
             shown += 1;
             if json {
-                out!("{}", serde_json::to_string(&line).map_err(|e| e.to_string())?);
+                out!(
+                    "{}",
+                    serde_json::to_string(&line).map_err(|e| e.to_string())?
+                );
             } else {
                 let o = |v: Option<i64>| v.map_or("-".to_string(), |v| v.to_string());
                 let t = |v: &Option<String>| v.clone().unwrap_or_else(|| "-".into());

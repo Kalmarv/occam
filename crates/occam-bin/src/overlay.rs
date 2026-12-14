@@ -190,7 +190,13 @@ impl BinDb {
 
     pub fn struct_get(&self, name: &str) -> Result<Option<UserStruct>> {
         // name, size, comment, provenance, updated_at
-        type Head = (String, Option<u32>, Option<String>, Option<String>, Option<String>);
+        type Head = (
+            String,
+            Option<u32>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        );
         let head: Option<Head> = self
             .conn
             .prepare_cached("SELECT name, size, comment, provenance, updated_at FROM user_structs WHERE name=?1")?

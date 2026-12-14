@@ -46,13 +46,14 @@ extern "system" fn resolve(slot: &'static Slot) -> usize {
                 crate::hello();
                 log!("{}: {note}", slot.name.to_string_lossy());
             }
-            let address = unsafe { export::<usize>((slot.dll)(), slot.name) }.unwrap_or_else(|| {
-                log!(
-                    "{}: not in the system DLL, so it fails (E_NOTIMPL)",
-                    slot.name.to_string_lossy()
-                );
-                not_implemented as *const () as usize
-            });
+            let address =
+                unsafe { export::<usize>((slot.dll)(), slot.name) }.unwrap_or_else(|| {
+                    log!(
+                        "{}: not in the system DLL, so it fails (E_NOTIMPL)",
+                        slot.name.to_string_lossy()
+                    );
+                    not_implemented as *const () as usize
+                });
             slot.address.store(address, Ordering::Release);
             address
         }

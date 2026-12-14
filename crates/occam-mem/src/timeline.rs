@@ -22,14 +22,17 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::System::Diagnostics::Etw::{
     CONTROLTRACE_HANDLE, CloseTrace, ControlTraceW, ENABLE_TRACE_PARAMETERS,
-    EVENT_CONTROL_CODE_CAPTURE_STATE, EVENT_CONTROL_CODE_ENABLE_PROVIDER, EVENT_HEADER_FLAG_32_BIT_HEADER,
-    EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_FILE_MODE_SEQUENTIAL, EVENT_TRACE_LOGFILEW,
-    EVENT_TRACE_PROPERTIES, EVENT_TRACE_SYSTEM_LOGGER_MODE, EnableTraceEx2, OpenTraceW,
-    PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_RAW_TIMESTAMP, PROCESSTRACE_HANDLE, ProcessTrace,
-    StartTraceW, TRACE_EVENT_INFO, TdhGetEventInformation, WNODE_FLAG_TRACED_GUID,
+    EVENT_CONTROL_CODE_CAPTURE_STATE, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+    EVENT_HEADER_FLAG_32_BIT_HEADER, EVENT_RECORD, EVENT_TRACE_CONTROL_STOP,
+    EVENT_TRACE_FILE_MODE_SEQUENTIAL, EVENT_TRACE_LOGFILEW, EVENT_TRACE_PROPERTIES,
+    EVENT_TRACE_SYSTEM_LOGGER_MODE, EnableTraceEx2, OpenTraceW, PROCESS_TRACE_MODE_EVENT_RECORD,
+    PROCESS_TRACE_MODE_RAW_TIMESTAMP, PROCESSTRACE_HANDLE, ProcessTrace, StartTraceW,
+    TRACE_EVENT_INFO, TdhGetEventInformation, WNODE_FLAG_TRACED_GUID,
 };
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
-use windows::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows::Win32::System::Threading::{
+    GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::core::{GUID, HSTRING, PWSTR};
 
 use crate::THREAD_SUSPENDS;
@@ -236,7 +239,10 @@ fn parse_seq_from_detail(detail: &str) -> Option<u64> {
 }
 
 /// Classifies WDDM `DXGK_ENGINE_TYPE` + optional `NodeMetadata.FriendlyName` into a short queue kind.
-pub(crate) fn classify_engine_kind(engine_type: Option<u32>, friendly_name: Option<&str>) -> Option<String> {
+pub(crate) fn classify_engine_kind(
+    engine_type: Option<u32>,
+    friendly_name: Option<&str>,
+) -> Option<String> {
     if let Some(name) = friendly_name.map(str::trim).filter(|s| !s.is_empty()) {
         let low = name.to_ascii_lowercase();
         if low.contains("compute") {
@@ -996,11 +1002,23 @@ impl StalledPacketInfo {
         let mut s = match self.packet_type {
             Some(pt) => format!(
                 "kind={}(type={pt}) queue={} ctx={:#x} seq={} tid={} submit_qpc={} age={:.2}s",
-                self.kind, self.queue, self.context, self.seq, self.tid, self.submit_qpc, self.age_secs
+                self.kind,
+                self.queue,
+                self.context,
+                self.seq,
+                self.tid,
+                self.submit_qpc,
+                self.age_secs
             ),
             None => format!(
                 "kind={} queue={} ctx={:#x} seq={} tid={} submit_qpc={} age={:.2}s",
-                self.kind, self.queue, self.context, self.seq, self.tid, self.submit_qpc, self.age_secs
+                self.kind,
+                self.queue,
+                self.context,
+                self.seq,
+                self.tid,
+                self.submit_qpc,
+                self.age_secs
             ),
         };
         if let Some(sync) = self.sync_obj {
@@ -1138,7 +1156,10 @@ pub fn parse_event_log_xml(xml: &str) -> Option<EventLogEntry> {
 
 /// Queries recent `nvlddmkm`, `Display`, and `Microsoft-Windows-DXGKrnl` events from the Windows
 /// `System` Event Log via native `wevtapi` (`EvtQuery` + `EvtRender`, zero admin required).
-pub fn query_recent_display_event_log(lookback_secs: f64, max_entries: usize) -> Vec<EventLogEntry> {
+pub fn query_recent_display_event_log(
+    lookback_secs: f64,
+    max_entries: usize,
+) -> Vec<EventLogEntry> {
     use windows::Win32::System::EventLog::{
         EVT_HANDLE, EvtClose, EvtNext, EvtQuery, EvtQueryChannelPath, EvtQueryReverseDirection,
         EvtRender, EvtRenderEventXml,
@@ -1357,7 +1378,9 @@ impl CachedSchema {
             let fsize = match in_type {
                 TDH_INTYPE_INT8 | TDH_INTYPE_UINT8 => 1,
                 TDH_INTYPE_INT16 | TDH_INTYPE_UINT16 => 2,
-                TDH_INTYPE_INT32 | TDH_INTYPE_UINT32 | TDH_INTYPE_BOOLEAN | TDH_INTYPE_HEXINT32 => 4,
+                TDH_INTYPE_INT32 | TDH_INTYPE_UINT32 | TDH_INTYPE_BOOLEAN | TDH_INTYPE_HEXINT32 => {
+                    4
+                }
                 TDH_INTYPE_INT64 | TDH_INTYPE_UINT64 | TDH_INTYPE_HEXINT64 => 8,
                 TDH_INTYPE_POINTER | TDH_INTYPE_SIZET => ptr_size,
                 _ => {
@@ -1509,7 +1532,8 @@ pub fn extract_inline_stack(rec: &EVENT_RECORD) -> Vec<u64> {
     if rec.ExtendedDataCount == 0 || rec.ExtendedData.is_null() {
         return Vec::new();
     }
-    let items = unsafe { std::slice::from_raw_parts(rec.ExtendedData, rec.ExtendedDataCount as usize) };
+    let items =
+        unsafe { std::slice::from_raw_parts(rec.ExtendedData, rec.ExtendedDataCount as usize) };
     for item in items {
         if item.DataPtr == 0 || item.DataSize <= 8 {
             continue;
@@ -1925,11 +1949,13 @@ impl TimelineBuilder {
     #[inline]
     fn bump_pid(&mut self, pid: u32) -> &mut PidActivitySummary {
         let name = self.pid_names.get(&pid).cloned();
-        self.pid_stats.entry(pid).or_insert_with(|| PidActivitySummary {
-            pid,
-            process_name: name,
-            ..Default::default()
-        })
+        self.pid_stats
+            .entry(pid)
+            .or_insert_with(|| PidActivitySummary {
+                pid,
+                process_name: name,
+                ..Default::default()
+            })
     }
 
     #[inline]
@@ -1983,9 +2009,11 @@ impl TimelineBuilder {
     }
 
     fn resolve_context_meta(&self, ctx: u64) -> Option<&ContextMeta> {
-        self.context_meta
-            .get(&ctx)
-            .or_else(|| self.hwqueue_ctx.get(&ctx).and_then(|p| self.context_meta.get(p)))
+        self.context_meta.get(&ctx).or_else(|| {
+            self.hwqueue_ctx
+                .get(&ctx)
+                .and_then(|p| self.context_meta.get(p))
+        })
     }
 
     fn resolve_engine_kind(&self, ctx: u64) -> (Option<u32>, Option<u32>, Option<String>) {
@@ -2257,24 +2285,30 @@ impl TimelineBuilder {
         self.in_flight_wait_pkts
             .iter()
             .min_by_key(|&(_, &(start, _, _, _, _))| start)
-            .map(|(&(ctx, seq), &(start, _, tid, sync, val))| StalledPacketInfo {
-                kind: "wait_pkt".into(),
-                packet_type: None,
-                context: ctx,
-                queue: self.queue_label(ctx),
-                seq,
-                tid,
-                submit_qpc: start,
-                age_secs: (now_qpc - start).max(0) as f64 / freq,
-                sync_obj: (sync != 0).then_some(sync),
-                fence_val: Some(val),
-            })
+            .map(
+                |(&(ctx, seq), &(start, _, tid, sync, val))| StalledPacketInfo {
+                    kind: "wait_pkt".into(),
+                    packet_type: None,
+                    context: ctx,
+                    queue: self.queue_label(ctx),
+                    seq,
+                    tid,
+                    submit_qpc: start,
+                    age_secs: (now_qpc - start).max(0) as f64 / freq,
+                    sync_obj: (sync != 0).then_some(sync),
+                    fence_val: Some(val),
+                },
+            )
     }
 
     /// Prunes stale in-flight entries on `ctx` with sequence strictly earlier than `completed_seq`
     /// (FIFO hardware queues cannot leave an older sequence permanently in-flight once newer packets complete).
     #[inline]
-    fn prune_older_in_flight_seq<V>(map: &mut HashMap<(u64, u64), V>, ctx: u64, completed_seq: u64) {
+    fn prune_older_in_flight_seq<V>(
+        map: &mut HashMap<(u64, u64), V>,
+        ctx: u64,
+        completed_seq: u64,
+    ) {
         if completed_seq == 0 || map.is_empty() {
             return;
         }
@@ -2354,7 +2388,13 @@ impl TimelineBuilder {
         }
     }
 
-    fn emit_resolved_wait(&mut self, w: PendingFenceWait, sig_val: u64, end_qpc: i64, waker_tid: u32) {
+    fn emit_resolved_wait(
+        &mut self,
+        w: PendingFenceWait,
+        sig_val: u64,
+        end_qpc: i64,
+        waker_tid: u32,
+    ) {
         let dur_qpc = (end_qpc - w.wait_qpc).max(0);
         if dur_qpc > (self.qpc_freq_hz as i64).saturating_mul(30) {
             return;
@@ -2366,8 +2406,13 @@ impl TimelineBuilder {
         };
         let waker = (waker_tid != 0).then_some(waker_tid);
         if self.ring_window_qpc.is_none() {
-            self.full_wait_spans
-                .push((w.wait_qpc, end_qpc, w.pid, w.tid, if w.is_cpu { 0 } else { 1 }));
+            self.full_wait_spans.push((
+                w.wait_qpc,
+                end_qpc,
+                w.pid,
+                w.tid,
+                if w.is_cpu { 0 } else { 1 },
+            ));
             // `count` was already incremented when the wait started (`297`/`100`/`295`/`231`);
             // record the measured duration without double-counting `n`.
             self.record_wait_acc(w.tid, kind_name, Some(dur_qpc), waker, false);
@@ -2476,7 +2521,9 @@ impl TimelineBuilder {
         let data = if rec.UserData.is_null() || rec.UserDataLength == 0 {
             &[][..]
         } else {
-            unsafe { std::slice::from_raw_parts(rec.UserData.cast::<u8>(), rec.UserDataLength as usize) }
+            unsafe {
+                std::slice::from_raw_parts(rec.UserData.cast::<u8>(), rec.UserDataLength as usize)
+            }
         };
         let hdr_pid = rec.EventHeader.ProcessId;
         let hdr_tid = rec.EventHeader.ThreadId;
@@ -2552,11 +2599,12 @@ impl TimelineBuilder {
                 let adapter = schema.get_u64(data, "pDxgAdapter").unwrap_or(0);
                 let node = schema.get_u64(data, "NodeOrdinal").unwrap_or(0) as u32;
                 let etype = schema.get_u64(data, "EngineType").unwrap_or(0) as u32;
-                let ptr_sz = if (rec.EventHeader.Flags & EVENT_HEADER_FLAG_32_BIT_HEADER as u16) != 0 {
-                    4usize
-                } else {
-                    8usize
-                };
+                let ptr_sz =
+                    if (rec.EventHeader.Flags & EVENT_HEADER_FLAG_32_BIT_HEADER as u16) != 0 {
+                        4usize
+                    } else {
+                        8usize
+                    };
                 let name_off = ptr_sz + 8;
                 let fname = if data.len() > name_off {
                     read_utf16_le_slice(&data[name_off..])
@@ -2564,9 +2612,12 @@ impl TimelineBuilder {
                     String::new()
                 };
                 if adapter != 0 {
-                    self.node_meta.insert((adapter, node), (etype, fname.clone()));
+                    self.node_meta
+                        .insert((adapter, node), (etype, fname.clone()));
                 }
-                self.node_meta_by_ordinal.entry(node).or_insert((etype, fname));
+                self.node_meta_by_ordinal
+                    .entry(node)
+                    .or_insert((etype, fname));
             }
             // ReportSegment (78): classifies Local VRAM vs NonLocal/Shared segments
             78 => {
@@ -2728,7 +2779,10 @@ impl TimelineBuilder {
                     return;
                 };
                 if id == 435 {
-                    if a.gpu_va_start == Some(start) && a.gpu_va_end == Some(end) && a.gpu_va_mappings <= 1 {
+                    if a.gpu_va_start == Some(start)
+                        && a.gpu_va_end == Some(end)
+                        && a.gpu_va_mappings <= 1
+                    {
                         a.gpu_va_start = None;
                         a.gpu_va_end = None;
                         a.gpu_va_min = None;
@@ -2808,7 +2862,10 @@ impl TimelineBuilder {
             67 => {
                 let seg_id = schema.get_u64(data, "SegmentId").unwrap_or(0) as u32;
                 let gh_raw = schema
-                    .get_any_u64(data, &["hAllocationGlobalHandle", "hGlobalAllocationHandle"])
+                    .get_any_u64(
+                        data,
+                        &["hAllocationGlobalHandle", "hGlobalAllocationHandle"],
+                    )
                     .unwrap_or(0);
                 let gh = self.alloc_to_global.get(&gh_raw).copied().unwrap_or(gh_raw);
                 if gh != 0
@@ -2903,7 +2960,8 @@ impl TimelineBuilder {
                     }
                     if parent_hq != 0 {
                         self.in_flight_hwq_pkts.retain(|&(q, _), _| q != parent_hq);
-                        self.in_flight_queue_pkts.retain(|&(c, _), _| c != parent_hq);
+                        self.in_flight_queue_pkts
+                            .retain(|&(c, _), _| c != parent_hq);
                     }
                 }
                 if hctx != 0 {
@@ -3067,8 +3125,15 @@ impl TimelineBuilder {
                     let dur_qpc = (qpc - start_qpc).max(0);
                     self.last_complete_qpc = Some(qpc);
                     if self.ring_window_qpc.is_none() {
-                        self.full_wait_spans.push((start_qpc, qpc, pid, start_tid, 1));
-                        self.record_wait_acc(start_tid, "dxg_fence_gpu_wait", Some(dur_qpc), None, true);
+                        self.full_wait_spans
+                            .push((start_qpc, qpc, pid, start_tid, 1));
+                        self.record_wait_acc(
+                            start_tid,
+                            "dxg_fence_gpu_wait",
+                            Some(dur_qpc),
+                            None,
+                            true,
+                        );
                     }
                     let qname = self.queue_label(ctx);
                     self.push_event(RawTimelineEvent {
@@ -3087,7 +3152,8 @@ impl TimelineBuilder {
                     return;
                 }
 
-                if let Some((pid, sig_tid, sync, val)) = self.in_flight_sig_pkts.remove(&(ctx, seq)) {
+                if let Some((pid, sig_tid, sync, val)) = self.in_flight_sig_pkts.remove(&(ctx, seq))
+                {
                     self.last_complete_qpc = Some(qpc);
                     self.resolve_waits_for_sync(sync, val, qpc, sig_tid);
                     if self.matches_pid(pid) {
@@ -3163,7 +3229,8 @@ impl TimelineBuilder {
                 self.last_submit_qpc = Some(qpc);
                 self.total_target_submits += 1;
                 if ctx != 0 {
-                    self.in_flight_dma_pkts.insert((ctx, seq), (qpc, pid, hdr_tid));
+                    self.in_flight_dma_pkts
+                        .insert((ctx, seq), (qpc, pid, hdr_tid));
                 }
             }
             176 => {
@@ -3171,7 +3238,9 @@ impl TimelineBuilder {
                 let seq = schema
                     .get_any_u64(data, &["SubmitSequence", "ulSubmitSequence"])
                     .unwrap_or(0);
-                if let Some((start_qpc, pid, start_tid)) = self.in_flight_dma_pkts.remove(&(ctx, seq)) {
+                if let Some((start_qpc, pid, start_tid)) =
+                    self.in_flight_dma_pkts.remove(&(ctx, seq))
+                {
                     Self::prune_older_in_flight_seq(&mut self.in_flight_dma_pkts, ctx, seq);
                     let dur_qpc = (qpc - start_qpc).max(0);
                     let dur_ms = dur_qpc as f64 * 1e3 / self.qpc_freq_hz as f64;
@@ -3224,13 +3293,15 @@ impl TimelineBuilder {
                 self.last_submit_qpc = Some(qpc);
                 self.total_target_submits += 1;
                 if hq != 0 && pf != 0 {
-                    self.in_flight_hwq_pkts.insert((hq, pf), (qpc, pid, hdr_tid));
+                    self.in_flight_hwq_pkts
+                        .insert((hq, pf), (qpc, pid, hdr_tid));
                 }
             }
             451 => {
                 let hq = schema.get_u64(data, "hHwQueue").unwrap_or(0);
                 let pf = schema.get_u64(data, "ProgressFenceValue").unwrap_or(0);
-                if let Some((start_qpc, pid, start_tid)) = self.in_flight_hwq_pkts.remove(&(hq, pf)) {
+                if let Some((start_qpc, pid, start_tid)) = self.in_flight_hwq_pkts.remove(&(hq, pf))
+                {
                     Self::prune_older_in_flight_seq(&mut self.in_flight_hwq_pkts, hq, pf);
                     let ctx = self.hwqueue_ctx.get(&hq).copied().unwrap_or(hq);
                     let dur_qpc = (qpc - start_qpc).max(0);
@@ -3337,7 +3408,8 @@ impl TimelineBuilder {
                     raw_stack: stack.clone(),
                 };
                 if is_cpu_wait && ev_handle != 0 {
-                    self.pending_cpu_waits_by_event.insert(ev_handle, pw.clone());
+                    self.pending_cpu_waits_by_event
+                        .insert(ev_handle, pw.clone());
                 }
                 if sync != 0 {
                     let entry = self.pending_waits_by_sync.entry(sync).or_default();
@@ -3562,8 +3634,15 @@ impl TimelineBuilder {
                 if let Some(mr) = self.pending_make_resident.remove(&hdr_tid) {
                     let dur_qpc = (qpc - mr.start_qpc).max(0);
                     if self.ring_window_qpc.is_none() {
-                        self.full_wait_spans.push((mr.start_qpc, qpc, mr.pid, hdr_tid, 3));
-                        self.record_wait_acc(hdr_tid, "vidmm_make_resident", Some(dur_qpc), None, false);
+                        self.full_wait_spans
+                            .push((mr.start_qpc, qpc, mr.pid, hdr_tid, 3));
+                        self.record_wait_acc(
+                            hdr_tid,
+                            "vidmm_make_resident",
+                            Some(dur_qpc),
+                            None,
+                            false,
+                        );
                     }
                     self.push_paging_op(PagingOpRecord {
                         qpc: mr.start_qpc,
@@ -3608,8 +3687,16 @@ impl TimelineBuilder {
                     return;
                 }
                 let p_alloc = schema.get_u64(data, "pVidMmAlloc").unwrap_or(0);
-                let gh = self.alloc_to_global.get(&p_alloc).copied().unwrap_or(p_alloc);
-                let (alloc_pid, alloc_size) = self.allocs.get(&gh).map(|a| (a.pid, a.size)).unwrap_or((0, 0));
+                let gh = self
+                    .alloc_to_global
+                    .get(&p_alloc)
+                    .copied()
+                    .unwrap_or(p_alloc);
+                let (alloc_pid, alloc_size) = self
+                    .allocs
+                    .get(&gh)
+                    .map(|a| (a.pid, a.size))
+                    .unwrap_or((0, 0));
                 let pid = if alloc_pid != 0 { alloc_pid } else { hdr_pid };
                 if pid != 0 {
                     let ps = self.bump_pid(pid);
@@ -3707,12 +3794,17 @@ impl TimelineBuilder {
                     return;
                 }
                 let gh = schema.get_u64(data, "hAllocationGlobalHandle").unwrap_or(0);
-                let (alloc_pid, alloc_size) = self.allocs.get(&gh).map(|a| (a.pid, a.size)).unwrap_or((0, 0));
+                let (alloc_pid, alloc_size) = self
+                    .allocs
+                    .get(&gh)
+                    .map(|a| (a.pid, a.size))
+                    .unwrap_or((0, 0));
                 let pid = if alloc_pid != 0 { alloc_pid } else { hdr_pid };
                 if !self.matches_pid(pid) && self.filter_pid.is_some() {
                     return;
                 }
-                self.pending_migrate.insert(gh, (qpc, pid, hdr_tid, alloc_size));
+                self.pending_migrate
+                    .insert(gh, (qpc, pid, hdr_tid, alloc_size));
             }
             49 => {
                 let gh = schema.get_u64(data, "hAllocationGlobalHandle").unwrap_or(0);
@@ -3836,7 +3928,11 @@ impl TimelineBuilder {
                 let gh = self.alloc_to_global.get(&gh_raw).copied().unwrap_or(gh_raw);
                 let bytes = schema.get_u64(data, "size").unwrap_or(0);
                 let ev_pid = schema.get_u64(data, "hProcessId").unwrap_or(0) as u32;
-                let (alloc_pid, alloc_size) = self.allocs.get(&gh).map(|a| (a.pid, a.size)).unwrap_or((0, 0));
+                let (alloc_pid, alloc_size) = self
+                    .allocs
+                    .get(&gh)
+                    .map(|a| (a.pid, a.size))
+                    .unwrap_or((0, 0));
                 let pid = if ev_pid != 0 {
                     ev_pid
                 } else if alloc_pid != 0 {
@@ -3868,8 +3964,16 @@ impl TimelineBuilder {
                 let op_type = schema.get_u64(data, "VidMmOpType").unwrap_or(0) as u32;
                 let hdev = schema.get_u64(data, "DxgDevice").unwrap_or(0);
                 let alloc_raw = schema.get_u64(data, "Alloc").unwrap_or(0);
-                let gh = self.alloc_to_global.get(&alloc_raw).copied().unwrap_or(alloc_raw);
-                let (alloc_pid, alloc_size) = self.allocs.get(&gh).map(|a| (a.pid, a.size)).unwrap_or((0, 0));
+                let gh = self
+                    .alloc_to_global
+                    .get(&alloc_raw)
+                    .copied()
+                    .unwrap_or(alloc_raw);
+                let (alloc_pid, alloc_size) = self
+                    .allocs
+                    .get(&gh)
+                    .map(|a| (a.pid, a.size))
+                    .unwrap_or((0, 0));
                 let pid = if alloc_pid != 0 {
                     alloc_pid
                 } else if hdev != 0 {
@@ -3973,7 +4077,8 @@ impl TimelineBuilder {
                         let seg_kind = seg_opt
                             .map(|s| self.segment_kind(alloc_adap, s))
                             .unwrap_or(SegmentKind::Unknown);
-                        let pref_local = pref_seg != 0 && self.segment_kind(alloc_adap, pref_seg).is_local();
+                        let pref_local =
+                            pref_seg != 0 && self.segment_kind(alloc_adap, pref_seg).is_local();
                         let demoted = pref_local && seg_kind.is_non_local();
                         self.push_paging_op(PagingOpRecord {
                             qpc,
@@ -4172,7 +4277,9 @@ impl TimelineBuilder {
         let data = if rec.UserData.is_null() || rec.UserDataLength == 0 {
             &[][..]
         } else {
-            unsafe { std::slice::from_raw_parts(rec.UserData.cast::<u8>(), rec.UserDataLength as usize) }
+            unsafe {
+                std::slice::from_raw_parts(rec.UserData.cast::<u8>(), rec.UserDataLength as usize)
+            }
         };
         // Classic/SystemScheduler CSwitch = opcode 36; ReadyThread = opcode 50.
         if opcode == 36 && data.len() >= 8 {
@@ -4233,8 +4340,9 @@ impl TimelineBuilder {
         let tid = rec.EventHeader.ThreadId;
         let mut stack = extract_inline_stack(rec);
         if stack.is_empty() && !rec.UserData.is_null() && rec.UserDataLength >= 8 {
-            let data =
-                unsafe { std::slice::from_raw_parts(rec.UserData.cast::<u8>(), rec.UserDataLength as usize) };
+            let data = unsafe {
+                std::slice::from_raw_parts(rec.UserData.cast::<u8>(), rec.UserDataLength as usize)
+            };
             let ip = u64::from_le_bytes(data[0..8].try_into().unwrap_or([0; 8]));
             if ip != 0 {
                 stack.push(ip);
@@ -4263,13 +4371,17 @@ impl TimelineBuilder {
         let data = if rec.UserData.is_null() || rec.UserDataLength == 0 {
             &[][..]
         } else {
-            unsafe { std::slice::from_raw_parts(rec.UserData.cast::<u8>(), rec.UserDataLength as usize) }
+            unsafe {
+                std::slice::from_raw_parts(rec.UserData.cast::<u8>(), rec.UserDataLength as usize)
+            }
         };
         if let Some(schema) = self.schema_for(rec) {
             let base = schema
                 .get_any_u64(data, &["ImageBase", "BaseAddress"])
                 .unwrap_or(0);
-            let size = schema.get_any_u64(data, &["ImageSize", "Size"]).unwrap_or(0);
+            let size = schema
+                .get_any_u64(data, &["ImageSize", "Size"])
+                .unwrap_or(0);
             if base != 0 && size != 0 {
                 let path = extract_trailing_utf16(data).unwrap_or_else(|| format!("mod_{base:#x}"));
                 self.etw_images.push((base, size, path));
@@ -4281,7 +4393,9 @@ impl TimelineBuilder {
         let data = if rec.UserData.is_null() || rec.UserDataLength < 24 {
             return;
         } else {
-            unsafe { std::slice::from_raw_parts(rec.UserData.cast::<u8>(), rec.UserDataLength as usize) }
+            unsafe {
+                std::slice::from_raw_parts(rec.UserData.cast::<u8>(), rec.UserDataLength as usize)
+            }
         };
         // Classic StackWalk_Event (x64): EventTimeStamp(8), StackProcess(4), StackThread(4), Stack[N](8 each).
         let ev_ts = i64::from_le_bytes(data[0..8].try_into().unwrap_or([0; 8]));
@@ -4302,7 +4416,10 @@ impl TimelineBuilder {
         }
         // Attach to the most recent matching event for (tid, ev_ts).
         for ev in self.raw_events.iter_mut().rev().take(64) {
-            if ev.tid == tid && (ev.qpc == ev_ts || (ev.qpc - ev_ts).abs() < 500) && ev.raw_stack.is_empty() {
+            if ev.tid == tid
+                && (ev.qpc == ev_ts || (ev.qpc - ev_ts).abs() < 500)
+                && ev.raw_stack.is_empty()
+            {
                 ev.raw_stack = frames;
                 self.stack_samples_captured += 1;
                 return;
@@ -4457,7 +4574,8 @@ impl TimelineBuilder {
             .map(|q| (q.queue_id.clone(), q.context))
             .collect();
 
-        let mut raw_list: Vec<RawTimelineEvent> = std::mem::take(&mut self.raw_events).into_iter().collect();
+        let mut raw_list: Vec<RawTimelineEvent> =
+            std::mem::take(&mut self.raw_events).into_iter().collect();
         let had_full_gpu = !gpu_spans.is_empty();
         let had_full_presents = !present_marks.is_empty();
         let had_full_waits = !wait_acc.is_empty();
@@ -4495,11 +4613,21 @@ impl TimelineBuilder {
                         if raw.wait_kind.as_deref() == Some("vidmm_make_resident")
                             && let Some(dq) = raw.duration_qpc
                         {
-                            wait_spans.push((raw.qpc, raw.qpc.saturating_add(dq), raw.pid, raw.tid, 3));
+                            wait_spans.push((
+                                raw.qpc,
+                                raw.qpc.saturating_add(dq),
+                                raw.pid,
+                                raw.tid,
+                                3,
+                            ));
                         }
                     }
-                    TimelineEventKind::VirtualProtect if is_ring => aux_marks.push((raw.qpc, raw.pid, 1)),
-                    TimelineEventKind::HardFault if is_ring => aux_marks.push((raw.qpc, raw.pid, 2)),
+                    TimelineEventKind::VirtualProtect if is_ring => {
+                        aux_marks.push((raw.qpc, raw.pid, 1))
+                    }
+                    TimelineEventKind::HardFault if is_ring => {
+                        aux_marks.push((raw.qpc, raw.pid, 2))
+                    }
                     TimelineEventKind::FenceWait => {
                         if let Some(dq) = raw.duration_qpc {
                             let is_cpu = raw.wait_kind.as_deref() == Some("dxg_fence_cpu_wait");
@@ -4514,7 +4642,13 @@ impl TimelineBuilder {
                     }
                     TimelineEventKind::CSwitchWait => {
                         if let Some(dq) = raw.duration_qpc {
-                            wait_spans.push((raw.qpc, raw.qpc.saturating_add(dq), raw.pid, raw.tid, 2));
+                            wait_spans.push((
+                                raw.qpc,
+                                raw.qpc.saturating_add(dq),
+                                raw.pid,
+                                raw.tid,
+                                2,
+                            ));
                         }
                     }
                     _ => {}
@@ -4578,7 +4712,10 @@ impl TimelineBuilder {
         let frame_pid = self.filter_pid.or_else(|| {
             pids.iter()
                 .find(|p| p.pid != 0 && p.pid != 4 && p.presents > 0)
-                .or_else(|| pids.iter().find(|p| p.pid != 0 && p.pid != 4 && p.submits > 0))
+                .or_else(|| {
+                    pids.iter()
+                        .find(|p| p.pid != 0 && p.pid != 4 && p.submits > 0)
+                })
                 .map(|p| p.pid)
                 .or_else(|| present_marks.first().map(|m| m.1))
         });
@@ -4593,7 +4730,10 @@ impl TimelineBuilder {
                     for ev in &raw_list {
                         if ev.pid == fpid
                             && ev.tid != 0
-                            && matches!(ev.kind, TimelineEventKind::GpuBusy | TimelineEventKind::GpuSubmit)
+                            && matches!(
+                                ev.kind,
+                                TimelineEventKind::GpuBusy | TimelineEventKind::GpuSubmit
+                            )
                         {
                             *counts.entry(ev.tid).or_insert(0) += 1;
                         }
@@ -4704,7 +4844,12 @@ impl TimelineBuilder {
             let stack_line = if stack.is_empty() {
                 None
             } else {
-                let joined = stack.iter().take(4).cloned().collect::<Vec<_>>().join(" <- ");
+                let joined = stack
+                    .iter()
+                    .take(4)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" <- ");
                 *stack_acc
                     .entry((raw.kind.tag().to_string(), joined.clone()))
                     .or_insert(0) += 1;
@@ -5179,7 +5324,8 @@ fn build_paging_summary(
                 if ms > s.make_resident_max_ms {
                     s.make_resident_max_ms = ms;
                 }
-                s.make_resident_trim_bytes = s.make_resident_trim_bytes.saturating_add(op.trim_bytes);
+                s.make_resident_trim_bytes =
+                    s.make_resident_trim_bytes.saturating_add(op.trim_bytes);
             }
             PagingOpKind::MakeResidentAlloc => {
                 s.make_resident_calls += 1;
@@ -5318,7 +5464,9 @@ fn build_paging_summary(
             let pref_kind = lookup_seg(a.adapter, a.preferred_seg_id);
             let cur_kind = lookup_seg(a.adapter, cur);
             let create_stack = (!a.create_stack.is_empty())
-                .then(|| symbolizer.format_stack_oneline(&a.create_stack, ALLOC_CREATE_STACK_FRAMES))
+                .then(|| {
+                    symbolizer.format_stack_oneline(&a.create_stack, ALLOC_CREATE_STACK_FRAMES)
+                })
                 .filter(|st| !st.is_empty());
             active_demoted_details.push(DemotedAllocDetail {
                 handle: gh,
@@ -5368,7 +5516,8 @@ fn build_paging_summary(
             }
         };
     if !evict_by_handle.is_empty() {
-        let mut evicted_details: Vec<EvictedAllocDetail> = Vec::with_capacity(evict_by_handle.len());
+        let mut evicted_details: Vec<EvictedAllocDetail> =
+            Vec::with_capacity(evict_by_handle.len());
         for (gh, acc) in evict_by_handle {
             let total_op_bytes = if acc.kern_bytes > 0 {
                 acc.kern_bytes
@@ -5389,7 +5538,9 @@ fn build_paging_summary(
                 let cur_kind = a.current_seg.map(|c| lookup_seg(a.adapter, c));
                 let residency = classify_residency(a, pref_kind, cur_kind);
                 let create_stack = (!a.create_stack.is_empty())
-                    .then(|| symbolizer.format_stack_oneline(&a.create_stack, ALLOC_CREATE_STACK_FRAMES))
+                    .then(|| {
+                        symbolizer.format_stack_oneline(&a.create_stack, ALLOC_CREATE_STACK_FRAMES)
+                    })
                     .filter(|st| !st.is_empty());
                 evicted_details.push(EvictedAllocDetail {
                     handle: gh,
@@ -5491,7 +5642,9 @@ fn build_paging_summary(
         hist.total_allocs += 1;
         hist.total_bytes = hist.total_bytes.saturating_add(a.size);
         match residency {
-            "resident_local" => hist.resident_local_bytes = hist.resident_local_bytes.saturating_add(a.size),
+            "resident_local" => {
+                hist.resident_local_bytes = hist.resident_local_bytes.saturating_add(a.size)
+            }
             "demoted" => hist.demoted_bytes = hist.demoted_bytes.saturating_add(a.size),
             "resident_nonlocal" => {
                 hist.resident_nonlocal_bytes = hist.resident_nonlocal_bytes.saturating_add(a.size)
@@ -5531,7 +5684,9 @@ fn build_paging_summary(
                 se.3 = Some(a.create_stack.clone());
             }
             let stack_s = (!a.create_stack.is_empty())
-                .then(|| symbolizer.format_stack_oneline(&a.create_stack, ALLOC_CREATE_STACK_FRAMES))
+                .then(|| {
+                    symbolizer.format_stack_oneline(&a.create_stack, ALLOC_CREATE_STACK_FRAMES)
+                })
                 .filter(|st| !st.is_empty())
                 .unwrap_or_else(|| "no_stack".into());
             let cs = hist_create_stacks
@@ -5545,7 +5700,10 @@ fn build_paging_summary(
         let mut groups: Vec<AllocGroupBucket> = group_acc
             .into_iter()
             .map(
-                |((residency, seg_label, heap_kind, priority_label), (count, total_bytes, sizes))| {
+                |(
+                    (residency, seg_label, heap_kind, priority_label),
+                    (count, total_bytes, sizes),
+                )| {
                     let mut top_sizes = group_heap_buckets(sizes);
                     top_sizes.truncate(5);
                     AllocGroupBucket {
@@ -5680,7 +5838,9 @@ fn build_paging_summary(
             let heap_kind = classify_alloc_heap_kind(pref_kind, a.flags, a.page_table);
             let prio_label = format_residency_priority(a.priority);
             let create_stack = (!a.create_stack.is_empty())
-                .then(|| symbolizer.format_stack_oneline(&a.create_stack, ALLOC_CREATE_STACK_FRAMES))
+                .then(|| {
+                    symbolizer.format_stack_oneline(&a.create_stack, ALLOC_CREATE_STACK_FRAMES)
+                })
                 .filter(|st| !st.is_empty());
             if a.created_during_trace {
                 lookup.in_trace_count += 1;
@@ -5722,13 +5882,15 @@ fn build_paging_summary(
         let mut lcs: Vec<AllocCreateStackSummary> = lookup_stacks
             .into_iter()
             .map(
-                |((heap_kind, priority_label, stack), (count, total_bytes))| AllocCreateStackSummary {
-                    size_bytes: wanted_size,
-                    heap_kind: heap_kind.into(),
-                    priority_label,
-                    count,
-                    total_bytes,
-                    stack,
+                |((heap_kind, priority_label, stack), (count, total_bytes))| {
+                    AllocCreateStackSummary {
+                        size_bytes: wanted_size,
+                        heap_kind: heap_kind.into(),
+                        priority_label,
+                        count,
+                        total_bytes,
+                        stack,
+                    }
                 },
             )
             .collect();
@@ -5806,9 +5968,9 @@ fn build_clipped_frames(
         .collect();
     a_marks.sort_unstable_by_key(|&(q, _)| q);
 
-    let has_page_in = paging_ops
-        .iter()
-        .any(|o| o.pid == fpid && matches!(o.kind, PagingOpKind::PageIn | PagingOpKind::DemotedPageIn));
+    let has_page_in = paging_ops.iter().any(|o| {
+        o.pid == fpid && matches!(o.kind, PagingOpKind::PageIn | PagingOpKind::DemotedPageIn)
+    });
     let has_kern_evict = paging_ops
         .iter()
         .any(|o| o.pid == fpid && matches!(o.kind, PagingOpKind::Evict));
@@ -5825,7 +5987,9 @@ fn build_clipped_frames(
                     | PagingOpKind::DemoteXfer
                     | PagingOpKind::PromoteXfer => true,
                     PagingOpKind::EvictCall => !has_kern_evict,
-                    PagingOpKind::MakeResidentCall | PagingOpKind::MakeResidentAlloc => !has_page_in,
+                    PagingOpKind::MakeResidentCall | PagingOpKind::MakeResidentAlloc => {
+                        !has_page_in
+                    }
                     PagingOpKind::PagingPkt => false,
                 }
         })
@@ -6040,7 +6204,12 @@ pub fn parse_timeline_etl(
     filter_pid: Option<u32>,
     symbolizer: &mut Symbolizer,
 ) -> Result<TimelineReport, String> {
-    parse_timeline_etl_with_options(etl_path, filter_pid, symbolizer, TimelineCutOptions::default())
+    parse_timeline_etl_with_options(
+        etl_path,
+        filter_pid,
+        symbolizer,
+        TimelineCutOptions::default(),
+    )
 }
 
 /// Parses an existing `.etl` trace onto the unified QPC timeline with optional `--between-presents` / `--frame` cutting.
@@ -6063,7 +6232,8 @@ pub fn parse_timeline_etl_with_options(
     let mut builder = Box::new(TimelineBuilder::new(filter_pid, qpc_frequency()));
     let mut logfile: EVENT_TRACE_LOGFILEW = unsafe { std::mem::zeroed() };
     logfile.LogFileName = PWSTR(wide_path.as_mut_ptr());
-    logfile.Anonymous1.ProcessTraceMode = PROCESS_TRACE_MODE_EVENT_RECORD | PROCESS_TRACE_MODE_RAW_TIMESTAMP;
+    logfile.Anonymous1.ProcessTraceMode =
+        PROCESS_TRACE_MODE_EVENT_RECORD | PROCESS_TRACE_MODE_RAW_TIMESTAMP;
     logfile.Anonymous2.EventRecordCallback = Some(timeline_event_cb);
     logfile.Context = (&mut *builder as *mut TimelineBuilder).cast::<c_void>();
 
@@ -6098,7 +6268,13 @@ pub fn parse_timeline_etl_with_options(
             rc.0
         ));
     }
-    Ok(builder.finish_with_options(etl_path.display().to_string(), symbolizer, Vec::new(), None, cut))
+    Ok(builder.finish_with_options(
+        etl_path.display().to_string(),
+        symbolizer,
+        Vec::new(),
+        None,
+        cut,
+    ))
 }
 
 /// Live timeline capture options.
@@ -6136,7 +6312,11 @@ pub fn capture_live_timeline_with_stop(
 
     let is_temp = opts.etl_out.is_none();
     let etl_path = opts.etl_out.unwrap_or_else(|| {
-        std::env::temp_dir().join(format!("occam_timeline_{}_{}.etl", opts.pid, std::process::id()))
+        std::env::temp_dir().join(format!(
+            "occam_timeline_{}_{}.etl",
+            opts.pid,
+            std::process::id()
+        ))
     });
     let _ = std::fs::remove_file(&etl_path);
     if let Some(parent) = etl_path.parent()
@@ -6146,7 +6326,11 @@ pub fn capture_live_timeline_with_stop(
             .map_err(|e| format!("create ETL directory {}: {e}", parent.display()))?;
     }
 
-    let name = format!("occam_tl_{}_{}", std::process::id(), qpc_now() & 0xFFFF_FFFF);
+    let name = format!(
+        "occam_tl_{}_{}",
+        std::process::id(),
+        qpc_now() & 0xFFFF_FFFF
+    );
     let mut warnings = Vec::new();
     let (handle, _sys_logger) = start_timeline_session(
         &name,
@@ -6180,7 +6364,9 @@ pub fn capture_live_timeline_with_stop(
             break;
         }
         let remain = if opts.duration_secs > 0.0 {
-            total_dur.saturating_sub(elapsed).min(Duration::from_millis(50))
+            total_dur
+                .saturating_sub(elapsed)
+                .min(Duration::from_millis(50))
         } else {
             Duration::from_millis(50)
         };
@@ -6207,7 +6393,8 @@ pub fn capture_live_timeline_with_stop(
     std::thread::sleep(Duration::from_millis(100));
     stop_session_handle(handle, &name);
 
-    let mut rep = parse_timeline_etl_with_options(&etl_path, Some(opts.pid), &mut symbolizer, opts.cut)?;
+    let mut rep =
+        parse_timeline_etl_with_options(&etl_path, Some(opts.pid), &mut symbolizer, opts.cut)?;
     if let Some((exit_ms, exit_code)) = exited_info {
         rep.target_exited_at_ms = Some(exit_ms);
         rep.target_exit_code = exit_code;
@@ -6267,7 +6454,11 @@ pub(crate) fn build_session_properties(
         (*p).LogFileMode = log_file_mode;
         (*p).FlushTimer = 1;
         (*p).LoggerNameOffset = logger_off as u32;
-        (*p).LogFileNameOffset = if etl_path.is_some() { file_off as u32 } else { 0 };
+        (*p).LogFileNameOffset = if etl_path.is_some() {
+            file_off as u32
+        } else {
+            0
+        };
         std::ptr::copy_nonoverlapping(
             name_utf16.as_ptr().cast::<u8>(),
             buf.as_mut_ptr().add(logger_off),
@@ -6470,7 +6661,10 @@ pub fn format_timeline_text(rep: &TimelineReport, opts: &TimelineFormatOptions) 
     use std::fmt::Write;
     let mut out = String::new();
 
-    let pid_s = rep.pid.map(|p| p.to_string()).unwrap_or_else(|| "all".into());
+    let pid_s = rep
+        .pid
+        .map(|p| p.to_string())
+        .unwrap_or_else(|| "all".into());
     let fpid_s = rep
         .frame_pid
         .map(|p| p.to_string())
@@ -6559,7 +6753,11 @@ pub fn format_timeline_text(rep: &TimelineReport, opts: &TimelineFormatOptions) 
                 .unwrap_or_else(|| "alive".into())
         );
     } else if let Some(code) = rep.target_exit_code {
-        let _ = writeln!(out, "TARGET_EXIT pid={} exit_code={code:#x} ({code})", rep.pid.unwrap_or(0));
+        let _ = writeln!(
+            out,
+            "TARGET_EXIT pid={} exit_code={code:#x} ({code})",
+            rep.pid.unwrap_or(0)
+        );
     }
     if let Some(ref fm) = rep.final_memory {
         let mib = |b: u64| b as f64 / (1024.0 * 1024.0);
@@ -6638,7 +6836,10 @@ pub fn format_timeline_text(rep: &TimelineReport, opts: &TimelineFormatOptions) 
     }
 
     if !rep.queues.is_empty() {
-        let _ = writeln!(out, "\n== GPU Hardware Queues (union busy / signals / waits) ==");
+        let _ = writeln!(
+            out,
+            "\n== GPU Hardware Queues (union busy / signals / waits) =="
+        );
         for q in rep.queues.iter().take(opts.top) {
             let pname = q
                 .process_name
@@ -6789,7 +6990,10 @@ pub fn format_timeline_text(rep: &TimelineReport, opts: &TimelineFormatOptions) 
                 fmt_buckets(&pg.evicted_or_demoted_heap_sizes),
             );
             for a in &pg.active_demoted_allocs {
-                let cpu_va = a.cpu_va.map(|v| format!("{v:#x}")).unwrap_or_else(|| "-".into());
+                let cpu_va = a
+                    .cpu_va
+                    .map(|v| format!("{v:#x}"))
+                    .unwrap_or_else(|| "-".into());
                 let gpu_va = match (a.gpu_va_start, a.gpu_va_end) {
                     (Some(s), Some(e)) if a.gpu_va_mappings > 1 => {
                         format!("{s:#x}..{e:#x}(+{}maps)", a.gpu_va_mappings - 1)
@@ -6856,7 +7060,9 @@ pub fn format_timeline_text(rep: &TimelineReport, opts: &TimelineFormatOptions) 
                         _ => None,
                     };
                     match (span_note, e.gpu_va_mappings > 1) {
-                        (Some(sp), true) => format!("{s:#x}..{end:#x}({sp},+{}maps)", e.gpu_va_mappings - 1),
+                        (Some(sp), true) => {
+                            format!("{s:#x}..{end:#x}({sp},+{}maps)", e.gpu_va_mappings - 1)
+                        }
                         (Some(sp), false) => format!("{s:#x}..{end:#x}({sp})"),
                         (None, true) => format!("{s:#x}..{end:#x}(+{}maps)", e.gpu_va_mappings - 1),
                         (None, false) => format!("{s:#x}..{end:#x}"),
@@ -6900,7 +7106,10 @@ pub fn format_timeline_text(rep: &TimelineReport, opts: &TimelineFormatOptions) 
             );
         }
         if let Some(ref lk) = pg.alloc_lookup {
-            let pid_s = lk.pid.map(|p| p.to_string()).unwrap_or_else(|| "all".into());
+            let pid_s = lk
+                .pid
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "all".into());
             let _ = writeln!(
                 out,
                 "ALLOC_LOOKUP size={} ({}B) pid={} matches={} (in_trace={} resident_local={} demoted={} resident_nonlocal={} evicted={} uncommitted={})",
@@ -6951,7 +7160,9 @@ pub fn format_timeline_text(rep: &TimelineReport, opts: &TimelineFormatOptions) 
                                 format!("{s:#x}..{e:#x}({sp},+{}maps)", m.gpu_va_mappings - 1)
                             }
                             (Some(sp), false) => format!("{s:#x}..{e:#x}({sp})"),
-                            (None, true) => format!("{s:#x}..{e:#x}(+{}maps)", m.gpu_va_mappings - 1),
+                            (None, true) => {
+                                format!("{s:#x}..{e:#x}(+{}maps)", m.gpu_va_mappings - 1)
+                            }
                             (None, false) => format!("{s:#x}..{e:#x}"),
                         }
                     }
@@ -6982,7 +7193,10 @@ pub fn format_timeline_text(rep: &TimelineReport, opts: &TimelineFormatOptions) 
             }
         }
         if let Some(ref hist) = pg.alloc_histogram {
-            let pid_s = hist.pid.map(|p| p.to_string()).unwrap_or_else(|| "all".into());
+            let pid_s = hist
+                .pid
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "all".into());
             let _ = writeln!(
                 out,
                 "ALLOC_HIST_SUMMARY pid={} total_allocs={} total={} (local={} demoted={} nonlocal={} evicted={} uncommitted={})",
@@ -7083,7 +7297,15 @@ pub fn format_timeline_text(rep: &TimelineReport, opts: &TimelineFormatOptions) 
                 let _ = writeln!(
                     out,
                     "WAIT tid={:<6} kind={:<22} n={:<6} measured={:<6} wall_ms={:>8.2} sum_ms={:>10.2} max_ms={:>7.2} waker={:<18} stack={}",
-                    w.tid, w.kind, w.count, w.measured_count, w.wall_ms, w.total_ms, w.max_ms, waker, stack
+                    w.tid,
+                    w.kind,
+                    w.count,
+                    w.measured_count,
+                    w.wall_ms,
+                    w.total_ms,
+                    w.max_ms,
+                    waker,
+                    stack
                 );
             }
         }
@@ -7092,7 +7314,11 @@ pub fn format_timeline_text(rep: &TimelineReport, opts: &TimelineFormatOptions) 
     if !rep.top_stacks.is_empty() {
         let _ = writeln!(out, "\n== Top Symbolized CPU Stacks ==");
         for s in rep.top_stacks.iter().take(opts.top) {
-            let _ = writeln!(out, "STACK n={:<5} kind={:<12} {}", s.count, s.kind, s.stack);
+            let _ = writeln!(
+                out,
+                "STACK n={:<5} kind={:<12} {}",
+                s.count, s.kind, s.stack
+            );
         }
     }
 
@@ -7140,7 +7366,9 @@ pub fn format_timeline_text(rep: &TimelineReport, opts: &TimelineFormatOptions) 
         .filter(|e| {
             opts.kind.is_none_or(|k| e.kind == k)
                 && opts.tid.is_none_or(|t| e.tid == t)
-                && opts.min_ms.is_none_or(|m| e.duration_ms.unwrap_or(0.0) >= m)
+                && opts
+                    .min_ms
+                    .is_none_or(|m| e.duration_ms.unwrap_or(0.0) >= m)
         })
         .collect();
     if !filtered.is_empty() && opts.limit > 0 {
@@ -7175,7 +7403,11 @@ pub fn format_timeline_text(rep: &TimelineReport, opts: &TimelineFormatOptions) 
                 .duration_ms
                 .map(|d| format!(" dur={d:.3}ms"))
                 .unwrap_or_default();
-            let q = e.queue.as_deref().map(|q| format!(" {q}")).unwrap_or_default();
+            let q = e
+                .queue
+                .as_deref()
+                .map(|q| format!(" {q}"))
+                .unwrap_or_default();
             let burst = if cnt > 1 {
                 format!(" x{cnt} (span={:.3}ms)", (end_t - e.t_ms).max(0.0))
             } else {
@@ -7186,7 +7418,12 @@ pub fn format_timeline_text(rep: &TimelineReport, opts: &TimelineFormatOptions) 
             } else {
                 format!(
                     " stack={}",
-                    e.stack.iter().take(4).cloned().collect::<Vec<_>>().join(" <- ")
+                    e.stack
+                        .iter()
+                        .take(4)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(" <- ")
                 )
             };
             let _ = writeln!(
@@ -7404,7 +7641,9 @@ mod tests {
             "clipped frame gpu_busy_ms must never exceed dur_ms"
         );
         assert!(
-            (rep.frames[0].gpu_busy_ms + rep.frames[0].gpu_idle_ms - rep.frames[0].duration_ms).abs() < 1e-6
+            (rep.frames[0].gpu_busy_ms + rep.frames[0].gpu_idle_ms - rep.frames[0].duration_ms)
+                .abs()
+                < 1e-6
         );
         assert_eq!(rep.submit_tid, Some(1001));
         assert!(rep.frames[0].submit_tid_cpu_wait_ms > 0.0);
@@ -7449,9 +7688,13 @@ mod tests {
                 wait_kind: None,
             });
         }
-        assert!(b.evicted_events > 0, "events older than 10s ring must evict");
-        let span_secs =
-            (b.raw_events.back().unwrap().qpc - b.raw_events.front().unwrap().qpc) as f64 / freq as f64;
+        assert!(
+            b.evicted_events > 0,
+            "events older than 10s ring must evict"
+        );
+        let span_secs = (b.raw_events.back().unwrap().qpc - b.raw_events.front().unwrap().qpc)
+            as f64
+            / freq as f64;
         assert!(
             span_secs <= 10.5,
             "retained ring span should be ~10s, got {span_secs:.2}s"
@@ -7463,9 +7706,12 @@ mod tests {
         let freq = 10_000_000u64;
         let mut b = TimelineBuilder::new(Some(99), freq);
         // Simulate seq=10 whose stop event was missed, plus seq=15 and seq=16 on ctx=0xabc.
-        b.in_flight_queue_pkts.insert((0xabc, 10), (100_000, 99, 1, 0));
-        b.in_flight_queue_pkts.insert((0xabc, 15), (200_000, 99, 1, 0));
-        b.in_flight_queue_pkts.insert((0xabc, 16), (300_000, 99, 1, 0));
+        b.in_flight_queue_pkts
+            .insert((0xabc, 10), (100_000, 99, 1, 0));
+        b.in_flight_queue_pkts
+            .insert((0xabc, 15), (200_000, 99, 1, 0));
+        b.in_flight_queue_pkts
+            .insert((0xabc, 16), (300_000, 99, 1, 0));
         b.in_flight_wait_pkts
             .insert((0xdef, 42), (150_000, 99, 2, 0xfeed_face, 777));
 
@@ -7497,13 +7743,19 @@ mod tests {
         let freq = 10_000_000u64;
         let mut b = TimelineBuilder::new(Some(27408), freq);
         // Mirror NR2 flight.1/flight.2: two sibling contexts submitted 108 ticks (10.8 us) apart by tid 14412.
-        b.in_flight_queue_pkts
-            .insert((0xffff_d58f_e4b3_1470, 36), (817_820_465_605, 27408, 14412, 0));
-        b.in_flight_queue_pkts
-            .insert((0xffff_d58f_d9b4_0a90, 18), (817_820_465_713, 27408, 14412, 0));
+        b.in_flight_queue_pkts.insert(
+            (0xffff_d58f_e4b3_1470, 36),
+            (817_820_465_605, 27408, 14412, 0),
+        );
+        b.in_flight_queue_pkts.insert(
+            (0xffff_d58f_d9b4_0a90, 18),
+            (817_820_465_713, 27408, 14412, 0),
+        );
         // A later packet queued behind seq=36 on the same stalled context.
-        b.in_flight_queue_pkts
-            .insert((0xffff_d58f_e4b3_1470, 37), (817_840_000_000, 27408, 14412, 0));
+        b.in_flight_queue_pkts.insert(
+            (0xffff_d58f_e4b3_1470, 37),
+            (817_840_000_000, 27408, 14412, 0),
+        );
 
         let now = 817_920_901_919;
         let (primary, siblings) = b
@@ -7530,8 +7782,10 @@ mod tests {
         // Once the stalled packet completes and is removed, a brand new stall on that ctx WILL fire again.
         b.in_flight_queue_pkts.remove(&(0xffff_d58f_e4b3_1470, 36));
         b.in_flight_queue_pkts.remove(&(0xffff_d58f_e4b3_1470, 37));
-        b.in_flight_queue_pkts
-            .insert((0xffff_d58f_e4b3_1470, 100), (now + 50_000_000, 27408, 14412, 0));
+        b.in_flight_queue_pkts.insert(
+            (0xffff_d58f_e4b3_1470, 100),
+            (now + 50_000_000, 27408, 14412, 0),
+        );
         let (next, _) = b
             .oldest_in_flight_work_packet_group(now + 200_000_000, Some(&acks))
             .expect("new stall after recovery must trigger");
@@ -7602,7 +7856,12 @@ mod tests {
         });
 
         let mut sym = Symbolizer::new(None);
-        let rep = b.snapshot_report("flight_ring(pid=27408, 10s)".into(), &mut sym, Vec::new(), None);
+        let rep = b.snapshot_report(
+            "flight_ring(pid=27408, 10s)".into(),
+            &mut sym,
+            Vec::new(),
+            None,
+        );
         assert_eq!(rep.queues.len(), 2);
         // Active queue must sort FIRST with its exact 0.15 ms window busy, not buried below stale queues!
         assert_eq!(rep.queues[0].context, 0xBBBB);
@@ -7727,12 +7986,16 @@ mod tests {
         b.full_present_marks.push((30_000_000, 77, 184));
 
         // Pre-present startup packet (should be excluded by --between-presents --frame 0).
-        b.full_gpu_spans.push((1_000_000, 5_000_000, 77, 0xC001, 10));
+        b.full_gpu_spans
+            .push((1_000_000, 5_000_000, 77, 0xC001, 10));
         // Frame 0 [10M, 20M]: 500 ms direct packet seq=42, 100 ms copy packet seq=99.
-        b.full_gpu_spans.push((11_000_000, 16_000_000, 77, 0xC001, 42));
-        b.full_gpu_spans.push((16_000_000, 17_000_000, 77, 0xC002, 99));
+        b.full_gpu_spans
+            .push((11_000_000, 16_000_000, 77, 0xC001, 42));
+        b.full_gpu_spans
+            .push((16_000_000, 17_000_000, 77, 0xC002, 99));
         // Frame 1 [20M, 30M]: 800 ms direct packet seq=55 (excluded when --frame 0 is selected).
-        b.full_gpu_spans.push((21_000_000, 29_000_000, 77, 0xC001, 55));
+        b.full_gpu_spans
+            .push((21_000_000, 29_000_000, 77, 0xC001, 55));
 
         // Paging ops: startup MakeResident before present 0 (excluded), DemoteXfer 64 MiB inside frame 0.
         b.paging_ops.push_back(PagingOpRecord {
@@ -7828,14 +8091,16 @@ mod tests {
     }
 
     #[test]
-    fn opt_in_alloc_size_lookup_reports_resident_rebar_distinction_zero_match_and_no_top_n_cutoff() {
+    fn opt_in_alloc_size_lookup_reports_resident_rebar_distinction_zero_match_and_no_top_n_cutoff()
+    {
         let mib = 1024u64 * 1024;
         let sz = 1792 * mib;
         let mut b = TimelineBuilder::new(Some(77), 10_000_000);
         b.start_qpc = Some(0);
         b.end_qpc = Some(10_000_000);
         // ReBAR GPU layout: seg 2 is LocalCpuVisibleVram (BAR), seg 3 is NonLocalHost.
-        b.segments.insert((0x20, 2), SegmentKind::LocalCpuVisibleVram);
+        b.segments
+            .insert((0x20, 2), SegmentKind::LocalCpuVisibleVram);
         b.segments.insert((0x20, 3), SegmentKind::NonLocalHost);
 
         // 1. Resident MAXIMUM-priority GPU_UPLOAD 1792 MiB heap (Flags=0x1 CpuVisible).
@@ -8044,14 +8309,16 @@ mod tests {
     }
 
     #[test]
-    fn alloc_histogram_and_handle_joined_evictions_distinguish_surface_vs_chunk_and_avoid_double_count() {
+    fn alloc_histogram_and_handle_joined_evictions_distinguish_surface_vs_chunk_and_avoid_double_count()
+     {
         let kib = 1024u64;
         let mib = 1024u64 * 1024;
         let surf_sz = 32_640 * kib; // 3840 * 2176 * 4 = 33,423,360 B
         let mut b = TimelineBuilder::new(Some(99), 10_000_000);
         b.start_qpc = Some(0);
         b.end_qpc = Some(10_000_000);
-        b.segments.insert((0x30, 2), SegmentKind::LocalCpuVisibleVram);
+        b.segments
+            .insert((0x30, 2), SegmentKind::LocalCpuVisibleVram);
         b.segments.insert((0x30, 3), SegmentKind::NonLocalHost);
 
         // One 32,640 KiB surface allocation evicted via BOTH id=321 (EvictCall) and id=74 (Evict).
@@ -8218,7 +8485,8 @@ mod tests {
         let mut b = TimelineBuilder::new(Some(55), 10_000_000);
         b.start_qpc = Some(0);
         b.end_qpc = Some(10_000_000);
-        b.segments.insert((0x40, 2), SegmentKind::LocalCpuVisibleVram);
+        b.segments
+            .insert((0x40, 2), SegmentKind::LocalCpuVisibleVram);
 
         // 12-frame user stack (10 driver/runtime frames + 2 xcl.exe frames past the old 8-frame cap).
         let mut deep_stack: Vec<u64> = (0..10u64)
@@ -8267,7 +8535,11 @@ mod tests {
         );
 
         let mut sym = Symbolizer::new(None);
-        sym.add_etw_image(0x7FF8_1000_0000, 0x100_000, r"C:\Windows\System32\nvwgf2umx.dll");
+        sym.add_etw_image(
+            0x7FF8_1000_0000,
+            0x100_000,
+            r"C:\Windows\System32\nvwgf2umx.dll",
+        );
         sym.add_etw_image(0x7FF6_2000_0000, 0x100_000, r"C:\Games\xcl.exe");
 
         let rep = b.finish_with_options(
@@ -8283,9 +8555,9 @@ mod tests {
             },
         );
         let text = format_timeline_text(&rep, &TimelineFormatOptions::default());
-        assert!(
-            text.contains("ALLOC_LOOKUP size=64KiB (65536B) pid=55 matches=3 (in_trace=3 resident_local=3")
-        );
+        assert!(text.contains(
+            "ALLOC_LOOKUP size=64KiB (65536B) pid=55 matches=3 (in_trace=3 resident_local=3"
+        ));
         assert!(text.contains(
             "ALLOC_LOOKUP_STACK size=64KiB n=3 total=192.0KiB kind=local_default(DEFAULT) prio=NORMAL(0x78000000) stack="
         ));
@@ -8311,6 +8583,10 @@ mod tests {
             parsed.data_fields,
             vec!["\\Device\\Video3", "Error occurred on GPUID: 100"]
         );
-        assert!(parsed.summary.contains("nvlddmkm id=153 (ERROR, rec=98765)"));
+        assert!(
+            parsed
+                .summary
+                .contains("nvlddmkm id=153 (ERROR, rec=98765)")
+        );
     }
 }

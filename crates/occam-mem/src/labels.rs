@@ -37,8 +37,8 @@ pub struct LabelMap {
 
 impl LabelMap {
     pub fn from_file(path: &Path) -> Result<Self, String> {
-        let text =
-            std::fs::read_to_string(path).map_err(|e| format!("reading labels {}: {e}", path.display()))?;
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("reading labels {}: {e}", path.display()))?;
         Self::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
     }
 
@@ -68,11 +68,15 @@ impl LabelMap {
             let (start, end, owner, note) = if cols.len() >= 2 && cols[0].contains("..") {
                 let (s, e) = parse_range_token(cols[0], lineno)?;
                 let owner = cols[1].to_string();
-                let note = cols.get(2).filter(|s| !s.is_empty()).map(|s| (*s).to_string());
+                let note = cols
+                    .get(2)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| (*s).to_string());
                 (s, e, owner, note)
             } else if cols.len() >= 3 {
                 let s = parse_u64(cols[0]).map_err(|e| format!("line {lineno}: start: {e}"))?;
-                let second = parse_u64(cols[1]).map_err(|e| format!("line {lineno}: end/size: {e}"))?;
+                let second =
+                    parse_u64(cols[1]).map_err(|e| format!("line {lineno}: end/size: {e}"))?;
                 let e = if second_is_size {
                     s.checked_add(second)
                         .ok_or_else(|| format!("line {lineno}: start + size overflow"))?
@@ -80,7 +84,10 @@ impl LabelMap {
                     second
                 };
                 let owner = cols[2].to_string();
-                let note = cols.get(3).filter(|s| !s.is_empty()).map(|s| (*s).to_string());
+                let note = cols
+                    .get(3)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| (*s).to_string());
                 (s, e, owner, note)
             } else if let Some((lhs, rhs)) = line.split_once("->") {
                 let (s, e) = parse_range_token(lhs, lineno)?;
@@ -188,7 +195,11 @@ impl LabelMap {
 }
 
 fn parse_range_token(tok: &str, lineno: usize) -> Result<(u64, u64), String> {
-    let trimmed = tok.trim().trim_start_matches('[').trim_end_matches(']').trim();
+    let trimmed = tok
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim();
     let (a, b) = trimmed
         .split_once("..")
         .ok_or_else(|| format!("line {lineno}: invalid range {tok:?}"))?;

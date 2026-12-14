@@ -111,7 +111,10 @@ fn copy(r: &Region, blobs: &Blobs, chunk: u64) -> Copied {
     if let Err(e) = blobs.put_pieces(&key, &pieces) {
         return Copied {
             content: None,
-            note: Some(format!("storing the list of its {} pieces: {e}", pieces.len())),
+            note: Some(format!(
+                "storing the list of its {} pieces: {e}",
+                pieces.len()
+            )),
         };
     }
     let mut note = "read as the capture was written, after the frame".to_string();
@@ -139,11 +142,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let blobs = Blobs::new(&dir);
         // Five pages reserved: 0 and 1 with data, 2 zeros, 3 not committed, 4 with data.
-        let base = unsafe { VirtualAlloc(None, 5 * PAGE as usize, MEM_RESERVE, PAGE_NOACCESS) } as *mut u8;
+        let base =
+            unsafe { VirtualAlloc(None, 5 * PAGE as usize, MEM_RESERVE, PAGE_NOACCESS) } as *mut u8;
         assert!(!base.is_null());
         for p in [0u64, 1, 2, 4] {
             let at = unsafe { base.add((p * PAGE) as usize) };
-            let got = unsafe { VirtualAlloc(Some(at.cast()), PAGE as usize, MEM_COMMIT, PAGE_READWRITE) };
+            let got =
+                unsafe { VirtualAlloc(Some(at.cast()), PAGE as usize, MEM_COMMIT, PAGE_READWRITE) };
             assert!(!got.is_null());
             if p != 2 {
                 unsafe { core::ptr::write_bytes(at, p as u8 + 1, PAGE as usize) };
@@ -157,7 +162,11 @@ mod tests {
         // A chunk of one page: the first two data pages are two pieces.
         let c = copy(&r, &blobs, PAGE);
         let key = c.content.expect("copied");
-        assert!(c.note.unwrap().contains("1 of its 5 pages could not be read"));
+        assert!(
+            c.note
+                .unwrap()
+                .contains("1 of its 5 pages could not be read")
+        );
         let pieces = blobs.pieces(&key).unwrap().unwrap();
         let shape: Vec<(bool, u64)> = pieces.iter().map(|(k, n)| (k == ZEROS, n / PAGE)).collect();
         assert_eq!(shape, [(false, 1), (false, 1), (true, 2), (false, 1)]);

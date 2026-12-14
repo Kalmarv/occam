@@ -145,12 +145,13 @@ fn run() -> Result<()> {
             &mut out,
         )?,
         Action::Fault {
-            command: Some(FaultCommand::Decode {
-                dump,
-                spirv_dir,
-                aftermath_dll,
-                json: as_json,
-            }),
+            command:
+                Some(FaultCommand::Decode {
+                    dump,
+                    spirv_dir,
+                    aftermath_dll,
+                    json: as_json,
+                }),
             ..
         } => {
             let decoded = occam_fault::aftermath::decode_crash_dump_file(
@@ -178,8 +179,7 @@ fn run() -> Result<()> {
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| e.eq_ignore_ascii_case("nv-gpudmp"));
             if is_gpudmp {
-                let decoded =
-                    occam_fault::aftermath::decode_crash_dump_file(&report, None, None)?;
+                let decoded = occam_fault::aftermath::decode_crash_dump_file(&report, None, None)?;
                 if as_json {
                     writeln!(out, "{}", serde_json::to_string_pretty(&decoded)?)?;
                 } else {
@@ -220,9 +220,7 @@ fn run() -> Result<()> {
             report: None,
             ..
         } => {
-            anyhow::bail!(
-                "expected a fault report path or `occam fault decode <dump.nv-gpudmp>`"
-            );
+            anyhow::bail!("expected a fault report path or `occam fault decode <dump.nv-gpudmp>`");
         }
         Action::Spv { command } => spv_cmd::run(command, &mut out)?,
         Action::Bin { command } => bin_cmd::run(command, &mut out)?,

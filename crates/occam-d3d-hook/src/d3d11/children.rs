@@ -32,7 +32,8 @@ const SLOT: usize = size_of::<usize>();
 const CHILD_GET_DEVICE: usize = core::mem::offset_of!(ID3D11DeviceChild_Vtbl, GetDevice) / SLOT;
 const DXGI_GET_PARENT: usize = core::mem::offset_of!(IDXGIObject_Vtbl, GetParent) / SLOT;
 const DXGI_GET_DEVICE: usize = core::mem::offset_of!(IDXGIDeviceSubObject_Vtbl, GetDevice) / SLOT;
-const LINKAGE_GET_INSTANCE: usize = core::mem::offset_of!(ID3D11ClassLinkage_Vtbl, GetClassInstance) / SLOT;
+const LINKAGE_GET_INSTANCE: usize =
+    core::mem::offset_of!(ID3D11ClassLinkage_Vtbl, GetClassInstance) / SLOT;
 const LINKAGE_CREATE_INSTANCE: usize =
     core::mem::offset_of!(ID3D11ClassLinkage_Vtbl, CreateClassInstance) / SLOT;
 
@@ -82,8 +83,9 @@ unsafe fn original(this: *mut c_void, slot: usize) -> Option<usize> {
 /// Whether `table` is one of occam's (a wrapper of its own, not a runtime object).
 fn ours(table: *const c_void) -> bool {
     static HOOK_MOD: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    let occam =
-        *HOOK_MOD.get_or_init(|| crate::system::module_of(ours as *const c_void).map_or(0, |m| m.0 as usize));
+    let occam = *HOOK_MOD.get_or_init(|| {
+        crate::system::module_of(ours as *const c_void).map_or(0, |m| m.0 as usize)
+    });
     crate::system::module_of(table).is_some_and(|m| m.0 as usize == occam)
 }
 
@@ -95,9 +97,19 @@ pub unsafe fn adopt(object: *mut c_void) {
     if object.is_null() || ours(unsafe { *(object as *const *const c_void) }) {
         return;
     }
-    unsafe { patch(object, CHILD_GET_DEVICE, child_get_device as *const () as usize) };
+    unsafe {
+        patch(
+            object,
+            CHILD_GET_DEVICE,
+            child_get_device as *const () as usize,
+        )
+    };
     // A resource's DXGI faces have tables of their own, maybe one each.
-    for iid in [IDXGIDeviceSubObject::IID, IDXGIResource::IID, IDXGISurface::IID] {
+    for iid in [
+        IDXGIDeviceSubObject::IID,
+        IDXGIResource::IID,
+        IDXGISurface::IID,
+    ] {
         let mut face = core::ptr::null_mut();
         if unsafe { crate::com::query(object, &iid, &mut face) }.is_ok() && !face.is_null() {
             unsafe {
@@ -143,7 +155,13 @@ pub unsafe fn adopt_output(output: *mut c_void) {
     if let Some(object) = unsafe { IDXGIObject::from_raw_borrowed(&output) } {
         let _ = unsafe { object.SetPrivateData(&HANDED_OUT, 1, [1u8].as_ptr().cast()) };
     }
-    unsafe { patch(output, DXGI_GET_PARENT, dxgi_get_parent as *const () as usize) };
+    unsafe {
+        patch(
+            output,
+            DXGI_GET_PARENT,
+            dxgi_get_parent as *const () as usize,
+        )
+    };
 }
 
 /// Whether `object` is an output occam handed out ([`adopt_output`]).
@@ -231,7 +249,9 @@ unsafe extern "system" fn linkage_create_instance(
         return E_FAIL;
     };
     let hr = unsafe {
-        core::mem::transmute::<usize, CreateInstance>(f)(this, name, buffer, vector, texture, sampler, out)
+        core::mem::transmute::<usize, CreateInstance>(f)(
+            this, name, buffer, vector, texture, sampler, out,
+        )
     };
     if hr.is_ok() && !out.is_null() {
         unsafe { adopt(*out) };

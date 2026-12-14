@@ -276,9 +276,10 @@ pub fn disassemble_around(db: &BinDb, site: u32, context: usize) -> Result<Disas
             at = Some(starts.len() - 1);
         }
         if let Some(i) = at
-            && starts.len() > i + context {
-                break;
-            }
+            && starts.len() > i + context
+        {
+            break;
+        }
     }
     let i = at.unwrap_or(starts.len().saturating_sub(1));
     let first = i.saturating_sub(context);
@@ -369,10 +370,10 @@ fn annotate_instruction(
             OpKind::Immediate64 | OpKind::Immediate32 => {
                 if let Some(t) = pe.ptr_to_rva(instr.immediate(op))
                     && pe.section_for_rva(t).is_some()
-                        && (!pe.is_64 || instr.op_kind(op) == OpKind::Immediate64)
-                    {
-                        notes.push(describe_target(db, t, false));
-                    }
+                    && (!pe.is_64 || instr.op_kind(op) == OpKind::Immediate64)
+                {
+                    notes.push(describe_target(db, t, false));
+                }
             }
             _ => {}
         }

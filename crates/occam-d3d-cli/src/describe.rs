@@ -45,7 +45,9 @@ pub const SHAPE_COLUMNS: &str =
 impl Shape {
     /// From a row whose first columns are [`SHAPE_COLUMNS`].
     pub fn from_row(r: &rusqlite::Row) -> rusqlite::Result<Shape> {
-        let n = |i: usize| -> rusqlite::Result<u32> { Ok(r.get::<_, Option<i64>>(i)?.unwrap_or(0) as u32) };
+        let n = |i: usize| -> rusqlite::Result<u32> {
+            Ok(r.get::<_, Option<i64>>(i)?.unwrap_or(0) as u32)
+        };
         Ok(Shape {
             id: r.get(0)?,
             kind: r.get(1)?,
@@ -171,9 +173,14 @@ pub fn stack(c: &Capture, id: i64) -> Vec<String> {
     }) else {
         return Vec::new();
     };
-    let modules: Vec<(String, u64, u64)> = c.rows("SELECT path, base, size FROM modules", [], |r| {
-        Ok((r.get(0)?, r.get::<_, i64>(1)? as u64, r.get::<_, i64>(2)? as u64))
-    });
+    let modules: Vec<(String, u64, u64)> =
+        c.rows("SELECT path, base, size FROM modules", [], |r| {
+            Ok((
+                r.get(0)?,
+                r.get::<_, i64>(1)? as u64,
+                r.get::<_, i64>(2)? as u64,
+            ))
+        });
     frames
         .as_chunks::<8>()
         .0
@@ -214,16 +221,18 @@ pub fn reflected(names: &crate::join::Names, code: &[u8]) -> Program {
     if !own && let Some(r) = names.reflection(&key) {
         let mut bindings = r.bindings;
         for d in rdef::declared(code).unwrap_or_default() {
-            let named = bindings
-                .iter()
-                .any(|b| b.class() == d.class() && b.space == d.space && b.name_at(d.slot).is_some());
+            let named = bindings.iter().any(|b| {
+                b.class() == d.class() && b.space == d.space && b.name_at(d.slot).is_some()
+            });
             if !named {
                 bindings.push(d);
             }
         }
         // Variants compiled to the same code are each named in the index: the first, and how many more.
         let name = match names.program(&key) {
-            Some(m) if m.others > 0 => format!("{} (+{} with the same bytes)", m.file.name, m.others),
+            Some(m) if m.others > 0 => {
+                format!("{} (+{} with the same bytes)", m.file.name, m.others)
+            }
             Some(m) => m.file.name,
             None => r.name,
         };
@@ -426,7 +435,10 @@ fn matrix_line(names: &[Option<String>; 4]) -> Option<String> {
     }
     let last = lanes.last()?;
     let steps = |f: fn(&(String, u32, u32)) -> u32, start: u32| {
-        lanes.iter().enumerate().all(|(i, l)| f(l) == start + i as u32)
+        lanes
+            .iter()
+            .enumerate()
+            .all(|(i, l)| f(l) == start + i as u32)
     };
     if lanes.iter().all(|l| l.2 == c0) && steps(|l| l.1, r0) {
         return Some(format!("{base} column {c0} ([{r0}..{}][{c0}])", last.1));
@@ -488,7 +500,9 @@ pub fn call_args(call: &str, args: &str) -> String {
         "DrawInstanced" => &["count", "instances", "start", "first_instance"],
         "DrawIndexedInstanced" => &["count", "instances", "start", "base", "first_instance"],
         "Dispatch" => &["x", "y", "z"],
-        "DrawInstancedIndirect" | "DrawIndexedInstancedIndirect" | "DispatchIndirect" => &["args", "offset"],
+        "DrawInstancedIndirect" | "DrawIndexedInstancedIndirect" | "DispatchIndirect" => {
+            &["args", "offset"]
+        }
         _ => &[],
     };
     let values: Vec<i64> = serde_json::from_str(args).unwrap_or_default();
@@ -521,7 +535,13 @@ mod tests {
         // 4 GiB: its width column, read as 32 bits, is 0.
         let big = shape(0, 1 << 32);
         assert_eq!(occam_d3d_capture::layout::total(&big.subs()), 1 << 32);
-        assert_eq!(occam_d3d_capture::layout::total(&big.resolved_subs()), 1 << 32);
-        assert_eq!(occam_d3d_capture::layout::total(&shape(256, 256).subs()), 256);
+        assert_eq!(
+            occam_d3d_capture::layout::total(&big.resolved_subs()),
+            1 << 32
+        );
+        assert_eq!(
+            occam_d3d_capture::layout::total(&shape(256, 256).subs()),
+            256
+        );
     }
 }

@@ -78,7 +78,9 @@ pub fn upgrade(c: &Capture, check: bool) -> Result<(), String> {
             None => out!("descriptors: d12_draw_descriptors is there already"),
         }
     } else if d3d12 {
-        out!("bindings: this capture lacks the D3D12 records to project them again (d12_draw_state)");
+        out!(
+            "bindings: this capture lacks the D3D12 records to project them again (d12_draw_state)"
+        );
     }
     // D3D11 structured buffer views' element size, from the buffer, as D3D11 captures now record it (a D3D12 view
     // carries its own, which the projection above gives).
@@ -118,7 +120,11 @@ pub fn upgrade(c: &Capture, check: bool) -> Result<(), String> {
     out!(
         "shaders: {} given their debug name{}",
         plan.names.len(),
-        if plan.name_column { " (and the column)" } else { "" }
+        if plan.name_column {
+            " (and the column)"
+        } else {
+            ""
+        }
     );
     if check {
         out!("(--check: nothing written)");
@@ -180,8 +186,8 @@ fn write(c: &Capture, plan: &Plan) -> Result<(), String> {
 /// Which of the capture's shader-stage binding rows the current projection makes (kept, given its stride where they
 /// lack one), which it does not (removed), and which it makes that the capture lacks (added).
 fn bindings(c: &Capture, plan: &mut Plan) -> Result<(), String> {
-    let mut fresh =
-        occam_d3d_capture::d3d12::reproject(&c.db).map_err(|e| format!("projecting the bindings again: {e}"))?;
+    let mut fresh = occam_d3d_capture::d3d12::reproject(&c.db)
+        .map_err(|e| format!("projecting the bindings again: {e}"))?;
     if !c.has_table("d12_draw_descriptors") {
         plan.descriptors = Some(std::mem::take(&mut fresh.draw_descriptors));
     }
@@ -211,9 +217,11 @@ fn bindings(c: &Capture, plan: &mut Plan) -> Result<(), String> {
         wanted.insert(key, b);
     }
     let states: HashMap<i64, Vec<u8>> = c
-        .rows("SELECT id, desc FROM states WHERE desc IS NOT NULL", [], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
+        .rows(
+            "SELECT id, desc FROM states WHERE desc IS NOT NULL",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .into_iter()
         .map(|(id, desc): (i64, Vec<u8>)| (id, canonical(desc)))
         .collect();

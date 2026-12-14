@@ -13,7 +13,11 @@ pub enum Description {
     Rtv(D3D12_RENDER_TARGET_VIEW_DESC),
     Dsv(D3D12_DEPTH_STENCIL_VIEW_DESC),
     Sampler(D3D12_SAMPLER_DESC),
-    Cb { resource: u64, offset: u64, bytes: u32 },
+    Cb {
+        resource: u64,
+        offset: u64,
+        bytes: u32,
+    },
     DefaultView,
     Null,
     // Only ambiguous addresses and DXR AS descriptors need a resolved variable-size value.
@@ -128,7 +132,11 @@ pub unsafe fn sampler(p: *const D3D12_SAMPLER_DESC, handle: D3D12_CPU_DESCRIPTOR
     let desc = unsafe { p.as_ref() }.map_or(Description::Null, |d| Description::Sampler(*d));
     journal::set_descriptor(handle.ptr as u64, "sampler", 0, 0, desc);
 }
-unsafe fn ranges(n: u32, starts: *const D3D12_CPU_DESCRIPTOR_HANDLE, sizes: *const u32) -> Vec<u64> {
+unsafe fn ranges(
+    n: u32,
+    starts: *const D3D12_CPU_DESCRIPTOR_HANDLE,
+    sizes: *const u32,
+) -> Vec<u64> {
     let mut handles = Vec::new();
     for (i, start) in unsafe { slice(starts, n as usize) }.iter().enumerate() {
         let count = if sizes.is_null() {

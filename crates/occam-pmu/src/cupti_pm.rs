@@ -375,7 +375,12 @@ pub fn discover_cupti_dlls() -> Vec<PathBuf> {
 
     // 2. CUDA_PATH env var
     if let Ok(cuda_path) = std::env::var("CUDA_PATH") {
-        push_dir(PathBuf::from(&cuda_path).join("extras").join("CUPTI").join("lib64"));
+        push_dir(
+            PathBuf::from(&cuda_path)
+                .join("extras")
+                .join("CUPTI")
+                .join("lib64"),
+        );
     }
 
     // 3. Standard ProgramFiles NVIDIA installs (prefer newest versions!)
@@ -455,7 +460,10 @@ pub fn discover_cupti_dlls() -> Vec<PathBuf> {
 
     let mut out = Vec::new();
     for (_, p) in found {
-        if !out.iter().any(|existing: &PathBuf| existing.eq_ignore_ascii_case(&p)) {
+        if !out
+            .iter()
+            .any(|existing: &PathBuf| existing.eq_ignore_ascii_case(&p))
+        {
             out.push(p);
         }
     }
@@ -526,8 +534,9 @@ struct CuptiApi {
         unsafe extern "system" fn(*mut CuptiProfilerHostGetNumOfPassesParams) -> c_int,
     host_evaluate:
         unsafe extern "system" fn(*mut CuptiProfilerHostEvaluateToGpuValuesParams) -> c_int,
-    pm_get_counter_availability:
-        Option<unsafe extern "system" fn(*mut CuptiPmSamplingGetCounterAvailabilityParams) -> c_int>,
+    pm_get_counter_availability: Option<
+        unsafe extern "system" fn(*mut CuptiPmSamplingGetCounterAvailabilityParams) -> c_int,
+    >,
     pm_enable: unsafe extern "system" fn(*mut CuptiPmSamplingEnableParams) -> c_int,
     pm_disable: unsafe extern "system" fn(*mut CuptiPmSamplingObjectParams) -> c_int,
     pm_set_config: unsafe extern "system" fn(*mut CuptiPmSamplingSetConfigParams) -> c_int,
@@ -569,8 +578,9 @@ impl CuptiApi {
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
-        let cuda_h = unsafe { LoadLibraryW(PCWSTR(cuda_wide.as_ptr())) }
-            .map_err(|e| anyhow::anyhow!("failed to load nvcuda.dll (NVIDIA CUDA driver not present): {e}"))?;
+        let cuda_h = unsafe { LoadLibraryW(PCWSTR(cuda_wide.as_ptr())) }.map_err(|e| {
+            anyhow::anyhow!("failed to load nvcuda.dll (NVIDIA CUDA driver not present): {e}")
+        })?;
         let cuda_lib = LibGuard(cuda_h);
 
         let cu_init: unsafe extern "system" fn(c_uint) -> c_int =
@@ -609,73 +619,118 @@ impl CuptiApi {
             let lib = LibGuard(h);
 
             unsafe {
-                let Some(profiler_init) = get_fn(lib.0, windows::core::s!("cuptiProfilerInitialize")) else {
+                let Some(profiler_init) =
+                    get_fn(lib.0, windows::core::s!("cuptiProfilerInitialize"))
+                else {
                     continue;
                 };
-                let Some(profiler_deinit) = get_fn(lib.0, windows::core::s!("cuptiProfilerDeInitialize")) else {
+                let Some(profiler_deinit) =
+                    get_fn(lib.0, windows::core::s!("cuptiProfilerDeInitialize"))
+                else {
                     continue;
                 };
-                let Some(device_get_chip_name) = get_fn(lib.0, windows::core::s!("cuptiDeviceGetChipName")) else {
+                let Some(device_get_chip_name) =
+                    get_fn(lib.0, windows::core::s!("cuptiDeviceGetChipName"))
+                else {
                     continue;
                 };
-                let Some(host_init) = get_fn(lib.0, windows::core::s!("cuptiProfilerHostInitialize")) else {
+                let Some(host_init) =
+                    get_fn(lib.0, windows::core::s!("cuptiProfilerHostInitialize"))
+                else {
                     continue;
                 };
-                let Some(host_deinit) = get_fn(lib.0, windows::core::s!("cuptiProfilerHostDeinitialize")) else {
+                let Some(host_deinit) =
+                    get_fn(lib.0, windows::core::s!("cuptiProfilerHostDeinitialize"))
+                else {
                     continue;
                 };
-                let Some(host_get_base_metrics) = get_fn(lib.0, windows::core::s!("cuptiProfilerHostGetBaseMetrics")) else {
+                let Some(host_get_base_metrics) =
+                    get_fn(lib.0, windows::core::s!("cuptiProfilerHostGetBaseMetrics"))
+                else {
                     continue;
                 };
-                let Some(host_config_add_metrics) = get_fn(lib.0, windows::core::s!("cuptiProfilerHostConfigAddMetrics")) else {
+                let Some(host_config_add_metrics) = get_fn(
+                    lib.0,
+                    windows::core::s!("cuptiProfilerHostConfigAddMetrics"),
+                ) else {
                     continue;
                 };
-                let Some(host_get_config_image_size) = get_fn(lib.0, windows::core::s!("cuptiProfilerHostGetConfigImageSize")) else {
+                let Some(host_get_config_image_size) = get_fn(
+                    lib.0,
+                    windows::core::s!("cuptiProfilerHostGetConfigImageSize"),
+                ) else {
                     continue;
                 };
-                let Some(host_get_config_image) = get_fn(lib.0, windows::core::s!("cuptiProfilerHostGetConfigImage")) else {
+                let Some(host_get_config_image) =
+                    get_fn(lib.0, windows::core::s!("cuptiProfilerHostGetConfigImage"))
+                else {
                     continue;
                 };
-                let Some(host_get_num_of_passes) = get_fn(lib.0, windows::core::s!("cuptiProfilerHostGetNumOfPasses")) else {
+                let Some(host_get_num_of_passes) =
+                    get_fn(lib.0, windows::core::s!("cuptiProfilerHostGetNumOfPasses"))
+                else {
                     continue;
                 };
-                let Some(host_evaluate) = get_fn(lib.0, windows::core::s!("cuptiProfilerHostEvaluateToGpuValues")) else {
+                let Some(host_evaluate) = get_fn(
+                    lib.0,
+                    windows::core::s!("cuptiProfilerHostEvaluateToGpuValues"),
+                ) else {
                     continue;
                 };
-                let Some(pm_enable) = get_fn(lib.0, windows::core::s!("cuptiPmSamplingEnable")) else {
+                let Some(pm_enable) = get_fn(lib.0, windows::core::s!("cuptiPmSamplingEnable"))
+                else {
                     continue;
                 };
-                let Some(pm_disable) = get_fn(lib.0, windows::core::s!("cuptiPmSamplingDisable")) else {
+                let Some(pm_disable) = get_fn(lib.0, windows::core::s!("cuptiPmSamplingDisable"))
+                else {
                     continue;
                 };
-                let Some(pm_set_config) = get_fn(lib.0, windows::core::s!("cuptiPmSamplingSetConfig")) else {
+                let Some(pm_set_config) =
+                    get_fn(lib.0, windows::core::s!("cuptiPmSamplingSetConfig"))
+                else {
                     continue;
                 };
-                let Some(pm_get_counter_data_size) = get_fn(lib.0, windows::core::s!("cuptiPmSamplingGetCounterDataSize")) else {
+                let Some(pm_get_counter_data_size) = get_fn(
+                    lib.0,
+                    windows::core::s!("cuptiPmSamplingGetCounterDataSize"),
+                ) else {
                     continue;
                 };
-                let Some(pm_counter_data_init) = get_fn(lib.0, windows::core::s!("cuptiPmSamplingCounterDataImageInitialize")) else {
+                let Some(pm_counter_data_init) = get_fn(
+                    lib.0,
+                    windows::core::s!("cuptiPmSamplingCounterDataImageInitialize"),
+                ) else {
                     continue;
                 };
-                let Some(pm_start) = get_fn(lib.0, windows::core::s!("cuptiPmSamplingStart")) else {
+                let Some(pm_start) = get_fn(lib.0, windows::core::s!("cuptiPmSamplingStart"))
+                else {
                     continue;
                 };
                 let Some(pm_stop) = get_fn(lib.0, windows::core::s!("cuptiPmSamplingStop")) else {
                     continue;
                 };
-                let Some(pm_decode) = get_fn(lib.0, windows::core::s!("cuptiPmSamplingDecodeData")) else {
+                let Some(pm_decode) = get_fn(lib.0, windows::core::s!("cuptiPmSamplingDecodeData"))
+                else {
                     continue;
                 };
-                let Some(pm_get_counter_data_info) = get_fn(lib.0, windows::core::s!("cuptiPmSamplingGetCounterDataInfo")) else {
+                let Some(pm_get_counter_data_info) = get_fn(
+                    lib.0,
+                    windows::core::s!("cuptiPmSamplingGetCounterDataInfo"),
+                ) else {
                     continue;
                 };
-                let Some(pm_get_sample_info) = get_fn(lib.0, windows::core::s!("cuptiPmSamplingCounterDataGetSampleInfo")) else {
+                let Some(pm_get_sample_info) = get_fn(
+                    lib.0,
+                    windows::core::s!("cuptiPmSamplingCounterDataGetSampleInfo"),
+                ) else {
                     continue;
                 };
                 let get_result_string = get_fn(lib.0, windows::core::s!("cuptiGetResultString"));
                 let get_timestamp = get_fn(lib.0, windows::core::s!("cuptiGetTimestamp"));
-                let pm_get_counter_availability =
-                    get_fn(lib.0, windows::core::s!("cuptiPmSamplingGetCounterAvailability"));
+                let pm_get_counter_availability = get_fn(
+                    lib.0,
+                    windows::core::s!("cuptiPmSamplingGetCounterAvailability"),
+                );
 
                 let mut api = Self {
                     _cuda_lib: cuda_lib,
@@ -1101,24 +1156,14 @@ pub fn resolve_metric_passes(spec: &str) -> Vec<Vec<String>> {
             norm_stall_pass(
                 "smsp__warps_issue_stalled_short_scoreboard.avg.pct_of_peak_sustained_elapsed",
             ),
-            norm_stall_pass(
-                "smsp__warps_issue_stalled_barrier.avg.pct_of_peak_sustained_elapsed",
-            ),
-            norm_stall_pass(
-                "smsp__warps_issue_stalled_drain.avg.pct_of_peak_sustained_elapsed",
-            ),
-            norm_stall_pass(
-                "smsp__warps_issue_stalled_membar.avg.pct_of_peak_sustained_elapsed",
-            ),
-            norm_stall_pass(
-                "smsp__warps_issue_stalled_wait.avg.pct_of_peak_sustained_elapsed",
-            ),
+            norm_stall_pass("smsp__warps_issue_stalled_barrier.avg.pct_of_peak_sustained_elapsed"),
+            norm_stall_pass("smsp__warps_issue_stalled_drain.avg.pct_of_peak_sustained_elapsed"),
+            norm_stall_pass("smsp__warps_issue_stalled_membar.avg.pct_of_peak_sustained_elapsed"),
+            norm_stall_pass("smsp__warps_issue_stalled_wait.avg.pct_of_peak_sustained_elapsed"),
             norm_stall_pass(
                 "smsp__warps_issue_stalled_not_selected.avg.pct_of_peak_sustained_elapsed",
             ),
-            norm_stall_pass(
-                "smsp__warps_issue_stalled_selected.avg.pct_of_peak_sustained_elapsed",
-            ),
+            norm_stall_pass("smsp__warps_issue_stalled_selected.avg.pct_of_peak_sustained_elapsed"),
             norm_stall_pass(
                 "smsp__warps_issue_stalled_math_pipe_throttle.avg.pct_of_peak_sustained_elapsed",
             ),
@@ -2156,7 +2201,8 @@ where
             };
             for idx in 0..completed {
                 let mut si_p = CuptiPmSamplingCounterDataGetSampleInfoParams {
-                    struct_size: std::mem::size_of::<CuptiPmSamplingCounterDataGetSampleInfoParams>(),
+                    struct_size: std::mem::size_of::<CuptiPmSamplingCounterDataGetSampleInfoParams>(
+                    ),
                     p_priv: std::ptr::null_mut(),
                     p_pm_sampling_object: pm_obj,
                     p_counter_data_image: cd_buf.as_ptr(),
@@ -2183,9 +2229,7 @@ where
                     continue;
                 }
 
-                let is_active = gr_idx
-                    .map(|gi| eval_vals[gi] >= 1.0)
-                    .unwrap_or(true);
+                let is_active = gr_idx.map(|gi| eval_vals[gi] >= 1.0).unwrap_or(true);
                 if let Some(gi) = gr_idx {
                     let dt_ms = if si_p.end_timestamp > si_p.start_timestamp {
                         (si_p.end_timestamp - si_p.start_timestamp) as f64 / 1e6
@@ -2291,7 +2335,12 @@ where
 
     let mut out = decode_thread
         .join()
-        .map_err(|_| PassErr::Cupti(PmuStatusKind::Error, "PMU decode thread panicked".to_string()))?
+        .map_err(|_| {
+            PassErr::Cupti(
+                PmuStatusKind::Error,
+                "PMU decode thread panicked".to_string(),
+            )
+        })?
         .map_err(|e| PassErr::Cupti(PmuStatusKind::Error, e))?;
 
     let (cal_opt, method) = match (start_pair, end_pair) {
@@ -2404,8 +2453,12 @@ mod tests {
 
     #[test]
     fn cupti_version_scoring_prefers_modern_blackwell_dlls() {
-        assert!(cupti_version_score("cupti64_135.dll") > cupti_version_score("cupti64_2025.1.0.dll"));
-        assert!(cupti_version_score("cupti64_2025.1.0.dll") > cupti_version_score("cupti64_118.dll"));
+        assert!(
+            cupti_version_score("cupti64_135.dll") > cupti_version_score("cupti64_2025.1.0.dll")
+        );
+        assert!(
+            cupti_version_score("cupti64_2025.1.0.dll") > cupti_version_score("cupti64_118.dll")
+        );
         assert!(cupti_version_score("cupti64_129.dll") > cupti_version_score("cupti64_128.dll"));
     }
 
@@ -2417,32 +2470,71 @@ mod tests {
         assert_eq!(resolve_metric_passes("pcie").len(), 1);
         assert_eq!(resolve_metric_passes("aperture").len(), 2);
         assert_eq!(resolve_metric_passes("rt").len(), 1);
-        assert_eq!(resolve_metric_passes("frontend"), resolve_metric_passes("wfi"));
+        assert_eq!(
+            resolve_metric_passes("frontend"),
+            resolve_metric_passes("wfi")
+        );
         assert!(!resolve_metric_passes("frontend").is_empty());
-        let fe_flat: Vec<String> = resolve_metric_passes("frontend").into_iter().flatten().collect();
+        let fe_flat: Vec<String> = resolve_metric_passes("frontend")
+            .into_iter()
+            .flatten()
+            .collect();
         assert!(fe_flat.iter().any(|m| m.contains("fe__cycles_cmd_wfi")));
-        assert!(fe_flat.iter().any(|m| m.contains("gpu__scheduler_engine_gr_cycles_stalled_cmd_semacquire")));
+        assert!(
+            fe_flat
+                .iter()
+                .any(|m| m.contains("gpu__scheduler_engine_gr_cycles_stalled_cmd_semacquire"))
+        );
         assert!(resolve_metric_passes("stalls").len() >= 14);
         assert!(resolve_metric_passes("stalls_norm").len() >= 18);
         assert!(resolve_metric_passes("lmem").len() >= 4);
         assert!(resolve_metric_passes("all").len() >= 14);
         // Verify every stall pass co-samples per-stage TPC active warps for normalization
         for pass in resolve_metric_passes("stalls") {
-            assert!(pass.iter().any(|m| m.contains("tpc__warps_active_shader_cs_realtime")));
-            assert!(pass.iter().any(|m| m.contains("tpc__warps_active_shader_ps_realtime")));
-            assert!(pass.iter().any(|m| m.contains("tpc__warps_active_shader_vtg_realtime")));
+            assert!(
+                pass.iter()
+                    .any(|m| m.contains("tpc__warps_active_shader_cs_realtime"))
+            );
+            assert!(
+                pass.iter()
+                    .any(|m| m.contains("tpc__warps_active_shader_ps_realtime"))
+            );
+            assert!(
+                pass.iter()
+                    .any(|m| m.contains("tpc__warps_active_shader_vtg_realtime"))
+            );
         }
-        let gb_flat: Vec<String> = resolve_metric_passes("gb20x").into_iter().flatten().collect();
-        assert!(gb_flat.iter().any(|m| m.contains("fe__cycles_stalled_cmd_wfi_queue_sync")));
-        assert!(gb_flat.iter().any(|m| m.contains("tpc__warps_active_shader_cs_realtime")));
+        let gb_flat: Vec<String> = resolve_metric_passes("gb20x")
+            .into_iter()
+            .flatten()
+            .collect();
+        assert!(
+            gb_flat
+                .iter()
+                .any(|m| m.contains("fe__cycles_stalled_cmd_wfi_queue_sync"))
+        );
+        assert!(
+            gb_flat
+                .iter()
+                .any(|m| m.contains("tpc__warps_active_shader_cs_realtime"))
+        );
         // Verify drain and membar stalls are in stalls and all presets
-        let stalls_flat: Vec<String> = resolve_metric_passes("stalls").into_iter().flatten().collect();
+        let stalls_flat: Vec<String> = resolve_metric_passes("stalls")
+            .into_iter()
+            .flatten()
+            .collect();
         assert!(stalls_flat.iter().any(|m| m.contains("stalled_barrier")));
         assert!(stalls_flat.iter().any(|m| m.contains("stalled_drain")));
         assert!(stalls_flat.iter().any(|m| m.contains("stalled_membar")));
-        assert!(stalls_flat.iter().any(|m| m.contains("stalled_long_scoreboard_pipe_l1tex")));
+        assert!(
+            stalls_flat
+                .iter()
+                .any(|m| m.contains("stalled_long_scoreboard_pipe_l1tex"))
+        );
         assert_eq!(
-            resolve_metric_passes("gr__cycles_active.sum.pct_of_peak_sustained_elapsed,pcie__read_bytes.sum.per_second"),
+            resolve_metric_passes(
+                "gr__cycles_active.sum.pct_of_peak_sustained_elapsed,pcie__read_bytes.sum.per_second"
+            ),
             vec![vec![
                 "gr__cycles_active.sum.pct_of_peak_sustained_elapsed".to_string(),
                 "pcie__read_bytes.sum.per_second".to_string()

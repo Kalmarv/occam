@@ -68,7 +68,8 @@ pub fn append_table(db_path: &Path, rows: &[DispatchProbeRecord]) -> Result<(), 
     if rows.is_empty() {
         return Ok(());
     }
-    let mut conn = Connection::open(db_path).map_err(|e| format!("open {}: {e}", db_path.display()))?;
+    let mut conn =
+        Connection::open(db_path).map_err(|e| format!("open {}: {e}", db_path.display()))?;
     let tx = conn
         .transaction()
         .map_err(|e| format!("begin tx {}: {e}", db_path.display()))?;
@@ -80,7 +81,9 @@ pub fn append_table(db_path: &Path, rows: &[DispatchProbeRecord]) -> Result<(), 
 
 /// Parses one `settings.txt` `dispatch-probe` specification string:
 /// `<shader_prefix> [binding=srv:0] [table-offset=0] [row-stride=0x200] [row=0] [desc-offset=0x120] [bytes=4096] [alias-map=PATH]`.
-pub fn parse_settings_probe(spec: &str) -> Result<(ProbeQuery, Option<std::path::PathBuf>), String> {
+pub fn parse_settings_probe(
+    spec: &str,
+) -> Result<(ProbeQuery, Option<std::path::PathBuf>), String> {
     let mut tokens = spec.split_whitespace();
     let Some(shader) = tokens.next() else {
         return Err("empty dispatch-probe spec".into());
@@ -202,14 +205,16 @@ impl AliasMap {
             saw_data = true;
             if cols[0].eq_ignore_ascii_case("visible") {
                 if cols.len() < 4 {
-                    return Err(format!("line {lineno}: expected `visible <cpu> <bytes> <gpu>`"));
+                    return Err(format!(
+                        "line {lineno}: expected `visible <cpu> <bytes> <gpu>`"
+                    ));
                 }
-                let cpu_start =
-                    parse_hex_or_dec(cols[1], true).map_err(|e| format!("line {lineno}: cpu_start: {e}"))?;
-                let bytes =
-                    parse_hex_or_dec(cols[2], true).map_err(|e| format!("line {lineno}: bytes: {e}"))?;
-                let gpu_start =
-                    parse_hex_or_dec(cols[3], true).map_err(|e| format!("line {lineno}: gpu_start: {e}"))?;
+                let cpu_start = parse_hex_or_dec(cols[1], true)
+                    .map_err(|e| format!("line {lineno}: cpu_start: {e}"))?;
+                let bytes = parse_hex_or_dec(cols[2], true)
+                    .map_err(|e| format!("line {lineno}: bytes: {e}"))?;
+                let gpu_start = parse_hex_or_dec(cols[3], true)
+                    .map_err(|e| format!("line {lineno}: gpu_start: {e}"))?;
                 let label = (cols.len() > 4).then(|| cols[4..].join(" "));
                 ranges.push(AliasRange {
                     gpu_start,
@@ -218,12 +223,12 @@ impl AliasMap {
                     label,
                 });
             } else if cols.len() >= 3 {
-                let gpu_start =
-                    parse_hex_or_dec(cols[0], false).map_err(|e| format!("line {lineno}: gpu_start: {e}"))?;
-                let cpu_start =
-                    parse_hex_or_dec(cols[1], false).map_err(|e| format!("line {lineno}: cpu_start: {e}"))?;
-                let bytes =
-                    parse_hex_or_dec(cols[2], false).map_err(|e| format!("line {lineno}: bytes: {e}"))?;
+                let gpu_start = parse_hex_or_dec(cols[0], false)
+                    .map_err(|e| format!("line {lineno}: gpu_start: {e}"))?;
+                let cpu_start = parse_hex_or_dec(cols[1], false)
+                    .map_err(|e| format!("line {lineno}: cpu_start: {e}"))?;
+                let bytes = parse_hex_or_dec(cols[2], false)
+                    .map_err(|e| format!("line {lineno}: bytes: {e}"))?;
                 let label = (cols.len() > 3).then(|| cols[3..].join(" "));
                 if bytes == 0 {
                     return Err(format!("line {lineno}: zero-length alias range"));
@@ -264,7 +269,8 @@ impl AliasMap {
             .ranges
             .iter()
             .filter(|r| {
-                gpu_va >= r.gpu_start && gpu_va.saturating_add(need) <= r.gpu_start.saturating_add(r.bytes)
+                gpu_va >= r.gpu_start
+                    && gpu_va.saturating_add(need) <= r.gpu_start.saturating_add(r.bytes)
             })
             .min_by_key(|r| r.bytes)?;
         Some((
@@ -453,7 +459,10 @@ pub fn decode_raw_descriptor(
             words_u32,
             gpu_va: None,
             decoded_size: None,
-            decode_note: format!("descriptor too short ({} B) for va_offset +{off:#x}", raw.len()),
+            decode_note: format!(
+                "descriptor too short ({} B) for va_offset +{off:#x}",
+                raw.len()
+            ),
         };
     }
 
@@ -487,7 +496,9 @@ pub fn decode_raw_descriptor(
                     words_u32,
                     gpu_va: Some(cand),
                     decoded_size: sz,
-                    decode_note: format!("auto-matched {mode} at +{off:#x} inside live D3D12 buffer"),
+                    decode_note: format!(
+                        "auto-matched {mode} at +{off:#x} inside live D3D12 buffer"
+                    ),
                 };
             }
         }
@@ -1062,7 +1073,10 @@ where
                 None,
                 None,
             );
-            let cpu_bytes = live.cpu_bytes_blob.as_deref().and_then(|k| blobs.get(k).ok());
+            let cpu_bytes = live
+                .cpu_bytes_blob
+                .as_deref()
+                .and_then(|k| blobs.get(k).ok());
             if let Some(cbytes) = cpu_bytes {
                 res.cpu_sample_point = format!("{} (captured cpu alias)", live.sample_point);
                 res.cpu_unavailable_reason = None;
@@ -1237,9 +1251,9 @@ where
                         let sz = dec.as_ref().and_then(|d| d.decoded_size);
                         if target.is_none() {
                             view.binding_status = "null_or_unmapped_va".into();
-                            view.binding_reason = note
-                                .clone()
-                                .or_else(|| Some("raw descriptor decoded to null/zero GPU VA".into()));
+                            view.binding_reason = note.clone().or_else(|| {
+                                Some("raw descriptor decoded to null/zero GPU VA".into())
+                            });
                         }
                         (src, sp, note, dec, target, sz, unver)
                     }
@@ -1294,156 +1308,163 @@ where
     let mut d3d12_placement = "unknown".to_string();
     let mut earlier_snapshot: Option<EarlierSnapshot> = None;
 
-    let (target_resource, target_offset, target_buffer_width, gpu_bytes, gpu_sample_point, gpu_unavail) =
-        match target_va_opt {
-            None => (
-                None,
-                None,
-                None,
-                None,
-                "unavailable".into(),
-                view.binding_reason
-                    .clone()
-                    .or_else(|| Some("no target GPU VA resolved from binding/descriptor".into())),
-            ),
-            Some(va) => match find_buffer(live_buffers, va) {
-                None => {
-                    view.binding_status = "null_or_unmapped_va".into();
-                    let why = format!("GPU VA {va:#x} is not inside any live ID3D12Resource buffer");
-                    view.binding_reason = Some(why.clone());
-                    (None, None, None, None, "unavailable".into(), Some(why))
-                }
-                Some((buf, off)) => {
-                    let view_len = view_len_hint
-                        .map(|s| s.min(buf.width.saturating_sub(off)))
-                        .unwrap_or_else(|| buf.width.saturating_sub(off));
-                    let avail_len = (view_len.max(buf.width.saturating_sub(off)) as usize)
-                        .min(buf.width.saturating_sub(off) as usize)
-                        .min(query.compare_bytes);
-                    view.resource = Some(buf.resource);
-                    view.gpu_va = Some(va);
-                    view.byte_offset = Some(off);
-                    view.byte_length = Some(view_len);
-                    view.inspected_byte_offset = Some(off);
-                    view.inspected_byte_length = Some(avail_len as u64);
-                    view.resource_width = Some(buf.width);
+    let (
+        target_resource,
+        target_offset,
+        target_buffer_width,
+        gpu_bytes,
+        gpu_sample_point,
+        gpu_unavail,
+    ) = match target_va_opt {
+        None => (
+            None,
+            None,
+            None,
+            None,
+            "unavailable".into(),
+            view.binding_reason
+                .clone()
+                .or_else(|| Some("no target GPU VA resolved from binding/descriptor".into())),
+        ),
+        Some(va) => match find_buffer(live_buffers, va) {
+            None => {
+                view.binding_status = "null_or_unmapped_va".into();
+                let why = format!("GPU VA {va:#x} is not inside any live ID3D12Resource buffer");
+                view.binding_reason = Some(why.clone());
+                (None, None, None, None, "unavailable".into(), Some(why))
+            }
+            Some((buf, off)) => {
+                let view_len = view_len_hint
+                    .map(|s| s.min(buf.width.saturating_sub(off)))
+                    .unwrap_or_else(|| buf.width.saturating_sub(off));
+                let avail_len = (view_len.max(buf.width.saturating_sub(off)) as usize)
+                    .min(buf.width.saturating_sub(off) as usize)
+                    .min(query.compare_bytes);
+                view.resource = Some(buf.resource);
+                view.gpu_va = Some(va);
+                view.byte_offset = Some(off);
+                view.byte_length = Some(view_len);
+                view.inspected_byte_offset = Some(off);
+                view.inspected_byte_length = Some(avail_len as u64);
+                view.resource_width = Some(buf.width);
 
-                    // Check sparse/tiled mapping coverage for reserved resources as of this event's submission!
-                    if buf.reserved {
-                        let slice_len = (avail_len as u64).max(1);
-                        let view_range = view_len.max(slice_len);
-                        let sp_slice = inspect_sparse_tiles(conn, buf.resource, off, slice_len, disp);
-                        let sp = if view_range > slice_len {
-                            inspect_sparse_tiles(conn, buf.resource, off, view_range, disp)
-                        } else {
-                            sp_slice.clone()
-                        };
-                        if sp_slice.mapped_tiles == 0 && sp_slice.diagnostic.is_none() {
-                            view.binding_status = "unmapped_sparse_tile".into();
-                            view.binding_reason = Some(format!(
-                                "reserved resource #{} inspected tiles {}..{} ({} tile(s) at [{off:#x}, {:#x})) are UNMAPPED at submission {:?} (GPU reads zero; whole view has {}/{} tiles mapped){}",
-                                buf.resource,
-                                sp_slice.first_tile,
-                                sp_slice.first_tile + sp_slice.tile_count,
-                                sp_slice.tile_count,
-                                off.saturating_add(slice_len),
-                                disp.submission,
-                                sp.mapped_tiles,
-                                sp.tile_count,
-                                sp.last_tile_mapping
-                                    .as_deref()
-                                    .map(|m| format!("; last tile op: {m}"))
-                                    .unwrap_or_default(),
-                            ));
-                        } else if sp.unmapped_tiles > 0 && sp.diagnostic.is_none() {
-                            view.binding_status = "partially_mapped_sparse_tile".into();
-                            view.binding_reason = Some(format!(
-                                "reserved resource #{} has {}/{} tiles mapped ({} unmapped) covering [{off:#x}, {:#x}); inspected slice [{off:#x}, {:#x}) has {}/{} mapped",
-                                buf.resource,
-                                sp.mapped_tiles,
-                                sp.tile_count,
-                                sp.unmapped_tiles,
-                                off.saturating_add(view_range),
-                                off.saturating_add(slice_len),
-                                sp_slice.mapped_tiles,
-                                sp_slice.tile_count,
-                            ));
-                        }
-                        view.sparse_tiles = Some(sp);
-                    }
-
-                    d3d12_placement = describe_d3d12_placement(buf, live_heaps, view.sparse_tiles.as_ref());
-
-                    if view.binding_status == "unmapped_sparse_tile" {
-                        last_writer = LastWriterInfo {
-                            kind: "unmapped_tile".into(),
-                            event: None,
-                            submission: disp.submission,
-                            call: view
-                                .sparse_tiles
-                                .as_ref()
-                                .and_then(|s| s.last_tile_mapping.clone()),
-                            source_resource: None,
-                            source_offset: None,
-                            byte_range: Some((off, off.saturating_add(view_len))),
-                            upload_submission: None,
-                            blob: None,
-                            detail: view
-                                .binding_reason
-                                .clone()
-                                .unwrap_or_else(|| "unmapped sparse tiles".into()),
-                        };
-                        (
-                            Some(buf.resource),
-                            Some(off),
-                            Some(buf.width),
-                            None,
-                            "unmapped-sparse-tile".into(),
-                            view.binding_reason.clone(),
-                        )
-                    } else if avail_len == 0 {
-                        let why = format!("offset {off:#x} is at end of resource #{}", buf.resource);
-                        last_writer.detail = why.clone();
-                        (
-                            Some(buf.resource),
-                            Some(off),
-                            Some(buf.width),
-                            None,
-                            "unavailable".into(),
-                            Some(why),
-                        )
+                // Check sparse/tiled mapping coverage for reserved resources as of this event's submission!
+                if buf.reserved {
+                    let slice_len = (avail_len as u64).max(1);
+                    let view_range = view_len.max(slice_len);
+                    let sp_slice = inspect_sparse_tiles(conn, buf.resource, off, slice_len, disp);
+                    let sp = if view_range > slice_len {
+                        inspect_sparse_tiles(conn, buf.resource, off, view_range, disp)
                     } else {
-                        let read = read_buffer_with_provenance(
-                            conn,
-                            blobs,
-                            live_buffers,
-                            buf,
-                            off,
-                            avail_len as u64,
-                            disp,
-                        );
-                        last_writer = read.last_writer;
-                        if let Some(ref eb) = read.earlier_snapshot_bytes {
-                            earlier_snapshot = Some(summarize_earlier_snapshot(
-                                eb,
-                                query.compare_bytes,
-                                read.earlier_snapshot_sample_point
-                                    .as_deref()
-                                    .unwrap_or("earlier snapshot"),
-                            ));
-                        }
-                        (
-                            Some(buf.resource),
-                            Some(off),
-                            Some(buf.width),
-                            read.bytes,
-                            read.sample_point,
-                            read.unavailable_reason,
-                        )
+                        sp_slice.clone()
+                    };
+                    if sp_slice.mapped_tiles == 0 && sp_slice.diagnostic.is_none() {
+                        view.binding_status = "unmapped_sparse_tile".into();
+                        view.binding_reason = Some(format!(
+                            "reserved resource #{} inspected tiles {}..{} ({} tile(s) at [{off:#x}, {:#x})) are UNMAPPED at submission {:?} (GPU reads zero; whole view has {}/{} tiles mapped){}",
+                            buf.resource,
+                            sp_slice.first_tile,
+                            sp_slice.first_tile + sp_slice.tile_count,
+                            sp_slice.tile_count,
+                            off.saturating_add(slice_len),
+                            disp.submission,
+                            sp.mapped_tiles,
+                            sp.tile_count,
+                            sp.last_tile_mapping
+                                .as_deref()
+                                .map(|m| format!("; last tile op: {m}"))
+                                .unwrap_or_default(),
+                        ));
+                    } else if sp.unmapped_tiles > 0 && sp.diagnostic.is_none() {
+                        view.binding_status = "partially_mapped_sparse_tile".into();
+                        view.binding_reason = Some(format!(
+                            "reserved resource #{} has {}/{} tiles mapped ({} unmapped) covering [{off:#x}, {:#x}); inspected slice [{off:#x}, {:#x}) has {}/{} mapped",
+                            buf.resource,
+                            sp.mapped_tiles,
+                            sp.tile_count,
+                            sp.unmapped_tiles,
+                            off.saturating_add(view_range),
+                            off.saturating_add(slice_len),
+                            sp_slice.mapped_tiles,
+                            sp_slice.tile_count,
+                        ));
                     }
+                    view.sparse_tiles = Some(sp);
                 }
-            },
-        };
+
+                d3d12_placement =
+                    describe_d3d12_placement(buf, live_heaps, view.sparse_tiles.as_ref());
+
+                if view.binding_status == "unmapped_sparse_tile" {
+                    last_writer = LastWriterInfo {
+                        kind: "unmapped_tile".into(),
+                        event: None,
+                        submission: disp.submission,
+                        call: view
+                            .sparse_tiles
+                            .as_ref()
+                            .and_then(|s| s.last_tile_mapping.clone()),
+                        source_resource: None,
+                        source_offset: None,
+                        byte_range: Some((off, off.saturating_add(view_len))),
+                        upload_submission: None,
+                        blob: None,
+                        detail: view
+                            .binding_reason
+                            .clone()
+                            .unwrap_or_else(|| "unmapped sparse tiles".into()),
+                    };
+                    (
+                        Some(buf.resource),
+                        Some(off),
+                        Some(buf.width),
+                        None,
+                        "unmapped-sparse-tile".into(),
+                        view.binding_reason.clone(),
+                    )
+                } else if avail_len == 0 {
+                    let why = format!("offset {off:#x} is at end of resource #{}", buf.resource);
+                    last_writer.detail = why.clone();
+                    (
+                        Some(buf.resource),
+                        Some(off),
+                        Some(buf.width),
+                        None,
+                        "unavailable".into(),
+                        Some(why),
+                    )
+                } else {
+                    let read = read_buffer_with_provenance(
+                        conn,
+                        blobs,
+                        live_buffers,
+                        buf,
+                        off,
+                        avail_len as u64,
+                        disp,
+                    );
+                    last_writer = read.last_writer;
+                    if let Some(ref eb) = read.earlier_snapshot_bytes {
+                        earlier_snapshot = Some(summarize_earlier_snapshot(
+                            eb,
+                            query.compare_bytes,
+                            read.earlier_snapshot_sample_point
+                                .as_deref()
+                                .unwrap_or("earlier snapshot"),
+                        ));
+                    }
+                    (
+                        Some(buf.resource),
+                        Some(off),
+                        Some(buf.width),
+                        read.bytes,
+                        read.sample_point,
+                        read.unavailable_reason,
+                    )
+                }
+            }
+        },
+    };
 
     // Propagate unverified indirect slot / descriptor hop provenance into `ResolvedView` so
     // `--summary-only` (`VERDICT`) never presents an unverified indirection as an execution-time binding.
@@ -1517,7 +1538,9 @@ where
                     Err(e) => (
                         None,
                         "unavailable".into(),
-                        Some(format!("failed reading sidecar_region blob {blob_key}: {e}")),
+                        Some(format!(
+                            "failed reading sidecar_region blob {blob_key}: {e}"
+                        )),
                     ),
                 }
             } else if let Some(reader) = read_live_cpu {
@@ -1583,7 +1606,11 @@ where
     }
 }
 
-fn summarize_earlier_snapshot(bytes: &[u8], limit_bytes: usize, sample_point: &str) -> EarlierSnapshot {
+fn summarize_earlier_snapshot(
+    bytes: &[u8],
+    limit_bytes: usize,
+    sample_point: &str,
+) -> EarlierSnapshot {
     let n = bytes.len().min(limit_bytes);
     let mut nonzero = 0usize;
     let mut first_nz = None;
@@ -1735,11 +1762,20 @@ fn classify_content(
     }
 }
 
-fn diagnose_missing_binding(conn: &Connection, disp: &ComputeDispatchInfo, sel: &BindingSelector) -> String {
+fn diagnose_missing_binding(
+    conn: &Connection,
+    disp: &ComputeDispatchInfo,
+    sel: &BindingSelector,
+) -> String {
     let want = if let Some(p) = sel.parameter {
         format!("param:{p}")
     } else if let Some(ref k) = sel.kind {
-        format!("{}:{} space={}", k, sel.slot.unwrap_or(0), sel.space.unwrap_or(0))
+        format!(
+            "{}:{} space={}",
+            k,
+            sel.slot.unwrap_or(0),
+            sel.space.unwrap_or(0)
+        )
     } else {
         "any buffer binding".into()
     };
@@ -1857,7 +1893,9 @@ fn inspect_sparse_tiles(
                 ))
             },
         ) {
-            last_tile_mapping = Some(format!("{call} (id={id}, queue=#{queue}, cpu_seq={cpu_seq})"));
+            last_tile_mapping = Some(format!(
+                "{call} (id={id}, queue=#{queue}, cpu_seq={cpu_seq})"
+            ));
             pages_json = pjson;
             diagnostic = diag;
         }
@@ -1876,13 +1914,19 @@ fn inspect_sparse_tiles(
             && let Ok((pjson, diag)) = conn.query_row(
                 "SELECT pages_json, diagnostic FROM d12_tile_pages WHERE resource=?1",
                 params![resource as i64],
-                |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)),
+                |r| {
+                    Ok((
+                        r.get::<_, Option<String>>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                    ))
+                },
             )
         {
             pages_json = pjson;
             diagnostic = diag;
         } else {
-            diagnostic = Some("no d12_tile_pages / d12_tile_mappings record for reserved resource".into());
+            diagnostic =
+                Some("no d12_tile_pages / d12_tile_mappings record for reserved resource".into());
         }
     }
 
@@ -1987,7 +2031,8 @@ fn read_and_decode_at_va(
             );
         }
         let slot_idx = u32::from_le_bytes(slot_bytes[0..4].try_into().unwrap());
-        let view_va = heap_base.saturating_add((slot_idx as u64).saturating_mul(layout.indirect_stride));
+        let view_va =
+            heap_base.saturating_add((slot_idx as u64).saturating_mul(layout.indirect_stride));
         let hop_label = format!("{source_label} -> slot={slot_idx:#x} -> view_va={view_va:#x}");
         let Some((vbuf, voff)) = find_buffer(live_buffers, view_va) else {
             return (
@@ -2045,7 +2090,14 @@ fn read_and_decode_at_va(
                 dec.slot_index = Some(slot_idx);
                 dec.indirect_view_va = Some(view_va);
                 let target = dec.gpu_va;
-                (hop_label, sp2, note2.or(note1), Some(dec), target, combined_unver)
+                (
+                    hop_label,
+                    sp2,
+                    note2.or(note1),
+                    Some(dec),
+                    target,
+                    combined_unver,
+                )
             }
             None => (hop_label, sp2, note2.or(note1), None, None, combined_unver),
         };
@@ -2140,7 +2192,9 @@ fn find_upload_version(
     if !has_uv {
         return None;
     }
-    let sub_cap = max_sub.and_then(|s| i64::try_from(s).ok()).unwrap_or(i64::MAX);
+    let sub_cap = max_sub
+        .and_then(|s| i64::try_from(s).ok())
+        .unwrap_or(i64::MAX);
     let mut stmt = conn
         .prepare(
             "SELECT submission, offset, content_json FROM d12_upload_versions \
@@ -2409,7 +2463,9 @@ pub fn read_buffer_with_provenance(
                     (0, res_id(&a[1]), 0, buf.width)
                 };
                 let lo = offset.max(dst_off);
-                let hi = offset.saturating_add(len).min(dst_off.saturating_add(copy_len));
+                let hi = offset
+                    .saturating_add(len)
+                    .min(dst_off.saturating_add(copy_len));
                 if lo < hi {
                     let copy_sub = event_submission(conn, seq).or(disp.submission);
                     let src_read_off = src_off.saturating_add(lo - dst_off);
@@ -2418,11 +2474,17 @@ pub fn read_buffer_with_provenance(
 
                     if let Some(sid) = src_id {
                         // Prefer source's submission-scoped `d12_upload_versions` (critical for UPLOAD -> DEFAULT copies!)
-                        if let Some((uv_sub, _, _, key, bytes)) =
-                            find_upload_version(conn, blobs, sid, copy_sub, src_read_off, src_read_len)
-                        {
+                        if let Some((uv_sub, _, _, key, bytes)) = find_upload_version(
+                            conn,
+                            blobs,
+                            sid,
+                            copy_sub,
+                            src_read_off,
+                            src_read_len,
+                        ) {
                             got_src = Some((bytes, Some(uv_sub), Some(key)));
-                        } else if let Some(src_buf) = live_buffers.iter().find(|b| b.resource == sid)
+                        } else if let Some(src_buf) =
+                            live_buffers.iter().find(|b| b.resource == sid)
                             && let Some(ref skey) = src_buf.content
                             && let Ok(bytes) = blobs.read(skey, src_read_off, Some(src_read_len))
                         {
@@ -2521,7 +2583,13 @@ pub fn read_buffer_with_provenance(
             } else if seq > uav_ev {
                 // Check whether the writer event's bound UAV views on `buf.resource` are strictly disjoint
                 // from `[buf.gpu_address + offset, buf.gpu_address + offset + len)`!
-                if writer_uav_views_are_disjoint(conn, seq, buf.resource, buf.gpu_address + offset, len) {
+                if writer_uav_views_are_disjoint(
+                    conn,
+                    seq,
+                    buf.resource,
+                    buf.gpu_address + offset,
+                    len,
+                ) {
                     continue;
                 }
                 let copy_sub = event_submission(conn, seq);
@@ -2670,13 +2738,17 @@ fn select_binding<'a>(
     }
     if let Some(ref k) = sel.kind {
         return descriptors.iter().find(|d| {
-            d.kind == *k && sel.slot.is_none_or(|s| d.slot == s) && sel.space.is_none_or(|sp| d.space == sp)
+            d.kind == *k
+                && sel.slot.is_none_or(|s| d.slot == s)
+                && sel.space.is_none_or(|sp| d.space == sp)
         });
     }
     // Auto-select: first valid buffer SRV or UAV bound.
     descriptors
         .iter()
-        .find(|d| d.flag.is_none() && d.address.is_some() && matches!(d.kind.as_str(), "srv" | "uav"))
+        .find(|d| {
+            d.flag.is_none() && d.address.is_some() && matches!(d.kind.as_str(), "srv" | "uav")
+        })
         .or_else(|| descriptors.iter().find(|d| d.address.is_some()))
 }
 
@@ -2684,25 +2756,27 @@ type ResourceContentMeta = (Option<String>, Option<String>, Option<String>);
 
 fn load_live_buffers_and_heaps(conn: &Connection) -> (Vec<LiveBuffer>, BTreeMap<u64, HeapMeta>) {
     let mut meta: BTreeMap<u64, ResourceContentMeta> = BTreeMap::new();
-    if let Ok(mut stmt) =
-        conn.prepare("SELECT id, content, content_source, content_note FROM resources WHERE kind='buffer'")
-        && let Ok(rows) = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, i64>(0)? as u64,
-                r.get::<_, Option<String>>(1)?,
-                r.get::<_, Option<String>>(2)?,
-                r.get::<_, Option<String>>(3)?,
-            ))
-        })
-    {
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT id, content, content_source, content_note FROM resources WHERE kind='buffer'",
+    ) && let Ok(rows) = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)? as u64,
+            r.get::<_, Option<String>>(1)?,
+            r.get::<_, Option<String>>(2)?,
+            r.get::<_, Option<String>>(3)?,
+        ))
+    }) {
         for (id, c, src, note) in rows.flatten() {
             meta.insert(id, (c, src, note));
         }
     }
 
     let mut heaps = BTreeMap::new();
-    if let Ok(mut stmt) = conn.prepare("SELECT id, description FROM d12_objects WHERE kind='ID3D12Heap'")
-        && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?)))
+    if let Ok(mut stmt) =
+        conn.prepare("SELECT id, description FROM d12_objects WHERE kind='ID3D12Heap'")
+        && let Ok(rows) = stmt.query_map([], |r| {
+            Ok((r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?))
+        })
     {
         for (id, desc_s) in rows.flatten() {
             if let Ok(v) = serde_json::from_str::<Value>(&desc_s) {
@@ -2722,14 +2796,19 @@ fn load_live_buffers_and_heaps(conn: &Connection) -> (Vec<LiveBuffer>, BTreeMap<
     }
 
     let mut out = Vec::new();
-    if let Ok(mut stmt) = conn.prepare("SELECT id, description FROM d12_objects WHERE kind='ID3D12Resource'")
-        && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?)))
+    if let Ok(mut stmt) =
+        conn.prepare("SELECT id, description FROM d12_objects WHERE kind='ID3D12Resource'")
+        && let Ok(rows) = stmt.query_map([], |r| {
+            Ok((r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?))
+        })
     {
         for (id, desc_s) in rows.flatten() {
             if let Ok(v) = serde_json::from_str::<Value>(&desc_s)
                 && v["dimension"].as_u64() == Some(1)
-                && let (Some(va), Some(w)) =
-                    (v["gpu_address"].as_u64().filter(|&a| a != 0), v["width"].as_u64())
+                && let (Some(va), Some(w)) = (
+                    v["gpu_address"].as_u64().filter(|&a| a != 0),
+                    v["width"].as_u64(),
+                )
             {
                 let (content, content_source, content_note) = meta.remove(&id).unwrap_or_default();
                 let heap = v["heap"].as_u64().filter(|&h| h != 0);
@@ -2976,7 +3055,9 @@ fn find_matching_events(
                 let idx = stage_names.iter().position(|&s| s == st.as_str());
                 match idx.and_then(|i| shaders[i].as_ref()) {
                     Some(h) => (st.clone(), h.clone()),
-                    None if event_filter.is_some() || draw_filter.is_some() => (st.clone(), String::new()),
+                    None if event_filter.is_some() || draw_filter.is_some() => {
+                        (st.clone(), String::new())
+                    }
                     None => continue,
                 }
             }
@@ -3085,7 +3166,9 @@ fn find_matching_events(
                     if let Ok(drows) = ds.query_map(params![n as i64], mapper) {
                         descriptors.extend(drows.flatten());
                     }
-                } else if let Ok(drows) = ds.query_map(params![n as i64, active_stage.as_str()], mapper) {
+                } else if let Ok(drows) =
+                    ds.query_map(params![n as i64, active_stage.as_str()], mapper)
+                {
                     descriptors.extend(drows.flatten());
                 }
             }
@@ -3117,7 +3200,8 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn planted_truth_compute_dispatch_probe_follows_row_0x120_descriptor_and_detects_cpu_gpu_mismatch() {
+    fn planted_truth_compute_dispatch_probe_follows_row_0x120_descriptor_and_detects_cpu_gpu_mismatch()
+     {
         let dir = std::env::temp_dir().join(format!("occam_probe_planted_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -3192,7 +3276,14 @@ mod tests {
             event: 1,
             call: "Dispatch",
             args: "[1,1,1]".into(),
-            shaders: [None, None, None, None, None, Some("7700e4c3deadbeef".into())],
+            shaders: [
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some("7700e4c3deadbeef".into()),
+            ],
             ..Default::default()
         });
         cap.draw_descriptors.push(db::DrawDescriptor {
@@ -3519,7 +3610,10 @@ mod tests {
         assert_eq!(r1.last_writer.kind, "unmapped_tile");
         assert_eq!(r1.d3d12_placement, "reserved(unmapped_tiles)");
         let sp = r1.resolved_view.sparse_tiles.as_ref().unwrap();
-        assert_eq!((sp.first_tile, sp.mapped_tiles, sp.unmapped_tiles), (1, 0, 1));
+        assert_eq!(
+            (sp.first_tile, sp.mapped_tiles, sp.unmapped_tiles),
+            (1, 0, 1)
+        );
 
         // 3. srv:2 at event 11 -> missing_binding (empty_descriptor_slot).
         let q2 = ProbeQuery {
@@ -3579,7 +3673,8 @@ mod tests {
 
     #[test]
     fn two_level_slot_index_indirection_and_shader_hash_map() {
-        let smap = ShaderHashMap::parse("# guest host\n7700e4c3 1e38f9dfec9d1cea3b296a55bd7e8610\n");
+        let smap =
+            ShaderHashMap::parse("# guest host\n7700e4c3 1e38f9dfec9d1cea3b296a55bd7e8610\n");
         let expanded = smap.expand("7700e4c3");
         assert!(expanded.contains(&"1e38f9dfec9d1cea3b296a55bd7e8610".to_string()));
 
@@ -3841,7 +3936,10 @@ mod tests {
         assert_eq!(r_ov.resolved_view.inspected_byte_length, Some(4));
         assert_eq!(r_ov.resolved_view.byte_offset, Some(0x120));
         assert_eq!(r_ov.resolved_view.byte_length, Some(4096 - 0x120));
-        let snap = r_ov.earlier_snapshot.as_ref().expect("earlier snapshot exposed");
+        let snap = r_ov
+            .earlier_snapshot
+            .as_ref()
+            .expect("earlier snapshot exposed");
         assert_eq!(snap.inspected_bytes, 4);
         assert_eq!(snap.nonzero_bytes, 2);
         assert_eq!(snap.hex_preview, "f68b0000");

@@ -106,7 +106,9 @@ impl Source for Described<'_> {
             .blob(blob)
             .and_then(|bytes| Declared::read(&bytes))
             .map(Arc::new);
-        self.declared.borrow_mut().insert(blob.to_string(), found.clone());
+        self.declared
+            .borrow_mut()
+            .insert(blob.to_string(), found.clone());
         found
     }
 }
@@ -148,7 +150,10 @@ struct Inputs {
 impl Inputs {
     /// From a build's recorded inputs (`values::acceleration_structure_inputs`), each address given by `address`
     /// (the part it is of, its geometry, and the address as recorded). A top-level build's instances are an array.
-    fn of(v: &Value, address: &mut dyn FnMut(&str, Option<usize>, &Value) -> u64) -> Result<Inputs, String> {
+    fn of(
+        v: &Value,
+        address: &mut dyn FnMut(&str, Option<usize>, &Value) -> u64,
+    ) -> Result<Inputs, String> {
         let n = |v: &Value, k: &str| v[k].as_u64().unwrap_or(0);
         let ty = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE(n(v, "type") as i32);
         let mut inputs = D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS {
@@ -163,7 +168,12 @@ impl Inputs {
         if ty == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL {
             inputs.Anonymous.InstanceDescs = address("instances", None, &content["instances"]);
         } else {
-            for (k, g) in content["geometry"].as_array().into_iter().flatten().enumerate() {
+            for (k, g) in content["geometry"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
                 if g.is_null() {
                     return Err("a null geometry description".into());
                 }
@@ -182,7 +192,11 @@ impl Inputs {
                         VertexCount: n(s, "vertices") as u32,
                         IndexBuffer: address("indices", Some(k), &s["index_buffer"]),
                         VertexBuffer: D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE {
-                            StartAddress: address("vertices", Some(k), &s["vertex_buffer"]["address"]),
+                            StartAddress: address(
+                                "vertices",
+                                Some(k),
+                                &s["vertex_buffer"]["address"],
+                            ),
                             StrideInBytes: n(&s["vertex_buffer"], "stride"),
                         },
                     };
@@ -253,7 +267,12 @@ impl Keep {
     }
 
     fn names(&mut self, v: &Value) -> (u32, *const PCWSTR) {
-        let names: Vec<PCWSTR> = v.as_array().into_iter().flatten().map(|n| self.wide(n)).collect();
+        let names: Vec<PCWSTR> = v
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|n| self.wide(n))
+            .collect();
         if names.is_empty() {
             return (0, core::ptr::null());
         }
@@ -358,7 +377,8 @@ impl D3d12 {
             return s.clone();
         }
         // Addresses only have to be there for sizing: none is read.
-        let mut placeholder = |_: &str, _: Option<usize>, v: &Value| if v.is_null() { 0 } else { 0x10000 };
+        let mut placeholder =
+            |_: &str, _: Option<usize>, v: &Value| if v.is_null() { 0 } else { 0x10000 };
         let mut sizes = HashMap::<Key, u64>::new();
         let before: Vec<(Key, Value)> = self
             .before(c)
@@ -366,7 +386,9 @@ impl D3d12 {
             .map(|(k, (b, _))| (*k, b["inputs"].clone()))
             .collect();
         for (k, inputs) in before {
-            if let Ok(info) = Inputs::of(&inputs, &mut placeholder).and_then(|mut i| self.prebuild(&mut i)) {
+            if let Ok(info) =
+                Inputs::of(&inputs, &mut placeholder).and_then(|mut i| self.prebuild(&mut i))
+            {
                 let s = sizes.entry(k).or_default();
                 *s = (*s).max(info.ResultDataMaxSizeInBytes);
             }
@@ -381,9 +403,11 @@ impl D3d12 {
                 .and_then(|a| serde_json::from_str(&a).ok())
                 .unwrap_or_default();
             if call == "BuildRaytracingAccelerationStructure" {
-                let Some(dest) = key(&a[0]["dest"]) else { continue };
-                if let Ok(info) =
-                    Inputs::of(&a[0]["inputs"], &mut placeholder).and_then(|mut i| self.prebuild(&mut i))
+                let Some(dest) = key(&a[0]["dest"]) else {
+                    continue;
+                };
+                if let Ok(info) = Inputs::of(&a[0]["inputs"], &mut placeholder)
+                    .and_then(|mut i| self.prebuild(&mut i))
                 {
                     let s = sizes.entry(dest).or_default();
                     *s = (*s).max(info.ResultDataMaxSizeInBytes);
@@ -401,7 +425,13 @@ impl D3d12 {
 
     /// Replay's storage for acceleration structure `key`, made at the bytes it takes (at least `bytes`).
     fn storage(&mut self, c: &Capture, key: Key, bytes: u64) -> Result<u64, String> {
-        let wanted = self.sizes(c).get(&key).copied().unwrap_or(0).max(bytes).max(256);
+        let wanted = self
+            .sizes(c)
+            .get(&key)
+            .copied()
+            .unwrap_or(0)
+            .max(bytes)
+            .max(256);
         if let Some(s) = self.rays.storage.get(&key) {
             if s.bytes >= wanted {
                 return Ok(s.address);
@@ -418,7 +448,10 @@ impl D3d12 {
             Height: 1,
             DepthOrArraySize: 1,
             MipLevels: 1,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
             Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
             ..Default::default()
@@ -437,9 +470,17 @@ impl D3d12 {
                 &mut r,
             )
         }
-        .map_err(|e| format!("storage for acceleration structure #{}+{}: {e}", key.0, key.1))?;
+        .map_err(|e| {
+            format!(
+                "storage for acceleration structure #{}+{}: {e}",
+                key.0, key.1
+            )
+        })?;
         let buffer = r.ok_or("no storage")?;
-        super::name(&buffer, format!("#{}+{} (acceleration structure)", key.0, key.1));
+        super::name(
+            &buffer,
+            format!("#{}+{} (acceleration structure)", key.0, key.1),
+        );
         let address = unsafe { buffer.GetGPUVirtualAddress() };
         if let Some(old) = self.rays.storage.insert(
             key,
@@ -469,7 +510,10 @@ impl D3d12 {
             Height: 1,
             DepthOrArraySize: 1,
             MipLevels: 1,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
             Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
             ..Default::default()
@@ -521,7 +565,10 @@ impl D3d12 {
         };
         let list = self.list4()?;
         unsafe {
-            list.BuildRaytracingAccelerationStructure(&desc, (!postbuild.is_empty()).then_some(postbuild));
+            list.BuildRaytracingAccelerationStructure(
+                &desc,
+                (!postbuild.is_empty()).then_some(postbuild),
+            );
             list.ResourceBarrier(&[uav_barrier()]);
         }
         Ok(())
@@ -621,7 +668,9 @@ impl D3d12 {
             if part == "instances" {
                 self.instances(c, &mut bytes)?;
             }
-            unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), p.add(offset as usize), bytes.len()) };
+            unsafe {
+                core::ptr::copy_nonoverlapping(bytes.as_ptr(), p.add(offset as usize), bytes.len())
+            };
         }
         let mut address_of = |part: &str, geometry: Option<usize>, v: &Value| {
             if v.is_null() {
@@ -682,7 +731,12 @@ impl D3d12 {
     }
 
     /// An acceleration structure view's descriptor at `handle`.
-    pub(super) fn structure_view(&mut self, c: &Capture, desc: &Value, handle: D3D12_CPU_DESCRIPTOR_HANDLE) {
+    pub(super) fn structure_view(
+        &mut self,
+        c: &Capture,
+        desc: &Value,
+        handle: D3D12_CPU_DESCRIPTOR_HANDLE,
+    ) {
         let Some(k) = key(&desc["payload"]["address"]) else {
             // A null view.
             return self.null_structure_view(handle);
@@ -694,9 +748,8 @@ impl D3d12 {
                     ViewDimension: D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE,
                     Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
                     Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                        RaytracingAccelerationStructure: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_SRV {
-                            Location: location,
-                        },
+                        RaytracingAccelerationStructure:
+                            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_SRV { Location: location },
                     },
                 };
                 unsafe { self.device.CreateShaderResourceView(None, Some(&d), handle) };
@@ -744,7 +797,9 @@ impl D3d12 {
             let at = &recorded["content"]["instances"];
             let (id, offset) = key(at).ok_or("its instances are in no buffer the capture knows")?;
             instances = Some(
-                if recorded["layout"].as_i64() == Some(D3D12_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS.0 as i64) {
+                if recorded["layout"].as_i64()
+                    == Some(D3D12_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS.0 as i64)
+                {
                     self.pointed_instances(c, id, offset, count)?
                 } else {
                     self.read_range(id, offset, (count * INSTANCE) as u64)?
@@ -776,12 +831,14 @@ impl D3d12 {
             .as_array()
             .into_iter()
             .flatten()
-            .map(|p| D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC {
-                DestBuffer: self.buffer_address(&p["dest"]),
-                InfoType: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_TYPE(
-                    p["info"].as_i64().unwrap_or(0) as i32,
-                ),
-            })
+            .map(
+                |p| D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC {
+                    DestBuffer: self.buffer_address(&p["dest"]),
+                    InfoType: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_TYPE(
+                        p["info"].as_i64().unwrap_or(0) as i32,
+                    ),
+                },
+            )
             .collect();
         if !postbuild.is_empty() {
             self.warn("acceleration structures' postbuild information is replay's device's own");
@@ -842,7 +899,8 @@ impl D3d12 {
 
     /// `CopyRaytracingAccelerationStructure(a[0], a[1], a[2])`, as the frame ran it.
     pub(super) fn copy_structure(&mut self, c: &Capture, a: &Value) -> Result<(), String> {
-        let mode = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE(a[2].as_i64().unwrap_or(0) as i32);
+        let mode =
+            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE(a[2].as_i64().unwrap_or(0) as i32);
         let list = self.list4()?;
         match mode {
             D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_CLONE
@@ -872,7 +930,9 @@ impl D3d12 {
                     list.ResourceBarrier(&[uav_barrier()]);
                 }
             }
-            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_DESERIALIZE => self.deserialize(c, a)?,
+            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_DESERIALIZE => {
+                self.deserialize(c, a)?
+            }
             other => self.warn(format!(
                 "acceleration structure copies of mode {} are not replayed",
                 other.0
@@ -889,7 +949,12 @@ impl D3d12 {
         let header = self.read_range(id, offset, SERIALIZED_HEADER as u64)?;
         let u = |at: usize| u64::from_le_bytes(header[at..at + 8].try_into().expect("8 bytes"));
         let identifier = D3D12_SERIALIZED_DATA_DRIVER_MATCHING_IDENTIFIER {
-            DriverOpaqueGUID: unsafe { header.as_ptr().cast::<windows::core::GUID>().read_unaligned() },
+            DriverOpaqueGUID: unsafe {
+                header
+                    .as_ptr()
+                    .cast::<windows::core::GUID>()
+                    .read_unaligned()
+            },
             DriverOpaqueVersioningData: header[16..32].try_into().expect("16 bytes"),
         };
         let status = unsafe {
@@ -975,10 +1040,17 @@ impl D3d12 {
             };
             self.rays.state_objects.insert(id, made);
         }
-        self.rays.state_objects[&id].as_ref().map(|m| m.object.clone())
+        self.rays.state_objects[&id]
+            .as_ref()
+            .map(|m| m.object.clone())
     }
 
-    fn make_state_object(&mut self, c: &Capture, id: i64, depth: u32) -> Result<ID3D12StateObject, String> {
+    fn make_state_object(
+        &mut self,
+        c: &Capture,
+        id: i64,
+        depth: u32,
+    ) -> Result<ID3D12StateObject, String> {
         if depth > 64 {
             return Err("its collections or parents run more than 64 deep".into());
         }
@@ -997,9 +1069,11 @@ impl D3d12 {
             let ty = D3D12_STATE_SUBOBJECT_TYPE(s["type"].as_i64().unwrap_or(-1) as i32);
             let v = &s["value"];
             let desc = match ty {
-                D3D12_STATE_SUBOBJECT_TYPE_STATE_OBJECT_CONFIG => keep.value(D3D12_STATE_OBJECT_CONFIG {
-                    Flags: D3D12_STATE_OBJECT_FLAGS(v.as_i64().unwrap_or(0) as i32),
-                }),
+                D3D12_STATE_SUBOBJECT_TYPE_STATE_OBJECT_CONFIG => {
+                    keep.value(D3D12_STATE_OBJECT_CONFIG {
+                        Flags: D3D12_STATE_OBJECT_FLAGS(v.as_i64().unwrap_or(0) as i32),
+                    })
+                }
                 D3D12_STATE_SUBOBJECT_TYPE_GLOBAL_ROOT_SIGNATURE
                 | D3D12_STATE_SUBOBJECT_TYPE_LOCAL_ROOT_SIGNATURE => {
                     let root = v.as_i64().unwrap_or(0);
@@ -1085,7 +1159,9 @@ impl D3d12 {
                 D3D12_STATE_SUBOBJECT_TYPE_RAYTRACING_PIPELINE_CONFIG1 => {
                     keep.value(D3D12_RAYTRACING_PIPELINE_CONFIG1 {
                         MaxTraceRecursionDepth: v["depth"].as_u64().unwrap_or(0) as u32,
-                        Flags: D3D12_RAYTRACING_PIPELINE_FLAGS(v["flags"].as_i64().unwrap_or(0) as i32),
+                        Flags: D3D12_RAYTRACING_PIPELINE_FLAGS(
+                            v["flags"].as_i64().unwrap_or(0) as i32
+                        ),
                     })
                 }
                 D3D12_STATE_SUBOBJECT_TYPE_HIT_GROUP => {
@@ -1118,15 +1194,17 @@ impl D3d12 {
         };
         let parent = d["parent"].as_i64().unwrap_or(0);
         let made = if parent == 0 {
-            unsafe { self.device5()?.CreateStateObject::<ID3D12StateObject>(&desc) }
+            unsafe {
+                self.device5()?
+                    .CreateStateObject::<ID3D12StateObject>(&desc)
+            }
         } else {
             let grown_from = self
                 .make_state_object(c, parent, depth + 1)
                 .map_err(|e| format!("the state object it grew from, #{parent}: {e}"))?;
-            let device7 = self
-                .device
-                .cast::<ID3D12Device7>()
-                .map_err(|e| format!("this device cannot grow state objects (ID3D12Device7): {e}"))?;
+            let device7 = self.device.cast::<ID3D12Device7>().map_err(|e| {
+                format!("this device cannot grow state objects (ID3D12Device7): {e}")
+            })?;
             unsafe { device7.AddToStateObject::<_, ID3D12StateObject>(&desc, &grown_from) }
         };
         drop(keep);
@@ -1147,7 +1225,13 @@ impl D3d12 {
                 let raw = unsafe { p.GetShaderIdentifier(&HSTRING::from(export)) };
                 (!raw.is_null()).then(|| {
                     let mut out = [0u8; IDENTIFIER];
-                    unsafe { core::ptr::copy_nonoverlapping(raw.cast::<u8>(), out.as_mut_ptr(), IDENTIFIER) };
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(
+                            raw.cast::<u8>(),
+                            out.as_mut_ptr(),
+                            IDENTIFIER,
+                        )
+                    };
                     out
                 })
             });
@@ -1182,7 +1266,9 @@ impl D3d12 {
             Some(&(id, at)) => Ok(self.address(id, at)),
             None => Err(match found.first() {
                 None => format!("address {game:#x} is in no buffer the capture describes"),
-                Some((id, _)) => format!("address {game:#x} is in #{id}, which replay did not make"),
+                Some((id, _)) => {
+                    format!("address {game:#x} is in #{id}, which replay did not make")
+                }
             }),
         }
     }
@@ -1226,7 +1312,9 @@ impl D3d12 {
                 bytes,
                 &mut decode,
                 &mut |r| {
-                    let placed = r.placed.map(|p| (p.export.to_string(), p.arguments.to_vec()));
+                    let placed = r
+                        .placed
+                        .map(|p| (p.export.to_string(), p.arguments.to_vec()));
                     records.push((r.at, placed))
                 },
             )
@@ -1274,7 +1362,9 @@ impl D3d12 {
                     _ => self.record_address(c, game, false),
                 };
                 let mine = mine.unwrap_or_else(|why| {
-                    *failed.entry(format!("a local root argument: {why}")).or_default() += 1;
+                    *failed
+                        .entry(format!("a local root argument: {why}"))
+                        .or_default() += 1;
                     0
                 });
                 bytes[field..field + 8].copy_from_slice(&mine.to_le_bytes());
@@ -1424,7 +1514,11 @@ impl D3d12 {
 
 /// Where a DispatchRays argument holds a table's address, from the argument's start.
 pub(super) fn table_field(which: Which) -> usize {
-    TABLE_AT.iter().find(|(w, _)| *w == which).expect("every table").1
+    TABLE_AT
+        .iter()
+        .find(|(w, _)| *w == which)
+        .expect("every table")
+        .1
 }
 
 #[cfg(test)]

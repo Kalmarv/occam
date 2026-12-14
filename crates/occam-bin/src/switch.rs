@@ -210,8 +210,11 @@ impl<'a> Back<'a> {
                     Some(Mnemonic::Jae | Mnemonic::Jb) => n,
                     _ => return None,
                 };
-                return (count > 0 && count <= MAX_ENTRIES as u64)
-                    .then_some((count as u32, None, true));
+                return (count > 0 && count <= MAX_ENTRIES as u64).then_some((
+                    count as u32,
+                    None,
+                    true,
+                ));
             }
             if writes(i, idx) {
                 // A byte index: at most 256 entries.

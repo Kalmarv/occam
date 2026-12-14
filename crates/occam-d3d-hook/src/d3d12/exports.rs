@@ -12,8 +12,12 @@ pub unsafe extern "system" fn D3D12CreateDevice(
     out: *mut *mut c_void,
 ) -> HRESULT {
     crate::hello();
-    type F =
-        unsafe extern "system" fn(*mut c_void, D3D_FEATURE_LEVEL, *const GUID, *mut *mut c_void) -> HRESULT;
+    type F = unsafe extern "system" fn(
+        *mut c_void,
+        D3D_FEATURE_LEVEL,
+        *const GUID,
+        *mut *mut c_void,
+    ) -> HRESULT;
     let Some(f) = (unsafe { export::<F>(system_d3d12(), c"D3D12CreateDevice") }) else {
         return windows::Win32::Foundation::E_NOTIMPL;
     };
@@ -23,7 +27,10 @@ pub unsafe extern "system" fn D3D12CreateDevice(
     hr
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn D3D12GetDebugInterface(iid: *const GUID, out: *mut *mut c_void) -> HRESULT {
+pub unsafe extern "system" fn D3D12GetDebugInterface(
+    iid: *const GUID,
+    out: *mut *mut c_void,
+) -> HRESULT {
     type F = unsafe extern "system" fn(*const GUID, *mut *mut c_void) -> HRESULT;
     let Some(f) = (unsafe { export::<F>(system_d3d12(), c"D3D12GetDebugInterface") }) else {
         return windows::Win32::Foundation::E_NOTIMPL;

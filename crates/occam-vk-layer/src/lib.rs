@@ -3,7 +3,7 @@
 use ash::vk::{self, Handle};
 use std::{
     collections::HashMap,
-    ffi::{c_char, c_void, CStr},
+    ffi::{CStr, c_char, c_void},
     sync::{Arc, OnceLock, RwLock},
 };
 pub mod completion;
@@ -343,7 +343,9 @@ pub unsafe extern "system" fn vkCreateInstance(
                 (*info).enabled_extension_count as usize,
             )
             .iter()
-            .any(|&p| !p.is_null() && CStr::from_ptr(p) == c"VK_KHR_get_physical_device_properties2");
+            .any(|&p| {
+                !p.is_null() && CStr::from_ptr(p) == c"VK_KHR_get_physical_device_properties2"
+            });
         let can_query_features2 = api_version >= vk::API_VERSION_1_1 || has_gpdp2;
         let table = ash::Instance::load_with(
             |n| gipa(*out, n.as_ptr()).map_or(std::ptr::null(), |f| f as *const c_void),
@@ -497,8 +499,7 @@ pub unsafe extern "system" fn vkCreateDevice(
         };
         if let Some(ref mut feat) = prep.fault_features {
             feat.p_next = modified_info.p_next as *mut c_void;
-            modified_info.p_next =
-                (feat as *const vk::PhysicalDeviceFaultFeaturesEXT<'_>).cast();
+            modified_info.p_next = (feat as *const vk::PhysicalDeviceFaultFeaturesEXT<'_>).cast();
         }
         if let Some(ref mut df) = prep.diag_features {
             df.p_next = modified_info.p_next as *mut c_void;

@@ -350,12 +350,14 @@ fn main() {
     });
     match args.first().map(String::as_str) {
         Some("gen") => generate_all(&root),
-        Some("smoke") if args.windows(2).any(|p| p[0] == "--api" && p[1] == "d3d12") => d3d12::smoke(
-            &root,
-            args.iter().any(|a| a == "--hardware"),
-            args.iter().any(|a| a == "--debug"),
-            dlls.as_deref(),
-        ),
+        Some("smoke") if args.windows(2).any(|p| p[0] == "--api" && p[1] == "d3d12") => {
+            d3d12::smoke(
+                &root,
+                args.iter().any(|a| a == "--hardware"),
+                args.iter().any(|a| a == "--debug"),
+                dlls.as_deref(),
+            )
+        }
         Some("smoke") => smoke(&root, args.iter().any(|a| a == "--debug"), dlls.as_deref()),
         _ => {
             eprintln!(
@@ -401,7 +403,8 @@ fn stage_files(root: &Path, stage: &Path, files: &[&str], dlls: Option<&Path>) {
             Some(dir) if file.ends_with(".dll") => dir.join(file),
             _ => release.join(file),
         };
-        std::fs::copy(&from, stage.join(file)).unwrap_or_else(|e| panic!("copy {}: {e}", from.display()));
+        std::fs::copy(&from, stage.join(file))
+            .unwrap_or_else(|e| panic!("copy {}: {e}", from.display()));
         if dlls.is_some() && file.ends_with(".dll") {
             println!("smoke: {file} from {}", from.display());
         }
@@ -458,7 +461,8 @@ fn smoke(root: &Path, debug: bool, dlls: Option<&Path>) {
     println!("--- {}", log_dir.join("occam.log").display());
     print!(
         "{}",
-        std::fs::read_to_string(log_dir.join("occam.log")).unwrap_or_else(|e| format!("(no log: {e})\n"))
+        std::fs::read_to_string(log_dir.join("occam.log"))
+            .unwrap_or_else(|e| format!("(no log: {e})\n"))
     );
     // Run CLI evidence checks even when a GPU/database assertion failed, so every adversarial case reports.
     // A program that loads d3d11.dll by name only after occam started (as games that delay-load it do), in a log
@@ -479,8 +483,9 @@ fn smoke(root: &Path, debug: bool, dlls: Option<&Path>) {
         .env("OCCAM_DIR", &overlay_dir)
         .status()
         .expect("run occam-smoke-overlay");
-    let overlay_logged = std::fs::read_to_string(overlay_dir.join("occam.log"))
-        .is_ok_and(|l| l.contains("D3D11CreateDevice of ") && l.contains("called at its own address"));
+    let overlay_logged = std::fs::read_to_string(overlay_dir.join("occam.log")).is_ok_and(|l| {
+        l.contains("D3D11CreateDevice of ") && l.contains("called at its own address")
+    });
     println!(
         "{} overlay: occam's log names the redirected export",
         if overlay_logged { "ok  " } else { "FAIL" }
@@ -505,12 +510,16 @@ fn smoke(root: &Path, debug: bool, dlls: Option<&Path>) {
             .env("OCCAM_DIR", &log_dir)
             .output()
             .expect("run occam d3d");
-        let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+        let text = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
         println!("--- occam d3d {}\n{text}", args.join(" "));
         text
     };
     for (passed, what) in environment_checks(&on, &adversarial, "d3d11") {
-        println!("{}  adversarial: {what}", if passed { "ok  " } else { "FAIL" });
+        println!(
+            "{}  adversarial: {what}",
+            if passed { "ok  " } else { "FAIL" }
+        );
         environment_ok &= passed;
     }
     // occam's stand-ins as a translation layer, conform held to the adversarial capture's three draws, all of one
@@ -602,12 +611,12 @@ fn smoke(root: &Path, debug: bool, dlls: Option<&Path>) {
             .env("OCCAM_DIR", &log_dir)
             .output()
             .expect("verify the tampered capture");
-        let tampered =
-            String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr);
+        let tampered = String::from_utf8_lossy(&output.stdout).into_owned()
+            + &String::from_utf8_lossy(&output.stderr);
         let named = !output.status.success()
-            && tampered
-                .lines()
-                .any(|l| l.starts_with("Dispatch 1 ") && l.contains("wrote other bytes than the game's"))
+            && tampered.lines().any(|l| {
+                l.starts_with("Dispatch 1 ") && l.contains("wrote other bytes than the game's")
+            })
             && tampered.contains("1 of 1 outputs of draws and dispatches differ");
         println!("--- verify ordered-tampered (WARP={warp})\n{tampered}");
         println!(
@@ -616,14 +625,26 @@ fn smoke(root: &Path, debug: bool, dlls: Option<&Path>) {
         );
         ordered_ok &= ok && settled && plain && named;
     }
-    let mut rows_ok = verified(&cli, &log_dir, "row16", false, debug, "row16: bit-exact replay").0;
+    let mut rows_ok = verified(
+        &cli,
+        &log_dir,
+        "row16",
+        false,
+        debug,
+        "row16: bit-exact replay",
+    )
+    .0;
     for label in ["tiles-gpu", "tiles-warp"] {
-        if !log_dir.join(format!("captures/{label}/capture.db")).exists() {
+        if !log_dir
+            .join(format!("captures/{label}/capture.db"))
+            .exists()
+        {
             continue;
         }
         for warp in [false, true] {
             let mut cmd = Command::new(&cli);
-            cmd.arg("verify").arg(log_dir.join(format!("captures/{label}")));
+            cmd.arg("verify")
+                .arg(log_dir.join(format!("captures/{label}")));
             if warp {
                 cmd.arg("--warp");
             }
@@ -708,8 +729,14 @@ fn smoke(root: &Path, debug: bool, dlls: Option<&Path>) {
         }
         for (label, expected) in [
             (format!("tiles-{driver}-omit-alias"), "targets differ"),
-            (format!("tiles-packed-{driver}-zero-seeds"), "targets differ"),
-            (format!("tiles-packed-bc1-{driver}-zero-seeds"), "targets differ"),
+            (
+                format!("tiles-packed-{driver}-zero-seeds"),
+                "targets differ",
+            ),
+            (
+                format!("tiles-packed-bc1-{driver}-zero-seeds"),
+                "targets differ",
+            ),
             (
                 format!("tiles-packed-bc1-alias-{driver}"),
                 "packed mip pool tiles have an unverified alias",
@@ -719,12 +746,16 @@ fn smoke(root: &Path, debug: bool, dlls: Option<&Path>) {
                 "packed mip pool tiles have an unverified alias",
             ),
         ] {
-            if !log_dir.join(format!("captures/{label}/capture.db")).exists() {
+            if !log_dir
+                .join(format!("captures/{label}/capture.db"))
+                .exists()
+            {
                 continue;
             }
             for warp in [false, true] {
                 let mut cmd = Command::new(&cli);
-                cmd.arg("verify").arg(log_dir.join(format!("captures/{label}")));
+                cmd.arg("verify")
+                    .arg(log_dir.join(format!("captures/{label}")));
                 if warp {
                     cmd.arg("--warp");
                 }
@@ -764,15 +795,17 @@ fn smoke(root: &Path, debug: bool, dlls: Option<&Path>) {
         for warp in [false, true] {
             if label == "list-nested" {
                 let mut cmd = Command::new(&cli);
-                cmd.arg("verify").arg(log_dir.join(format!("captures/{label}")));
+                cmd.arg("verify")
+                    .arg(log_dir.join(format!("captures/{label}")));
                 if warp {
                     cmd.arg("--warp");
                 }
                 let output = cmd.output().expect("verify nested fallback");
                 let text = String::from_utf8_lossy(&output.stdout).into_owned()
                     + &String::from_utf8_lossy(&output.stderr);
-                let ok =
-                    !output.status.success() && text.contains("deferred_recorder") && text.contains("nested");
+                let ok = !output.status.success()
+                    && text.contains("deferred_recorder")
+                    && text.contains("nested");
                 println!(
                     "{} list-nested: explicit fallback gap WARP={warp}\n{text}",
                     if ok { "ok  " } else { "FAIL" }
@@ -813,7 +846,10 @@ fn smoke(root: &Path, debug: bool, dlls: Option<&Path>) {
         "device-write-warp-2d",
         "device-write-warp-3d",
     ] {
-        if log_dir.join(format!("captures/{label}/capture.db")).exists() {
+        if log_dir
+            .join(format!("captures/{label}/capture.db"))
+            .exists()
+        {
             for warp in [false, true] {
                 rows_ok &= verified(
                     &cli,
@@ -828,12 +864,16 @@ fn smoke(root: &Path, debug: bool, dlls: Option<&Path>) {
         }
     }
     for label in ["device-write-gpu-prearmed", "device-write-warp-prearmed"] {
-        if !log_dir.join(format!("captures/{label}/capture.db")).exists() {
+        if !log_dir
+            .join(format!("captures/{label}/capture.db"))
+            .exists()
+        {
             continue;
         }
         for warp in [false, true] {
             let mut cmd = Command::new(&cli);
-            cmd.arg("verify").arg(log_dir.join(format!("captures/{label}")));
+            cmd.arg("verify")
+                .arg(log_dir.join(format!("captures/{label}")));
             if warp {
                 cmd.arg("--warp");
             }
@@ -854,11 +894,27 @@ fn smoke(root: &Path, debug: bool, dlls: Option<&Path>) {
     }
     if log_dir.join("captures/row17/capture.db").exists() {
         for warp in [false, true] {
-            rows_ok &= verified(&cli, &log_dir, "row17", warp, debug, "row17: bit-exact replay").0;
+            rows_ok &= verified(
+                &cli,
+                &log_dir,
+                "row17",
+                warp,
+                debug,
+                "row17: bit-exact replay",
+            )
+            .0;
         }
     }
     for warp in [false, true] {
-        rows_ok &= verified(&cli, &log_dir, "row18", warp, debug, "row18: bit-exact replay").0;
+        rows_ok &= verified(
+            &cli,
+            &log_dir,
+            "row18",
+            warp,
+            debug,
+            "row18: bit-exact replay",
+        )
+        .0;
     }
     // Multisampled textures: contents written into every sample, and their pass ends read back sample by sample.
     let targets = multisampled_targets(&log_dir.join("captures/samples"));
@@ -881,7 +937,15 @@ fn smoke(root: &Path, debug: bool, dlls: Option<&Path>) {
         rows_ok &= ok && every;
     }
     for warp in [false, true] {
-        rows_ok &= verified(&cli, &log_dir, "row21", warp, debug, "row21: bit-exact replay").0;
+        rows_ok &= verified(
+            &cli,
+            &log_dir,
+            "row21",
+            warp,
+            debug,
+            "row21: bit-exact replay",
+        )
+        .0;
         let mut command = Command::new(&cli);
         command
             .arg("replay")
@@ -902,8 +966,8 @@ fn smoke(root: &Path, debug: bool, dlls: Option<&Path>) {
             .env("OCCAM_DIR", &log_dir)
             .output()
             .expect("replay counter slice");
-        let text =
-            String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr);
+        let text = String::from_utf8_lossy(&output.stdout).into_owned()
+            + &String::from_utf8_lossy(&output.stderr);
         let ok = output.status.success()
             && text.contains("against the game's: identical")
             && !text.contains("warning:");
@@ -942,7 +1006,9 @@ fn smoke(root: &Path, debug: bool, dlls: Option<&Path>) {
             let ok = if matches!(label, "live-unmatched" | "live-unexecuted") {
                 passed
             } else if label == "live-deferred" {
-                !passed && text.contains("capture gap: deferred_recorder") && text.contains("live override")
+                !passed
+                    && text.contains("capture gap: deferred_recorder")
+                    && text.contains("live override")
             } else {
                 !passed
                     && text.contains("capture gap: overrides")
@@ -1045,7 +1111,12 @@ fn layer_checks(cli: &Path, log_dir: &Path, debug: bool) -> bool {
         for (label, names) in [
             (
                 "layers-array",
-                vec!["rt0[slice1]", "rt0[slice2]", "depth[slice1]", "depth[slice2]"],
+                vec![
+                    "rt0[slice1]",
+                    "rt0[slice2]",
+                    "depth[slice1]",
+                    "depth[slice2]",
+                ],
             ),
             ("layers-volume", vec!["rt0[z1]", "rt0[z2]"]),
         ] {
@@ -1084,9 +1155,18 @@ fn layer_checks(cli: &Path, log_dir: &Path, debug: bool) -> bool {
 
 /// Runs `occam d3d verify` on the smoke test's capture `label` (on WARP if `warp`): whether it passed, with every
 /// target compared identical and at least one compared, and what it said.
-fn verified(cli: &Path, log_dir: &Path, label: &str, warp: bool, debug: bool, what: &str) -> (bool, String) {
+fn verified(
+    cli: &Path,
+    log_dir: &Path,
+    label: &str,
+    warp: bool,
+    debug: bool,
+    what: &str,
+) -> (bool, String) {
     let mut command = Command::new(cli);
-    command.arg("verify").arg(log_dir.join("captures").join(label));
+    command
+        .arg("verify")
+        .arg(log_dir.join("captures").join(label));
     if debug {
         command.arg("--debug");
     }
@@ -1097,8 +1177,8 @@ fn verified(cli: &Path, log_dir: &Path, label: &str, warp: bool, debug: bool, wh
         .env("OCCAM_DIR", log_dir)
         .output()
         .unwrap_or_else(|e| panic!("verify the {label} capture: {e}"));
-    let text =
-        String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr);
+    let text = String::from_utf8_lossy(&output.stdout).into_owned()
+        + &String::from_utf8_lossy(&output.stderr);
     println!(
         "--- verify {label}{} (exit {:?})\n{text}",
         if warp { " --warp" } else { "" },
@@ -1122,7 +1202,11 @@ fn verified(cli: &Path, log_dir: &Path, label: &str, warp: bool, debug: bool, wh
 /// its last run said) replayed it, the same machine: every part of both described, no probe failed, and the
 /// verification a row of the capture's `verifications`. `run` runs occam d3d on the capture (its command, then the
 /// capture, then the rest) and gives what it said. Each check, with what it shows.
-fn environment_checks(run: &dyn Fn(&[&str]) -> String, verify: &str, api: &str) -> Vec<(bool, &'static str)> {
+fn environment_checks(
+    run: &dyn Fn(&[&str]) -> String,
+    verify: &str,
+    api: &str,
+) -> Vec<(bool, &'static str)> {
     let info = run(&["info"]);
     let line = |prefix: &str| {
         info.lines()
@@ -1224,10 +1308,12 @@ fn conform_checks(cli: &Path, stage: &Path, out: &Path, c: &Conformance) -> Vec<
     std::fs::create_dir_all(&layer).expect("create the layer folder");
     std::fs::create_dir_all(&lacking).expect("create the lacking layer folder");
     for (i, dll) in dlls.iter().enumerate() {
-        std::fs::copy(stage.join(dll), layer.join(dll)).unwrap_or_else(|e| panic!("copy {dll}: {e}"));
+        std::fs::copy(stage.join(dll), layer.join(dll))
+            .unwrap_or_else(|e| panic!("copy {dll}: {e}"));
         // The lacking layer has all but the first.
         if i > 0 {
-            std::fs::copy(stage.join(dll), lacking.join(dll)).unwrap_or_else(|e| panic!("copy {dll}: {e}"));
+            std::fs::copy(stage.join(dll), lacking.join(dll))
+                .unwrap_or_else(|e| panic!("copy {dll}: {e}"));
         }
     }
     // Each run in a folder of its own, with occam's settings, log and overrides.txt (`rules`) in it.
@@ -1250,8 +1336,8 @@ fn conform_checks(cli: &Path, stage: &Path, out: &Path, c: &Conformance) -> Vec<
             .env("PATH", path_without_occam())
             .output()
             .expect("run occam d3d conform");
-        let text =
-            String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr);
+        let text = String::from_utf8_lossy(&output.stdout).into_owned()
+            + &String::from_utf8_lossy(&output.stderr);
         println!(
             "--- occam d3d conform {} ({name}, exit {:?})\n{text}",
             capture.display(),
@@ -1324,8 +1410,10 @@ fn conform_checks(cli: &Path, stage: &Path, out: &Path, c: &Conformance) -> Vec<
 /// find the `occam_d3d_hook.dll` they forward to in the layer's folder, not one a build left there.
 fn path_without_occam() -> std::ffi::OsString {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::join_paths(std::env::split_paths(&path).filter(|dir| !dir.join("occam_d3d_hook.dll").is_file()))
-        .expect("PATH's folders join again")
+    std::env::join_paths(
+        std::env::split_paths(&path).filter(|dir| !dir.join("occam_d3d_hook.dll").is_file()),
+    )
+    .expect("PATH's folders join again")
 }
 
 /// Runs occam d3d on the smoke test's capture and checks what it says about it.
@@ -1339,7 +1427,8 @@ fn cli_checks(cli: &Path, log_dir: &Path) -> bool {
             .env("OCCAM_DIR", log_dir)
             .output()
             .expect("run occam d3d");
-        let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+        let text = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
         println!("--- occam d3d {}\n{text}", args.join(" "));
         text
     };
@@ -1387,7 +1476,9 @@ fn cli_checks(cli: &Path, log_dir: &Path) -> bool {
         (
             {
                 let t = run(&["resource", "9"]);
-                t.starts_with("#9 ") && t.contains("events that wrote it") && !t.contains("panicked")
+                t.starts_with("#9 ")
+                    && t.contains("events that wrote it")
+                    && !t.contains("panicked")
             },
             "occam d3d resource 9: a Direct3D 11 capture's resource, with the events that wrote it (no Direct3D 12 \
              tile tables asked of it)",
@@ -1425,7 +1516,10 @@ fn cli_checks(cli: &Path, log_dir: &Path) -> bool {
                     std::fs::read(file(&format!("at{event}.bin"))).unwrap_or_default()
                 };
                 let wrote = |event: &str| -> Vec<u8> {
-                    let data = run(&["sql", &format!("SELECT data FROM events WHERE seq = {event}")]);
+                    let data = run(&[
+                        "sql",
+                        &format!("SELECT data FROM events WHERE seq = {event}"),
+                    ]);
                     let key = data.lines().nth(1).unwrap_or("").trim().to_string();
                     run(&["blob", &key, "-o", &file(&format!("data{event}.bin"))]);
                     std::fs::read(file(&format!("data{event}.bin"))).unwrap_or_default()
@@ -1443,7 +1537,11 @@ fn cli_checks(cli: &Path, log_dir: &Path) -> bool {
                 let cb = run(&["cb", "0", "ps", "3", "--json"]);
                 one.contains(word)
                     && one.contains(r#""named_args":"count=3 start=0""#)
-                    && every.lines().filter(|l| l.starts_with(r#"{"draw":"#)).count() == 3
+                    && every
+                        .lines()
+                        .filter(|l| l.starts_with(r#"{"draw":"#))
+                        .count()
+                        == 3
                     && cb.contains(r#""name":"Frame""#)
                     && cb.contains(word)
             },
@@ -1487,7 +1585,8 @@ fn cli_checks(cli: &Path, log_dir: &Path) -> bool {
                     "-o",
                     &out,
                 ]);
-                t.contains("against the game's: identical") && t.contains("4096 of 4096 texels differ")
+                t.contains("against the game's: identical")
+                    && t.contains("4096 of 4096 texels differ")
             },
             "occam d3d replay 0 with a constant rule: as the game drew it before, every texel changed after",
         ),
@@ -1522,7 +1621,9 @@ fn cli_checks(cli: &Path, log_dir: &Path) -> bool {
                 let u = run(&["join", "--index", &part]);
                 t.contains("texture.dds (upload)")
                     && t.contains("textures the frame used: 1 of 1 named")
-                    && u.contains("texture.dds (2 of 3 subresources: mips 1..=2 are the file's mips 0..=1)")
+                    && u.contains(
+                        "texture.dds (2 of 3 subresources: mips 1..=2 are the file's mips 0..=1)",
+                    )
             },
             "occam d3d join: the texture named by its file whole, and by a file holding its mips from the second on",
         ),
@@ -1541,7 +1642,10 @@ fn generate_all(root: &Path) {
     let mut vtbls = HashMap::new();
     let mut features = BTreeSet::new();
     for module in MODULES {
-        let file = windows.join("src/Windows").join(module.join("/")).join("mod.rs");
+        let file = windows
+            .join("src/Windows")
+            .join(module.join("/"))
+            .join("mod.rs");
         read_vtbls(&file, module, &mut vtbls, &mut features);
     }
     let out = root.join("crates/occam-d3d-hook/src/vtables");
@@ -1592,7 +1696,10 @@ fn windows_source(root: &Path) -> PathBuf {
     let start = rest.find(key).expect("manifest_path") + key.len();
     let end = start + rest[start..].find('"').expect("end of manifest_path");
     let manifest = rest[start..end].replace("\\\\", "\\");
-    Path::new(&manifest).parent().expect("crate folder").to_path_buf()
+    Path::new(&manifest)
+        .parent()
+        .expect("crate folder")
+        .to_path_buf()
 }
 
 fn read_vtbls(
@@ -1601,7 +1708,8 @@ fn read_vtbls(
     vtbls: &mut HashMap<String, Vtbl>,
     features: &mut BTreeSet<String>,
 ) {
-    let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
+    let text =
+        std::fs::read_to_string(file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
     let parsed = syn::parse_file(&text).unwrap_or_else(|e| panic!("parse {}: {e}", file.display()));
     for item in parsed.items {
         let Item::Struct(s) = item else { continue };
@@ -1609,7 +1717,9 @@ fn read_vtbls(
         if !name.ends_with("_Vtbl") {
             continue;
         }
-        let Fields::Named(fields) = s.fields else { continue };
+        let Fields::Named(fields) = s.fields else {
+            continue;
+        };
         let mut base = None;
         let mut entries = Vec::new();
         for field in fields.named {
@@ -1702,10 +1812,15 @@ fn rewrite(ty: &mut Type, module: &[&str]) {
                     }
                 }
             }
-            let segs: Vec<String> = p.path.segments.iter().map(|s| s.ident.to_string()).collect();
+            let segs: Vec<String> = p
+                .path
+                .segments
+                .iter()
+                .map(|s| s.ident.to_string())
+                .collect();
             const PRIMITIVES: &[&str] = &[
-                "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
-                "f32", "f64", "bool",
+                "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128",
+                "isize", "f32", "f64", "bool",
             ];
             if segs[0] == "core" || (segs.len() == 1 && PRIMITIVES.contains(&segs[0].as_str())) {
                 return;
@@ -1754,7 +1869,11 @@ fn chain<'a>(top: &str, vtbls: &'a HashMap<String, Vtbl>) -> Vec<(String, &'a Vt
 
 fn generate(class: &Class, vtbls: &HashMap<String, Vtbl>) -> String {
     let levels = chain(class.interface, vtbls);
-    let top = format!("windows::{}::{}_Vtbl", class.source.join("::"), class.interface);
+    let top = format!(
+        "windows::{}::{}_Vtbl",
+        class.source.join("::"),
+        class.interface
+    );
     let module_of = |vtbl: &str| -> String {
         // Every struct of the chain lives in one of MODULES; find which by looking the name up in each source.
         for m in MODULES {
@@ -1826,7 +1945,11 @@ fn generate(class: &Class, vtbls: &HashMap<String, Vtbl>) -> String {
                 .map(|(i, t)| format!("a{i}: {t}"))
                 .collect();
             let args: Vec<String> = (0..e.params.len()).map(|i| format!("a{i}")).collect();
-            let ret = e.ret.as_ref().map(|r| format!(" -> {r}")).unwrap_or_default();
+            let ret = e
+                .ret
+                .as_ref()
+                .map(|r| format!(" -> {r}"))
+                .unwrap_or_default();
             let comma = if params.is_empty() { "" } else { ", " };
             writeln!(
                 out,
@@ -1866,7 +1989,12 @@ fn generate(class: &Class, vtbls: &HashMap<String, Vtbl>) -> String {
                 .any(|prefix| e.name.starts_with(prefix))
                     || matches!(
                         e.name.as_str(),
-                        "Map" | "Unmap" | "Begin" | "End" | "ExecuteCommandList" | "SetResourceMinLOD"
+                        "Map"
+                            | "Unmap"
+                            | "Begin"
+                            | "End"
+                            | "ExecuteCommandList"
+                            | "SetResourceMinLOD"
                     ));
             let observe = if work {
                 "    unsafe { (*(this as *const T)).before_command() };\n"
@@ -1887,10 +2015,13 @@ fn generate(class: &Class, vtbls: &HashMap<String, Vtbl>) -> String {
                     | "SetHardwareProtectionState"
                     | "Signal"
                     | "Wait"
-                    | "SetResourceMinLOD" => Some(format!("{} cannot be reconstructed exactly", e.name)),
-                    "ExecuteCommandList" => {
-                        Some("nested command-list readbacks cannot be reconstructed on this runtime".into())
+                    | "SetResourceMinLOD" => {
+                        Some(format!("{} cannot be reconstructed exactly", e.name))
                     }
+                    "ExecuteCommandList" => Some(
+                        "nested command-list readbacks cannot be reconstructed on this runtime"
+                            .into(),
+                    ),
                     _ => None,
                 })
                 .flatten();
@@ -1898,7 +2029,11 @@ fn generate(class: &Class, vtbls: &HashMap<String, Vtbl>) -> String {
             if owning || special || unsupported.is_some() {
                 before.push_str("    let object = unsafe { &*(this as *const T) };\n    let recorder = object.recorder();\n    if let Some(r) = recorder { unsafe { r.begin(object.inner()) }; }\n");
             }
-            let condition = if e.ret.is_some() { "result.is_ok() && " } else { "" };
+            let condition = if e.ret.is_some() {
+                "result.is_ok() && "
+            } else {
+                ""
+            };
             let mut after = String::new();
             if let Some(reason) = &unsupported {
                 writeln!(

@@ -24,9 +24,9 @@ use windows::Win32::System::Memory::{
 };
 
 use crate::cupti_pm::{CuptiPmReport, PmuCaptureOptions, PmuStatusKind, sample_cupti_pmu_around};
-use crate::nvperf_pm::sample_nvperf_pmu_around;
 use crate::diagnose::{DiagnoseVerdict, PipelineHints, classify_bottleneck_with_context};
 use crate::nvml_watch::{NvmlWatchReport, WatchOptions, watch_nvml};
+use crate::nvperf_pm::sample_nvperf_pmu_around;
 use crate::spirv_gen::{
     SynthPushConstants, build_alu_spv, build_lmem_spill_spv, build_stream_uvec4_spv,
 };
@@ -164,8 +164,8 @@ pub fn probe_vk_pmu_capabilities(filter: Option<&str>) -> Result<Vec<VkDevicePmu
         .engine_name(&app_name)
         .api_version(vk::make_api_version(0, 1, 3, 0));
     let create_info = vk::InstanceCreateInfo::default().application_info(&app_info);
-    let instance = unsafe { entry.create_instance(&create_info, None) }
-        .context("vkCreateInstance failed")?;
+    let instance =
+        unsafe { entry.create_instance(&create_info, None) }.context("vkCreateInstance failed")?;
 
     let phys_devs = unsafe { instance.enumerate_physical_devices() }
         .context("vkEnumeratePhysicalDevices failed")?;
@@ -178,8 +178,8 @@ pub fn probe_vk_pmu_capabilities(filter: Option<&str>) -> Result<Vec<VkDevicePmu
         let name = unsafe { CStr::from_ptr(props.device_name.as_ptr()) }
             .to_string_lossy()
             .into_owned();
-        let exts = unsafe { instance.enumerate_device_extension_properties(pdev) }
-            .unwrap_or_default();
+        let exts =
+            unsafe { instance.enumerate_device_extension_properties(pdev) }.unwrap_or_default();
         let has_ext = |target: &str| -> bool {
             exts.iter().any(|e| {
                 unsafe { CStr::from_ptr(e.extension_name.as_ptr()) }
@@ -367,7 +367,9 @@ pub fn run_bench(opts: &BenchOptions) -> Result<BenchReport> {
             bail!("invalid SPIR-V file size ({} bytes)", bytes.len());
         }
         let words: Vec<u32> = bytes
-            .as_chunks::<4>().0.iter()
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
             .collect();
         (format!("spv:{spv_path}"), words, false, false)
@@ -410,7 +412,9 @@ pub fn run_bench(opts: &BenchOptions) -> Result<BenchReport> {
     let has_ext_host = has_ext("VK_EXT_external_memory_host");
     if use_host_ext && !has_ext_host {
         unsafe { instance.destroy_instance(None) };
-        bail!("device '{device_name}' does not expose VK_EXT_external_memory_host required for PCIe DDR5 proof");
+        bail!(
+            "device '{device_name}' does not expose VK_EXT_external_memory_host required for PCIe DDR5 proof"
+        );
     }
 
     // Pick a compute queue family with timestamp support
@@ -439,9 +443,8 @@ pub fn run_bench(opts: &BenchOptions) -> Result<BenchReport> {
     let qci = [vk::DeviceQueueCreateInfo::default()
         .queue_family_index(qf_index)
         .queue_priorities(&q_prio)];
-    let mut pipe_exec_feat =
-        vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR::default()
-            .pipeline_executable_info(true);
+    let mut pipe_exec_feat = vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR::default()
+        .pipeline_executable_info(true);
     let mut dci = vk::DeviceCreateInfo::default()
         .queue_create_infos(&qci)
         .enabled_extension_names(&enabled_exts);
@@ -489,8 +492,9 @@ pub fn run_bench(opts: &BenchOptions) -> Result<BenchReport> {
         let buf = unsafe { device.create_buffer(&bci, None) }?;
         let req = unsafe { device.get_buffer_memory_requirements(buf) };
         let combined_bits = req.memory_type_bits & host_props.memory_type_bits;
-        let mem_type = find_mem_type(&mem_props, combined_bits, vk::MemoryPropertyFlags::empty())
-            .context("no compatible Vulkan memory type for VK_EXT_external_memory_host")?;
+        let mem_type =
+            find_mem_type(&mem_props, combined_bits, vk::MemoryPropertyFlags::empty())
+                .context("no compatible Vulkan memory type for VK_EXT_external_memory_host")?;
         let mut import_info = vk::ImportMemoryHostPointerInfoEXT::default()
             .handle_type(vk::ExternalMemoryHandleTypeFlags::HOST_ALLOCATION_EXT)
             .host_pointer(hb.ptr);
@@ -502,7 +506,11 @@ pub fn run_bench(opts: &BenchOptions) -> Result<BenchReport> {
             .context("vkAllocateMemory(HOST_ALLOCATION_EXT)")?;
         unsafe { device.bind_buffer_memory(buf, mem, 0) }?;
         host_backing = Some(hb);
-        (buf, mem, "VK_EXT_external_memory_host (System DDR5 over PCIe)".to_string())
+        (
+            buf,
+            mem,
+            "VK_EXT_external_memory_host (System DDR5 over PCIe)".to_string(),
+        )
     } else if is_stream {
         let (buf, mem) = create_device_buffer(
             &device,
@@ -593,8 +601,9 @@ pub fn run_bench(opts: &BenchOptions) -> Result<BenchReport> {
         .flags(pipe_flags)
         .stage(stage)
         .layout(pipe_layout)];
-    let pipelines = unsafe { device.create_compute_pipelines(vk::PipelineCache::null(), &cpci, None) }
-        .map_err(|(_, e)| anyhow::anyhow!("vkCreateComputePipelines failed: {e:?}"))?;
+    let pipelines =
+        unsafe { device.create_compute_pipelines(vk::PipelineCache::null(), &cpci, None) }
+            .map_err(|(_, e)| anyhow::anyhow!("vkCreateComputePipelines failed: {e:?}"))?;
     let pipeline = pipelines[0];
 
     let pipeline_stats = if has_pipe_exec {
@@ -688,7 +697,8 @@ pub fn run_bench(opts: &BenchOptions) -> Result<BenchReport> {
             vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
         )?;
         unsafe {
-            let mapped = device.map_memory(stg_mem, 0, chunk_bytes as u64, vk::MemoryMapFlags::empty())?;
+            let mapped =
+                device.map_memory(stg_mem, 0, chunk_bytes as u64, vk::MemoryMapFlags::empty())?;
             let words = std::slice::from_raw_parts_mut(mapped as *mut u32, chunk_bytes / 4);
             let mut state = 0x9E37_79B9u32;
             for w in words.iter_mut() {
@@ -844,21 +854,19 @@ pub fn run_bench(opts: &BenchOptions) -> Result<BenchReport> {
                 &[desc_set],
                 &[],
             );
-            device.cmd_push_constants(
-                cmd,
-                pipe_layout,
-                vk::ShaderStageFlags::COMPUTE,
-                0,
-                pc_bytes,
-            );
+            device.cmd_push_constants(cmd, pipe_layout, vk::ShaderStageFlags::COMPUTE, 0, pc_bytes);
             device.cmd_write_timestamp(cmd, vk::PipelineStageFlags::TOP_OF_PIPE, query_pool, 0);
             device.cmd_dispatch(cmd, wg[0], wg[1], wg[2]);
             device.cmd_write_timestamp(cmd, vk::PipelineStageFlags::BOTTOM_OF_PIPE, query_pool, 1);
-            device.end_command_buffer(cmd).context("end_command_buffer")?;
+            device
+                .end_command_buffer(cmd)
+                .context("end_command_buffer")?;
 
             let cmds = [cmd];
             let si = [vk::SubmitInfo::default().command_buffers(&cmds)];
-            device.queue_submit(queue, &si, fence).context("queue_submit")?;
+            device
+                .queue_submit(queue, &si, fence)
+                .context("queue_submit")?;
             device
                 .wait_for_fences(&[fence], true, 15_000_000_000)
                 .with_context(|| format!("wait_for_fences(seed_offset={seed_offset})"))?;
@@ -1018,7 +1026,11 @@ pub fn run_bench(opts: &BenchOptions) -> Result<BenchReport> {
         shader_blake3,
         workgroups: wg,
         memory_backing,
-        buffer_mib: if is_stream { buf_mib } else { sink_bytes / (1024 * 1024) },
+        buffer_mib: if is_stream {
+            buf_mib
+        } else {
+            sink_bytes / (1024 * 1024)
+        },
         dispatches_executed: dispatch_ms.len(),
         dispatch_gpu_ms: dispatch_stats,
         achieved_effective_gb_s,
@@ -1060,7 +1072,13 @@ fn create_device_buffer(
     }?;
     let req = unsafe { device.get_buffer_memory_requirements(buf) };
     let mem_type = find_mem_type(mem_props, req.memory_type_bits, props)
-        .or_else(|| find_mem_type(mem_props, req.memory_type_bits, vk::MemoryPropertyFlags::empty()))
+        .or_else(|| {
+            find_mem_type(
+                mem_props,
+                req.memory_type_bits,
+                vk::MemoryPropertyFlags::empty(),
+            )
+        })
         .context("no suitable Vulkan memory type")?;
     let mem = unsafe {
         device.allocate_memory(

@@ -202,9 +202,10 @@ fn decode_range(pe: &PeBinary, r: Range, out: &mut Decoded) {
     }
     for (j, ins) in code.iter().enumerate() {
         if ins.flow_control() == FlowControl::IndirectBranch
-            && let Some(sw) = switch::detect(pe, &code, j, r.func, (r.begin, r.end)) {
-                out.switches.push(sw);
-            }
+            && let Some(sw) = switch::detect(pe, &code, j, r.func, (r.begin, r.end))
+        {
+            out.switches.push(sw);
+        }
     }
 }
 
@@ -253,14 +254,16 @@ fn track_installs(
         }
         return;
     }
-    if m == Mnemonic::Lea && ins.is_ip_rel_memory_operand()
-        && let Some(i) = gpr_slot(ins.op0_register()) {
-            lea[i] = pe
-                .ptr_to_rva(ins.ip_rel_memory_address())
-                .filter(|&t| t != 0 && !pe.is_exec_rva(t))
-                .map(|t| (t, n));
-            return;
-        }
+    if m == Mnemonic::Lea
+        && ins.is_ip_rel_memory_operand()
+        && let Some(i) = gpr_slot(ins.op0_register())
+    {
+        lea[i] = pe
+            .ptr_to_rva(ins.ip_rel_memory_address())
+            .filter(|&t| t != 0 && !pe.is_exec_rva(t))
+            .map(|t| (t, n));
+        return;
+    }
     if ins.flow_control() == FlowControl::Call {
         for r in [
             Register::RAX,
@@ -280,10 +283,12 @@ fn track_installs(
         Mnemonic::Cmp | Mnemonic::Test | Mnemonic::Push | Mnemonic::Bt
     ) {
         for op in 0..ins.op_count().min(2) {
-            if ins.op_kind(op) == OpKind::Register && (op == 0 || m == Mnemonic::Xchg)
-                && let Some(i) = gpr_slot(ins.op_register(op)) {
-                    lea[i] = None;
-                }
+            if ins.op_kind(op) == OpKind::Register
+                && (op == 0 || m == Mnemonic::Xchg)
+                && let Some(i) = gpr_slot(ins.op_register(op))
+            {
+                lea[i] = None;
+            }
         }
     }
     if matches!(
@@ -324,14 +329,14 @@ fn scan_insn(
             if matches!(
                 ins.op0_kind(),
                 OpKind::NearBranch64 | OpKind::NearBranch32 | OpKind::NearBranch16
-            )
-                && let Some(t) = pe.ptr_to_rva(ins.near_branch_target()) {
-                    if fc == FlowControl::Call {
-                        push(out, t, XKind::Call);
-                    } else if t < r.begin || t >= r.end {
-                        push(out, t, XKind::Jmp);
-                    }
+            ) && let Some(t) = pe.ptr_to_rva(ins.near_branch_target())
+            {
+                if fc == FlowControl::Call {
+                    push(out, t, XKind::Call);
+                } else if t < r.begin || t >= r.end {
+                    push(out, t, XKind::Jmp);
                 }
+            }
         }
         _ => {}
     }
@@ -388,8 +393,8 @@ fn scan_insn(
                 FlowControl::IndirectBranch => XKind::IJmp,
                 _ if ins.mnemonic() == Mnemonic::Lea => XKind::Lea,
                 _ => {
-                    let opts =
-                        InstructionInfoOptions::NO_REGISTER_USAGE | InstructionInfoOptions::NO_MEMORY_USAGE;
+                    let opts = InstructionInfoOptions::NO_REGISTER_USAGE
+                        | InstructionInfoOptions::NO_MEMORY_USAGE;
                     match info.info_options(ins, opts).op_access(op) {
                         OpAccess::Write
                         | OpAccess::CondWrite
@@ -409,10 +414,12 @@ fn scan_insn(
         let v = ins.immediate(op);
         if w >= 4
             && let Some(t) = pe.ptr_to_rva(v)
-                && pe.section_for_rva(t).is_some() && (!pe.is_64 || w == 8) {
-                    push(out, t, XKind::Imm);
-                    continue;
-                }
+            && pe.section_for_rva(t).is_some()
+            && (!pe.is_64 || w == 8)
+        {
+            push(out, t, XKind::Imm);
+            continue;
+        }
         if SMALL_IMM.contains(&(v as i64)) {
             continue;
         }
@@ -516,9 +523,11 @@ fn leaf_bounds(pe: &PeBinary, start: u32, limit: u32) -> Option<(u32, Option<u32
             }
             FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch => {
                 if let Some(t) = pe.ptr_to_rva(ins.near_branch_target())
-                    && t > reach && t < start + len as u32 {
-                        reach = t;
-                    }
+                    && t > reach
+                    && t < start + len as u32
+                {
+                    reach = t;
+                }
                 if ins.flow_control() == FlowControl::UnconditionalBranch && next > reach {
                     return Some((next, None));
                 }
@@ -834,10 +843,10 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
                     || pe
                         .slice_at_rva(end, (f.end - end) as usize)
                         .is_some_and(|b| b.iter().all(|&x| x == 0xcc)))
-                {
-                    f.kind = FKind::Thunk;
-                    f.thunk_target = Some(t);
-                }
+            {
+                f.kind = FKind::Thunk;
+                f.thunk_target = Some(t);
+            }
         }
         // 3b. Stripped vtables: read-only tables of function entries whose address code stores
         // into an object (the RTTI scan finds the rest).

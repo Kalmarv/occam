@@ -30,23 +30,33 @@ pub struct Filter {
 
 /// What `--with` can add: a stage's program, the stencil reference, the topology, the file the draw's mesh was made
 /// from.
-pub const WITH: [&str; 9] = ["vs", "hs", "ds", "gs", "ps", "cs", "stencil", "topology", "file"];
+pub const WITH: [&str; 9] = [
+    "vs", "hs", "ds", "gs", "ps", "cs", "stencil", "topology", "file",
+];
 
 /// The `with` columns of draw `n`: a program by its name (or hash), the rest as `draw` shows them; `-` for none.
 fn draw_columns(c: &Capture, n: i64, with: &[String], reflection: &mut Reflection) -> Vec<String> {
     with.iter()
         .map(|w| match w.as_str() {
             "stencil" | "topology" => {
-                let column = if w == "stencil" { "stencil_ref" } else { "topology" };
-                c.row(&format!("SELECT {column} FROM draws WHERE n = ?1"), [n], |r| {
-                    r.get::<_, Option<i64>>(0)
-                })
+                let column = if w == "stencil" {
+                    "stencil_ref"
+                } else {
+                    "topology"
+                };
+                c.row(
+                    &format!("SELECT {column} FROM draws WHERE n = ?1"),
+                    [n],
+                    |r| r.get::<_, Option<i64>>(0),
+                )
                 .flatten()
                 .map_or("-".into(), |v| v.to_string())
             }
             "file" => mesh_file(c, n).unwrap_or_else(|| "-".into()),
             stage => match shader_of(c, n, stage) {
-                Some(h) => reflection.name(c, &h).unwrap_or_else(|| short(&h).to_string()),
+                Some(h) => reflection
+                    .name(c, &h)
+                    .unwrap_or_else(|| short(&h).to_string()),
                 None => "-".into(),
             },
         })

@@ -100,15 +100,16 @@ pub fn submitted(queue: vk::Queue, commands: &[vk::CommandBuffer]) {
     let device = d.table.handle();
     let (fence, error) = unsafe {
         match d.table.create_fence(&vk::FenceCreateInfo::default(), None) {
-            Ok(fence) => {
-                match d.table.queue_submit(queue, &[], fence) {
-                    Ok(()) => (Some(fence), None),
-                    Err(_) => {
-                        d.table.destroy_fence(fence, None);
-                        (None,Some("private completion fence submit failed; checkpoint cannot be proven"))
-                    }
+            Ok(fence) => match d.table.queue_submit(queue, &[], fence) {
+                Ok(()) => (Some(fence), None),
+                Err(_) => {
+                    d.table.destroy_fence(fence, None);
+                    (
+                        None,
+                        Some("private completion fence submit failed; checkpoint cannot be proven"),
+                    )
                 }
-            }
+            },
             Err(_) => (
                 None,
                 Some("private completion fence allocation failed; checkpoint cannot be proven"),
@@ -156,11 +157,12 @@ fn poll_inner(device: vk::Device) {
 }
 fn finish(batch: Batch) {
     if let Some(fence) = batch.fence
-        && let Some(d) = crate::device_dispatch(batch.device) {
-            unsafe {
-                d.table.destroy_fence(fence, None);
-            }
+        && let Some(d) = crate::device_dispatch(batch.device)
+    {
+        unsafe {
+            d.table.destroy_fence(fence, None);
         }
+    }
     for job in batch.jobs {
         let error = batch.error.or_else(|| {
             let s = state();
@@ -242,10 +244,10 @@ pub fn device_destroyed(device: vk::Device) {
 mod tests {
     use super::*;
     use std::{
-        ffi::{c_char, c_void, CStr},
+        ffi::{CStr, c_char, c_void},
         sync::{
-            atomic::{AtomicBool, AtomicUsize, Ordering},
             Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
         },
     };
     static READY: AtomicBool = AtomicBool::new(false);

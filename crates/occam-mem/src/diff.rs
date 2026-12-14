@@ -127,7 +127,11 @@ pub struct DiffReport {
 }
 
 /// Loads either a `MemReport` JSON file or an `.etl` trace file (parsed + reconciled with optional `pid` and `labels`).
-pub fn load_report_or_etl(path: &Path, pid: Option<u32>, labels: &LabelMap) -> Result<MemReport, String> {
+pub fn load_report_or_etl(
+    path: &Path,
+    pid: Option<u32>,
+    labels: &LabelMap,
+) -> Result<MemReport, String> {
     let is_etl = path
         .extension()
         .and_then(|e| e.to_str())
@@ -136,8 +140,8 @@ pub fn load_report_or_etl(path: &Path, pid: Option<u32>, labels: &LabelMap) -> R
         let etw = parse_etl(path, pid)?;
         Ok(reconcile(None, Some(etw), labels, None))
     } else {
-        let text =
-            std::fs::read_to_string(path).map_err(|e| format!("reading report {}: {e}", path.display()))?;
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("reading report {}: {e}", path.display()))?;
         let mut rep: MemReport = serde_json::from_str(&text)
             .map_err(|e| format!("parsing MemReport JSON {}: {e}", path.display()))?;
         if let Some(ref mut e) = rep.etw
@@ -148,7 +152,8 @@ pub fn load_report_or_etl(path: &Path, pid: Option<u32>, labels: &LabelMap) -> R
             // Legacy JSON written before `coverage` existed: infer coverage from present records.
             e.coverage.has_allocation_rundown = true;
             e.coverage.has_segment_descriptions = e.segments.iter().any(|s| s.size > 0);
-            e.coverage.hard_faults_available = e.system_memory_events > 0 || e.hard_faults.total_count > 0;
+            e.coverage.hard_faults_available =
+                e.system_memory_events > 0 || e.hard_faults.total_count > 0;
         }
         Ok(rep)
     }
@@ -353,7 +358,10 @@ fn diff_vidmm(ea: &EtwReport, eb: &EtwReport, labels: &LabelMap) -> VidMmDiffSum
             eb.tracked_local_vram_bytes + eb.tracked_local_bar_bytes,
             ea.tracked_local_vram_bytes + ea.tracked_local_bar_bytes,
         ),
-        non_local_bytes_delta: sub_i64(eb.tracked_non_local_host_bytes, ea.tracked_non_local_host_bytes),
+        non_local_bytes_delta: sub_i64(
+            eb.tracked_non_local_host_bytes,
+            ea.tracked_non_local_host_bytes,
+        ),
         demoted_bytes_delta: sub_i64(eb.tracked_demoted_bytes, ea.tracked_demoted_bytes),
         new_count: new_allocs.len(),
         new_bytes,
@@ -506,9 +514,13 @@ pub fn format_diff_text(diff: &DiffReport, opts: &FormatOptions) -> String {
         out,
         "occam-mem diff | A={} (pid={}) -> B={} (pid={})",
         diff.source_a,
-        diff.pid_a.map(|p| p.to_string()).unwrap_or_else(|| "all".into()),
+        diff.pid_a
+            .map(|p| p.to_string())
+            .unwrap_or_else(|| "all".into()),
         diff.source_b,
-        diff.pid_b.map(|p| p.to_string()).unwrap_or_else(|| "all".into()),
+        diff.pid_b
+            .map(|p| p.to_string())
+            .unwrap_or_else(|| "all".into()),
     );
 
     if let Some(ref w) = diff.win32 {
@@ -534,7 +546,11 @@ pub fn format_diff_text(diff: &DiffReport, opts: &FormatOptions) -> String {
             mib(w.commit_b),
             mib_signed(w.commit_delta),
         );
-        if w.qvmi_local_a > 0 || w.qvmi_local_b > 0 || w.qvmi_non_local_a > 0 || w.qvmi_non_local_b > 0 {
+        if w.qvmi_local_a > 0
+            || w.qvmi_local_b > 0
+            || w.qvmi_non_local_a > 0
+            || w.qvmi_non_local_b > 0
+        {
             let _ = writeln!(
                 out,
                 "  QVMI Local        : {:>9.2} -> {:>9.2} MiB ({:>+9.2} MiB)",
@@ -729,7 +745,10 @@ pub fn format_diff_text(diff: &DiffReport, opts: &FormatOptions) -> String {
                 } else {
                     "rundown".into()
                 };
-                let cpu = a.cpu_va.map(|x| format!("{x:#x}")).unwrap_or_else(|| "-".into());
+                let cpu = a
+                    .cpu_va
+                    .map(|x| format!("{x:#x}"))
+                    .unwrap_or_else(|| "-".into());
                 let gpu = a
                     .gpu_va_start
                     .map(|x| format!("{x:#x}"))

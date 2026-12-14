@@ -18,9 +18,12 @@ fn out(p: &mut Option<IUnknown>) -> *mut *mut c_void {
 /// # Safety
 /// `c` is a live real device context; getters must be serialized with its setters.
 pub(super) unsafe fn snapshot(c: *mut c_void, so: Option<&Tape>) -> Tape {
-    let context = unsafe { ID3D11DeviceContext4::from_raw_borrowed(&c) }.expect("live deferred context");
+    let context =
+        unsafe { ID3D11DeviceContext4::from_raw_borrowed(&c) }.expect("live deferred context");
     let uav_count = unsafe { context.GetDevice() }.map_or(8, |d| {
-        if unsafe { d.GetFeatureLevel() }.0 >= windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_1.0 {
+        if unsafe { d.GetFeatureLevel() }.0
+            >= windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_1.0
+        {
             64
         } else {
             8
@@ -47,7 +50,15 @@ pub(super) unsafe fn snapshot(c: *mut c_void, so: Option<&Tape>) -> Tape {
                     counts.as_mut_ptr(),
                 )
             };
-            unsafe { commands.$set_cb(0, 14, buffers.as_ptr().cast(), first.as_ptr(), counts.as_ptr()) };
+            unsafe {
+                commands.$set_cb(
+                    0,
+                    14,
+                    buffers.as_ptr().cast(),
+                    first.as_ptr(),
+                    counts.as_ptr(),
+                )
+            };
             let mut views = [const { None::<IUnknown> }; 128];
             unsafe { real::$srv(c, 0, 128, views.as_mut_ptr().cast()) };
             unsafe { commands.$set_srv(0, 128, views.as_ptr().cast()) };
@@ -131,7 +142,13 @@ pub(super) unsafe fn snapshot(c: *mut c_void, so: Option<&Tape>) -> Tape {
             strides.as_mut_ptr(),
             offsets.as_mut_ptr(),
         );
-        commands.IASetVertexBuffers(0, 32, buffers.as_ptr().cast(), strides.as_ptr(), offsets.as_ptr());
+        commands.IASetVertexBuffers(
+            0,
+            32,
+            buffers.as_ptr().cast(),
+            strides.as_ptr(),
+            offsets.as_ptr(),
+        );
         let mut index = None;
         let mut format = DXGI_FORMAT::default();
         let mut offset = 0;

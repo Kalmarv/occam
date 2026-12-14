@@ -14,10 +14,11 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::System::Diagnostics::Etw::{
     CONTROLTRACE_HANDLE, CloseTrace, ControlTraceW, ENABLE_TRACE_PARAMETERS,
-    EVENT_CONTROL_CODE_CAPTURE_STATE, EVENT_CONTROL_CODE_ENABLE_PROVIDER, EVENT_HEADER_FLAG_32_BIT_HEADER,
-    EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_FILE_MODE_SEQUENTIAL, EVENT_TRACE_LOGFILEW,
-    EVENT_TRACE_PROPERTIES, EnableTraceEx2, OpenTraceW, PROCESS_TRACE_MODE_EVENT_RECORD, PROCESSTRACE_HANDLE,
-    ProcessTrace, StartTraceW, TRACE_EVENT_INFO, TdhGetEventInformation, WNODE_FLAG_TRACED_GUID,
+    EVENT_CONTROL_CODE_CAPTURE_STATE, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+    EVENT_HEADER_FLAG_32_BIT_HEADER, EVENT_RECORD, EVENT_TRACE_CONTROL_STOP,
+    EVENT_TRACE_FILE_MODE_SEQUENTIAL, EVENT_TRACE_LOGFILEW, EVENT_TRACE_PROPERTIES, EnableTraceEx2,
+    OpenTraceW, PROCESS_TRACE_MODE_EVENT_RECORD, PROCESSTRACE_HANDLE, ProcessTrace, StartTraceW,
+    TRACE_EVENT_INFO, TdhGetEventInformation, WNODE_FLAG_TRACED_GUID,
 };
 use windows::core::{GUID, HSTRING, PCWSTR, PWSTR};
 
@@ -389,7 +390,9 @@ impl EtwReport {
             );
         }
 
-        self.coverage.capture_guidance = if needs_dxg_guidance || !self.coverage.hard_faults_available {
+        self.coverage.capture_guidance = if needs_dxg_guidance
+            || !self.coverage.hard_faults_available
+        {
             let pid_arg = self
                 .filter_pid
                 .map(|p| p.to_string())
@@ -718,7 +721,13 @@ impl TraceSession {
             && std::fs::metadata(&self.etl_path)
                 .map(|m| m.len() > 0)
                 .unwrap_or(false);
-        let outcome = classify_stop_result(err.0, events_lost, buffers_lost, self.max_file_mb, file_exists)?;
+        let outcome = classify_stop_result(
+            err.0,
+            events_lost,
+            buffers_lost,
+            self.max_file_mb,
+            file_exists,
+        )?;
         self.events_lost = outcome.events_lost;
         self.buffers_lost = outcome.buffers_lost;
         self.truncated_by_max_size = outcome.truncated_by_max_size;
@@ -782,7 +791,9 @@ fn classify_stop_result(
                 warnings,
             })
         }
-        other => Err(format!("ControlTraceW(STOP) failed with Win32 error {other}")),
+        other => Err(format!(
+            "ControlTraceW(STOP) failed with Win32 error {other}"
+        )),
     }
 }
 
@@ -916,7 +927,9 @@ impl CachedSchema {
             let fsize = match in_type {
                 TDH_INTYPE_INT8 | TDH_INTYPE_UINT8 => 1,
                 TDH_INTYPE_INT16 | TDH_INTYPE_UINT16 => 2,
-                TDH_INTYPE_INT32 | TDH_INTYPE_UINT32 | TDH_INTYPE_BOOLEAN | TDH_INTYPE_HEXINT32 => 4,
+                TDH_INTYPE_INT32 | TDH_INTYPE_UINT32 | TDH_INTYPE_BOOLEAN | TDH_INTYPE_HEXINT32 => {
+                    4
+                }
                 TDH_INTYPE_INT64 | TDH_INTYPE_UINT64 | TDH_INTYPE_HEXINT64 => 8,
                 TDH_INTYPE_POINTER | TDH_INTYPE_SIZET => ptr_size,
                 _ => {
@@ -929,7 +942,13 @@ impl CachedSchema {
                 }
             };
             let name = read_utf16_at(&buf, pi.NameOffset as usize);
-            fields.insert(name, FieldSpec { offset, size: fsize });
+            fields.insert(
+                name,
+                FieldSpec {
+                    offset,
+                    size: fsize,
+                },
+            );
             offset += fsize;
         }
 
@@ -1154,7 +1173,9 @@ impl ParserState {
         let data = if rec.UserData.is_null() || rec.UserDataLength == 0 {
             &[][..]
         } else {
-            unsafe { std::slice::from_raw_parts(rec.UserData.cast::<u8>(), rec.UserDataLength as usize) }
+            unsafe {
+                std::slice::from_raw_parts(rec.UserData.cast::<u8>(), rec.UserDataLength as usize)
+            }
         };
         let hdr_pid = rec.EventHeader.ProcessId;
         let Some(schema) = self.schema_for(rec).cloned() else {
@@ -1290,8 +1311,12 @@ impl ParserState {
                 let pref_id = pref_raw & 0x1F;
                 let read_set = schema.get_u64(data, "dwReadSegment").unwrap_or(0) as u32;
                 let write_set = schema.get_u64(data, "dwWriteSegment").unwrap_or(0) as u32;
-                let pinned = schema.get_bool(data, "BackingStoreWasPinned").unwrap_or(false);
-                let page_table = schema.get_bool(data, "PageTableOrDirectory").unwrap_or(false);
+                let pinned = schema
+                    .get_bool(data, "BackingStoreWasPinned")
+                    .unwrap_or(false);
+                let page_table = schema
+                    .get_bool(data, "PageTableOrDirectory")
+                    .unwrap_or(false);
 
                 let ts = rec.EventHeader.TimeStamp;
                 let rel_secs = match self.first_ts {
@@ -1445,7 +1470,10 @@ impl ParserState {
             67 => {
                 let seg_id = schema.get_u64(data, "SegmentId").unwrap_or(0) as u32;
                 let gh_raw = schema
-                    .get_any_u64(data, &["hAllocationGlobalHandle", "hGlobalAllocationHandle"])
+                    .get_any_u64(
+                        data,
+                        &["hAllocationGlobalHandle", "hGlobalAllocationHandle"],
+                    )
                     .unwrap_or(0);
                 let gh = self.alloc_to_global.get(&gh_raw).copied().unwrap_or(gh_raw);
                 let mut count_it = self.filter_pid.is_none();
@@ -1463,7 +1491,11 @@ impl ParserState {
                 }
                 if count_it {
                     self.paging.reserve_resource_calls += 1;
-                    *self.paging.reserve_resource_by_segment.entry(seg_id).or_insert(0) += 1;
+                    *self
+                        .paging
+                        .reserve_resource_by_segment
+                        .entry(seg_id)
+                        .or_insert(0) += 1;
                 } else if filter_pid.is_some() && !known_alloc {
                     self.coverage.unattributed_handle_paging_events += 1;
                     self.unattributed_paging.reserve_resource_calls += 1;
@@ -1555,7 +1587,8 @@ impl ParserState {
             47 => {
                 let h = schema.get_u64(data, "hAllocationGlobalHandle").unwrap_or(0);
                 let alloc = self.allocs.get(&h);
-                let matched = self.filter_pid.is_none() || alloc.is_some_and(|a| self.matches_pid(a.pid));
+                let matched =
+                    self.filter_pid.is_none() || alloc.is_some_and(|a| self.matches_pid(a.pid));
                 if matched {
                     self.paging.migrate_allocations += 1;
                 } else if self.filter_pid.is_some() && alloc.is_none() {
@@ -1580,7 +1613,8 @@ impl ParserState {
                 let h = schema.get_u64(data, "hGlobalAllocationHandle").unwrap_or(0);
                 let pages = schema.get_u64(data, "cPages").unwrap_or(0);
                 let alloc = self.allocs.get(&h);
-                let matched = self.filter_pid.is_none() || alloc.is_some_and(|a| self.matches_pid(a.pid));
+                let matched =
+                    self.filter_pid.is_none() || alloc.is_some_and(|a| self.matches_pid(a.pid));
                 if matched {
                     self.paging.reset_backing_store_calls += 1;
                     self.paging.reset_backing_store_pages += pages;
@@ -1603,13 +1637,13 @@ impl ParserState {
                 if pid != 0 && self.matches_pid(pid) {
                     let group = schema.get_u64(data, "MemorySegmentGroup").unwrap_or(0);
                     let budget = schema.get_u64(data, "NewBudget").unwrap_or(0);
-                    let c = self
-                        .process_counters
-                        .entry(pid)
-                        .or_insert_with(|| ProcessVidMmCounters {
-                            pid,
-                            ..Default::default()
-                        });
+                    let c =
+                        self.process_counters
+                            .entry(pid)
+                            .or_insert_with(|| ProcessVidMmCounters {
+                                pid,
+                                ..Default::default()
+                            });
                     if is_local_group(group) {
                         c.local_budget = Some(budget);
                     } else {
@@ -1624,13 +1658,13 @@ impl ParserState {
                 if pid != 0 && self.matches_pid(pid) {
                     let group = schema.get_u64(data, "MemorySegmentGroup").unwrap_or(0);
                     let usage = schema.get_u64(data, "NewUsage").unwrap_or(0);
-                    let c = self
-                        .process_counters
-                        .entry(pid)
-                        .or_insert_with(|| ProcessVidMmCounters {
-                            pid,
-                            ..Default::default()
-                        });
+                    let c =
+                        self.process_counters
+                            .entry(pid)
+                            .or_insert_with(|| ProcessVidMmCounters {
+                                pid,
+                                ..Default::default()
+                            });
                     if is_local_group(group) {
                         c.local_usage = Some(usage);
                         c.max_local_usage = c.max_local_usage.max(usage);
@@ -1646,13 +1680,13 @@ impl ParserState {
                 let pid = schema.get_u64(data, "ProcessId").unwrap_or(0) as u32;
                 if pid != 0 && self.matches_pid(pid) {
                     let commit = schema.get_u64(data, "Commitment").unwrap_or(0);
-                    let c = self
-                        .process_counters
-                        .entry(pid)
-                        .or_insert_with(|| ProcessVidMmCounters {
-                            pid,
-                            ..Default::default()
-                        });
+                    let c =
+                        self.process_counters
+                            .entry(pid)
+                            .or_insert_with(|| ProcessVidMmCounters {
+                                pid,
+                                ..Default::default()
+                            });
                     c.demoted_commitment = Some(commit);
                     c.max_demoted_commitment = c.max_demoted_commitment.max(commit);
                 }
@@ -1664,13 +1698,13 @@ impl ParserState {
                 if pid != 0 && self.matches_pid(pid) {
                     let group = schema.get_u64(data, "MemorySegmentGroup").unwrap_or(0);
                     let commit = schema.get_u64(data, "Commitment").unwrap_or(0);
-                    let c = self
-                        .process_counters
-                        .entry(pid)
-                        .or_insert_with(|| ProcessVidMmCounters {
-                            pid,
-                            ..Default::default()
-                        });
+                    let c =
+                        self.process_counters
+                            .entry(pid)
+                            .or_insert_with(|| ProcessVidMmCounters {
+                                pid,
+                                ..Default::default()
+                            });
                     if is_local_group(group) {
                         c.local_commitment = Some(commit);
                     } else {
@@ -1681,7 +1715,9 @@ impl ParserState {
             // GpuVirtualAddressAllocator DC_Start/Start (335/336)
             335 | 336 => {
                 self.coverage.gpu_va_events += 1;
-                if let Some(va_alloc) = schema.get_any_u64(data, &["pVaAllocator", "pGpuVaAllocator"]) {
+                if let Some(va_alloc) =
+                    schema.get_any_u64(data, &["pVaAllocator", "pGpuVaAllocator"])
+                {
                     let pid = schema
                         .get_any_u64(data, &["ProcessId", "hProcessId"])
                         .map(|v| v as u32)
@@ -1717,7 +1753,8 @@ impl ParserState {
                             self.tile_mappings.gpuva_unmap_events += 1;
                         }
                     } else {
-                        self.gpu_va_live.insert((start, end), (gh, mapped_size, pid));
+                        self.gpu_va_live
+                            .insert((start, end), (gh, mapped_size, pid));
                         if let Some(a) = self.allocs.get_mut(&gh) {
                             a.gpu_va_start = Some(start);
                             a.gpu_va_end = Some(end);
@@ -1757,7 +1794,9 @@ impl ParserState {
         let data = if rec.UserData.is_null() || rec.UserDataLength == 0 {
             &[][..]
         } else {
-            unsafe { std::slice::from_raw_parts(rec.UserData.cast::<u8>(), rec.UserDataLength as usize) }
+            unsafe {
+                std::slice::from_raw_parts(rec.UserData.cast::<u8>(), rec.UserDataLength as usize)
+            }
         };
         let mut bytes = 4096u64;
         let mut va = 0u64;
@@ -1784,7 +1823,9 @@ impl ParserState {
         let data = if rec.UserData.is_null() || rec.UserDataLength == 0 {
             &[][..]
         } else {
-            unsafe { std::slice::from_raw_parts(rec.UserData.cast::<u8>(), rec.UserDataLength as usize) }
+            unsafe {
+                std::slice::from_raw_parts(rec.UserData.cast::<u8>(), rec.UserDataLength as usize)
+            }
         };
         // Classic HardFault layout on x64: InitialTime(8), ReadOffset(8), VirtualAddress(8), FileObject(8), TThreadId(4), ByteCount(4)
         let (va, bytes) = if data.len() >= 40 {
@@ -1901,10 +1942,12 @@ impl ParserState {
                 }
                 match actual_kind {
                     SegmentKind::LocalVram => {
-                        rep.tracked_local_vram_bytes = rep.tracked_local_vram_bytes.saturating_add(a.size);
+                        rep.tracked_local_vram_bytes =
+                            rep.tracked_local_vram_bytes.saturating_add(a.size);
                     }
                     SegmentKind::LocalCpuVisibleVram => {
-                        rep.tracked_local_bar_bytes = rep.tracked_local_bar_bytes.saturating_add(a.size);
+                        rep.tracked_local_bar_bytes =
+                            rep.tracked_local_bar_bytes.saturating_add(a.size);
                     }
                     SegmentKind::NonLocalHost => {
                         rep.tracked_non_local_host_bytes =
@@ -1933,7 +1976,10 @@ impl ParserState {
             .collect();
 
         for ((start, end), (gh, mapped_size, pid)) in self.gpu_va_live {
-            if self.filter_pid.is_some() && self.filter_pid != Some(pid) && !alloc_by_gh.contains_key(&gh) {
+            if self.filter_pid.is_some()
+                && self.filter_pid != Some(pid)
+                && !alloc_by_gh.contains_key(&gh)
+            {
                 continue;
             }
             let (seg_id, placement) = match alloc_by_gh.get(&gh) {
@@ -2062,7 +2108,10 @@ mod tests {
         // Local dedicated VRAM (not CPU visible), group=0
         assert_eq!(classify_segment(0x0008_0000, 0), SegmentKind::LocalVram);
         // Local CPU-visible BAR VRAM (GPU_UPLOAD / ReBAR, RTX 5070 Ti seg 2), group=0
-        assert_eq!(classify_segment(0x0009_2c10, 0), SegmentKind::LocalCpuVisibleVram);
+        assert_eq!(
+            classify_segment(0x0009_2c10, 0),
+            SegmentKind::LocalCpuVisibleVram
+        );
         // Aperture / Non-local host memory, group=1
         assert_eq!(classify_segment(0x0010_0091, 1), SegmentKind::NonLocalHost);
         // System memory segment, group=1
@@ -2078,11 +2127,9 @@ mod tests {
         assert!(full.truncated_by_max_size);
         assert_eq!(full.events_lost, 4200);
         assert_eq!(full.buffers_lost, 3);
-        assert!(
-            full.warnings
-                .iter()
-                .any(|w| w.contains("--max-etl-mb 256") && w.contains("1502") && w.contains("4200 events"))
-        );
+        assert!(full.warnings.iter().any(|w| w.contains("--max-etl-mb 256")
+            && w.contains("1502")
+            && w.contains("4200 events")));
 
         // Win32 4201 (session already auto-stopped on cap) with a written ETL -> truncated warning.
         let stopped = classify_stop_result(4201, 0, 0, 256, true).unwrap();

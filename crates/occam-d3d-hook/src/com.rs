@@ -15,7 +15,11 @@ use crate::log::log;
 /// # Safety
 /// `object` must be a live COM object.
 pub unsafe fn query(object: *mut c_void, iid: *const GUID, out: *mut *mut c_void) -> HRESULT {
-    unsafe { ((**(object as *const *const windows::core::IUnknown_Vtbl)).QueryInterface)(object, iid, out) }
+    unsafe {
+        ((**(object as *const *const windows::core::IUnknown_Vtbl)).QueryInterface)(
+            object, iid, out,
+        )
+    }
 }
 
 /// Answers `QueryInterface` for a wrapper: `iids` are the interfaces the wrapper itself implements, and it hands out

@@ -34,10 +34,7 @@ pub struct LayerTimelineEvent {
 }
 
 /// Ingest a JSONL stream of live Vulkan layer QPC events into `occam-timeline`.
-pub fn import_layer_events_jsonl(
-    path: &Path,
-    writer: &mut TimelineWriter<'_>,
-) -> Result<u64> {
+pub fn import_layer_events_jsonl(path: &Path, writer: &mut TimelineWriter<'_>) -> Result<u64> {
     let mut offset = 0u64;
     import_layer_events_jsonl_incremental(path, &mut offset, writer)
 }
@@ -314,17 +311,23 @@ mod tests {
         {
             let mut w = store.writer().expect("writer");
             let n1 = import_layer_events_jsonl(&events_path, &mut w).expect("import jsonl");
-            assert!(n1 >= 4, "expected device+submit+flow+present events, got {n1}");
+            assert!(
+                n1 >= 4,
+                "expected device+submit+flow+present events, got {n1}"
+            );
             let n2 = export_fault_report_to_timeline(&report, &mut w).expect("export fault");
             assert!(n2 >= 4, "expected fault+submit+flows, got {n2}");
             w.commit().unwrap();
         }
         let page = store
-            .query_bounded("SELECT producer, category, name, ts_qpc FROM timeline_events ORDER BY ts_qpc", 50, 0)
+            .query_bounded(
+                "SELECT producer, category, name, ts_qpc FROM timeline_events ORDER BY ts_qpc",
+                50,
+                0,
+            )
             .expect("query timeline_events");
         assert!(page.returned >= 4);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-

@@ -8,7 +8,9 @@ use std::collections::BTreeSet;
 
 use occam_d3d_capture::layout::Footprint;
 use occam_d3d_capture::tiles::{Layout, TILE_BYTES};
-use windows::Win32::Graphics::Direct3D12::{D3D12_PLACED_SUBRESOURCE_FOOTPRINT, D3D12_SUBRESOURCE_FOOTPRINT};
+use windows::Win32::Graphics::Direct3D12::{
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT, D3D12_SUBRESOURCE_FOOTPRINT,
+};
 
 /// The most bytes one staging buffer holds.
 pub(super) const LIMIT: u64 = 256 << 20;
@@ -53,7 +55,10 @@ pub(super) fn buffer(width: u64, mapped: Option<&Mapped>, limit: u64) -> Vec<Pie
         None => runs.push((0, width)),
         Some(m) => {
             for &tile in &m.tiles {
-                let (begin, end) = (u64::from(tile) * TILE_BYTES, (u64::from(tile) + 1) * TILE_BYTES);
+                let (begin, end) = (
+                    u64::from(tile) * TILE_BYTES,
+                    (u64::from(tile) + 1) * TILE_BYTES,
+                );
                 let end = end.min(width);
                 if begin >= end {
                     continue;
@@ -164,7 +169,13 @@ pub(super) fn texture(
             match bands.last_mut() {
                 // The next tile row of the same slices continues the band.
                 Some(b) if b.sub == sub && b.z0 == z0 && b.z1 == z1 && b.r1 == r0 => b.r1 = r1,
-                _ => bands.push(Band { sub, z0, z1, r0, r1 }),
+                _ => bands.push(Band {
+                    sub,
+                    z0,
+                    z1,
+                    r0,
+                    r1,
+                }),
             }
         }
     }
@@ -172,7 +183,10 @@ pub(super) fn texture(
     let mut split = Vec::new();
     for b in bands {
         let f = &footprints[b.sub as usize];
-        let (pitch, slice) = (u64::from(f.row_pitch), u64::from(f.row_pitch) * u64::from(f.rows));
+        let (pitch, slice) = (
+            u64::from(f.row_pitch),
+            u64::from(f.row_pitch) * u64::from(f.rows),
+        );
         let bytes = |b: &Band| extent(f, slice, b);
         if bytes(&b) <= limit {
             split.push(b);
@@ -258,7 +272,9 @@ pub(super) fn texture(
 /// The bytes band `b` of a subresource copied as `f` (`slice` bytes a slice) spans: its last row only as long as a
 /// row of blocks.
 fn extent(f: &Footprint, slice: u64, b: &Band) -> u64 {
-    u64::from(b.z1 - b.z0 - 1) * slice + u64::from(b.r1 - b.r0 - 1) * u64::from(f.row_pitch) + f.row_bytes
+    u64::from(b.z1 - b.z0 - 1) * slice
+        + u64::from(b.r1 - b.r0 - 1) * u64::from(f.row_pitch)
+        + f.row_bytes
 }
 
 /// The texels a row of blocks of a footprint `rows` rows of blocks high is high: 4 for block-compressed formats.
@@ -374,7 +390,8 @@ mod tests {
     }
 
     #[test]
-    fn subresources_that_fit_share_a_piece_and_one_that_does_not_moves_in_bands_of_whole_block_rows() {
+    fn subresources_that_fit_share_a_piece_and_one_that_does_not_moves_in_bands_of_whole_block_rows()
+     {
         // BC1 64x40: 10 rows of 16 blocks of 8 bytes (rows pitched at 256), then its 32x20 mip at 2560 (5 rows).
         let (p0, f0) = sub(0, DXGI_FORMAT_BC1_UNORM, 64, 40, 10, 128);
         let (p1, f1) = sub(2560, DXGI_FORMAT_BC1_UNORM, 32, 20, 5, 64);

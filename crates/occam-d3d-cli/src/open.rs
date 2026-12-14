@@ -150,9 +150,11 @@ pub fn open(arg: &str, blobs: Option<&Path>) -> Result<Capture, String> {
         .query_row("SELECT value FROM meta WHERE key='api'", [], |r| r.get(0))
         .map_err(|e| format!("capture API: {e}"))?;
     let version: String = db
-        .query_row("SELECT value FROM meta WHERE key='schema_version'", [], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT value FROM meta WHERE key='schema_version'",
+            [],
+            |r| r.get(0),
+        )
         .map_err(|e| format!("capture schema: {e}"))?;
     use occam_d3d_capture::db::{D3D12_SCHEMA_OLDEST, D3D12_SCHEMA_VERSION, SCHEMA_VERSION};
     let readable = match api.as_str() {
@@ -166,7 +168,9 @@ pub fn open(arg: &str, blobs: Option<&Path>) -> Result<Capture, String> {
         ));
     }
     let named: Option<String> = db
-        .query_row("SELECT value FROM meta WHERE key = 'blobs'", [], |r| r.get(0))
+        .query_row("SELECT value FROM meta WHERE key = 'blobs'", [], |r| {
+            r.get(0)
+        })
         .ok();
     let root = blobs
         .map(Path::to_path_buf)

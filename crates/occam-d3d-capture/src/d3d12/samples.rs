@@ -123,7 +123,12 @@ impl Passes {
                 &mut made,
             )
         }
-        .map_err(|e| format!("{what} of format {}: {e}", format::name(desc.Format.0 as u32)))?;
+        .map_err(|e| {
+            format!(
+                "{what} of format {}: {e}",
+                format::name(desc.Format.0 as u32)
+            )
+        })?;
         made.ok_or_else(|| format!("no {what}"))
     }
 
@@ -154,7 +159,10 @@ impl Passes {
             DepthOrArraySize: self.images() as u16,
             MipLevels: 1,
             Format: DXGI_FORMAT(self.samples.image() as i32),
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
             Flags: flags,
         }
@@ -194,8 +202,9 @@ impl Passes {
         }
         let mut handle = unsafe { self.views.GetCPUDescriptorHandleForHeapStart() };
         handle.ptr += (at
-            * unsafe { device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) })
-            as usize;
+            * unsafe {
+                device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+            }) as usize;
         unsafe { device.CreateShaderResourceView(resource, Some(&desc), handle) };
     }
 
@@ -283,7 +292,10 @@ impl Passes {
             SampleDesc: if ms {
                 self.desc.SampleDesc
             } else {
-                DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }
+                DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                }
             },
             ..Default::default()
         };
@@ -333,7 +345,10 @@ pub fn images_desc(desc: &D3D12_RESOURCE_DESC) -> Option<D3D12_RESOURCE_DESC> {
             .ok()?,
         MipLevels: 1,
         Format: DXGI_FORMAT(samples.image() as i32),
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
         Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
         Flags: D3D12_RESOURCE_FLAG_NONE,
     })
@@ -389,8 +404,14 @@ impl Reader {
         };
         let twin = unsafe { passes.twin(device, flags, D3D12_RESOURCE_STATE_COPY_DEST) }?;
         let image_desc = passes.images_desc(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-        let images =
-            unsafe { Passes::committed(device, &image_desc, D3D12_RESOURCE_STATE_RENDER_TARGET, "images") }?;
+        let images = unsafe {
+            Passes::committed(
+                device,
+                &image_desc,
+                D3D12_RESOURCE_STATE_RENDER_TARGET,
+                "images",
+            )
+        }?;
         let ms = passes.multisampled();
         // The views take every slice of the twin: a pass names its slice.
         let all = (u32::from(desc.DepthOrArraySize), ms);
@@ -405,7 +426,9 @@ impl Reader {
             },
         }
         for image in 0..passes.images() {
-            unsafe { passes.render_target(device, image, &images, passes.samples.image(), image, false) };
+            unsafe {
+                passes.render_target(device, image, &images, passes.samples.image(), image, false)
+            };
         }
         let pipeline = unsafe {
             passes.pipeline(
@@ -433,7 +456,8 @@ impl Reader {
 
     /// The images' description, for their copyable footprints.
     pub fn images_desc(&self) -> D3D12_RESOURCE_DESC {
-        self.passes.images_desc(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)
+        self.passes
+            .images_desc(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)
     }
 
     /// Records on `list` the copy of the slices read of `texture` (each plane of them in COPY_SOURCE) into the
@@ -461,7 +485,9 @@ impl Reader {
             for slice in p.first..p.first + p.slices() {
                 // One mip: a subresource is a plane's slice.
                 let sub = plane * array + slice;
-                unsafe { list.CopyTextureRegion(&at(&self.twin, sub), 0, 0, 0, &at(texture, sub), None) };
+                unsafe {
+                    list.CopyTextureRegion(&at(&self.twin, sub), 0, 0, 0, &at(texture, sub), None)
+                };
             }
         }
     }
@@ -558,8 +584,14 @@ impl Writer {
         let ms = passes.multisampled();
         let slices = passes.slices();
         let image_desc = passes.images_desc(D3D12_RESOURCE_FLAG_NONE);
-        let images =
-            unsafe { Passes::committed(device, &image_desc, D3D12_RESOURCE_STATE_COPY_DEST, "images") }?;
+        let images = unsafe {
+            Passes::committed(
+                device,
+                &image_desc,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+                "images",
+            )
+        }?;
         let (colour, stencil) = programs::write(passes.samples);
         let (twin, pipelines) = match passes.samples {
             Samples::Bits { view, .. } | Samples::Floats { view, .. } => {
@@ -643,7 +675,9 @@ impl Writer {
                         FrontFace: replace,
                         BackFace: replace,
                     };
-                    pipelines.push(unsafe { passes.pipeline(device, stencil, &[], Some((dsv, state)), ms) }?);
+                    pipelines.push(unsafe {
+                        passes.pipeline(device, stencil, &[], Some((dsv, state)), ms)
+                    }?);
                 }
                 (twin, pipelines)
             }
@@ -714,7 +748,11 @@ impl Writer {
                     }
                 }
             }
-            list.ResourceBarrier(&[transition(&self.twin, drawn, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
+            list.ResourceBarrier(&[transition(
+                &self.twin,
+                drawn,
+                D3D12_RESOURCE_STATE_COPY_SOURCE,
+            )]);
             list.CopyResource(texture, &self.twin);
         }
     }

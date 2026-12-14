@@ -14,7 +14,8 @@ use windows::Win32::Foundation::{E_NOINTERFACE, E_POINTER, RECT, S_OK};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 use windows::Win32::Graphics::Dxgi::{
-    IDXGIDevice, IDXGIDevice1, IDXGIDevice2, IDXGIDevice3, IDXGIDevice4, IDXGIDevice4_Vtbl, IDXGIObject,
+    IDXGIDevice, IDXGIDevice1, IDXGIDevice2, IDXGIDevice3, IDXGIDevice4, IDXGIDevice4_Vtbl,
+    IDXGIObject,
 };
 use windows::core::{BOOL, GUID, HRESULT, IUnknown, Interface};
 
@@ -209,7 +210,8 @@ impl Context {
             if emulated
                 && let Some(resource) = unsafe { ID3D11Resource::from_raw_borrowed(&dst) }
                 && let Some(dims) = registry::dims_of(resource)
-                && let Some(offset) = registry::source_offset(&dims, unsafe { &*region }, row, depth)
+                && let Some(offset) =
+                    registry::source_offset(&dims, unsafe { &*region }, row, depth)
             {
                 data = data.wrapping_byte_add(offset);
             }
@@ -254,14 +256,17 @@ impl Device {
             log!("device is not an ID3D11Device5: left unwrapped");
             return Err(device);
         };
-        let immediate =
-            match unsafe { inner.GetImmediateContext3() }.and_then(|c| c.cast::<ID3D11DeviceContext4>()) {
-                Ok(c) => c,
-                Err(e) => {
-                    log!("immediate context is not an ID3D11DeviceContext4 ({e}): device left unwrapped");
-                    return Err(device);
-                }
-            };
+        let immediate = match unsafe { inner.GetImmediateContext3() }
+            .and_then(|c| c.cast::<ID3D11DeviceContext4>())
+        {
+            Ok(c) => c,
+            Err(e) => {
+                log!(
+                    "immediate context is not an ID3D11DeviceContext4 ({e}): device left unwrapped"
+                );
+                return Err(device);
+            }
+        };
         let dxgi = match inner.cast::<IDXGIDevice4>() {
             Ok(d) => d,
             Err(e) => {
@@ -297,7 +302,13 @@ impl Device {
         }
         let address = wrapper as usize;
         let real = unsafe { (*wrapper).inner.as_raw() };
-        unsafe { faces::register(Kind::Device, address, &[real, (*wrapper).dxgi.inner.as_raw()]) };
+        unsafe {
+            faces::register(
+                Kind::Device,
+                address,
+                &[real, (*wrapper).dxgi.inner.as_raw()],
+            )
+        };
         unsafe {
             faces::watch(real, move || {
                 log!("device {address:#x} destroyed");
@@ -523,7 +534,18 @@ unsafe impl DeviceMethods for Device {
         a8: *mut *mut c_void,
     ) -> HRESULT {
         let hr = unsafe {
-            real::CreateGeometryShaderWithStreamOutput(self.inner(), a0, a1, a2, a3, a4, a5, a6, a7, a8)
+            real::CreateGeometryShaderWithStreamOutput(
+                self.inner(),
+                a0,
+                a1,
+                a2,
+                a3,
+                a4,
+                a5,
+                a6,
+                a7,
+                a8,
+            )
         };
         unsafe { shaders::created(Stage::Geometry, a0, a1, hr, a8) };
         hr
@@ -755,7 +777,9 @@ unsafe impl ContextMethods for Context {
 
     unsafe fn Draw(&self, a0: u32, a1: u32) {
         self.draw("Draw", &[a0.into(), a1.into()]);
-        self.run(false, || unsafe { real_context::Draw(self.inner(), a0, a1) })
+        self.run(false, || unsafe {
+            real_context::Draw(self.inner(), a0, a1)
+        })
     }
 
     unsafe fn DrawIndexed(&self, a0: u32, a1: u32, a2: i32) {
@@ -766,7 +790,10 @@ unsafe impl ContextMethods for Context {
     }
 
     unsafe fn DrawInstanced(&self, a0: u32, a1: u32, a2: u32, a3: u32) {
-        self.draw("DrawInstanced", &[a0.into(), a1.into(), a2.into(), a3.into()]);
+        self.draw(
+            "DrawInstanced",
+            &[a0.into(), a1.into(), a2.into(), a3.into()],
+        );
         self.run(false, || unsafe {
             real_context::DrawInstanced(self.inner(), a0, a1, a2, a3)
         })
@@ -815,7 +842,9 @@ unsafe impl ContextMethods for Context {
     unsafe fn DispatchIndirect(&self, a0: *mut c_void, a1: u32) {
         unsafe {
             self.draw_indirect("DispatchIndirect", a0, a1);
-            self.run(true, || real_context::DispatchIndirect(self.inner(), a0, a1))
+            self.run(true, || {
+                real_context::DispatchIndirect(self.inner(), a0, a1)
+            })
         }
     }
 
@@ -849,7 +878,11 @@ unsafe impl ContextMethods for Context {
                 real_context::Unmap(self.inner(), a0, a1)
             };
         } else {
-            unsafe { ops::unmap(&self.inner, a0, a1, || real_context::Unmap(self.inner(), a0, a1)) };
+            unsafe {
+                ops::unmap(&self.inner, a0, a1, || {
+                    real_context::Unmap(self.inner(), a0, a1)
+                })
+            };
         }
     }
 
@@ -925,7 +958,9 @@ unsafe impl ContextMethods for Context {
             let call = "CopySubresourceRegion1";
             ops::copy_region(self.ctx(), call, a0, a1, [a2, a3, a4], a5, a6, a7, a8);
         }
-        unsafe { real_context::CopySubresourceRegion1(self.inner(), a0, a1, a2, a3, a4, a5, a6, a7, a8) }
+        unsafe {
+            real_context::CopySubresourceRegion1(self.inner(), a0, a1, a2, a3, a4, a5, a6, a7, a8)
+        }
     }
 
     unsafe fn ClearRenderTargetView(&self, a0: *mut c_void, a1: *const f32) {
@@ -990,7 +1025,14 @@ unsafe impl ContextMethods for Context {
         }
     }
 
-    unsafe fn ResolveSubresource(&self, a0: *mut c_void, a1: u32, a2: *mut c_void, a3: u32, a4: DXGI_FORMAT) {
+    unsafe fn ResolveSubresource(
+        &self,
+        a0: *mut c_void,
+        a1: u32,
+        a2: *mut c_void,
+        a3: u32,
+        a4: DXGI_FORMAT,
+    ) {
         if self.capturing() {
             ops::resolve(self.ctx(), a0, a1, a2, a3, a4.0);
         }
@@ -1032,7 +1074,13 @@ unsafe impl ContextMethods for Context {
         unsafe { real_context::DiscardView1(self.inner(), a0, a1, a2) }
     }
 
-    unsafe fn CSSetUnorderedAccessViews(&self, a0: u32, a1: u32, a2: *const *mut c_void, a3: *const u32) {
+    unsafe fn CSSetUnorderedAccessViews(
+        &self,
+        a0: u32,
+        a1: u32,
+        a2: *const *mut c_void,
+        a3: *const u32,
+    ) {
         if self.capturing() {
             let call = "CSSetUnorderedAccessViews";
             ops::uav_counters(self.ctx(), call, a0, a2, a3, a1);
@@ -1063,7 +1111,16 @@ unsafe impl ContextMethods for Context {
             ops::uav_counters(self.ctx(), call, a3, a5, a6, a4);
         }
         unsafe {
-            real_context::OMSetRenderTargetsAndUnorderedAccessViews(self.inner(), a0, a1, a2, a3, a4, a5, a6)
+            real_context::OMSetRenderTargetsAndUnorderedAccessViews(
+                self.inner(),
+                a0,
+                a1,
+                a2,
+                a3,
+                a4,
+                a5,
+                a6,
+            )
         }
     }
 
@@ -1086,8 +1143,9 @@ unsafe impl ContextMethods for Context {
         a9: u32,
     ) -> HRESULT {
         tiled::before(self.ctx(), &[a0, a4]);
-        let hr =
-            unsafe { real_context::UpdateTileMappings(self.inner(), a0, a1, a2, a3, a4, a5, a6, a7, a8, a9) };
+        let hr = unsafe {
+            real_context::UpdateTileMappings(self.inner(), a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)
+        };
         if hr.is_ok() {
             unsafe {
                 let dst = tiled::id(a0);
@@ -1163,12 +1221,14 @@ unsafe impl ContextMethods for Context {
             unsafe {
                 let resource = tiled::id(a0);
                 let buffer = tiled::id(a3);
-                let (src, dst) =
-                    if a5 & D3D11_TILE_COPY_SWIZZLED_TILED_RESOURCE_TO_LINEAR_BUFFER.0 as u32 != 0 {
-                        (resource, buffer)
-                    } else {
-                        (buffer, resource)
-                    };
+                let (src, dst) = if a5
+                    & D3D11_TILE_COPY_SWIZZLED_TILED_RESOURCE_TO_LINEAR_BUFFER.0 as u32
+                    != 0
+                {
+                    (resource, buffer)
+                } else {
+                    (buffer, resource)
+                };
                 tiled::event(
                     self.ctx(),
                     "tile_copy",
@@ -1214,10 +1274,12 @@ unsafe impl ContextMethods for Context {
             // This runtime retains a deferred UpdateTiles CPU pointer beyond ExecuteCommandList.
             // A GPU buffer instead gives the command stream ownership of its source data.
             let result = (|| -> windows::core::Result<()> {
-                let data = unsafe { tiled::data(a3, a2) }
-                    .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG))?;
-                let bytes = u32::try_from(data.len())
-                    .map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG))?;
+                let data = unsafe { tiled::data(a3, a2) }.ok_or_else(|| {
+                    windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG)
+                })?;
+                let bytes = u32::try_from(data.len()).map_err(|_| {
+                    windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG)
+                })?;
                 let mut buffer = None;
                 let device = unsafe { self.inner.GetDevice() }?;
                 unsafe {
@@ -1301,12 +1363,25 @@ unsafe impl ContextMethods for Context {
             if let Some(r) = &self.recorder {
                 unsafe {
                     r.finish(
-                        if a1.is_null() { core::ptr::null_mut() } else { *a1 },
+                        if a1.is_null() {
+                            core::ptr::null_mut()
+                        } else {
+                            *a1
+                        },
                         a0.as_bool(),
                     )
                 };
             }
-            unsafe { tiled::finish(self.id, if a1.is_null() { core::ptr::null_mut() } else { *a1 }) };
+            unsafe {
+                tiled::finish(
+                    self.id,
+                    if a1.is_null() {
+                        core::ptr::null_mut()
+                    } else {
+                        *a1
+                    },
+                )
+            };
             if self.capturing() && !a1.is_null() {
                 capture::on_finish_list(self.id, unsafe { *a1 }, complete);
             }
@@ -1321,7 +1396,9 @@ unsafe impl ContextMethods for Context {
                     match unsafe { self.rebuild(&plan) } {
                         Ok(list) => Some(list),
                         Err(error) => {
-                            capture::recorder_gap(format!("command list reconstruction failed: {error}"));
+                            capture::recorder_gap(format!(
+                                "command list reconstruction failed: {error}"
+                            ));
                             None
                         }
                     }

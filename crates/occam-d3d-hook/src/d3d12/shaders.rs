@@ -42,7 +42,10 @@ impl Archive {
             std::fs::rename(&temporary, &path)
         })();
         if let Err(error) = result {
-            self.seen.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+            self.seen
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&key);
             return Err(error);
         }
         if suffix.ends_with(".bin") {
@@ -122,8 +125,9 @@ pub unsafe fn stream(p: *const D3D12_PIPELINE_STATE_STREAM_DESC) {
     if d.pPipelineStateSubobjectStream.is_null() {
         return;
     }
-    let data =
-        unsafe { core::slice::from_raw_parts(d.pPipelineStateSubobjectStream.cast::<u8>(), d.SizeInBytes) };
+    let data = unsafe {
+        core::slice::from_raw_parts(d.pPipelineStateSubobjectStream.cast::<u8>(), d.SizeInBytes)
+    };
     let mut at = 0usize;
     while let Some(tag) = data.get(at..).and_then(|b| b.get(..4)) {
         let ty = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE(i32::from_le_bytes(tag.try_into().unwrap()));
@@ -161,10 +165,25 @@ pub unsafe fn stream(p: *const D3D12_PIPELINE_STATE_STREAM_DESC) {
             _ => None,
         };
         if let Some(stage) = stage {
-            unsafe { shader(stage, &pointer.cast::<D3D12_SHADER_BYTECODE>().read_unaligned()) };
+            unsafe {
+                shader(
+                    stage,
+                    &pointer.cast::<D3D12_SHADER_BYTECODE>().read_unaligned(),
+                )
+            };
         } else if ty == D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_CACHED_PSO {
-            let cache = unsafe { pointer.cast::<D3D12_CACHED_PIPELINE_STATE>().read_unaligned() };
-            unsafe { bytes("cached-pso.bin", cache.pCachedBlob, cache.CachedBlobSizeInBytes) };
+            let cache = unsafe {
+                pointer
+                    .cast::<D3D12_CACHED_PIPELINE_STATE>()
+                    .read_unaligned()
+            };
+            unsafe {
+                bytes(
+                    "cached-pso.bin",
+                    cache.pCachedBlob,
+                    cache.CachedBlobSizeInBytes,
+                )
+            };
         }
         let Some(next) = end.checked_next_multiple_of(size_of::<usize>()) else {
             return;
@@ -192,6 +211,12 @@ pub unsafe fn cached_blob(out: *mut *mut c_void) {
         return;
     }
     if let Some(blob) = unsafe { ID3DBlob::from_raw_borrowed(&*out) } {
-        unsafe { bytes("cached-pso.bin", blob.GetBufferPointer(), blob.GetBufferSize()) };
+        unsafe {
+            bytes(
+                "cached-pso.bin",
+                blob.GetBufferPointer(),
+                blob.GetBufferSize(),
+            )
+        };
     }
 }

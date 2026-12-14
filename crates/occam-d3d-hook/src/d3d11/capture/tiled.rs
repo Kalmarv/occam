@@ -161,16 +161,21 @@ pub fn resized(raw: *mut c_void, bytes: u64) {
             .filter(|e| e.mappings.pool == Some(id))
             .flat_map(|e| e.mappings.tiles.values().copied())
             .collect();
-        super::state()
-            .tile_seeded
-            .retain(|&(pool, tile)| pool != id || u64::from(tile) * 65536 < bytes || live.contains(&tile));
-        if live.iter().any(|&tile| u64::from(tile) * 65536 >= bytes) && super::state().records(false) {
+        super::state().tile_seeded.retain(|&(pool, tile)| {
+            pool != id || u64::from(tile) * 65536 < bytes || live.contains(&tile)
+        });
+        if live.iter().any(|&tile| u64::from(tile) * 65536 >= bytes)
+            && super::state().records(false)
+        {
             gap("pool shrink retains mappings beyond its new size; replay of that lifetime is not verified yet".into());
         }
     }
 }
 pub fn destroyed(id: u64) {
-    POOL_SIZES.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+    POOL_SIZES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&id);
     packed::destroyed(id);
     // Releasing a pool can enter the registry's destruction callback again.
     let old = mappings().remove(&id);
@@ -260,7 +265,11 @@ impl Change {
     }
 
     /// Changes the page table; returns the pool reference the entry held before, when it now holds another.
-    fn change(&self, dst: &mut Entry, source: Option<Source>) -> Result<Option<ID3D11Resource>, String> {
+    fn change(
+        &self,
+        dst: &mut Entry,
+        source: Option<Source>,
+    ) -> Result<Option<ID3D11Resource>, String> {
         let a = &self.args;
         if let Some(Source {
             pool,
@@ -268,7 +277,9 @@ impl Change {
             resource,
         }) = source
         {
-            let to = dst.layout.region(location(&a["dst_at"]), area(&a["size"]))?;
+            let to = dst
+                .layout
+                .region(location(&a["dst_at"]), area(&a["size"]))?;
             dst.mappings.copy(&to, pool, &values)?;
             return Ok(std::mem::replace(&mut dst.pool, resource));
         }
@@ -314,7 +325,13 @@ pub fn context_destroyed(id: u32) -> Option<Vec<Change>> {
 /// Successful mapping calls are tracked outside captures too. Deferred changes wait for execution.
 /// # Safety
 /// `dst` and non-null `src` are live resources supplied to the successful call.
-pub unsafe fn changed(ctx: Ctx, kind: &'static str, args: Value, dst: *mut c_void, src: *mut c_void) {
+pub unsafe fn changed(
+    ctx: Ctx,
+    kind: &'static str,
+    args: Value,
+    dst: *mut c_void,
+    src: *mut c_void,
+) {
     let Some(dst) = (unsafe { ID3D11Resource::from_raw_borrowed(&dst) }) else {
         return;
     };
@@ -337,7 +354,11 @@ pub fn before(ctx: Ctx, resources: &[*mut c_void]) {
         return;
     }
     let mut e = new_event("touch", "tile mapping before", ctx.id, false, Value::Null);
-    e.reads = resources.iter().map(|&r| id(r)).filter(|&id| id != 0).collect();
+    e.reads = resources
+        .iter()
+        .map(|&r| id(r))
+        .filter(|&id| id != 0)
+        .collect();
     super::first_touch(ctx.c, &e);
 }
 /// Add physical-pool dependencies: writes through an alias must survive slicing another alias.
@@ -371,7 +392,10 @@ pub(super) fn dependencies(event: &mut super::Event) {
     }
 }
 fn gap(error: String) {
-    *super::state().gaps.entry(("tiled".into(), error)).or_default() += 1;
+    *super::state()
+        .gaps
+        .entry(("tiled".into(), error))
+        .or_default() += 1;
 }
 /// Initial page tables and canonical seeds for physical tiles, issued through their actual mapping.
 pub(super) fn touch(c: &ID3D11DeviceContext4, resource: &ID3D11Resource) {
@@ -392,7 +416,11 @@ pub(super) fn touch(c: &ID3D11DeviceContext4, resource: &ID3D11Resource) {
                 e.generation,
                 e.error.clone(),
                 e.layout.clone(),
-                e.mappings.tiles.iter().map(|(&v, &p)| (v, p)).collect::<Vec<_>>(),
+                e.mappings
+                    .tiles
+                    .iter()
+                    .map(|(&v, &p)| (v, p))
+                    .collect::<Vec<_>>(),
                 e.pool.clone(),
             )
         })
@@ -414,8 +442,15 @@ pub(super) fn touch(c: &ID3D11DeviceContext4, resource: &ID3D11Resource) {
     }
     let pool = pool.as_ref().map_or(0, resource_id);
     packed::check_aliases(id, pool, &layout, &mapped);
-    if pool_size(pool).is_some_and(|bytes| mapped.iter().any(|&(_, tile)| u64::from(tile) * 65536 >= bytes)) {
-        gap("pool has live mappings beyond its shrunken size; native bootstrap is not verified yet".into());
+    if pool_size(pool).is_some_and(|bytes| {
+        mapped
+            .iter()
+            .any(|&(_, tile)| u64::from(tile) * 65536 >= bytes)
+    }) {
+        gap(
+            "pool has live mappings beyond its shrunken size; native bootstrap is not verified yet"
+                .into(),
+        );
     }
     if super::state().tile_initialized.insert(id) {
         let l = &layout;
@@ -453,7 +488,8 @@ pub(super) fn touch(c: &ID3D11DeviceContext4, resource: &ID3D11Resource) {
             .collect()
     };
     for chunk in tiles.chunks(256) {
-        let coordinates: Result<Vec<_>, _> = chunk.iter().map(|&(v, _)| layout.coordinate(v)).collect();
+        let coordinates: Result<Vec<_>, _> =
+            chunk.iter().map(|&(v, _)| layout.coordinate(v)).collect();
         let coordinates = match coordinates {
             Ok(v) => v,
             Err(e) => {
@@ -492,7 +528,8 @@ pub(super) fn touch(c: &ID3D11DeviceContext4, resource: &ID3D11Resource) {
 }
 
 // Private COM data makes the recorded mapping metadata live exactly as long as the real list.
-const LIST_KEY: windows::core::GUID = windows::core::GUID::from_u128(0x6c6f6375_6d00_4a5e_9d1b_7a2f8c3e0019);
+const LIST_KEY: windows::core::GUID =
+    windows::core::GUID::from_u128(0x6c6f6375_6d00_4a5e_9d1b_7a2f8c3e0019);
 #[repr(C)]
 struct ListData {
     vtable: *const windows::core::IUnknown_Vtbl,
@@ -588,7 +625,10 @@ pub unsafe fn execute(ctx: Ctx, list: *mut c_void) {
         pending().entry(ctx.id).or_default().extend(changes);
     } else {
         if super::armed() && super::state().records(false) {
-            gap("tile mapping changes inside a deferred list require execution-time tile seeds".into());
+            gap(
+                "tile mapping changes inside a deferred list require execution-time tile seeds"
+                    .into(),
+            );
         }
         for change in changes {
             if let Err(e) = change.apply() {

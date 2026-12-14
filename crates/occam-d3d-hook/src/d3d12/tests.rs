@@ -115,7 +115,8 @@ unsafe fn lifetimes(create: CreateDevice) -> Vec<u32> {
     let mut seen = Vec::new();
     unsafe {
         let factory_fn =
-            crate::system::export::<Factory>(crate::system::system().dxgi, c"CreateDXGIFactory2").unwrap();
+            crate::system::export::<Factory>(crate::system::system().dxgi, c"CreateDXGIFactory2")
+                .unwrap();
         let mut raw = core::ptr::null_mut();
         factory_fn(0, &IDXGIFactory4::IID, &mut raw).ok().unwrap();
         let factory = IDXGIFactory4::from_raw(raw);
@@ -166,7 +167,10 @@ unsafe fn lifetimes(create: CreateDevice) -> Vec<u32> {
                     Height: 1,
                     DepthOrArraySize: 1,
                     MipLevels: 1,
-                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
                     Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
                     ..Default::default()
                 },
@@ -195,8 +199,10 @@ unsafe fn lifetimes(create: CreateDevice) -> Vec<u32> {
 }
 
 fn system_create() -> CreateDevice {
-    unsafe { crate::system::export::<CreateDevice>(crate::system::system_d3d12(), c"D3D12CreateDevice") }
-        .unwrap()
+    unsafe {
+        crate::system::export::<CreateDevice>(crate::system::system_d3d12(), c"D3D12CreateDevice")
+    }
+    .unwrap()
 }
 
 /// What occam's `D3D12CreateDevice` does: the system's, its device wrapped. (The export itself, linked into the test
@@ -278,7 +284,10 @@ fn removal_probe() {
                     Width: 64,
                     Height: 64,
                     Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
                     BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
                     BufferCount: 2,
                     SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
@@ -543,7 +552,10 @@ fn taken_over_device_probe() {
                     DepthOrArraySize: 1,
                     MipLevels: 1,
                     Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
                     Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
                     ..Default::default()
                 },
@@ -592,7 +604,10 @@ fn taken_over_device_probe() {
         queue.ExecuteCommandLists(&[Some(list.cast().unwrap())]);
         let taken = TAKEN.load(Ordering::SeqCst);
         drop(taken_over);
-        assert!(taken > 0, "the submission made its copies on the real device");
+        assert!(
+            taken > 0,
+            "the submission made its copies on the real device"
+        );
 
         let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
         queue.Signal(&fence, 1).unwrap();
@@ -638,7 +653,10 @@ static LUID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::ne
 static ASKED: AtomicU32 = AtomicU32::new(0);
 static INSTRUMENTING: AtomicBool = AtomicBool::new(false);
 
-unsafe extern "system" fn taken_luid(this: *mut c_void, out: *mut windows::Win32::Foundation::LUID) {
+unsafe extern "system" fn taken_luid(
+    this: *mut c_void,
+    out: *mut windows::Win32::Foundation::LUID,
+) {
     ASKED.fetch_add(1, Ordering::SeqCst);
     INSTRUMENTING.store(passes::instrumenting(), Ordering::SeqCst);
     let real: unsafe extern "system" fn(*mut c_void, *mut windows::Win32::Foundation::LUID) =
@@ -688,7 +706,10 @@ fn series_probe() {
             INSTRUMENTING.load(Ordering::SeqCst),
             "lists reset while the first frame was written are instrumented"
         );
-        assert!(passes::ARMED.load(Ordering::Acquire), "the second frame is armed");
+        assert!(
+            passes::ARMED.load(Ordering::Acquire),
+            "the second frame is armed"
+        );
         assert!(
             !passes::EARLY.load(Ordering::Acquire),
             "and instruments lists itself"

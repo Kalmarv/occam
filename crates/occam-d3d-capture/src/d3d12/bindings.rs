@@ -68,8 +68,14 @@ pub(super) fn project(
             };
             let mut append = 0u64;
             for range in ranges {
-                let offset = range["OffsetInDescriptorsFromTableStart"].as_u64().unwrap_or(0);
-                let offset = if offset == u32::MAX as u64 { append } else { offset };
+                let offset = range["OffsetInDescriptorsFromTableStart"]
+                    .as_u64()
+                    .unwrap_or(0);
+                let offset = if offset == u32::MAX as u64 {
+                    append
+                } else {
+                    offset
+                };
                 let count = range["NumDescriptors"].as_u64().unwrap_or(0);
                 append = offset.saturating_add(count);
                 let slot = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
@@ -342,7 +348,11 @@ pub fn reproject(conn: &rusqlite::Connection) -> rusqlite::Result<db::Capture> {
         let from_records = if call == "ExecuteIndirect" {
             serde_json::from_str::<Value>(&call_args)
                 .ok()
-                .and_then(|a| objects.get(&a[0].as_u64()?).map(super::indirect::root_parameters))
+                .and_then(|a| {
+                    objects
+                        .get(&a[0].as_u64()?)
+                        .map(super::indirect::root_parameters)
+                })
                 .unwrap_or_default()
         } else {
             Vec::new()
@@ -397,7 +407,10 @@ fn flagged(flag: &'static str) -> db::DrawDescriptor {
 /// The buffer, GPU address and flag of an address as the capture records it: `{resource, offset}`, null for address
 /// 0, or the candidates (and the address) of one no single live buffer holds. The flag is `null` or `no-resource`;
 /// an address several buffers share (placed buffers) is not flagged.
-fn located(v: &Value, objects: &BTreeMap<u64, Value>) -> (Option<u64>, Option<u64>, Option<&'static str>) {
+fn located(
+    v: &Value,
+    objects: &BTreeMap<u64, Value>,
+) -> (Option<u64>, Option<u64>, Option<&'static str>) {
     let gpu = |v: &Value| {
         let base = objects.get(&v["resource"].as_u64()?)?["gpu_address"].as_u64()?;
         base.checked_add(v["offset"].as_u64().unwrap_or(0))
@@ -412,7 +425,9 @@ fn located(v: &Value, objects: &BTreeMap<u64, Value>) -> (Option<u64>, Option<u6
     let address = v["address"]
         .as_u64()
         .or_else(|| candidates.and_then(|c| c.first()).and_then(gpu));
-    let flag = candidates.is_none_or(|c| c.is_empty()).then_some("no-resource");
+    let flag = candidates
+        .is_none_or(|c| c.is_empty())
+        .then_some("no-resource");
     (None, address, flag)
 }
 
@@ -445,7 +460,11 @@ fn pointee(d: &Descriptor, objects: &BTreeMap<u64, Value>) -> db::DrawDescriptor
             if desc.is_null() {
                 row.flag = Some("null");
             } else if row.resource.is_some() {
-                covers(&mut row, desc["buffer"]["offset"].as_u64().unwrap_or(0), bytes);
+                covers(
+                    &mut row,
+                    desc["buffer"]["offset"].as_u64().unwrap_or(0),
+                    bytes,
+                );
             } else {
                 let (_, address, flag) = located(&desc["buffer"], objects);
                 row.address = address.or(desc["address"].as_u64().filter(|a| *a != 0));
@@ -505,7 +524,11 @@ fn pointee(d: &Descriptor, objects: &BTreeMap<u64, Value>) -> db::DrawDescriptor
 
 fn stages(visibility: u64, compute: bool) -> Vec<&'static str> {
     if compute {
-        return if visibility == 0 { vec!["cs"] } else { Vec::new() };
+        return if visibility == 0 {
+            vec!["cs"]
+        } else {
+            Vec::new()
+        };
     }
     match visibility {
         0 => vec!["vs", "hs", "ds", "gs", "ps"],
@@ -553,7 +576,9 @@ pub(super) fn descriptor_binding(
             let format = d.description["format"]
                 .as_u64()
                 .map(|v| v as u32)
-                .or_else(|| (d.description["default"] == true).then(|| resource.map_or(0, |r| r.format)))
+                .or_else(|| {
+                    (d.description["default"] == true).then(|| resource.map_or(0, |r| r.format))
+                })
                 .unwrap_or(0);
             let dimension = d.description["dimension"].as_u64().unwrap_or(0) as u32;
             c.views.push(db::View {
@@ -673,7 +698,15 @@ mod tests {
             ..Pipeline::default()
         };
         let mut capture = db::Capture::default();
-        project(&mut capture, 1, false, &pipeline, &objects, &descriptors, &[]);
+        project(
+            &mut capture,
+            1,
+            false,
+            &pipeline,
+            &objects,
+            &descriptors,
+            &[],
+        );
         let mut bound: Vec<_> = capture
             .bindings
             .iter()
@@ -703,7 +736,11 @@ mod tests {
             {"type":3,"visibility":0,"value":{"ShaderRegister":4,"RegisterSpace":0}},
         ],"samplers":[]}});
         let buffer = |width: u64, gpu: u64| json!({"dimension":1,"width":width,"gpu_address":gpu,"format":0});
-        let objects = BTreeMap::from([(1, root), (50, buffer(4096, 0x10000)), (51, buffer(256, 0x20000))]);
+        let objects = BTreeMap::from([
+            (1, root),
+            (50, buffer(4096, 0x10000)),
+            (51, buffer(256, 0x20000)),
+        ]);
         let at = |slot: u32, kind: &'static str, resource: u64, description: Value| {
             let d = Descriptor {
                 id: u64::from(slot) + 100,
@@ -736,7 +773,10 @@ mod tests {
         let pipeline = Pipeline {
             compute_root: 1,
             compute_args: BTreeMap::from([
-                (0, json!({"kind":"DescriptorTable","value":{"heap":9,"slot":20}})),
+                (
+                    0,
+                    json!({"kind":"DescriptorTable","value":{"heap":9,"slot":20}}),
+                ),
                 (1, json!({"kind":"ConstantBufferView","value":null})),
                 (
                     2,
@@ -746,11 +786,29 @@ mod tests {
             ..Pipeline::default()
         };
         let mut capture = db::Capture::default();
-        project(&mut capture, 7, true, &pipeline, &objects, &descriptors, &[]);
+        project(
+            &mut capture,
+            7,
+            true,
+            &pipeline,
+            &objects,
+            &descriptors,
+            &[],
+        );
         let rows: Vec<_> = capture
             .draw_descriptors
             .iter()
-            .map(|d| (d.kind, d.slot, d.heap_slot, d.resource, d.address, d.size, d.flag))
+            .map(|d| {
+                (
+                    d.kind,
+                    d.slot,
+                    d.heap_slot,
+                    d.resource,
+                    d.address,
+                    d.size,
+                    d.flag,
+                )
+            })
             .collect();
         assert_eq!(
             rows,
@@ -770,7 +828,15 @@ mod tests {
                 ("srv", 3, Some(24), None, None, None, Some("empty")),
                 ("uav", 0, Some(25), None, None, None, Some("other-type")),
                 ("cb", 1, None, None, None, None, Some("null")),
-                ("srv", 4, None, None, Some(0x90000), None, Some("no-resource")),
+                (
+                    "srv",
+                    4,
+                    None,
+                    None,
+                    Some(0x90000),
+                    None,
+                    Some("no-resource")
+                ),
             ]
         );
         assert!(
@@ -796,15 +862,34 @@ mod tests {
             json!({"buffer":{"resource":51,"offset":128},"bytes":256}),
         )]);
         let mut capture = db::Capture::default();
-        project(&mut capture, 8, true, &pipeline, &objects, &descriptors, &[]);
+        project(
+            &mut capture,
+            8,
+            true,
+            &pipeline,
+            &objects,
+            &descriptors,
+            &[],
+        );
         assert_eq!(capture.draw_descriptors[0].flag, Some("past-end"));
         let pipeline = Pipeline {
             compute_root: 1,
-            compute_args: BTreeMap::from([(0, json!({"kind":"DescriptorTable","value":{"candidates":[]}}))]),
+            compute_args: BTreeMap::from([(
+                0,
+                json!({"kind":"DescriptorTable","value":{"candidates":[]}}),
+            )]),
             ..Pipeline::default()
         };
         let mut capture = db::Capture::default();
-        project(&mut capture, 9, true, &pipeline, &objects, &descriptors, &[]);
+        project(
+            &mut capture,
+            9,
+            true,
+            &pipeline,
+            &objects,
+            &descriptors,
+            &[],
+        );
         assert_eq!(capture.draw_descriptors.len(), 6);
         assert!(
             capture

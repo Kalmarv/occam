@@ -33,7 +33,10 @@ pub(super) fn touch(c: &ID3D11DeviceContext4, ids: &[u64]) {
     }
 }
 
-fn issue(c: &ID3D11DeviceContext4, view: &ID3D11UnorderedAccessView) -> windows::core::Result<ID3D11Buffer> {
+fn issue(
+    c: &ID3D11DeviceContext4,
+    view: &ID3D11UnorderedAccessView,
+) -> windows::core::Result<ID3D11Buffer> {
     let device = unsafe { c.GetDevice() }?;
     let desc = D3D11_BUFFER_DESC {
         ByteWidth: 4,

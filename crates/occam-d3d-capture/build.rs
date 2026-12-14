@@ -39,7 +39,11 @@ fn compile(source: &[u8], entry: &str, profile: &str, multisampled: bool) -> Vec
     use windows::Win32::Graphics::Direct3D::{D3D_SHADER_MACRO, ID3DBlob};
     use windows::core::PCSTR;
     let c = |s: &str| std::ffi::CString::new(s).expect("no NUL");
-    let (entry_c, profile_c, ms) = (c(entry), c(profile), c(if multisampled { "1" } else { "0" }));
+    let (entry_c, profile_c, ms) = (
+        c(entry),
+        c(profile),
+        c(if multisampled { "1" } else { "0" }),
+    );
     let name = c("MS");
     let defines = [
         D3D_SHADER_MACRO {

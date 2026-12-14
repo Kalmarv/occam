@@ -72,7 +72,8 @@ pub fn sections(headers: &[u8]) -> Result<Vec<Section>, String> {
             let raw = headers
                 .get(s..s + 8)
                 .ok_or_else(|| "the PE headers are cut short".to_string())?;
-            let name = String::from_utf8_lossy(raw.split(|&b| b == 0).next().unwrap_or(raw)).into_owned();
+            let name =
+                String::from_utf8_lossy(raw.split(|&b| b == 0).next().unwrap_or(raw)).into_owned();
             Ok(Section {
                 name,
                 size: u32_at(headers, s + 8)?,
@@ -98,7 +99,10 @@ pub struct OnDisk {
 impl OnDisk {
     /// The code to search, its addresses offsets in the image.
     pub fn code(&self) -> Vec<(u64, &[u8])> {
-        self.code.iter().map(|(rva, b)| (*rva, b.as_slice())).collect()
+        self.code
+            .iter()
+            .map(|(rva, b)| (*rva, b.as_slice()))
+            .collect()
     }
 }
 
@@ -117,7 +121,10 @@ pub fn on_disk(file: &[u8]) -> Result<OnDisk, String> {
             (s.rva as u64, bytes)
         })
         .collect();
-    Ok(OnDisk { sections: all, code })
+    Ok(OnDisk {
+        sections: all,
+        code,
+    })
 }
 
 /// Every match of `pattern` in `bytes`, as offsets.
@@ -135,7 +142,10 @@ pub fn matches(bytes: &[u8], pattern: &Pattern) -> Vec<usize> {
     let last = bytes.len() - pattern.len();
     let mut i = 0;
     while i <= last {
-        match bytes[i + anchor..=last + anchor].iter().position(|&b| b == first) {
+        match bytes[i + anchor..=last + anchor]
+            .iter()
+            .position(|&b| b == first)
+        {
             None => break,
             Some(skip) => i += skip,
         }
@@ -164,14 +174,19 @@ fn find_unique<'a>(code: &Code<'a>, pattern: &Pattern) -> Result<(u64, &'a [u8])
     match found[..] {
         [one] => Ok(one),
         [] => Err("the pattern matches nowhere in the executable's code".into()),
-        _ => Err(format!("the pattern matches {} places, not one", found.len())),
+        _ => Err(format!(
+            "the pattern matches {} places, not one",
+            found.len()
+        )),
     }
 }
 
 /// A symbol's address in the code.
 pub fn resolve(code: &Code, find: &Find) -> Result<u64, String> {
     match find {
-        Find::Code { pattern, offset } => Ok(find_unique(code, pattern)?.0.wrapping_add(*offset as u64)),
+        Find::Code { pattern, offset } => {
+            Ok(find_unique(code, pattern)?.0.wrapping_add(*offset as u64))
+        }
         Find::Global { pattern, at, end } => {
             // the table's parser keeps the operand inside the pattern, so inside the match
             let (site, bytes) = find_unique(code, pattern)?;
@@ -184,7 +199,10 @@ pub fn resolve(code: &Code, find: &Find) -> Result<u64, String> {
 /// The SHA-256 of an executable's bytes, as `table.txt`'s `exe sha256` writes it.
 pub fn sha256(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 #[cfg(test)]
@@ -241,7 +259,9 @@ mod tests {
         assert_eq!(disk.sections[0].name, ".data");
         assert_eq!(disk.code.len(), 1);
         let code = disk.code();
-        let t = parse("global G = 48 8D 05 ?? ?? ?? ?? C3 @ 3 7\ncode F = 48 8D 05 -4\ncode N = CC").unwrap();
+        let t =
+            parse("global G = 48 8D 05 ?? ?? ?? ?? C3 @ 3 7\ncode F = 48 8D 05 -4\ncode N = CC")
+                .unwrap();
         assert_eq!(resolve(&code, &t.symbols[0].1), Ok(0x1008));
         assert_eq!(resolve(&code, &t.symbols[1].1), Ok(0x2000));
         assert!(

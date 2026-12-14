@@ -48,7 +48,8 @@ fn temporary(label: &str) -> Temporary {
 }
 fn saved(dir: &Path, suffix: &str, bytes: &[u8]) {
     assert_eq!(
-        std::fs::read(dir.join(format!("{}.{suffix}", occam_d3d_capture::hash::key(bytes)))).unwrap(),
+        std::fs::read(dir.join(format!("{}.{suffix}", occam_d3d_capture::hash::key(bytes))))
+            .unwrap(),
         bytes
     );
 }
@@ -316,15 +317,25 @@ fn hooks_with_and_without_journal() {
             String::from_utf8_lossy(&output.stderr)
         );
         let log = std::fs::read_to_string(dir.join("occam.log")).unwrap();
-        assert_eq!(log.matches("D3D12 first-seen pipeline-library.bin:").count(), 1);
+        assert_eq!(
+            log.matches("D3D12 first-seen pipeline-library.bin:")
+                .count(),
+            1
+        );
         assert_eq!(log.matches("D3D12 first-seen cached-pso.bin:").count(), 2);
-        assert_eq!(log.matches("D3D12 Serialize: library=17 capacity=31").count(), 1);
+        assert_eq!(
+            log.matches("D3D12 Serialize: library=17 capacity=31")
+                .count(),
+            1
+        );
         assert!(log.contains("bytes=4096"));
         assert_eq!(log.matches("D3D12 first AddToStateObject").count(), 1);
         for tag in [32766, 32767] {
             assert_eq!(
-                log.matches(&format!("PSO stream type {tag} at byte 0 has no ABI layout"))
-                    .count(),
+                log.matches(&format!(
+                    "PSO stream type {tag} at byte 0 has no ABI layout"
+                ))
+                .count(),
                 1
             );
         }
@@ -414,8 +425,14 @@ fn hook_probe() {
                 pPipelineStateSubobjectStream: stream_data.as_mut_ptr().cast(),
             };
             let result = match route {
-                0 => device.CreateGraphicsPipelineState(&graphics, &ID3D12PipelineState::IID, &mut out),
-                1 => device.CreateComputePipelineState(&compute, &ID3D12PipelineState::IID, &mut out),
+                0 => device.CreateGraphicsPipelineState(
+                    &graphics,
+                    &ID3D12PipelineState::IID,
+                    &mut out,
+                ),
+                1 => {
+                    device.CreateComputePipelineState(&compute, &ID3D12PipelineState::IID, &mut out)
+                }
                 2 => device.CreatePipelineState(&stream, &ID3D12PipelineState::IID, &mut out),
                 3 => library.LoadGraphicsPipeline(
                     PCWSTR::null(),
@@ -423,10 +440,18 @@ fn hook_probe() {
                     &ID3D12PipelineState::IID,
                     &mut out,
                 ),
-                4 => {
-                    library.LoadComputePipeline(PCWSTR::null(), &compute, &ID3D12PipelineState::IID, &mut out)
-                }
-                5 => library.LoadPipeline(PCWSTR::null(), &stream, &ID3D12PipelineState::IID, &mut out),
+                4 => library.LoadComputePipeline(
+                    PCWSTR::null(),
+                    &compute,
+                    &ID3D12PipelineState::IID,
+                    &mut out,
+                ),
+                5 => library.LoadPipeline(
+                    PCWSTR::null(),
+                    &stream,
+                    &ID3D12PipelineState::IID,
+                    &mut out,
+                ),
                 _ => unreachable!(),
             };
             assert_eq!(result, S_FALSE);
@@ -485,7 +510,12 @@ fn hook_probe() {
         assert_ne!(native_parent, wrapped_parent);
         let parent = ID3D12StateObject::from_raw(wrapped_parent);
         assert_eq!(
-            device.AddToStateObject(&addition, parent.as_raw(), &ID3D12StateObject::IID, &mut out),
+            device.AddToStateObject(
+                &addition,
+                parent.as_raw(),
+                &ID3D12StateObject::IID,
+                &mut out
+            ),
             S_FALSE
         );
         saved(dir, "lib.dxbc", addition_bytes);

@@ -146,7 +146,8 @@ type FnSymCleanup = unsafe extern "system" fn(HANDLE) -> i32;
 type FnSymLoadModuleExW =
     unsafe extern "system" fn(HANDLE, HANDLE, PCWSTR, PCWSTR, u64, u32, *mut c_void, u32) -> u64;
 type FnSymFromAddrW = unsafe extern "system" fn(HANDLE, u64, *mut u64, *mut SymbolInfoW) -> i32;
-type FnSymGetLineFromAddrW64 = unsafe extern "system" fn(HANDLE, u64, *mut u32, *mut ImageHlpLineW64) -> i32;
+type FnSymGetLineFromAddrW64 =
+    unsafe extern "system" fn(HANDLE, u64, *mut u32, *mut ImageHlpLineW64) -> i32;
 
 struct DbgHelp {
     dll: HMODULE,
@@ -172,13 +173,17 @@ impl DbgHelp {
         let sym_cleanup: FnSymCleanup = unsafe { proc(dll, b"SymCleanup\0") }?;
         let sym_load_module: FnSymLoadModuleExW = unsafe { proc(dll, b"SymLoadModuleExW\0") }?;
         let sym_from_addr: FnSymFromAddrW = unsafe { proc(dll, b"SymFromAddrW\0") }?;
-        let sym_get_line: Option<FnSymGetLineFromAddrW64> = unsafe { proc(dll, b"SymGetLineFromAddrW64\0") };
+        let sym_get_line: Option<FnSymGetLineFromAddrW64> =
+            unsafe { proc(dll, b"SymGetLineFromAddrW64\0") };
 
         let id = NEXT_SESSION_ID.fetch_add(4, Ordering::Relaxed);
         let session = HANDLE(id as *mut c_void);
         unsafe {
             sym_set_options(
-                SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES | SYMOPT_FAIL_CRITICAL_ERRORS,
+                SYMOPT_UNDNAME
+                    | SYMOPT_DEFERRED_LOADS
+                    | SYMOPT_LOAD_LINES
+                    | SYMOPT_FAIL_CRITICAL_ERRORS,
             );
         }
         let search_h = search_path.map(HSTRING::from);
@@ -466,6 +471,9 @@ mod tests {
         let mut sym = Symbolizer::new(None);
         sym.add_etw_image(0x7FF6_1000_0000, 0x200_000, r"C:\Games\xcl.exe");
         assert_eq!(sym.resolve(0x7FF6_1000_1234), "xcl.exe+0x1234");
-        assert_eq!(sym.resolve(0xFFFF_F800_0010_0000), "kernel!0xfffff80000100000");
+        assert_eq!(
+            sym.resolve(0xFFFF_F800_0010_0000),
+            "kernel!0xfffff80000100000"
+        );
     }
 }

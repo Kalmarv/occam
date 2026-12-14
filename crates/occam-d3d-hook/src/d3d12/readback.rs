@@ -106,7 +106,9 @@ fn budget() -> u64 {
 
 /// Readback memory a chunk may use (`readback-chunk-mb`), and the size of a big buffer's pieces.
 fn chunk() -> u64 {
-    crate::settings::settings().readback_chunk.clamp(ALIGN, budget())
+    crate::settings::settings()
+        .readback_chunk
+        .clamp(ALIGN, budget())
 }
 /// How long a submission waits for the budget before giving up its remaining copies: a queue can wait on a fence the
 /// application signals later, and the application cannot signal it while occam holds its submitting thread.
@@ -206,7 +208,8 @@ pub unsafe fn submit(
         .chain(copies.into_iter().map(SubmitItem::Upload))
         .chain(snapshots.into_iter().map(SubmitItem::Snapshot))
         .collect();
-    let context = unsafe { ID3D12CommandQueue::from_raw_borrowed(&queue) }.ok_or("no queue".to_string());
+    let context =
+        unsafe { ID3D12CommandQueue::from_raw_borrowed(&queue) }.ok_or("no queue".to_string());
     let context = context.and_then(|queue| {
         let mut device: Option<ID3D12Device> = None;
         unsafe { queue.GetDevice(&mut device) }.map_err(|e| format!("GetDevice: {e}"))?;
@@ -218,7 +221,10 @@ pub unsafe fn submit(
             for item in items {
                 fail(&mut failed, item, &reason);
             }
-            results.lock().unwrap_or_else(|e| e.into_inner()).push(failed);
+            results
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(failed);
             return;
         }
     };
@@ -271,7 +277,10 @@ pub unsafe fn submit(
         || !failed.tile_snapshots.is_empty()
         || !failed.range_snapshots.is_empty()
     {
-        results.lock().unwrap_or_else(|e| e.into_inner()).push(failed);
+        results
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(failed);
     }
 }
 
@@ -281,7 +290,11 @@ pub unsafe fn submit(
 fn needs_direct(snapshot: &Snapshot, kind: D3D12_COMMAND_LIST_TYPE) -> bool {
     let drawn = snapshot.layout.iter().any(|s| s.sample > 0);
     kind != D3D12_COMMAND_LIST_TYPE_DIRECT
-        && (drawn || snapshot.states.iter().any(|s| unreadable(*s, kind).is_some()))
+        && (drawn
+            || snapshot
+                .states
+                .iter()
+                .any(|s| unreadable(*s, kind).is_some()))
         && snapshot
             .states
             .iter()
@@ -304,9 +317,11 @@ unsafe fn place(
         let (item, bytes) = match item {
             SubmitItem::Range(copy) => {
                 let Some(resource) = super::real::<ID3D12Resource>(copy.resource) else {
-                    failed
-                        .range_snapshots
-                        .push(range_failed(submission, &copy, "no live resource"));
+                    failed.range_snapshots.push(range_failed(
+                        submission,
+                        &copy,
+                        "no live resource",
+                    ));
                     continue;
                 };
                 if copy.len == 0 {
@@ -347,7 +362,9 @@ unsafe fn place(
                     (Item::Upload { copy, resource }, len)
                 }
                 None => {
-                    failed.uploads.push(upload_failed(copy, "no live upload buffer"));
+                    failed
+                        .uploads
+                        .push(upload_failed(copy, "no live upload buffer"));
                     continue;
                 }
             },
@@ -446,7 +463,9 @@ unsafe fn beside(
     let mut helpers = helpers();
     let helper = match helpers.entry(queue_id) {
         std::collections::hash_map::Entry::Occupied(e) => Ok(e.into_mut()),
-        std::collections::hash_map::Entry::Vacant(e) => unsafe { helper(device) }.map(|h| e.insert(h)),
+        std::collections::hash_map::Entry::Vacant(e) => {
+            unsafe { helper(device) }.map(|h| e.insert(h))
+        }
     };
     let helper = match helper {
         Ok(h) => h,
@@ -581,7 +600,10 @@ unsafe fn run(
                 collector(Box::new(move || {
                     let batch = collect(pending);
                     IN_FLIGHT.fetch_sub(bytes, Ordering::AcqRel);
-                    results.lock().unwrap_or_else(|e| e.into_inner()).push(batch);
+                    results
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(batch);
                 }));
             }
             Err((placed, reason)) => {
@@ -719,7 +741,9 @@ fn unreadable(state: Access, kind: D3D12_COMMAND_LIST_TYPE) -> Option<String> {
         Access::State(s) => {
             // The states each queue type's barriers may name.
             let legal = match kind {
-                D3D12_COMMAND_LIST_TYPE_COMPUTE => 0x1 | 0x8 | 0x40 | 0x200 | 0x400 | 0x800 | 0x40_0000,
+                D3D12_COMMAND_LIST_TYPE_COMPUTE => {
+                    0x1 | 0x8 | 0x40 | 0x200 | 0x400 | 0x800 | 0x40_0000
+                }
                 D3D12_COMMAND_LIST_TYPE_COPY => 0x400 | 0x800,
                 _ => !0,
             };
@@ -737,7 +761,12 @@ fn unreadable(state: Access, kind: D3D12_COMMAND_LIST_TYPE) -> Option<String> {
                 D3D12_COMMAND_LIST_TYPE_COPY => matches!(l, 0 | 7 | 8),
                 _ => !matches!(l, 24..=29),
             };
-            (!legal).then(|| format!("layout {l} cannot be transitioned on a queue of type {}", kind.0))
+            (!legal).then(|| {
+                format!(
+                    "layout {l} cannot be transitioned on a queue of type {}",
+                    kind.0
+                )
+            })
         }
     }
 }
@@ -758,7 +787,11 @@ fn borrowed(r: &ID3D12Resource) -> ManuallyDrop<Option<ID3D12Resource>> {
 
 /// The barriers to COPY_SOURCE (`to_copy`) or back for every subresource a chunk's snapshots must transition: legacy
 /// transitions on `list`, layout barriers on `list7`.
-unsafe fn barriers(list: &ID3D12GraphicsCommandList, placed: &[Placed], to_copy: bool) -> Result<(), String> {
+unsafe fn barriers(
+    list: &ID3D12GraphicsCommandList,
+    placed: &[Placed],
+    to_copy: bool,
+) -> Result<(), String> {
     let mut legacy = Vec::new();
     let mut layouts = Vec::new();
     for p in placed {
@@ -852,7 +885,9 @@ unsafe fn record(
     placed: Vec<Placed>,
     bytes: u64,
 ) -> Result<Pending, (Vec<Placed>, String)> {
-    let fail = |placed, step: &str, e: windows::core::Error| Err((placed, format!("readback {step}: {e}")));
+    let fail = |placed, step: &str, e: windows::core::Error| {
+        Err((placed, format!("readback {step}: {e}")))
+    };
     let mut readback: Option<ID3D12Resource> = None;
     if let Err(e) = unsafe {
         device.CreateCommittedResource(
@@ -867,7 +902,10 @@ unsafe fn record(
                 Height: 1,
                 DepthOrArraySize: 1,
                 MipLevels: 1,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
                 Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
                 ..Default::default()
             },
@@ -883,11 +921,11 @@ unsafe fn record(
         Ok(a) => a,
         Err(e) => return fail(placed, "CreateCommandAllocator", e),
     };
-    let list: ID3D12GraphicsCommandList = match unsafe { device.CreateCommandList(0, kind, &allocator, None) }
-    {
-        Ok(l) => l,
-        Err(e) => return fail(placed, "CreateCommandList", e),
-    };
+    let list: ID3D12GraphicsCommandList =
+        match unsafe { device.CreateCommandList(0, kind, &allocator, None) } {
+            Ok(l) => l,
+            Err(e) => return fail(placed, "CreateCommandList", e),
+        };
     if let Err(reason) = unsafe { barriers(&list, &placed, true) } {
         return Err((placed, reason));
     }
@@ -899,11 +937,13 @@ unsafe fn record(
             Item::Upload { copy, resource } => unsafe {
                 list.CopyBufferRegion(&readback, p.at, &**resource, copy.offset, copy.len)
             },
-            Item::Piece { resource, offset, .. } => unsafe {
-                list.CopyBufferRegion(&readback, p.at, &**resource, *offset, p.bytes)
-            },
+            Item::Piece {
+                resource, offset, ..
+            } => unsafe { list.CopyBufferRegion(&readback, p.at, &**resource, *offset, p.bytes) },
             Item::Contents {
-                resource, footprints, ..
+                resource,
+                footprints,
+                ..
             } if footprints.is_empty() => unsafe {
                 list.CopyBufferRegion(&readback, p.at, &**resource, 0, p.bytes)
             },
@@ -951,7 +991,11 @@ unsafe fn record(
         Ok(f) => f,
         Err(e) => return fail(placed, "CreateFence", e),
     };
-    unsafe { queue.ExecuteCommandLists(&[Some(list.cast().expect("a graphics list is a command list"))]) };
+    unsafe {
+        queue.ExecuteCommandLists(&[Some(
+            list.cast().expect("a graphics list is a command list"),
+        )])
+    };
     if let Err(e) = unsafe { queue.Signal(&fence, 1) } {
         return fail(placed, "Signal", e);
     }
@@ -1012,20 +1056,28 @@ fn collect(pending: Pending) -> Batch {
         let data = unsafe { base.add(p.at as usize) };
         match p.item {
             Item::Range { copy, .. } => {
-                let bytes = unsafe { core::slice::from_raw_parts(data, copy.len as usize) }.to_vec();
+                let bytes =
+                    unsafe { core::slice::from_raw_parts(data, copy.len as usize) }.to_vec();
                 let key = occam_d3d_capture::hash::key(&bytes);
-                occam_d3d_capture::writer::blob(&crate::settings::settings().blobs, key.clone(), bytes, true);
-                batch.range_snapshots.push(occam_d3d_capture::d3d12::RangeSnapshot {
-                    phase: copy.phase.into(),
-                    submission,
-                    event: copy.event,
-                    draw: copy.draw,
-                    resource: copy.resource,
-                    offset: copy.offset,
-                    bytes: copy.len,
-                    blob: Some(key),
-                    diagnostic: None,
-                });
+                occam_d3d_capture::writer::blob(
+                    &crate::settings::settings().blobs,
+                    key.clone(),
+                    bytes,
+                    true,
+                );
+                batch
+                    .range_snapshots
+                    .push(occam_d3d_capture::d3d12::RangeSnapshot {
+                        phase: copy.phase.into(),
+                        submission,
+                        event: copy.event,
+                        draw: copy.draw,
+                        resource: copy.resource,
+                        offset: copy.offset,
+                        bytes: copy.len,
+                        blob: Some(key),
+                        diagnostic: None,
+                    });
             }
             Item::Upload { copy: c, .. } => {
                 let start = Instant::now();
@@ -1037,38 +1089,55 @@ fn collect(pending: Pending) -> Batch {
                 }
                 batch.uploads.push((c.resource, content));
             }
-            Item::Piece { snapshot, index, .. } => {
+            Item::Piece {
+                snapshot, index, ..
+            } => {
                 let bytes = unsafe { core::slice::from_raw_parts(data, p.bytes as usize) }.to_vec();
                 let key = occam_d3d_capture::hash::key(&bytes);
-                occam_d3d_capture::writer::blob(&crate::settings::settings().blobs, key.clone(), bytes, true);
-                if let Some(done) = pieces::arrived(submission, &snapshot, index, Ok((key, p.bytes))) {
+                occam_d3d_capture::writer::blob(
+                    &crate::settings::settings().blobs,
+                    key.clone(),
+                    bytes,
+                    true,
+                );
+                if let Some(done) =
+                    pieces::arrived(submission, &snapshot, index, Ok((key, p.bytes)))
+                {
                     push_snapshot(&mut batch, submission, &snapshot, done);
                 }
             }
             Item::Contents {
-                snapshot, footprints, ..
+                snapshot,
+                footprints,
+                ..
             } => {
-                let content =
-                    unsafe { canonical(&snapshot.layout, snapshot.joined, &footprints, data, p.bytes) }.map(
-                        |bytes| {
-                            let subs = occam_d3d_capture::layout::subresources(&snapshot.layout)
-                                .iter()
-                                .map(|s| {
-                                    occam_d3d_capture::hash::key(
-                                        &bytes[s.offset as usize..(s.offset + s.size) as usize],
-                                    )
-                                })
-                                .collect();
-                            let key = occam_d3d_capture::hash::key(&bytes);
-                            occam_d3d_capture::writer::blob(
-                                &crate::settings::settings().blobs,
-                                key.clone(),
-                                bytes,
-                                true,
-                            );
-                            (key, subs)
-                        },
+                let content = unsafe {
+                    canonical(
+                        &snapshot.layout,
+                        snapshot.joined,
+                        &footprints,
+                        data,
+                        p.bytes,
+                    )
+                }
+                .map(|bytes| {
+                    let subs = occam_d3d_capture::layout::subresources(&snapshot.layout)
+                        .iter()
+                        .map(|s| {
+                            occam_d3d_capture::hash::key(
+                                &bytes[s.offset as usize..(s.offset + s.size) as usize],
+                            )
+                        })
+                        .collect();
+                    let key = occam_d3d_capture::hash::key(&bytes);
+                    occam_d3d_capture::writer::blob(
+                        &crate::settings::settings().blobs,
+                        key.clone(),
+                        bytes,
+                        true,
                     );
+                    (key, subs)
+                });
                 push_snapshot(
                     &mut batch,
                     submission,
@@ -1096,13 +1165,15 @@ pub(super) unsafe fn canonical(
 ) -> Result<Vec<u8>, String> {
     let footprints: Vec<occam_d3d_capture::layout::Footprint> = footprints
         .iter()
-        .map(|(f, rows, row_bytes)| occam_d3d_capture::layout::Footprint {
-            offset: f.Offset,
-            row_pitch: f.Footprint.RowPitch,
-            depth: f.Footprint.Depth,
-            rows: *rows,
-            row_bytes: *row_bytes,
-        })
+        .map(
+            |(f, rows, row_bytes)| occam_d3d_capture::layout::Footprint {
+                offset: f.Offset,
+                row_pitch: f.Footprint.RowPitch,
+                depth: f.Footprint.Depth,
+                rows: *rows,
+                row_bytes: *row_bytes,
+            },
+        )
         .collect();
     let data = unsafe { core::slice::from_raw_parts(data, bytes as usize) };
     occam_d3d_capture::layout::from_footprints(layout, joined, &footprints, data)
@@ -1126,20 +1197,26 @@ fn first_use(
 
 fn push_snapshot(batch: &mut Batch, submission: u64, snapshot: &Snapshot, done: (u64, FirstUse)) {
     if let Some((cpu_seq, pages_json)) = &snapshot.tile_snapshot {
-        batch.tile_snapshots.push(occam_d3d_capture::d3d12::TileSnapshot {
-            submission,
-            resource: snapshot.resource,
-            cpu_seq: *cpu_seq,
-            pages_json: pages_json.clone(),
-            blob: done.1.content.as_ref().ok().map(|(k, _)| k.clone()),
-            diagnostic: done.1.content.as_ref().err().cloned(),
-        });
+        batch
+            .tile_snapshots
+            .push(occam_d3d_capture::d3d12::TileSnapshot {
+                submission,
+                resource: snapshot.resource,
+                cpu_seq: *cpu_seq,
+                pages_json: pages_json.clone(),
+                blob: done.1.content.as_ref().ok().map(|(k, _)| k.clone()),
+                diagnostic: done.1.content.as_ref().err().cloned(),
+            });
     } else {
         batch.contents.push(done);
     }
 }
 
-fn range_failed(submission: u64, copy: &RangeCopy, reason: &str) -> occam_d3d_capture::d3d12::RangeSnapshot {
+fn range_failed(
+    submission: u64,
+    copy: &RangeCopy,
+    reason: &str,
+) -> occam_d3d_capture::d3d12::RangeSnapshot {
     occam_d3d_capture::d3d12::RangeSnapshot {
         phase: copy.phase.into(),
         submission,
@@ -1175,7 +1252,9 @@ fn fail_item(batch: &mut Batch, item: Item, reason: &str) {
             batch.range_snapshots.push(range_failed(sub, &copy, reason));
         }
         Item::Upload { copy, .. } => batch.uploads.push(upload_failed(copy, reason)),
-        Item::Piece { snapshot, index, .. } => {
+        Item::Piece {
+            snapshot, index, ..
+        } => {
             let sub = batch.submission;
             if let Some(done) = pieces::arrived(sub, &snapshot, index, Err(reason.into())) {
                 push_snapshot(batch, sub, &snapshot, done);
@@ -1270,7 +1349,9 @@ mod pieces {
     ) -> Option<(u64, FirstUse)> {
         let got: Vec<Option<(String, u64)>> = segments
             .iter()
-            .map(|&(_, len, copied)| (!copied).then(|| (occam_d3d_capture::blobs::ZEROS.to_owned(), len)))
+            .map(|&(_, len, copied)| {
+                (!copied).then(|| (occam_d3d_capture::blobs::ZEROS.to_owned(), len))
+            })
             .collect();
         let left = segments.iter().filter(|s| s.2).count();
         if left == 0 {
@@ -1331,8 +1412,10 @@ mod pieces {
         let content = match failed {
             Some(why) => Err(why),
             None => {
-                let list: Vec<(String, u64)> =
-                    got.into_iter().map(|p| p.expect("every piece arrived")).collect();
+                let list: Vec<(String, u64)> = got
+                    .into_iter()
+                    .map(|p| p.expect("every piece arrived"))
+                    .collect();
                 let key = key(&list);
                 crate::settings::settings()
                     .blobs
@@ -1368,7 +1451,11 @@ mod tests {
         // Plain: chunks, the last shorter.
         assert_eq!(
             segments(10 * T + 5, 4 * T, None),
-            [(0, 4 * T, true), (4 * T, 4 * T, true), (8 * T, 2 * T + 5, true)]
+            [
+                (0, 4 * T, true),
+                (4 * T, 4 * T, true),
+                (8 * T, 2 * T + 5, true)
+            ]
         );
         // Reserved: tiles 1-2 and 5-10 mapped (the second run split at the chunk), the rest zeros; the last tile
         // ends with the buffer.

@@ -15,7 +15,10 @@ pub(super) struct Write {
 }
 impl Write {
     pub fn push(writes: &mut Vec<Self>, offset: usize, bytes: &[u8]) {
-        if let Some(last) = writes.last_mut().filter(|w| w.offset + w.bytes.len() == offset) {
+        if let Some(last) = writes
+            .last_mut()
+            .filter(|w| w.offset + w.bytes.len() == offset)
+        {
             last.bytes.extend_from_slice(bytes);
         } else {
             writes.push(Self {
@@ -156,7 +159,10 @@ mod tests {
         unsafe { std::ptr::write_bytes(shadow.pointer().add(32), 7, 64) };
         let (first, failed) = unsafe { shadow.changes() };
         assert!(!failed);
-        assert_eq!(first.iter().map(|w| w.bytes.len()).sum::<usize>(), shadow.page);
+        assert_eq!(
+            first.iter().map(|w| w.bytes.len()).sum::<usize>(),
+            shadow.page
+        );
         unsafe { std::ptr::write_bytes(shadow.pointer().add(96), 9, 64) };
         let (next, failed) = unsafe { shadow.changes() };
         assert!(!failed);

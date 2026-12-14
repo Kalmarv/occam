@@ -1,8 +1,8 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 //! Descriptor-consumer snapshots. Opaque descriptor bits are evidence, never replay addresses.
-use anyhow::{ensure, Context, Result};
-use serde::{Deserialize, Serialize};
+use anyhow::{Context, Result, ensure};
 use occam_vk_store::Store;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 pub mod manifest;
 mod replay;

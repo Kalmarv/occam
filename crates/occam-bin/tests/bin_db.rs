@@ -677,7 +677,9 @@ fn struct_access_reports_escapes() {
         .iter()
         .find(|e| {
             matches!(e.kind.as_str(), "call_not_followed" | "tail_jump")
-                && e.target.as_deref().is_some_and(|t| t.ends_with("occam_test_touch"))
+                && e.target
+                    .as_deref()
+                    .is_some_and(|t| t.ends_with("occam_test_touch"))
         })
         .unwrap_or_else(|| panic!("no call escape in {:?}", shallow.escapes));
     assert_eq!(call.field, "+0x0");
@@ -686,7 +688,9 @@ fn struct_access_reports_escapes() {
         .struct_access(f, &StructAccessOptions::default())
         .unwrap();
     assert!(
-        deep.functions.iter().any(|n| n.ends_with("occam_test_touch")),
+        deep.functions
+            .iter()
+            .any(|n| n.ends_with("occam_test_touch")),
         "{:?}",
         deep.functions
     );
@@ -695,7 +699,10 @@ fn struct_access_reports_escapes() {
         deep.escapes
             .iter()
             .filter(own)
-            .all(|e| e.kind != "call_not_followed" || e.target.as_deref().is_some_and(|t| !t.ends_with("occam_test_touch"))),
+            .all(|e| e.kind != "call_not_followed"
+                || e.target
+                    .as_deref()
+                    .is_some_and(|t| !t.ends_with("occam_test_touch"))),
         "{:?}",
         deep.escapes
     );
@@ -884,7 +891,10 @@ fn struct_access_reports_pointers_passed_on_the_stack() {
     let arg = walk("occam_test_stack_arg");
     assert!(!arg.complete);
     assert_eq!(
-        arg.escapes.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(),
+        arg.escapes
+            .iter()
+            .map(|e| e.kind.as_str())
+            .collect::<Vec<_>>(),
         ["stack_argument"]
     );
     let home = walk("occam_test_stack_home");
@@ -1174,7 +1184,11 @@ fn imports_are_keyed_by_their_iat_slot() {
     // On disk an unbound IAT slot holds the same thunk as the lookup table: the hint/name RVA,
     // or the ordinal with the top bit set.
     let pe = PeBinary::load(std::env::current_exe().unwrap()).unwrap();
-    assert!(pe.imports.iter().any(|i| i.dll.eq_ignore_ascii_case("kernel32.dll")));
+    assert!(
+        pe.imports
+            .iter()
+            .any(|i| i.dll.eq_ignore_ascii_case("kernel32.dll"))
+    );
     for imp in &pe.imports {
         let thunk = pe.read_u64(imp.iat_rva).unwrap();
         if thunk >> 63 == 1 {

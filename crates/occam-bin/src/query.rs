@@ -281,9 +281,10 @@ impl BinDb {
         let spec = spec.trim();
         if let Some((base, off)) = spec.rsplit_once('+')
             && let Ok(o) = crate::parse_hex_or_dec_u64(off)
-                && !base.is_empty() {
-                    return Ok(self.resolve(base)?.wrapping_add(o as u32));
-                }
+            && !base.is_empty()
+        {
+            return Ok(self.resolve(base)?.wrapping_add(o as u32));
+        }
         let numeric = spec.starts_with("0x")
             || spec.starts_with("0X")
             || spec.chars().all(|c| c.is_ascii_digit());
@@ -292,9 +293,10 @@ impl BinDb {
         }
         for p in ["FUN_", "sub_", "DAT_", "LAB_", "fn_", "vt_"] {
             if let Some(h) = spec.strip_prefix(p)
-                && let Ok(v) = u64::from_str_radix(h, 16) {
-                    return self.pe.normalize_to_rva(v);
-                }
+                && let Ok(v) = u64::from_str_radix(h, 16)
+            {
+                return self.pe.normalize_to_rva(v);
+            }
         }
         let user: Vec<u32> = self
             .conn
@@ -598,9 +600,10 @@ impl BinDb {
         while let Some(r) = rows.next()? {
             let text: String = r.get(3)?;
             if let Some(re) = &re
-                && !re.is_match(&text) {
-                    continue;
-                }
+                && !re.is_match(&text)
+            {
+                continue;
+            }
             total += 1;
             if total <= offset || out.len() >= limit {
                 continue;
@@ -798,9 +801,10 @@ impl BinDb {
             thunk_target: Some(t),
             ..
         }) = self.function_at(func)
-            && kind == "thunk" {
-                return Ok(vec![(t, "jmp".to_string())]);
-            }
+            && kind == "thunk"
+        {
+            return Ok(vec![(t, "jmp".to_string())]);
+        }
         let mut st = self.conn.prepare_cached(
             "SELECT to_rva, kind FROM xrefs WHERE from_func=?1 AND kind IN ('call','jmp','icall','ijmp') ORDER BY from_rva",
         )?;

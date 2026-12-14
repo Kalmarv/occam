@@ -326,15 +326,16 @@ impl BinDb {
         // An object whose first pointer is a vtable.
         if !self.pe.is_exec_rva(rva)
             && let Some(vp) = self.pe.read_u64(rva).and_then(|v| self.pe.ptr_to_rva(v))
-                && let Ok(Some(vt)) = self.vtable_at(vp, false) {
-                    let class = vt
-                        .name
-                        .split("::vftable")
-                        .next()
-                        .unwrap_or(&vt.name)
-                        .to_string();
-                    return Some(format!("&{} ({class} object)", self.label(rva)));
-                }
+            && let Ok(Some(vt)) = self.vtable_at(vp, false)
+        {
+            let class = vt
+                .name
+                .split("::vftable")
+                .next()
+                .unwrap_or(&vt.name)
+                .to_string();
+            return Some(format!("&{} ({class} object)", self.label(rva)));
+        }
         Some(self.label(rva))
     }
 

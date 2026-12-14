@@ -5,8 +5,8 @@ use crate::{
     command_dispatch, device_dispatch, next_device_proc, next_instance_proc, queue_dispatch,
 };
 use ash::vk::{self, Handle};
-use serde_json::{json, Value};
 use occam_vk_graphics::readback::{ImageSlice, Readback};
+use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     ffi::CStr,
@@ -222,26 +222,27 @@ unsafe fn acquired(
             return;
         };
         if let Ok(images) = query_images(d.table.handle(), sc)
-            && let Some(image) = images.get(*index as usize) {
-                let mut s = state();
-                s.ordinal += 1;
-                let ordinal = s.ordinal;
-                let enabled = interval().is_some_and(|(a, b)| ordinal >= a && ordinal < b);
-                s.acquired.insert(image.as_raw(), (ordinal, enabled));
-                if enabled {
-                    emit(
-                        "present.selected",
-                        image.as_raw(),
-                        json!({"frame":ordinal,"swapchain":sc.as_raw(),"index":*index}),
-                    );
-                } else {
-                    emit(
-                        "present.skipped",
-                        image.as_raw(),
-                        json!({"frame":ordinal,"reason":"outside selected finite capture interval"}),
-                    );
-                }
+            && let Some(image) = images.get(*index as usize)
+        {
+            let mut s = state();
+            s.ordinal += 1;
+            let ordinal = s.ordinal;
+            let enabled = interval().is_some_and(|(a, b)| ordinal >= a && ordinal < b);
+            s.acquired.insert(image.as_raw(), (ordinal, enabled));
+            if enabled {
+                emit(
+                    "present.selected",
+                    image.as_raw(),
+                    json!({"frame":ordinal,"swapchain":sc.as_raw(),"index":*index}),
+                );
+            } else {
+                emit(
+                    "present.skipped",
+                    image.as_raw(),
+                    json!({"frame":ordinal,"reason":"outside selected finite capture interval"}),
+                );
             }
+        }
     }
 }
 unsafe extern "system" fn vkAcquireNextImageKHR(
@@ -343,7 +344,10 @@ unsafe fn capture_blit(
         || !info.usage.contains(vk::ImageUsageFlags::TRANSFER_SRC)
         || !target.usage.contains(vk::ImageUsageFlags::TRANSFER_SRC)
     {
-        gap(command.as_raw(),"present snapshot unsupported: partial/layered/multisample blit or missing TRANSFER_SRC usage");
+        gap(
+            command.as_raw(),
+            "present snapshot unsupported: partial/layered/multisample blit or missing TRANSFER_SRC usage",
+        );
         return;
     }
     let image = ImageSlice {
@@ -543,51 +547,53 @@ pub(super) unsafe fn presented(queue: vk::Queue, info: &vk::PresentInfoKHR, resu
         .zip(slice(info.p_image_indices, info.swapchain_count))
     {
         if let Ok(images) = query_images(d.table.handle(), sc)
-            && let Some(image) = images.get(index as usize) {
-                if let Some((frame, true)) = s.acquired.get(&image.as_raw()).copied() {
-                    let key = (image.as_raw(), frame);
-                    let known = s.pending.iter().any(|p| {
+            && let Some(image) = images.get(index as usize)
+        {
+            if let Some((frame, true)) = s.acquired.get(&image.as_raw()).copied() {
+                let key = (image.as_raw(), frame);
+                let known =
+                    s.pending.iter().any(|p| {
                         p.target == image.as_raw() && p.data["frame"].as_u64() == Some(frame)
                     }) || s.completed.contains_key(&key)
                         || s.scheduled.contains(&key);
-                    if known {
-                        let mut header = json!({"frame_start":s.last_present,"frame_end":end,"present_result":result.as_raw(),"index":index,"gaps":[]});
-                        if !info.p_next.is_null() || info.swapchain_count != 1 {
-                            header["gaps"].as_array_mut().unwrap().push(json!(
-                                "extended/multiple-swapchain presentation unsupported"
-                            ));
-                        }
-                        if !info.p_results.is_null()
-                            && (*info.p_results != vk::Result::SUCCESS
-                                && *info.p_results != vk::Result::SUBOPTIMAL_KHR)
-                        {
-                            header["gaps"]
-                                .as_array_mut()
-                                .unwrap()
-                                .push(json!("per-swapchain present failed"));
-                        }
-                        if result != vk::Result::SUCCESS && result != vk::Result::SUBOPTIMAL_KHR {
-                            header["gaps"]
-                                .as_array_mut()
-                                .unwrap()
-                                .push(json!("present failed"));
-                        }
-                        s.presented.insert(key, header);
-                        publish_ready(&mut s, key);
-                    } else {
-                        emit(
-                            "present.gap",
-                            image.as_raw(),
-                            json!({"frame":frame,"reason":"selected present has no supported blit capture"}),
-                        );
-                        gap(
-                            image.as_raw(),
-                            "selected present has no supported blit capture",
-                        );
+                if known {
+                    let mut header = json!({"frame_start":s.last_present,"frame_end":end,"present_result":result.as_raw(),"index":index,"gaps":[]});
+                    if !info.p_next.is_null() || info.swapchain_count != 1 {
+                        header["gaps"].as_array_mut().unwrap().push(json!(
+                            "extended/multiple-swapchain presentation unsupported"
+                        ));
                     }
+                    if !info.p_results.is_null()
+                        && (*info.p_results != vk::Result::SUCCESS
+                            && *info.p_results != vk::Result::SUBOPTIMAL_KHR)
+                    {
+                        header["gaps"]
+                            .as_array_mut()
+                            .unwrap()
+                            .push(json!("per-swapchain present failed"));
+                    }
+                    if result != vk::Result::SUCCESS && result != vk::Result::SUBOPTIMAL_KHR {
+                        header["gaps"]
+                            .as_array_mut()
+                            .unwrap()
+                            .push(json!("present failed"));
+                    }
+                    s.presented.insert(key, header);
+                    publish_ready(&mut s, key);
+                } else {
+                    emit(
+                        "present.gap",
+                        image.as_raw(),
+                        json!({"frame":frame,"reason":"selected present has no supported blit capture"}),
+                    );
+                    gap(
+                        image.as_raw(),
+                        "selected present has no supported blit capture",
+                    );
                 }
-                s.acquired.remove(&image.as_raw());
             }
+            s.acquired.remove(&image.as_raw());
+        }
     }
     s.last_present = end;
 }

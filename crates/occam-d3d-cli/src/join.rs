@@ -85,7 +85,10 @@ pub struct Names {
 impl Names {
     pub fn open(paths: &[PathBuf]) -> Result<Names, String> {
         Ok(Names {
-            indexes: paths.iter().map(|p| Index::open(p)).collect::<Result<_, _>>()?,
+            indexes: paths
+                .iter()
+                .map(|p| Index::open(p))
+                .collect::<Result<_, _>>()?,
             ..Names::default()
         })
     }
@@ -111,7 +114,14 @@ impl Names {
     /// The part of the file `whole` names (`file#part` in a key list) that the `len` bytes at `offset` of buffer
     /// `id` are: a face set of the model whose data block the buffer holds. Its other files are `whole`'s, since
     /// that is what tells the file.
-    pub fn part_of(&self, c: &Capture, id: i64, offset: u64, len: u64, whole: &Match) -> Option<Match> {
+    pub fn part_of(
+        &self,
+        c: &Capture,
+        id: i64,
+        offset: u64,
+        len: u64,
+        whole: &Match,
+    ) -> Option<Match> {
         let bytes = self.contents_of(c, id)?;
         let end = offset.checked_add(len)?;
         let part = bytes.get(usize::try_from(offset).ok()?..usize::try_from(end).ok()?)?;
@@ -132,7 +142,14 @@ impl Names {
     /// triangles of a quad, or a grid's rows, are the same bytes in any engine's meshes. So the match must hold bytes the
     /// frame binds as vertices too (a FLVER's data block, indices and vertices in one), or vertex data bound with the
     /// indices (`vbs`: each vertex binding's resource, offset and size) must name the same file.
-    pub fn indices(&self, c: &Capture, id: i64, offset: u64, len: u64, vbs: &[Vb]) -> Option<Match> {
+    pub fn indices(
+        &self,
+        c: &Capture,
+        id: i64,
+        offset: u64,
+        len: u64,
+        vbs: &[Vb],
+    ) -> Option<Match> {
         let m = self.range(c, id, offset, len)?;
         (holds_vertices(c, id, offset, len) || self.agrees(c, &m, vbs)).then_some(m)
     }
@@ -167,7 +184,9 @@ impl Names {
             .entry(id)
             .or_insert_with(|| {
                 let key: String = c
-                    .row("SELECT content FROM resources WHERE id = ?1", [id], |r| r.get(0))
+                    .row("SELECT content FROM resources WHERE id = ?1", [id], |r| {
+                        r.get(0)
+                    })
                     .flatten()?;
                 c.blob(&key).ok().map(Rc::new)
             })
@@ -239,10 +258,11 @@ impl Names {
     }
 
     fn find(&self, c: &Capture, id: i64) -> Option<Match> {
-        let (upload, content): (Option<String>, Option<String>) =
-            c.row("SELECT upload, content FROM resources WHERE id = ?1", [id], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })?;
+        let (upload, content): (Option<String>, Option<String>) = c.row(
+            "SELECT upload, content FROM resources WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
         let s = shape(c, id)?;
         let like = if s.kind == "buffer" {
             Like::Buffer
@@ -288,7 +308,10 @@ impl Names {
             let mips: Vec<i64> = matched.iter().map(|m| m.0).collect();
             let (lo, hi) = (mips.iter().min()?, mips.iter().max()?);
             let shift = i64::from(fmip) - mip;
-            let mut how = format!("{} of {total} subresources: mips {lo}..={hi}", matched.len());
+            let mut how = format!(
+                "{} of {total} subresources: mips {lo}..={hi}",
+                matched.len()
+            );
             if shift != 0 {
                 how += &format!(" are the file's mips {}..={}", lo + shift, hi + shift);
             }
@@ -336,7 +359,11 @@ pub fn index(
     }
     for list in reflections {
         let text = std::fs::read_to_string(list).map_err(|e| format!("{}: {e}", list.display()))?;
-        for (n, line) in text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
+        for (n, line) in text
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| !l.trim().is_empty())
+        {
             let at = format!("{}:{}", list.display(), n + 1);
             let line: Line = match serde_json::from_str(line) {
                 Ok(l) => l,
@@ -356,15 +383,21 @@ pub fn index(
     }
     for list in keys {
         let text = if list.as_os_str() == "-" {
-            std::io::read_to_string(std::io::stdin().lock()).map_err(|e| format!("standard input: {e}"))?
+            std::io::read_to_string(std::io::stdin().lock())
+                .map_err(|e| format!("standard input: {e}"))?
         } else {
             std::fs::read_to_string(list).map_err(|e| format!("{}: {e}", list.display()))?
         };
-        for (n, line) in text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
+        for (n, line) in text
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| !l.trim().is_empty())
+        {
             let at = format!("{}:{}", list.display(), n + 1);
             // An optional fourth column is what the reader says of the bytes, a JSON object.
             let mut parts = line.splitn(4, '\t');
-            let (Some(key), Some(bytes), Some(name)) = (parts.next(), parts.next(), parts.next()) else {
+            let (Some(key), Some(bytes), Some(name)) = (parts.next(), parts.next(), parts.next())
+            else {
                 refused.push(format!("{at}: not key<TAB>bytes<TAB>name[<TAB>about]"));
                 continue;
             };
@@ -393,7 +426,9 @@ pub fn index(
                 .map(|s| u32::from_le_bytes(s.try_into().expect("four bytes")) as usize)
                 .filter(|&n| n >= 32 && n <= bytes.len())
                 .unwrap_or(bytes.len());
-            index.add_program(name, &bytes[..size]).map(|()| programs += 1)
+            index
+                .add_program(name, &bytes[..size])
+                .map(|()| programs += 1)
         } else {
             return Ok(());
         };
@@ -412,7 +447,10 @@ pub fn index(
             Box::new(std::fs::File::open(t).map_err(|e| format!("{}: {e}", t.display()))?)
         };
         let mut archive = tar::Archive::new(std::io::BufReader::new(reader));
-        for entry in archive.entries().map_err(|e| format!("{}: {e}", t.display()))? {
+        for entry in archive
+            .entries()
+            .map_err(|e| format!("{}: {e}", t.display()))?
+        {
             let mut entry = entry.map_err(|e| format!("{}: {e}", t.display()))?;
             if !entry.header().entry_type().is_file() {
                 continue;
@@ -423,7 +461,8 @@ pub fn index(
                 .to_string_lossy()
                 .replace('\\', "/");
             let mut bytes = Vec::with_capacity(entry.size() as usize);
-            std::io::Read::read_to_end(&mut entry, &mut bytes).map_err(|e| format!("{name}: {e}"))?;
+            std::io::Read::read_to_end(&mut entry, &mut bytes)
+                .map_err(|e| format!("{name}: {e}"))?;
             add(&mut index, &name, &bytes)?;
         }
     }
@@ -513,7 +552,13 @@ fn bound_ranges(c: &Capture, id: i64) -> Vec<((i64, i64), Option<Match>)> {
 
 /// What each resource of `c` was made from: those the frame used (but its targets), or `all`; with `name`, only those
 /// a file whose name holds it (any case) made, whole or in a bound range.
-pub fn join(c: &Capture, all: bool, unnamed: bool, name: Option<&str>, limit: usize) -> Result<(), String> {
+pub fn join(
+    c: &Capture,
+    all: bool,
+    unnamed: bool,
+    name: Option<&str>,
+    limit: usize,
+) -> Result<(), String> {
     let wanted = name.map(str::to_lowercase);
     let holds = |m: &Match| {
         wanted
@@ -541,7 +586,11 @@ pub fn join(c: &Capture, all: bool, unnamed: bool, name: Option<&str>, limit: us
     let mut tally: HashMap<&str, (usize, usize, usize)> = HashMap::new();
     let (mut shown, mut listable) = (0, 0);
     for (id, kind, draws) in &ids {
-        let k = if kind == "buffer" { "buffer" } else { "texture" };
+        let k = if kind == "buffer" {
+            "buffer"
+        } else {
+            "texture"
+        };
         let m = c.names.of(c, *id);
         // A buffer no file is whole: the vertex and index ranges the draws bound in it, each by its own file.
         let ranges = if m.is_none() && k == "buffer" {
@@ -568,7 +617,8 @@ pub fn join(c: &Capture, all: bool, unnamed: bool, name: Option<&str>, limit: us
         }
         if named == unnamed
             || (wanted.is_some()
-                && !(m.as_ref().is_some_and(holds) || ranges.iter().any(|r| r.1.as_ref().is_some_and(holds))))
+                && !(m.as_ref().is_some_and(holds)
+                    || ranges.iter().any(|r| r.1.as_ref().is_some_and(holds))))
         {
             continue;
         }
@@ -593,7 +643,11 @@ pub fn join(c: &Capture, all: bool, unnamed: bool, name: Option<&str>, limit: us
             .filter(|m| holds(m))
             .collect();
         if !ranges.is_empty() && !found.is_empty() {
-            out!("    {} of {} bound ranges named:", found.len(), ranges.len());
+            out!(
+                "    {} of {} bound ranges named:",
+                found.len(),
+                ranges.len()
+            );
             for m in found.iter().take(8) {
                 out!("    {m}");
             }

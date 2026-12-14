@@ -1,6 +1,6 @@
 //! Adversarial validation of the ordinary native frame executable on a real capture.
-use anyhow::{ensure, Context, Result};
-use rusqlite::{params, Connection};
+use anyhow::{Context, Result, ensure};
+use rusqlite::{Connection, params};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},

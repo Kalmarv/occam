@@ -8,7 +8,8 @@ use windows::core::{GUID, HRESULT, Interface, PCWSTR, s};
 /// The dxil-reader and iridia versions linked, from Cargo.lock (build.rs).
 const DX: &str = env!("OCCAM_DX");
 const IRIDIA: &str = env!("OCCAM_IRIDIA");
-type Create = unsafe extern "system" fn(*const GUID, *const GUID, *mut *mut core::ffi::c_void) -> HRESULT;
+type Create =
+    unsafe extern "system" fn(*const GUID, *const GUID, *mut *mut core::ffi::c_void) -> HRESULT;
 static COMPILER_IDENTITY: OnceLock<Value> = OnceLock::new();
 
 fn create<T: Interface>(class: &GUID) -> Result<T, String> {
@@ -59,7 +60,8 @@ fn create<T: Interface>(class: &GUID) -> Result<T, String> {
 /// The newest Windows SDK's x64 `dxcompiler.dll` (`Windows Kits\10\bin\<version>\x64`), which the DLL search does
 /// not find by itself.
 fn sdk_dxcompiler() -> Option<std::path::PathBuf> {
-    let root = std::path::PathBuf::from(std::env::var_os("ProgramFiles(x86)")?).join(r"Windows Kits\10\bin");
+    let root = std::path::PathBuf::from(std::env::var_os("ProgramFiles(x86)")?)
+        .join(r"Windows Kits\10\bin");
     std::fs::read_dir(&root)
         .ok()?
         .filter_map(Result::ok)
@@ -101,12 +103,16 @@ fn load_dxil_create() -> Result<Create, String> {
                 .map(|p| p.with_file_name("dxil.dll"))
                 .filter(|p| p.is_file());
             let module = match sibling {
-                Some(path) => load(path.as_os_str()).map_err(|e| format!("load {}: {e}", path.display()))?,
+                Some(path) => {
+                    load(path.as_os_str()).map_err(|e| format!("load {}: {e}", path.display()))?
+                }
                 None => load("dxil.dll".as_ref()).map_err(|e| format!("no dxil.dll: {e}"))?,
             };
             let address = unsafe { GetProcAddress(module, s!("DxcCreateInstance")) }
                 .ok_or("dxil.dll has no DxcCreateInstance")?;
-            Ok(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, Create>(address) })
+            Ok(unsafe {
+                std::mem::transmute::<unsafe extern "system" fn() -> isize, Create>(address)
+            })
         })
         .as_ref()
         .map_err(Clone::clone)?;
@@ -183,12 +189,15 @@ pub fn assemble_and_validate(ir: &str) -> Result<Vec<u8>, String> {
                 let bytes = unsafe {
                     std::slice::from_raw_parts(b.GetBufferPointer().cast::<u8>(), b.GetBufferSize())
                 };
-                String::from_utf8_lossy(bytes).trim_end_matches('\0').to_string()
+                String::from_utf8_lossy(bytes)
+                    .trim_end_matches('\0')
+                    .to_string()
             })
             .unwrap_or_default();
         return Err(format!("DXIL assemble failed ({status:?}): {msg}"));
     }
-    let container = unsafe { asm_res.GetResult() }.map_err(|e| format!("Assemble GetResult: {e}"))?;
+    let container =
+        unsafe { asm_res.GetResult() }.map_err(|e| format!("Assemble GetResult: {e}"))?;
     let val_res: IDxcOperationResult =
         unsafe { validator.Validate(&container, DxcValidatorFlags_InPlaceEdit) }
             .map_err(|e| format!("Validate: {e}"))?;
@@ -200,14 +209,20 @@ pub fn assemble_and_validate(ir: &str) -> Result<Vec<u8>, String> {
                 let bytes = unsafe {
                     std::slice::from_raw_parts(b.GetBufferPointer().cast::<u8>(), b.GetBufferSize())
                 };
-                String::from_utf8_lossy(bytes).trim_end_matches('\0').to_string()
+                String::from_utf8_lossy(bytes)
+                    .trim_end_matches('\0')
+                    .to_string()
             })
             .unwrap_or_default();
         return Err(format!("DXIL validate failed ({vstatus:?}): {msg}"));
     }
     let signed = unsafe { val_res.GetResult() }.ok().unwrap_or(container);
-    let bytes =
-        unsafe { std::slice::from_raw_parts(signed.GetBufferPointer().cast::<u8>(), signed.GetBufferSize()) };
+    let bytes = unsafe {
+        std::slice::from_raw_parts(
+            signed.GetBufferPointer().cast::<u8>(),
+            signed.GetBufferSize(),
+        )
+    };
     Ok(bytes.to_vec())
 }
 
@@ -260,7 +275,11 @@ enum HandleOrigin {
 ///
 /// Returns `Ok(None)` if the shader has no `ResourceDescriptorHeap` `createHandleFromHeap` calls.
 #[cfg(test)]
-pub fn instrument_bindless(code: &[u8], log_slot: u32, max_slots: u32) -> Result<Option<Vec<u8>>, String> {
+pub fn instrument_bindless(
+    code: &[u8],
+    log_slot: u32,
+    max_slots: u32,
+) -> Result<Option<Vec<u8>>, String> {
     instrument_bindless_with_raw_loads(code, log_slot, max_slots, None)
 }
 
@@ -287,7 +306,8 @@ pub fn instrument_bindless_with_raw_loads(
     let mut uav_handles = std::collections::HashSet::<String>::new();
     let mut handle_origin = std::collections::HashMap::<String, HandleOrigin>::new();
     for line in ir.lines() {
-        if let Some((lhs, rhs)) = line.split_once(" = call %dx.types.Handle @dx.op.createHandleFromHeap(")
+        if let Some((lhs, rhs)) =
+            line.split_once(" = call %dx.types.Handle @dx.op.createHandleFromHeap(")
             && let Some((args_str, _)) = rhs.split_once(')')
         {
             let parts: Vec<&str> = args_str.split(',').map(str::trim).collect();
@@ -335,8 +355,8 @@ pub fn instrument_bindless_with_raw_loads(
                     );
                 }
             }
-        } else if let Some((lhs, rest)) =
-            line.split_once(" = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle ")
+        } else if let Some((lhs, rest)) = line
+            .split_once(" = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle ")
             && let Some((handle_name, tail)) = rest.split_once(',')
         {
             let handle_name = handle_name.trim();
@@ -364,7 +384,8 @@ pub fn instrument_bindless_with_raw_loads(
 
     for line in ir.lines() {
         // Match: `<indent>%<res> = call %dx.types.Handle @dx.op.createHandleFromHeap(i32 218, i32 <idx>, i1 false, ...)`
-        if let Some((lhs, rhs)) = line.split_once(" = call %dx.types.Handle @dx.op.createHandleFromHeap(")
+        if let Some((lhs, rhs)) =
+            line.split_once(" = call %dx.types.Handle @dx.op.createHandleFromHeap(")
             && let Some((args_str, _)) = rhs.split_once(')')
         {
             let parts: Vec<&str> = args_str.split(',').map(str::trim).collect();
@@ -565,13 +586,15 @@ pub fn is_dxil(code: &[u8]) -> bool {
 
 pub fn disassemble(code: &[u8]) -> Result<String, String> {
     let compiler: IDxcCompiler3 = create(&CLSID_DxcCompiler)?;
-    let result: IDxcResult = unsafe { compiler.Disassemble(&buffer(code)) }.map_err(|e| e.to_string())?;
+    let result: IDxcResult =
+        unsafe { compiler.Disassemble(&buffer(code)) }.map_err(|e| e.to_string())?;
     unsafe { result.GetStatus() }
         .and_then(|h| h.ok())
         .map_err(|e| e.to_string())?;
     let blob = unsafe { result.GetResult() }.map_err(|e| e.to_string())?;
-    let bytes =
-        unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()) };
+    let bytes = unsafe {
+        std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize())
+    };
     Ok(String::from_utf8_lossy(bytes).trim_end_matches('\0').into())
 }
 
@@ -581,8 +604,9 @@ pub fn compile(source: &str, profile: &str) -> Result<Vec<u8>, String> {
     let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     let words = [wide("-E"), wide("main"), wide("-T"), wide(profile)];
     let args: Vec<PCWSTR> = words.iter().map(|w| PCWSTR(w.as_ptr())).collect();
-    let result: IDxcResult = unsafe { compiler.Compile(&buffer(source.as_bytes()), Some(&args), None) }
-        .map_err(|e| e.to_string())?;
+    let result: IDxcResult =
+        unsafe { compiler.Compile(&buffer(source.as_bytes()), Some(&args), None) }
+            .map_err(|e| e.to_string())?;
     let blob_bytes = |b: &IDxcBlob| unsafe {
         std::slice::from_raw_parts(b.GetBufferPointer().cast::<u8>(), b.GetBufferSize()).to_vec()
     };
@@ -594,7 +618,11 @@ pub fn compile(source: &str, profile: &str) -> Result<Vec<u8>, String> {
                     .into_owned()
             })
             .unwrap_or_default();
-        return Err(format!("{}: {}", status.message(), errors.trim_end_matches('\0')));
+        return Err(format!(
+            "{}: {}",
+            status.message(),
+            errors.trim_end_matches('\0')
+        ));
     }
     let code = unsafe { result.GetResult() }.map_err(|e| e.to_string())?;
     Ok(blob_bytes(&code))
@@ -603,11 +631,15 @@ pub fn compile(source: &str, profile: &str) -> Result<Vec<u8>, String> {
 fn native_ranges(code: &[u8]) -> Result<Vec<Value>, String> {
     let utils: IDxcUtils = create(&CLSID_DxcUtils)?;
     let mut pointer = std::ptr::null_mut();
-    let shader = unsafe { utils.CreateReflection(&buffer(code), &ID3D12ShaderReflection::IID, &mut pointer) };
+    let shader = unsafe {
+        utils.CreateReflection(&buffer(code), &ID3D12ShaderReflection::IID, &mut pointer)
+    };
     if let Err(shader_error) = shader {
         pointer = std::ptr::null_mut();
-        unsafe { utils.CreateReflection(&buffer(code), &ID3D12LibraryReflection::IID, &mut pointer) }
-            .map_err(|e| format!("shader reflection: {shader_error}; library reflection: {e}"))?;
+        unsafe {
+            utils.CreateReflection(&buffer(code), &ID3D12LibraryReflection::IID, &mut pointer)
+        }
+        .map_err(|e| format!("shader reflection: {shader_error}; library reflection: {e}"))?;
         if pointer.is_null() {
             return Err("library reflection returned null".into());
         }
@@ -615,14 +647,16 @@ fn native_ranges(code: &[u8]) -> Result<Vec<Value>, String> {
         let desc = unsafe { library.GetDesc() }.map_err(|e| e.to_string())?;
         let mut ranges = Vec::new();
         for index in 0..desc.FunctionCount {
-            let function =
-                unsafe { library.GetFunctionByIndex(i32::try_from(index).map_err(|e| e.to_string())?) }
-                    .ok_or("library function absent")?;
+            let function = unsafe {
+                library.GetFunctionByIndex(i32::try_from(index).map_err(|e| e.to_string())?)
+            }
+            .ok_or("library function absent")?;
             let mut desc = D3D12_FUNCTION_DESC::default();
             unsafe { function.GetDesc(&mut desc) }.map_err(|e| e.to_string())?;
             for index in 0..desc.BoundResources {
                 let mut r = D3D12_SHADER_INPUT_BIND_DESC::default();
-                unsafe { function.GetResourceBindingDesc(index, &mut r) }.map_err(|e| e.to_string())?;
+                unsafe { function.GetResourceBindingDesc(index, &mut r) }
+                    .map_err(|e| e.to_string())?;
                 ranges.push(native_range(r)?);
             }
         }
@@ -784,57 +818,70 @@ mod tests {
         let half = (((1024u32 / 32) + 2) * 4) as usize;
         buf[0] = 1 << 5; // read slot 5
         buf[half + 4] = 1 << 3; // write slot 35
-        assert_eq!(decode_bindless_log(&buf, 1024), vec![(5, false), (35, true)]);
+        assert_eq!(
+            decode_bindless_log(&buf, 1024),
+            vec![(5, false), (35, true)]
+        );
 
         // Optional real-capture smoke test when OCCAM_TEST_CAPTURE points at a capture.db.
         if let Some(p1_env) = std::env::var_os("OCCAM_TEST_CAPTURE") {
             let p1 = std::path::Path::new(&p1_env);
             if p1.is_file() {
-            let cap = crate::open::open(&p1.to_string_lossy(), None).expect("open P1LEVEL");
-            let key: String = cap
-                .row(
-                    "SELECT blob FROM shaders WHERE hash LIKE '4fa9c207%' LIMIT 1",
-                    [],
-                    |r| r.get(0),
-                )
-                .expect("4fa9c207 in P1LEVEL");
-            let code = cap.blob(&key).expect("4fa9c207 blob");
-            let patched = instrument_bindless(&code, 1_000_000, 1_000_000)
-                .expect("instrument P1LEVEL 4fa9c207")
-                .expect("4fa9c207 uses ResourceDescriptorHeap");
-            assert!(is_dxil(&patched));
-            for prefix in ["5b12b481", "28ac858f"] {
-                let k: String = cap
+                let cap = crate::open::open(&p1.to_string_lossy(), None).expect("open P1LEVEL");
+                let key: String = cap
                     .row(
-                        &format!("SELECT blob FROM shaders WHERE hash LIKE '{prefix}%' LIMIT 1"),
+                        "SELECT blob FROM shaders WHERE hash LIKE '4fa9c207%' LIMIT 1",
                         [],
                         |r| r.get(0),
                     )
-                    .expect(prefix);
-                let orig = cap.blob(&k).expect(prefix);
-                let patched = instrument_bindless(&orig, 999_999, 999_999)
-                    .expect(prefix)
-                    .expect(prefix);
+                    .expect("4fa9c207 in P1LEVEL");
+                let code = cap.blob(&key).expect("4fa9c207 blob");
+                let patched = instrument_bindless(&code, 1_000_000, 1_000_000)
+                    .expect("instrument P1LEVEL 4fa9c207")
+                    .expect("4fa9c207 uses ResourceDescriptorHeap");
                 assert!(is_dxil(&patched));
-                let (_, raw_base) = bindless_log_layout(999_999, true);
-                let patched_raw =
-                    instrument_bindless_with_raw_loads(&orig, 999_999, 999_999, Some(raw_base as u32))
-                        .expect("raw load instrument")
-                        .expect("raw load hits");
-                assert!(is_dxil(&patched_raw));
-            }
-            // Also verify 42a6ebb1 (VS with root u0 + bindless rawBufferLoad) validates with raw-load tracing.
-            if let Some(k) = cap.row(
-                "SELECT blob FROM shaders WHERE hash LIKE '42a6ebb1%' LIMIT 1",
-                [],
-                |r| r.get::<_, String>(0),
-            ) {
-                let orig = cap.blob(&k).expect("42a6ebb1");
-                let (_, raw_base) = bindless_log_layout(999_999, true);
-                let patched =
-                    instrument_bindless_with_raw_loads(&orig, 999_999, 999_999, Some(raw_base as u32))
-                        .expect("42a6ebb1 raw")
-                        .expect("42a6ebb1 raw hits");
+                for prefix in ["5b12b481", "28ac858f"] {
+                    let k: String = cap
+                        .row(
+                            &format!(
+                                "SELECT blob FROM shaders WHERE hash LIKE '{prefix}%' LIMIT 1"
+                            ),
+                            [],
+                            |r| r.get(0),
+                        )
+                        .expect(prefix);
+                    let orig = cap.blob(&k).expect(prefix);
+                    let patched = instrument_bindless(&orig, 999_999, 999_999)
+                        .expect(prefix)
+                        .expect(prefix);
+                    assert!(is_dxil(&patched));
+                    let (_, raw_base) = bindless_log_layout(999_999, true);
+                    let patched_raw = instrument_bindless_with_raw_loads(
+                        &orig,
+                        999_999,
+                        999_999,
+                        Some(raw_base as u32),
+                    )
+                    .expect("raw load instrument")
+                    .expect("raw load hits");
+                    assert!(is_dxil(&patched_raw));
+                }
+                // Also verify 42a6ebb1 (VS with root u0 + bindless rawBufferLoad) validates with raw-load tracing.
+                if let Some(k) = cap.row(
+                    "SELECT blob FROM shaders WHERE hash LIKE '42a6ebb1%' LIMIT 1",
+                    [],
+                    |r| r.get::<_, String>(0),
+                ) {
+                    let orig = cap.blob(&k).expect("42a6ebb1");
+                    let (_, raw_base) = bindless_log_layout(999_999, true);
+                    let patched = instrument_bindless_with_raw_loads(
+                        &orig,
+                        999_999,
+                        999_999,
+                        Some(raw_base as u32),
+                    )
+                    .expect("42a6ebb1 raw")
+                    .expect("42a6ebb1 raw hits");
                     assert!(is_dxil(&patched));
                 }
             }
@@ -853,9 +900,15 @@ mod tests {
         "#;
         let compiled = compile(src, "cs_6_0").expect("compile cs_6_0");
         let lifted = wgsl(&compiled).expect("lift to WGSL via iridia");
-        assert!(lifted.contains("@compute"), "expected @compute in WGSL:\n{lifted}");
+        assert!(
+            lifted.contains("@compute"),
+            "expected @compute in WGSL:\n{lifted}"
+        );
         let ev = evidence(&compiled, "unit-test");
         assert_eq!(ev["comparison"].as_str(), Some("agree"), "evidence: {ev}");
-        assert!(ev["iridia"]["ok"].is_array(), "expected iridia ranges in evidence: {ev}");
+        assert!(
+            ev["iridia"]["ok"].is_array(),
+            "expected iridia ranges in evidence: {ev}"
+        );
     }
 }

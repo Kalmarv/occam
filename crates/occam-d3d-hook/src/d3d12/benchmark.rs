@@ -20,9 +20,11 @@ fn wrapped_resource() -> ID3D12Resource {
             *mut *mut c_void,
         ) -> HRESULT;
         let factory_fn =
-            crate::system::export::<Factory>(crate::system::system().dxgi, c"CreateDXGIFactory2").unwrap();
+            crate::system::export::<Factory>(crate::system::system().dxgi, c"CreateDXGIFactory2")
+                .unwrap();
         let device_fn =
-            crate::system::export::<Device>(crate::system::system_d3d12(), c"D3D12CreateDevice").unwrap();
+            crate::system::export::<Device>(crate::system::system_d3d12(), c"D3D12CreateDevice")
+                .unwrap();
         let mut raw = std::ptr::null_mut();
         factory_fn(0, &IDXGIFactory4::IID, &mut raw).ok().unwrap();
         let factory = IDXGIFactory4::from_raw(raw);
@@ -50,7 +52,10 @@ fn wrapped_resource() -> ID3D12Resource {
                     Height: 1,
                     DepthOrArraySize: 1,
                     MipLevels: 1,
-                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
                     Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
                     ..Default::default()
                 },
@@ -151,7 +156,11 @@ fn real_journal_hooks() {
                             let slot = worker * 256 + (n % 8) * 32;
                             match case {
                                 "create_srv" => unsafe {
-                                    descriptors::srv(std::ptr::null_mut(), black_box(&desc), handle(1, slot));
+                                    descriptors::srv(
+                                        std::ptr::null_mut(),
+                                        black_box(&desc),
+                                        handle(1, slot),
+                                    );
                                 },
                                 "create_resource" => unsafe {
                                     descriptors::srv(
@@ -163,7 +172,9 @@ fn real_journal_hooks() {
                                 "create_cbv" => unsafe {
                                     descriptors::cb(
                                         &D3D12_CONSTANT_BUFFER_VIEW_DESC {
-                                            BufferLocation: 0x2000000000 + (n % 1295) as u64 * 4096 + 256,
+                                            BufferLocation: 0x2000000000
+                                                + (n % 1295) as u64 * 4096
+                                                + 256,
                                             SizeInBytes: 256,
                                         },
                                         handle(1, slot),

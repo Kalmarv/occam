@@ -73,7 +73,12 @@ pub fn format_summary(report: &FaultReport) -> String {
                     }
                 })
                 .collect();
-            let _ = writeln!(out, "  CHECKPOINTS q={}: {}", q.queue_hex, markers.join(", "));
+            let _ = writeln!(
+                out,
+                "  CHECKPOINTS q={}: {}",
+                q.queue_hex,
+                markers.join(", ")
+            );
         }
     }
 
@@ -85,11 +90,7 @@ pub fn format_summary(report: &FaultReport) -> String {
     }
 
     if !report.recent_ops.is_empty() {
-        let _ = writeln!(
-            out,
-            "RECENT OPS (last {}):",
-            report.recent_ops.len().min(5)
-        );
+        let _ = writeln!(out, "RECENT OPS (last {}):", report.recent_ops.len().min(5));
         let start = report.recent_ops.len().saturating_sub(5);
         for op in &report.recent_ops[start..] {
             format_op_line(&mut out, "  -  ", op);
@@ -278,7 +279,11 @@ pub fn format_oom_summary(report: &OomReport) -> String {
     if !report.heaps.is_empty() {
         let _ = writeln!(out, "HEAPS (VK_EXT_memory_budget + tracked):");
         for h in &report.heaps {
-            let kind = if h.device_local { "DEVICE_LOCAL" } else { "HOST" };
+            let kind = if h.device_local {
+                "DEVICE_LOCAL"
+            } else {
+                "HOST"
+            };
             let budget_s = match (h.usage, h.budget) {
                 (Some(u), Some(b)) => {
                     format!("vk_usage={:.1}MiB / vk_budget={:.1}MiB", mib(u), mib(b))
@@ -339,10 +344,7 @@ pub fn format_oom_summary(report: &OomReport) -> String {
 fn format_address_line(out: &mut String, addr: &FaultAddressReport) {
     let mut detail = format!(
         "  ADDR: {} va={} (prec=0x{:x}) -> {}",
-        addr.address_type,
-        addr.reported_address_hex,
-        addr.address_precision,
-        addr.lookup.status
+        addr.address_type, addr.reported_address_hex, addr.address_precision, addr.lookup.status
     );
     if let Some(buf) = &addr.lookup.live_buffer {
         let name = buf
@@ -373,13 +375,7 @@ fn format_address_line(out: &mut String, addr: &FaultAddressReport) {
         let _ = write!(
             detail,
             " | UNBIND {:?} res={}{} off=0x{:x} size=0x{:x} ({:.2}ms / {} submits ago)",
-            u.kind,
-            u.resource_handle_hex,
-            name,
-            u.resource_offset,
-            u.size,
-            u.ms_ago,
-            u.submits_ago
+            u.kind, u.resource_handle_hex, name, u.resource_offset, u.size, u.ms_ago, u.submits_ago
         );
     }
     if addr.lookup.live_buffer.is_none() {
@@ -392,12 +388,7 @@ fn format_address_line(out: &mut String, addr: &FaultAddressReport) {
             let _ = write!(
                 detail,
                 " | OOB {} past end of buf={}{} (base={} size=0x{:x}, +0x{:x} from base)",
-                nb.distance_hex,
-                nb.buffer_hex,
-                name,
-                nb.base_va_hex,
-                nb.size,
-                nb.offset_from_base
+                nb.distance_hex, nb.buffer_hex, name, nb.base_va_hex, nb.size, nb.offset_from_base
             );
         } else if let Some(na) = &addr.lookup.nearest_above {
             let name = na

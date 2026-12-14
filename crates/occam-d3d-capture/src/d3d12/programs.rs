@@ -43,7 +43,9 @@ impl Declared {
             .map_err(|e| e.to_string())?
             .ok_or("the library has no DXIL part")?;
         let string = |id: Option<usize>| match id.and_then(|i| module.metadata.get(i)) {
-            Some(dxil_reader::module::Metadata::String(s)) => Some(String::from_utf8_lossy(s).into_owned()),
+            Some(dxil_reader::module::Metadata::String(s)) => {
+                Some(String::from_utf8_lossy(s).into_owned())
+            }
             _ => None,
         };
         let mut shaders = Vec::new();
@@ -57,7 +59,9 @@ impl Declared {
                 let Some(operands) = module.metadata.get(node).and_then(|m| m.operands()) else {
                     continue;
                 };
-                if let Some(name) = string(operands.get(1).copied().flatten()).filter(|n| !n.is_empty()) {
+                if let Some(name) =
+                    string(operands.get(1).copied().flatten()).filter(|n| !n.is_empty())
+                {
                     shaders.push(export_name(&name));
                 }
             }
@@ -91,7 +95,10 @@ impl Declared {
                 s => s,
             })
             .collect();
-        Ok(Declared { shaders, subobjects })
+        Ok(Declared {
+            shaders,
+            subobjects,
+        })
     }
 
     /// Every export the library has: its shaders and its hit groups.
@@ -108,7 +115,9 @@ impl Declared {
     /// The serialized local root signature the library declares as `name`.
     fn local_root(&self, name: &str) -> Option<&[u8]> {
         self.subobjects.iter().find_map(|s| match s {
-            Subobject::LocalRootSignature { name: n, signature } if n == name => Some(signature.as_slice()),
+            Subobject::LocalRootSignature { name: n, signature } if n == name => {
+                Some(signature.as_slice())
+            }
             _ => None,
         })
     }
@@ -166,10 +175,16 @@ pub trait Source {
 /// The local root signature export `export` of state object `state_object` runs with, or None where it runs with
 /// none (its records hold only the identifier). Fails where the state object holds no such export, or its
 /// associations conflict (the runtime would have refused to make it).
-pub fn local(source: &dyn Source, state_object: u64, export: &str) -> Result<Option<Local>, String> {
+pub fn local(
+    source: &dyn Source,
+    state_object: u64,
+    export: &str,
+) -> Result<Option<Local>, String> {
     match resolve(source, state_object, &export_name(export), 0)? {
         Some(found) => Ok(found),
-        None => Err(format!("state object #{state_object} has no export {export:?}")),
+        None => Err(format!(
+            "state object #{state_object} has no export {export:?}"
+        )),
     }
 }
 
@@ -205,7 +220,9 @@ fn renames(exports: &Value) -> Vec<(String, String)> {
         .flatten()
         .filter_map(|e| {
             let name = export_name(e["name"].as_str()?);
-            let from = e["rename"].as_str().map_or_else(|| name.clone(), export_name);
+            let from = e["rename"]
+                .as_str()
+                .map_or_else(|| name.clone(), export_name);
             Some((name, from))
         })
         .collect()
@@ -310,7 +327,12 @@ impl Scope {
     }
 
     /// The one of `found`, where they agree; none where there are none.
-    fn one(&self, export: &str, what: &str, mut found: Vec<Local>) -> Result<Option<Local>, String> {
+    fn one(
+        &self,
+        export: &str,
+        what: &str,
+        mut found: Vec<Local>,
+    ) -> Result<Option<Local>, String> {
         found.dedup();
         found.sort_by_key(|l| format!("{l:?}"));
         found.dedup();
@@ -328,7 +350,11 @@ impl Scope {
     /// The local root signature this state object's associations give `export` (in `library`, under its name
     /// there, where it is a library's): its own explicit ones, then its defaults (which override any a DXIL library
     /// declares), then the libraries' explicit ones, then its library's default.
-    fn associated(&self, export: &str, library: Option<(&Library, &str)>) -> Result<Option<Local>, String> {
+    fn associated(
+        &self,
+        export: &str,
+        library: Option<(&Library, &str)>,
+    ) -> Result<Option<Local>, String> {
         let (explicit, default) = self.associations(export);
         if let Some(l) = self.one(export, "explicit", explicit)? {
             return Ok(Some(l));
@@ -345,7 +371,10 @@ impl Scope {
         for l in &self.libraries {
             let here = if core::ptr::eq(l, own) { name } else { export };
             for n in l.declared.associations(here).0 {
-                let declared = l.declared.local_root(&n).or_else(|| own.declared.local_root(&n));
+                let declared = l
+                    .declared
+                    .local_root(&n)
+                    .or_else(|| own.declared.local_root(&n));
                 explicit.extend(declared.map(|s| Local::Declared(s.to_vec())));
             }
         }
@@ -357,7 +386,11 @@ impl Scope {
             .associations(name)
             .1
             .into_iter()
-            .filter_map(|n| own.declared.local_root(&n).map(|s| Local::Declared(s.to_vec())))
+            .filter_map(|n| {
+                own.declared
+                    .local_root(&n)
+                    .map(|s| Local::Declared(s.to_vec()))
+            })
             .collect();
         self.one(export, "default", default)
     }
@@ -419,7 +452,12 @@ const DEEPEST: u32 = 64;
 
 /// `export`'s local root signature in state object `id`: None where the state object has no such export, else what
 /// it runs with.
-fn resolve(source: &dyn Source, id: u64, export: &str, depth: u32) -> Result<Option<Option<Local>>, String> {
+fn resolve(
+    source: &dyn Source,
+    id: u64,
+    export: &str,
+    depth: u32,
+) -> Result<Option<Option<Local>>, String> {
     if depth > DEEPEST {
         return Err(format!(
             "state object #{id}: more than {DEEPEST} state objects deep"
@@ -455,7 +493,10 @@ fn resolve(source: &dyn Source, id: u64, export: &str, depth: u32) -> Result<Opt
         let name = if names.is_empty() {
             Some(export.to_string())
         } else {
-            names.iter().find(|(n, _)| n == export).map(|(_, c)| c.clone())
+            names
+                .iter()
+                .find(|(n, _)| n == export)
+                .map(|(_, c)| c.clone())
         };
         let Some(name) = name else {
             continue;
@@ -530,12 +571,17 @@ pub fn root_layout(serialized: &[u8]) -> Result<Value, String> {
         let (kind, visibility, payload) = (u(at)?, u(at + 4)?, u(at + 8)? as usize);
         let value = match kind {
             0 => serde_json::json!({"NumDescriptorRanges": u(payload)?}),
-            1 => serde_json::json!({"ShaderRegister": u(payload)?, "RegisterSpace": u(payload + 4)?,
-                "Num32BitValues": u(payload + 8)?}),
-            2..=4 => serde_json::json!({"ShaderRegister": u(payload)?, "RegisterSpace": u(payload + 4)?}),
+            1 => {
+                serde_json::json!({"ShaderRegister": u(payload)?, "RegisterSpace": u(payload + 4)?,
+                "Num32BitValues": u(payload + 8)?})
+            }
+            2..=4 => {
+                serde_json::json!({"ShaderRegister": u(payload)?, "RegisterSpace": u(payload + 4)?})
+            }
             k => return Err(format!("root parameter {i} of type {k}")),
         };
-        parameters.push(serde_json::json!({"type": kind, "visibility": visibility, "value": value}));
+        parameters
+            .push(serde_json::json!({"type": kind, "visibility": visibility, "value": value}));
     }
     Ok(serde_json::json!({"version": version, "parameters": parameters}))
 }
@@ -627,7 +673,8 @@ mod tests {
     #[test]
     fn explicit_then_default_associations_of_the_state_object() {
         let mut f = Fake::default();
-        f.libraries.insert("lib".into(), shaders(&["gen", "miss", "hit"]));
+        f.libraries
+            .insert("lib".into(), shaders(&["gen", "miss", "hit"]));
         // Subobject 1 (root #50) is associated with `gen` only; 2 (root #60) is named by nothing, so the default.
         f.objects.insert(
             1,
@@ -645,8 +692,10 @@ mod tests {
         assert_eq!(local(&f, 1, "miss"), Ok(Some(Local::Object(60))));
         assert!(local(&f, 1, "nothing").is_err());
         // Two defaults conflict.
-        f.objects
-            .insert(2, so(vec![library("lib", &[]), local_rs(50), local_rs(60)], 0));
+        f.objects.insert(
+            2,
+            so(vec![library("lib", &[]), local_rs(50), local_rs(60)], 0),
+        );
         assert!(local(&f, 2, "miss").unwrap_err().contains("conflict"));
         // An association with no exports is a default too, and so is the subobject it names.
         f.objects.insert(
@@ -708,10 +757,14 @@ mod tests {
         f.libraries.insert("lib".into(), Arc::new(declared));
         // The library alone: `gen` explicitly, `miss` by its default (`other`, which nothing names).
         f.objects.insert(1, so(vec![library("lib", &[])], 0));
-        assert_eq!(local(&f, 1, "gen"), Ok(Some(Local::Declared(vec![1, 2, 3]))));
+        assert_eq!(
+            local(&f, 1, "gen"),
+            Ok(Some(Local::Declared(vec![1, 2, 3])))
+        );
         assert_eq!(local(&f, 1, "miss"), Ok(Some(Local::Declared(vec![4]))));
         // A default of the state object's wins over the library's explicit association.
-        f.objects.insert(2, so(vec![library("lib", &[]), local_rs(9)], 0));
+        f.objects
+            .insert(2, so(vec![library("lib", &[]), local_rs(9)], 0));
         assert_eq!(local(&f, 2, "gen"), Ok(Some(Local::Object(9))));
         // A DXIL association at state object scope names the library's subobject.
         f.objects.insert(
@@ -731,7 +784,8 @@ mod tests {
     #[test]
     fn hit_groups_run_with_their_own_or_their_shaders_local_root_signature() {
         let mut f = Fake::default();
-        f.libraries.insert("lib".into(), shaders(&["closest", "any"]));
+        f.libraries
+            .insert("lib".into(), shaders(&["closest", "any"]));
         let group = json!({"type": HIT_GROUP, "value": {"name": "group", "type": 0, "any_hit": "any",
             "closest_hit": "closest", "intersection": null}});
         f.objects.insert(
@@ -768,17 +822,21 @@ mod tests {
         let mut f = Fake::default();
         f.libraries.insert("a".into(), shaders(&["gen"]));
         f.libraries.insert("b".into(), shaders(&["miss", "free"]));
-        f.objects.insert(10, so(vec![library("a", &[]), local_rs(1)], 0));
+        f.objects
+            .insert(10, so(vec![library("a", &[]), local_rs(1)], 0));
         // A collection without a local root signature for `free`: the pipeline's default reaches it.
         f.objects.insert(
             11,
             so(
-                vec![library("b", &[]), local_rs(2), association(Some(1), &["miss"])],
+                vec![
+                    library("b", &[]),
+                    local_rs(2),
+                    association(Some(1), &["miss"]),
+                ],
                 0,
             ),
         );
-        let collection =
-            |id: u64| json!({"type": EXISTING_COLLECTION, "value": {"collection": id, "exports": []}});
+        let collection = |id: u64| json!({"type": EXISTING_COLLECTION, "value": {"collection": id, "exports": []}});
         f.objects
             .insert(20, so(vec![collection(10), collection(11), local_rs(3)], 0));
         assert_eq!(local(&f, 20, "gen"), Ok(Some(Local::Object(1))));
@@ -786,7 +844,8 @@ mod tests {
         assert_eq!(local(&f, 20, "free"), Ok(Some(Local::Object(3))));
         // What AddToStateObject adds does not reach what the state object grew from.
         f.libraries.insert("c".into(), shaders(&["added"]));
-        f.objects.insert(30, so(vec![library("c", &[]), local_rs(4)], 20));
+        f.objects
+            .insert(30, so(vec![library("c", &[]), local_rs(4)], 20));
         assert_eq!(local(&f, 30, "added"), Ok(Some(Local::Object(4))));
         assert_eq!(local(&f, 30, "gen"), Ok(Some(Local::Object(1))));
         assert_eq!(local(&f, 30, "free"), Ok(Some(Local::Object(3))));
@@ -819,7 +878,10 @@ mod tests {
         // which no explicit association names.
         assert_eq!(local(&f, 1, "gen"), Ok(Some(Local::Declared(lrs.clone()))));
         assert_eq!(local(&f, 1, "group"), Ok(Some(Local::Declared(lrs))));
-        assert_eq!(local(&f, 1, "miss"), Ok(Some(Local::Declared(other.clone()))));
+        assert_eq!(
+            local(&f, 1, "miss"),
+            Ok(Some(Local::Declared(other.clone())))
+        );
         assert_eq!(
             local(&f, 1, "\u{1}?miss@@YAXUPayload@@@Z"),
             Ok(Some(Local::Declared(other.clone())))
@@ -829,11 +891,17 @@ mod tests {
             let (args, end) = arguments(&root_layout(serialized).unwrap()).unwrap();
             (args.iter().map(|a| (a.at, a.kind)).collect::<Vec<_>>(), end)
         };
-        assert_eq!(kinds(&lrs_bytes), (vec![(32, Kind::Constants { words: 1 })], 36));
+        assert_eq!(
+            kinds(&lrs_bytes),
+            (vec![(32, Kind::Constants { words: 1 })], 36)
+        );
         assert_eq!(
             kinds(&other),
             (
-                vec![(32, Kind::Constants { words: 2 }), (40, Kind::ShaderResource)],
+                vec![
+                    (32, Kind::Constants { words: 2 }),
+                    (40, Kind::ShaderResource)
+                ],
                 48
             )
         );

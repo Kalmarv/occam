@@ -6,7 +6,8 @@ use std::sync::OnceLock;
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
 use windows::Win32::System::LibraryLoader::{
-    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleHandleExW,
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    GetModuleHandleExW,
 };
 use windows::Win32::System::ProcessStatus::{
     EnumProcessModules, GetModuleFileNameExW, GetModuleInformation, MODULEINFO,
@@ -21,7 +22,8 @@ fn own_range() -> (u64, u64) {
     static RANGE: OnceLock<(u64, u64)> = OnceLock::new();
     *RANGE.get_or_init(|| {
         let mut module = HMODULE::default();
-        let flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+        let flags =
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
         let here = own_range as *const c_void;
         if unsafe { GetModuleHandleExW(flags, PCWSTR(here.cast()), &mut module) }.is_err() {
             return (0, 0);
@@ -63,7 +65,8 @@ pub fn modules() -> Vec<Module> {
     let mut needed = 0u32;
     loop {
         let bytes = (handles.len() * size_of::<HMODULE>()) as u32;
-        if unsafe { EnumProcessModules(process, handles.as_mut_ptr(), bytes, &mut needed) }.is_err() {
+        if unsafe { EnumProcessModules(process, handles.as_mut_ptr(), bytes, &mut needed) }.is_err()
+        {
             return Vec::new();
         }
         let count = needed as usize / size_of::<HMODULE>();
@@ -78,7 +81,8 @@ pub fn modules() -> Vec<Module> {
         .enumerate()
         .filter_map(|(i, &m)| {
             let mut info = MODULEINFO::default();
-            unsafe { GetModuleInformation(process, m, &mut info, size_of::<MODULEINFO>() as u32) }.ok()?;
+            unsafe { GetModuleInformation(process, m, &mut info, size_of::<MODULEINFO>() as u32) }
+                .ok()?;
             let mut name = [0u16; 1024];
             let len = unsafe { GetModuleFileNameExW(Some(process), Some(m), &mut name) } as usize;
             Some(Module {

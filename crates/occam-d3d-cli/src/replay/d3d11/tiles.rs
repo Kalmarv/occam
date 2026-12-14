@@ -38,7 +38,11 @@ pub(super) fn run(
     let resource = |name: &str| b.resource(a[name].as_i64().unwrap_or(0));
     let pool = |name: &str| -> Result<Option<ID3D11Buffer>, String> {
         let id = a[name].as_i64().unwrap_or(0);
-        if id == 0 { Ok(None) } else { b.buffer(id).map(Some) }
+        if id == 0 {
+            Ok(None)
+        } else {
+            b.buffer(id).map(Some)
+        }
     };
     unsafe {
         match kind {
@@ -92,7 +96,13 @@ pub(super) fn run(
                     ..Default::default()
                 };
                 for (i, at) in coordinates.iter().enumerate() {
-                    ctx.UpdateTiles(dst, &coordinate(at), &size, bytes[i * 65536..].as_ptr().cast(), 0);
+                    ctx.UpdateTiles(
+                        dst,
+                        &coordinate(at),
+                        &size,
+                        bytes[i * 65536..].as_ptr().cast(),
+                        0,
+                    );
                 }
                 ctx.TiledResourceBarrier(dst, dst);
             }
@@ -101,7 +111,9 @@ pub(super) fn run(
                 let sub = n(&a["sub"]);
                 let layout = occam_d3d11::tiles::layout(dst)?;
                 if !layout.is_packed(sub) {
-                    return Err("packed mip seed does not address a packed mip on this device".into());
+                    return Err(
+                        "packed mip seed does not address a packed mip on this device".into(),
+                    );
                 }
                 let subs = occam_d3d11::readback::subs(dst)?;
                 let sub_layout = subs

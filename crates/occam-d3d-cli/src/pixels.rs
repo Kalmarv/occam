@@ -15,7 +15,9 @@ struct Subject {
 
 fn subject(c: &Capture, arg: &str, sub: Option<u32>) -> Result<Subject, String> {
     if let Some((draw, name)) = arg.split_once(':') {
-        let draw: i64 = draw.parse().map_err(|_| format!("{arg}: not DRAW:TARGET"))?;
+        let draw: i64 = draw
+            .parse()
+            .map_err(|_| format!("{arg}: not DRAW:TARGET"))?;
         if let Some((resource, s, z)) = c.row(
             "SELECT resource, sub, z FROM targets WHERE draw = ?1 AND target = ?2",
             rusqlite::params![draw, name],
@@ -57,7 +59,11 @@ fn subject(c: &Capture, arg: &str, sub: Option<u32>) -> Result<Subject, String> 
             .flatten()
             .ok_or_else(|| format!("#{resource} was never read back after a pass"))?,
     };
-    Ok(Subject { resource, sub, z: 0 })
+    Ok(Subject {
+        resource,
+        sub,
+        z: 0,
+    })
 }
 
 /// A readback of the subject, or a pass end of it that was not read back, in the frame's order.
@@ -104,7 +110,12 @@ fn history(c: &Capture, s: &Subject) -> Result<(String, Vec<Entry>, u32), String
             format::name(f)
         )
     } else {
-        format!("#{} sub {} ({w}x{h} {})", s.resource, s.sub, format::name(f))
+        format!(
+            "#{} sub {} ({w}x{h} {})",
+            s.resource,
+            s.sub,
+            format::name(f)
+        )
     };
     let mut entries: Vec<Entry> = rows
         .into_iter()
@@ -144,7 +155,11 @@ fn history(c: &Capture, s: &Subject) -> Result<(String, Vec<Entry>, u32), String
 fn values(image: &Image, x: u32, y: u32, samples: u32) -> Option<Vec<(Vec<f32>, Option<u8>)>> {
     let height = image.height / samples;
     (y < height)
-        .then(|| (0..samples).map(|k| value(image, x, y + k * height)).collect())
+        .then(|| {
+            (0..samples)
+                .map(|k| value(image, x, y + k * height))
+                .collect()
+        })
         .flatten()
 }
 
@@ -214,7 +229,11 @@ pub fn pixel(
                             continue;
                         }
                         let one = |(v, stencil): &(Vec<f32>, Option<u8>)| {
-                            let values = v.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(" ");
+                            let values = v
+                                .iter()
+                                .map(|f| f.to_string())
+                                .collect::<Vec<_>>()
+                                .join(" ");
                             match stencil {
                                 Some(s) => format!("depth {values} stencil {s}"),
                                 None => values,
@@ -244,7 +263,12 @@ pub fn pixel(
 }
 
 /// For each readback of a target, how many texels (in `rect`, or all) differ from the readback before, and where.
-pub fn changes(c: &Capture, arg: &str, sub: Option<u32>, rect: Option<[u32; 4]>) -> Result<(), String> {
+pub fn changes(
+    c: &Capture,
+    arg: &str,
+    sub: Option<u32>,
+    rect: Option<[u32; 4]>,
+) -> Result<(), String> {
     let s = subject(c, arg, sub)?;
     let (title, entries, samples) = history(c, &s)?;
     let region = rect.map_or("all texels".into(), |[x0, y0, x1, y1]| {
@@ -333,13 +357,22 @@ type Texel = Vec<Vec<u32>>;
 /// Texel (x, y) of the target a readback holds (`DRAW:TARGET`) after each event of the frame that wrote it up to the
 /// readback, by replaying them: which draws inside a pass wrote it, where the readbacks show only each pass's end.
 /// The replayed texel at the end is compared with the readback's.
-pub fn within(c: &Capture, arg: &str, x: u32, y: u32, sub: Option<u32>, warp: bool) -> Result<(), String> {
+pub fn within(
+    c: &Capture,
+    arg: &str,
+    x: u32,
+    y: u32,
+    sub: Option<u32>,
+    warp: bool,
+) -> Result<(), String> {
     let Some((draw, name)) = arg.split_once(':') else {
         return Err(format!(
             "{arg}: --draws takes DRAW:TARGET, a readback whose pass is replayed"
         ));
     };
-    let draw: i64 = draw.parse().map_err(|_| format!("{arg}: not DRAW:TARGET"))?;
+    let draw: i64 = draw
+        .parse()
+        .map_err(|_| format!("{arg}: not DRAW:TARGET"))?;
     let s = subject(c, arg, sub)?;
     // Captures from before the readback's event was kept: the draw's.
     let has_event = c.count(
@@ -356,8 +389,8 @@ pub fn within(c: &Capture, arg: &str, x: u32, y: u32, sub: Option<u32>, warp: bo
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .ok_or_else(|| format!("no {name} read back after draw {draw}"))?;
-    let shape =
-        crate::describe::shape(c, s.resource).ok_or_else(|| format!("no resource #{}", s.resource))?;
+    let shape = crate::describe::shape(c, s.resource)
+        .ok_or_else(|| format!("no resource #{}", s.resource))?;
     let subs = shape.subs();
     let place = subs
         .iter()
@@ -436,9 +469,11 @@ pub fn within(c: &Capture, arg: &str, x: u32, y: u32, sub: Option<u32>, warp: bo
         .into_iter()
         .collect();
     let first: Option<Texel> = c
-        .row("SELECT content FROM resources WHERE id = ?1", [s.resource], |r| {
-            r.get::<_, Option<String>>(0)
-        })
+        .row(
+            "SELECT content FROM resources WHERE id = ?1",
+            [s.resource],
+            |r| r.get::<_, Option<String>>(0),
+        )
         .flatten()
         .and_then(|k| c.blob(&k).ok())
         .and_then(|b| texel(&b).ok());
@@ -469,7 +504,13 @@ pub fn within(c: &Capture, arg: &str, x: u32, y: u32, sub: Option<u32>, warp: bo
         "  as the frame began: {}",
         first.as_deref().map_or("(no contents)".to_string(), shown)
     );
-    out!("{:>7} {:>6} {:>5} {:<28} value", "event", "draw", "pass", "call");
+    out!(
+        "{:>7} {:>6} {:>5} {:<28} value",
+        "event",
+        "draw",
+        "pass",
+        "call"
+    );
     let mut last = first.clone();
     let mut changes = 0;
     for (seq, v) in &after {
@@ -485,7 +526,12 @@ pub fn within(c: &Capture, arg: &str, x: u32, y: u32, sub: Option<u32>, warp: bo
             Ok(words) if last.as_ref() == Some(words) => {}
             Ok(words) => {
                 changes += 1;
-                out!("{seq:>7} {:>6} {:>5} {call:<28} {}", o(n), o(pass), shown(words));
+                out!(
+                    "{seq:>7} {:>6} {:>5} {call:<28} {}",
+                    o(n),
+                    o(pass),
+                    shown(words)
+                );
                 last = Some(words.clone());
             }
             Err(e) => out!("{seq:>7} {:>6} {:>5} {call:<28} ({e})", o(n), o(pass)),
@@ -497,7 +543,8 @@ pub fn within(c: &Capture, arg: &str, x: u32, y: u32, sub: Option<u32>, warp: bo
     );
     // A multisampled target is read back as its samples' images stacked top to bottom.
     let recorded = readback.and_then(|k| c.blob(&k).ok()).and_then(|bytes| {
-        let image = texels::decode(shape.format, place.width, place.height * samples, &bytes).ok()?;
+        let image =
+            texels::decode(shape.format, place.width, place.height * samples, &bytes).ok()?;
         (0..samples)
             .map(|k| {
                 let (v, st) = value(&image, x, y + k * place.height)?;

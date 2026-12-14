@@ -92,12 +92,14 @@ pub fn conform(
             .current_dir(&dir)
             .output()
             .map_err(|e| format!("run {}: {e}", me.display()))?;
-        let text =
-            String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr);
+        let text = String::from_utf8_lossy(&output.stdout).into_owned()
+            + &String::from_utf8_lossy(&output.stderr);
         let log = out_dir.join(format!("{side}.txt"));
         std::fs::write(&log, &text).map_err(|e| format!("{}: {e}", log.display()))?;
         match std::fs::read_to_string(&report) {
-            Ok(json) => serde_json::from_str(&json).map_err(|e| format!("{}: {e}", report.display())),
+            Ok(json) => {
+                serde_json::from_str(&json).map_err(|e| format!("{}: {e}", report.display()))
+            }
             // A replay that crashed writes no report: what it printed last says where.
             Err(_) => Err(format!(
                 "the {side} replay ended ({}) without a report; it printed last:\n{}",
@@ -192,7 +194,8 @@ pub struct Verdict {
 
 /// Compares the system's replay (`system`) and the layer's (`layer`) of one capture, comparison by comparison.
 pub fn compare(system: &Report, layer: &Report) -> Verdict {
-    let theirs: HashMap<&str, &Checked> = layer.checks.iter().map(|c| (c.key.as_str(), c)).collect();
+    let theirs: HashMap<&str, &Checked> =
+        layer.checks.iter().map(|c| (c.key.as_str(), c)).collect();
     let mut v = Verdict::default();
     let (mut agree, mut both_same, mut both_other, mut only_layer_passes) = (0, 0, 0, 0);
     let mut missed = Vec::new();
@@ -267,7 +270,10 @@ pub fn compare(system: &Report, layer: &Report) -> Verdict {
          findings about the layer ({})",
         system.checks.len(),
         kinds.join(", "),
-        v.lines.iter().filter(|l| l.starts_with("LAYER DIFFERS")).count(),
+        v.lines
+            .iter()
+            .filter(|l| l.starts_with("LAYER DIFFERS"))
+            .count(),
         both_same + both_other,
         v.failures,
         v.ends

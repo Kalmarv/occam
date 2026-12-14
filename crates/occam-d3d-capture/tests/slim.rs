@@ -57,7 +57,8 @@ fn read(family: &str, code: &[u8]) -> Result<&'static str, String> {
             let module = dxil_reader::module(&parts, kind)
                 .map_err(|e| format!("{what} module: {e}"))?
                 .ok_or_else(|| format!("no {what} module"))?;
-            dxil_reader::reflection::ranges(&module).map_err(|e| format!("{what} resources: {e}"))?;
+            dxil_reader::reflection::ranges(&module)
+                .map_err(|e| format!("{what} resources: {e}"))?;
             rdef::constant_buffers(code).ok_or("no constant buffers from the module")?;
             if parts.iter().any(|p| &p.kind == b"RDAT") {
                 Declared::read(code).map_err(|e| format!("library: {e}"))?;
@@ -86,12 +87,16 @@ fn slim_programs_parse_and_reflect() {
         .into_iter()
         .filter_map(|name| {
             let (family, file) = name.strip_prefix("programs/")?.split_once('/')?;
-            file.strip_suffix(&format!(".{family}")).map(|_| (family, name))
+            file.strip_suffix(&format!(".{family}"))
+                .map(|_| (family, name))
         })
         .collect();
     // The programs Microsoft's own tools refuse: the only ones occam may refuse too.
-    let refused =
-        String::from_utf8(tree.read("microsoft-refused.tsv").expect("microsoft-refused.tsv")).unwrap();
+    let refused = String::from_utf8(
+        tree.read("microsoft-refused.tsv")
+            .expect("microsoft-refused.tsv"),
+    )
+    .unwrap();
     let refused: BTreeSet<&str> = refused
         .lines()
         .skip(1)
@@ -106,7 +111,8 @@ fn slim_programs_parse_and_reflect() {
     std::thread::scope(|s| {
         for _ in 0..primase_testdata::threads().get() {
             s.spawn(|| {
-                while let Some(&(family, name)) = programs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                while let Some(&(family, name)) = programs.get(next.fetch_add(1, Ordering::Relaxed))
+                {
                     let outcome = if family == "d3d9" {
                         "not read"
                     } else {

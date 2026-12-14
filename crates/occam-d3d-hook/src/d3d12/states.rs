@@ -14,7 +14,9 @@ use std::collections::HashMap;
 
 use occam_d3d_capture::d3d12 as model;
 use serde_json::{Value, json};
-use windows::Win32::Graphics::Direct3D12::{D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_UPLOAD, ID3D12Resource};
+use windows::Win32::Graphics::Direct3D12::{
+    D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_UPLOAD, ID3D12Resource,
+};
 
 /// A subresource's state: a legacy resource state, or an enhanced-barrier layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,12 +207,18 @@ impl Tracker {
             }
             "Barrier" => {
                 // Texture barrier groups (D3D12_BARRIER_TYPE_TEXTURE).
-                for g in a[0].as_array().into_iter().flatten().filter(|g| g["type"] == 1) {
+                for g in a[0]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|g| g["type"] == 1)
+                {
                     for b in g["barriers"].as_array().into_iter().flatten() {
                         let Some(id) = b["resource"].as_u64() else {
                             continue;
                         };
-                        let (Some(before), Some(after)) = (b["layout"][0].as_i64(), b["layout"][1].as_i64())
+                        let (Some(before), Some(after)) =
+                            (b["layout"][0].as_i64(), b["layout"][1].as_i64())
                         else {
                             continue;
                         };
@@ -237,7 +245,9 @@ impl Tracker {
             }
             // Copies into a texture in COMMON promote it to COPY_DEST, which persists.
             "CopyTextureRegion" => {
-                if let (Some(id), Some(sub)) = (a[0]["resource"].as_u64(), a[0]["subresource"].as_u64()) {
+                if let (Some(id), Some(sub)) =
+                    (a[0]["resource"].as_u64(), a[0]["subresource"].as_u64())
+                {
                     self.promote(id, Some(sub as u32));
                     touched.insert(id);
                 }
@@ -347,8 +357,7 @@ mod tests {
         );
         assert_eq!(t.mismatches, 0);
         // A split barrier's begin is no change; the application's before-state wins over a wrong tracked one.
-        let split =
-            json!({"type":0,"flags":1,"payload":{"resource":1,"subresource":1,"before":0x80,"after":0x4}});
+        let split = json!({"type":0,"flags":1,"payload":{"resource":1,"subresource":1,"before":0x80,"after":0x4}});
         t.execute(
             &[list(vec![(
                 "ResourceBarrier",
@@ -399,12 +408,14 @@ mod tests {
         assert_eq!(t.states(1).unwrap().len(), 12);
         let barrier = |range: Value, before: i32, after: i32| json!([[{"type":1,"barriers":[{"resource":1,"layout":[before,after],"subresources":range}]}]]);
         // Mip 1, slice 1, plane 1: index 1 + 1*3 + 1*3*2 = 10.
-        let range =
-            json!({"index_or_first_mip":1,"mips":1,"first_slice":1,"slices":1,"first_plane":1,"planes":1});
+        let range = json!({"index_or_first_mip":1,"mips":1,"first_slice":1,"slices":1,"first_plane":1,"planes":1});
         t.execute(&[list(vec![("Barrier", barrier(range, 0, 7))])], 0);
         let states = t.states(1).unwrap();
         assert_eq!(states[10], Access::Layout(7));
-        assert_eq!(states.iter().filter(|s| **s == Access::Layout(0)).count(), 11);
+        assert_eq!(
+            states.iter().filter(|s| **s == Access::Layout(0)).count(),
+            11
+        );
         t.execute(
             &[list(vec![(
                 "Barrier",

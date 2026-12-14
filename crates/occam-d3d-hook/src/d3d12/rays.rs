@@ -89,7 +89,11 @@ impl Build {
         let copy = self.copy.as_ref().ok_or("its inputs were not copied")?;
         let analysis = match &self.gather {
             Some(g) => {
-                let analysis = g.analysis.get().ok_or("its list was never submitted")?.as_ref()?;
+                let analysis = g
+                    .analysis
+                    .get()
+                    .ok_or("its list was never submitted")?
+                    .as_ref()?;
                 if let Some(why) = g.failed.lock().unwrap_or_else(|e| e.into_inner()).clone() {
                     return Err(format!("its instances' gather was not made: {why}"));
                 }
@@ -122,13 +126,19 @@ unsafe fn wait(fence: &ID3D12Fence, value: u64, patience: Duration) -> Result<()
     if unsafe { fence.GetCompletedValue() } >= value {
         return Ok(());
     }
-    let event = unsafe { CreateEventW(None, false, false, None) }.map_err(|e| format!("an event: {e}"))?;
+    let event =
+        unsafe { CreateEventW(None, false, false, None) }.map_err(|e| format!("an event: {e}"))?;
     let waited = unsafe { fence.SetEventOnCompletion(value, event) }
         .map_err(|e| format!("SetEventOnCompletion: {e}"))
         .and_then(|()| {
             (unsafe { WaitForSingleObject(event, patience.as_millis() as u32) } == WAIT_OBJECT_0)
                 .then_some(())
-                .ok_or_else(|| format!("the GPU did not copy its inputs within {} s", patience.as_secs()))
+                .ok_or_else(|| {
+                    format!(
+                        "the GPU did not copy its inputs within {} s",
+                        patience.as_secs()
+                    )
+                })
         });
     unsafe { CloseHandle(event) }.ok();
     waited
@@ -161,7 +171,8 @@ fn state() -> MutexGuard<'static, State> {
 
 /// The acceleration structure at GPU address `address`: its buffer and offset.
 fn key(address: u64) -> Option<Key> {
-    super::slots::unique_address(address).or_else(|| super::slots::buffers_at(address).first().copied())
+    super::slots::unique_address(address)
+        .or_else(|| super::slots::buffers_at(address).first().copied())
 }
 
 /// The bytes of `count` elements `stride` apart whose last is `last` bytes.
@@ -177,7 +188,9 @@ fn extent(count: u64, stride: u64, last: u64) -> u64 {
 type Range = (&'static str, Option<usize>, u64, u64);
 
 /// The ranges a build reads (a top-level build's instances in an array: an array of pointers is gathered).
-unsafe fn ranges(i: &D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS) -> Result<Vec<Range>, String> {
+unsafe fn ranges(
+    i: &D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS,
+) -> Result<Vec<Range>, String> {
     let n = i.NumDescs as usize;
     if i.Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL {
         let bytes = n as u64 * size_of::<D3D12_RAYTRACING_INSTANCE_DESC>() as u64;
@@ -188,36 +201,50 @@ unsafe fn ranges(i: &D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS) -> Re
             bytes,
         )]);
     }
-    let geometry: Vec<&D3D12_RAYTRACING_GEOMETRY_DESC> = if i.DescsLayout == D3D12_ELEMENTS_LAYOUT_ARRAY {
-        unsafe { super::values::slice(i.Anonymous.pGeometryDescs, n) }
-            .iter()
-            .collect()
-    } else {
-        unsafe { super::values::slice(i.Anonymous.ppGeometryDescs, n) }
-            .iter()
-            .map(|g| unsafe { g.as_ref() }.ok_or("a null geometry description"))
-            .collect::<Result<_, _>>()?
-    };
+    let geometry: Vec<&D3D12_RAYTRACING_GEOMETRY_DESC> =
+        if i.DescsLayout == D3D12_ELEMENTS_LAYOUT_ARRAY {
+            unsafe { super::values::slice(i.Anonymous.pGeometryDescs, n) }
+                .iter()
+                .collect()
+        } else {
+            unsafe { super::values::slice(i.Anonymous.ppGeometryDescs, n) }
+                .iter()
+                .map(|g| unsafe { g.as_ref() }.ok_or("a null geometry description"))
+                .collect::<Result<_, _>>()?
+        };
     let mut out = Vec::new();
     for (k, g) in geometry.into_iter().enumerate() {
         if g.Type == D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES {
             let t = unsafe { &g.Anonymous.Triangles };
             let vertex = occam_d3d_capture::format::layout(t.VertexFormat.0 as u32)
                 .map(|f| u64::from(f.block_bytes))
-                .ok_or_else(|| format!("vertex format {} has no size occam knows", t.VertexFormat.0))?;
+                .ok_or_else(|| {
+                    format!("vertex format {} has no size occam knows", t.VertexFormat.0)
+                })?;
             out.push((
                 "vertices",
                 Some(k),
                 t.VertexBuffer.StartAddress,
-                extent(u64::from(t.VertexCount), t.VertexBuffer.StrideInBytes, vertex),
+                extent(
+                    u64::from(t.VertexCount),
+                    t.VertexBuffer.StrideInBytes,
+                    vertex,
+                ),
             ));
             if t.IndexBuffer != 0 && t.IndexCount > 0 {
-                let index = if t.IndexFormat == windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R16_UINT {
+                let index = if t.IndexFormat
+                    == windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R16_UINT
+                {
                     2
                 } else {
                     4
                 };
-                out.push(("indices", Some(k), t.IndexBuffer, u64::from(t.IndexCount) * index));
+                out.push((
+                    "indices",
+                    Some(k),
+                    t.IndexBuffer,
+                    u64::from(t.IndexCount) * index,
+                ));
             }
             if t.Transform3x4 != 0 {
                 out.push(("transform", Some(k), t.Transform3x4, 48));
@@ -268,9 +295,13 @@ fn access(commands: &[occam_d3d_capture::d3d12::Command], id: u64, real: &ID3D12
 fn predication(commands: &[occam_d3d_capture::d3d12::Command]) -> Option<(u64, u64, i32)> {
     let last = commands.iter().rev().find(|c| c.call == "SetPredication")?;
     let a = &last.args;
-    a[0].as_u64()
-        .filter(|r| *r != 0)
-        .map(|r| (r, a[1].as_u64().unwrap_or(0), a[2].as_i64().unwrap_or(0) as i32))
+    a[0].as_u64().filter(|r| *r != 0).map(|r| {
+        (
+            r,
+            a[1].as_u64().unwrap_or(0),
+            a[2].as_i64().unwrap_or(0) as i32,
+        )
+    })
 }
 
 /// After `BuildRaytracingAccelerationStructure(p)` was recorded into the real list `real` (list `data`): its inputs
@@ -306,7 +337,11 @@ pub unsafe fn built(
         gather,
         last: Mutex::new(None),
     });
-    state().lists.entry(data.id).or_default().push(Step::Build(build));
+    state()
+        .lists
+        .entry(data.id)
+        .or_default()
+        .push(Step::Build(build));
 }
 
 /// A build's inputs, the copy holding them, and its instances' gather where they are given as an array of pointers.
@@ -314,7 +349,10 @@ type Copied = (Vec<Input>, Option<Copy>, Option<super::gather::Gather>);
 
 /// Readback memory of `bytes` for a build's inputs, on the real device of the real list `list`, counted against
 /// [`BUDGET`].
-unsafe fn readback(list: &ID3D12GraphicsCommandList, bytes: u64) -> Result<(ID3D12Device, Copy), String> {
+unsafe fn readback(
+    list: &ID3D12GraphicsCommandList,
+    bytes: u64,
+) -> Result<(ID3D12Device, Copy), String> {
     if BYTES.fetch_add(bytes, Ordering::AcqRel) + bytes > BUDGET {
         BYTES.fetch_sub(bytes, Ordering::AcqRel);
         return Err(format!(
@@ -362,7 +400,8 @@ unsafe fn copy_inputs(
     for (part, geometry, address, bytes) in ranges {
         let (resource, offset) =
             key(address).ok_or_else(|| format!("its {part} are in no live buffer occam knows"))?;
-        let real = super::real::<ID3D12Resource>(resource).ok_or("an input buffer was destroyed")?;
+        let real =
+            super::real::<ID3D12Resource>(resource).ok_or("an input buffer was destroyed")?;
         copies.push(super::passes::Source {
             resource,
             read: access(commands, resource, &real),
@@ -401,7 +440,12 @@ unsafe fn copy_inputs(
 
 /// The buffers a copy of occam's in the list of `data` read by promotion (see [`super::promoted`]).
 fn promote(data: &super::journal::Data, promoted: Vec<u64>) {
-    if let Some(r) = data.recording.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+    if let Some(r) = data
+        .recording
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+    {
         for resource in promoted {
             r.promote(resource);
         }
@@ -429,9 +473,10 @@ unsafe fn gathered(
         );
     }
     let address = unsafe { i.Anonymous.InstanceDescs };
-    let (resource, offset) = key(address).ok_or("its instance pointers are in no live buffer occam knows")?;
-    let real =
-        super::real::<ID3D12Resource>(resource).ok_or("its instance pointers' buffer was destroyed")?;
+    let (resource, offset) =
+        key(address).ok_or("its instance pointers are in no live buffer occam knows")?;
+    let real = super::real::<ID3D12Resource>(resource)
+        .ok_or("its instance pointers' buffer was destroyed")?;
     let source = super::passes::Source {
         resource,
         read: access(commands, resource, &real),
@@ -473,7 +518,12 @@ unsafe fn gathered(
 }
 
 /// After `CopyRaytracingAccelerationStructure(dest, source, mode)` was recorded into list `list`.
-pub fn copied(list: u64, dest: u64, source: u64, mode: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE) {
+pub fn copied(
+    list: u64,
+    dest: u64,
+    source: u64,
+    mode: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE,
+) {
     if !super::journal::enabled() {
         return;
     }
@@ -555,7 +605,9 @@ pub fn executing(lists: &[u64]) -> Vec<Arc<Build>> {
 /// submitted, by that place: their builds whose instances are an array of pointers, each with what its list does
 /// after it (see [`super::gather::analyse`]), decided at its first submission. Builds no gather can read for are left
 /// out: their reads say why.
-pub fn gathers(lists: &[(usize, &occam_d3d_capture::d3d12::List)]) -> Vec<(usize, Vec<Arc<Build>>)> {
+pub fn gathers(
+    lists: &[(usize, &occam_d3d_capture::d3d12::List)],
+) -> Vec<(usize, Vec<Arc<Build>>)> {
     let s = state();
     let mut out = Vec::new();
     for &(at, list) in lists {
@@ -570,7 +622,9 @@ pub fn gathers(lists: &[(usize, &occam_d3d_capture::d3d12::List)]) -> Vec<(usize
             })
             .filter(|(_, g)| {
                 g.analysis
-                    .get_or_init(|| super::gather::analyse(&list.commands, g.at, &super::slots::buffer_range))
+                    .get_or_init(|| {
+                        super::gather::analyse(&list.commands, g.at, &super::slots::buffer_range)
+                    })
                     .is_ok()
             })
             .map(|(b, _)| b.clone())

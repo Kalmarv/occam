@@ -138,8 +138,17 @@ pub fn run(cmd: DumpCommand, out: &mut impl Write) -> Result<()> {
                     }
                 }
                 for t in &rep.threads {
-                    let marker = if t.is_crashing_thread { " [CRASHING]" } else { "" };
-                    writeln!(out, "\nTHREAD {}{marker} ({} frames):", t.tid, t.frames.len())?;
+                    let marker = if t.is_crashing_thread {
+                        " [CRASHING]"
+                    } else {
+                        ""
+                    };
+                    writeln!(
+                        out,
+                        "\nTHREAD {}{marker} ({} frames):",
+                        t.tid,
+                        t.frames.len()
+                    )?;
                     for (i, f) in t.frames.iter().enumerate() {
                         writeln!(out, "  #{i:02} {}", f.formatted)?;
                     }
@@ -147,13 +156,21 @@ pub fn run(cmd: DumpCommand, out: &mut impl Write) -> Result<()> {
                 if modules {
                     writeln!(out, "\nMODULES ({}):", rep.modules.len())?;
                     for m in &rep.modules {
-                        writeln!(out, "  0x{:016x}..0x{:016x}  {}  ({})", m.base, m.end, m.name, m.path)?;
+                        writeln!(
+                            out,
+                            "  0x{:016x}..0x{:016x}  {}  ({})",
+                            m.base, m.end, m.name, m.path
+                        )?;
                     }
                 }
                 if handles {
                     writeln!(out, "\nHANDLES ({}):", rep.handles.len())?;
                     for h in rep.handles.iter().take(200) {
-                        writeln!(out, "  0x{:06x}  {:<16} {}", h.handle, h.type_name, h.object_name)?;
+                        writeln!(
+                            out,
+                            "  0x{:06x}  {:<16} {}",
+                            h.handle, h.type_name, h.object_name
+                        )?;
                     }
                 }
             }

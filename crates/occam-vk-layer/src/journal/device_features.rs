@@ -610,11 +610,13 @@ mod tests {
             ..Default::default()
         };
         let value = unsafe { requested(&info) };
-        assert!(value["core"]
-            .as_object()
-            .unwrap()
-            .values()
-            .all(|v| v == false));
+        assert!(
+            value["core"]
+                .as_object()
+                .unwrap()
+                .values()
+                .all(|v| v == false)
+        );
         assert_eq!(value["unsupported_feature_structs"], json!([123456789]));
     }
 }

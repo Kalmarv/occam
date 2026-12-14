@@ -1,12 +1,12 @@
-use crate::plan::{number as u, Event, Plan};
-use anyhow::{ensure, Context, Result};
+use crate::plan::{Event, Plan, number as u};
+use anyhow::{Context, Result, ensure};
 use ash::vk;
-use serde_json::{json, Value};
 use occam_vk_graphics::{
     readback::{ImageSlice, Readback},
-    replay::{replay_command, Gpu},
+    replay::{Gpu, replay_command},
 };
 use occam_vk_store::Store;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 fn n(v: &Value, k: &str) -> Result<u32> {
     Ok(u(v, k)?.try_into()?)

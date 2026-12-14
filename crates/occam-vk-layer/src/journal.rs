@@ -1,6 +1,6 @@
 use crate::{command_dispatch, device_dispatch, queue_dispatch};
 use ash::vk::{self, Handle};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     ffi::CStr,
@@ -39,22 +39,24 @@ pub(super) fn emit(kind: &str, object: u64, mut payload: Value) {
         s.submissions.insert(object, sequence);
     }
     if (kind.starts_with("vkCmd") || (kind == "gap" && s.commands.contains_key(&object)))
-        && let Some(cmd) = s.commands.get_mut(&object) {
-            payload["command_buffer"] = json!(object);
-            payload["generation"] = json!(cmd.generation);
-            payload["recording"] = json!(cmd.recording);
-            cmd.events.push(sequence);
-            if kind == "vkCmdExecuteCommands"
-                && let Some(refs) = payload["secondary"].as_array() {
-                    for r in refs {
-                        if let (Some(cb), Some(generation)) =
-                            (r["command_buffer"].as_u64(), r["generation"].as_u64())
-                        {
-                            cmd.secondary.push((cb, generation));
-                        }
-                    }
+        && let Some(cmd) = s.commands.get_mut(&object)
+    {
+        payload["command_buffer"] = json!(object);
+        payload["generation"] = json!(cmd.generation);
+        payload["recording"] = json!(cmd.recording);
+        cmd.events.push(sequence);
+        if kind == "vkCmdExecuteCommands"
+            && let Some(refs) = payload["secondary"].as_array()
+        {
+            for r in refs {
+                if let (Some(cb), Some(generation)) =
+                    (r["command_buffer"].as_u64(), r["generation"].as_u64())
+                {
+                    cmd.secondary.push((cb, generation));
                 }
+            }
         }
+    }
     write_event(kind, object, &payload);
     drop(s);
     compute::observe(kind, object, &payload);
@@ -188,10 +190,11 @@ fn write_event(kind: &str, object: u64, payload: &Value) {
         payload["journal_gap"] = json!("earlier journal event/blob persistence failed");
     }
     if let Some(db) = store().lock().unwrap_or_else(|e| e.into_inner()).as_ref()
-        && let Err(e) = db.event(kind, object, &payload) {
-            DEGRADED.store(true, std::sync::atomic::Ordering::SeqCst);
-            eprintln!("Occam journal event {kind}: {e:#}");
-        }
+        && let Err(e) = db.event(kind, object, &payload)
+    {
+        DEGRADED.store(true, std::sync::atomic::Ordering::SeqCst);
+        eprintln!("Occam journal event {kind}: {e:#}");
+    }
 }
 fn write_blob(bytes: &[u8]) -> String {
     if let Some(db) = store().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {

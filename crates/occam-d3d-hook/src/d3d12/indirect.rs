@@ -66,7 +66,9 @@ impl Programs {
             .map_err(|e| format!("a DXIL library's blob {key}: {e}"))
             .and_then(|bytes| model::programs::Declared::read(&bytes))
             .map(Arc::new);
-        self.declared.borrow_mut().insert(key.to_string(), found.clone());
+        self.declared
+            .borrow_mut()
+            .insert(key.to_string(), found.clone());
         found
     }
 
@@ -108,8 +110,12 @@ impl Programs {
         };
         let declared = |key: &str| self.declared(key);
         let named = match frame {
-            Frame::Closed(p) => p.named_by_tables(rays, tables, bytes, &declared, &mut decode, &buffers),
-            Frame::Submitting(p) => p.named_by_tables(rays, tables, bytes, &declared, &mut decode, &buffers),
+            Frame::Closed(p) => {
+                p.named_by_tables(rays, tables, bytes, &declared, &mut decode, &buffers)
+            }
+            Frame::Submitting(p) => {
+                p.named_by_tables(rays, tables, bytes, &declared, &mut decode, &buffers)
+            }
         };
         for (why, count) in named.unplaced {
             *gaps.entry(why).or_default() += count;
@@ -135,14 +141,20 @@ pub struct TableRead {
 /// something in the frame writes is not read: what it held when the call ran is not known now. What cannot be read
 /// or placed names nothing here, and the Present that closes the capture, reading them again from the copies made
 /// right before each call, says why.
-pub fn at_submission(projection: &model::Projection, events: &[db::Event], from: usize) -> Vec<TableRead> {
+pub fn at_submission(
+    projection: &model::Projection,
+    events: &[db::Event],
+    from: usize,
+) -> Vec<TableRead> {
     let written = |r: u64| events.iter().any(|e| e.writes.contains(&r));
     let mut reads = Vec::new();
     for (at, rays) in projection.indirect().iter().enumerate().skip(from) {
         let ranges = if rays.arguments.pointers > 0 {
             match super::slots::buffers_at(rays.arguments.pointers_at)[..] {
-                [(resource, offset)] if !written(resource) => super::real::<ID3D12Resource>(resource)
-                    .map(|real| vec![(real, offset, rays.arguments.bytes)]),
+                [(resource, offset)] if !written(resource) => {
+                    super::real::<ID3D12Resource>(resource)
+                        .map(|real| vec![(real, offset, rays.arguments.bytes)])
+                }
                 _ => None,
             }
         } else {
@@ -152,9 +164,11 @@ pub fn at_submission(projection: &model::Projection, events: &[db::Event], from:
                 && tables
                     .iter()
                     .all(|t| match super::slots::buffers_at(t.address)[..] {
-                        [(resource, offset)] if !written(resource) => super::real::<ID3D12Resource>(resource)
-                            .map(|real| ranges.push((real, offset, t.bytes)))
-                            .is_some(),
+                        [(resource, offset)] if !written(resource) => {
+                            super::real::<ID3D12Resource>(resource)
+                                .map(|real| ranges.push((real, offset, t.bytes)))
+                                .is_some()
+                        }
                         _ => false,
                     });
             readable.then_some(ranges)
@@ -299,7 +313,10 @@ pub unsafe fn after_frame(
             let (reads, unplaced) = pointed(bytes);
             if unplaced {
                 *pointer_gaps
-                    .entry("an instance pointer is in no live buffer: replay leaves the instance out".into())
+                    .entry(
+                        "an instance pointer is in no live buffer: replay leaves the instance out"
+                            .into(),
+                    )
                     .or_default() += 1;
             }
             prepared.named_by_arguments(capture, i, &reads, &[]);
@@ -403,13 +420,19 @@ pub unsafe fn after_frame(
             Ok(())
         });
         let bytes = read.and_then(|()| {
-            let queue = super::real::<ID3D12CommandQueue>(i.queue).ok_or("its queue was destroyed")?;
+            let queue =
+                super::real::<ID3D12CommandQueue>(i.queue).ok_or("its queue was destroyed")?;
             unsafe { super::passes::read_now(&queue, ranges, PATIENCE) }
         });
         match bytes {
             Ok(bytes) => {
-                let (reads, writes) =
-                    programs.named(Frame::Closed(prepared), &i, &tables, &bytes, &mut table_gaps);
+                let (reads, writes) = programs.named(
+                    Frame::Closed(prepared),
+                    &i,
+                    &tables,
+                    &bytes,
+                    &mut table_gaps,
+                );
                 prepared.named_by_arguments(capture, &i, &reads, &writes);
             }
             Err(why) => *table_gaps.entry(why).or_default() += 1,
@@ -452,7 +475,9 @@ pub unsafe fn after_frame(
                         model::FirstUse {
                             submission,
                             states: json!([]),
-                            content: Err("the queue to copy it on after the frame was destroyed".into()),
+                            content: Err(
+                                "the queue to copy it on after the frame was destroyed".into()
+                            ),
                             note: None,
                         },
                     )

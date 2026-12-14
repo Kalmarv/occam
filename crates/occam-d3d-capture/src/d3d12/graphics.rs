@@ -182,7 +182,14 @@ fn display_state(kind: &str, d: &Value) -> Value {
     }
 }
 
-fn buffer(c: &mut db::Capture, draw: u64, stage: &'static str, kind: &'static str, slot: u32, v: &Value) {
+fn buffer(
+    c: &mut db::Capture,
+    draw: u64,
+    stage: &'static str,
+    kind: &'static str,
+    slot: u32,
+    v: &Value,
+) {
     let Some(resource) = v["buffer"]["resource"].as_u64() else {
         return;
     };

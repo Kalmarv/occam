@@ -135,9 +135,15 @@ unsafe fn face(kind: Kind, address: usize, iid: *const GUID, out: *mut *mut c_vo
     unsafe {
         match kind {
             Kind::Device => DeviceMethods::QueryInterface(&*(address as *const Device), iid, out),
-            Kind::Factory => FactoryMethods::QueryInterface(&*(address as *const Factory), iid, out),
-            Kind::Adapter => AdapterMethods::QueryInterface(&*(address as *const Adapter), iid, out),
-            Kind::SwapChain => SwapChainMethods::QueryInterface(&*(address as *const SwapChain), iid, out),
+            Kind::Factory => {
+                FactoryMethods::QueryInterface(&*(address as *const Factory), iid, out)
+            }
+            Kind::Adapter => {
+                AdapterMethods::QueryInterface(&*(address as *const Adapter), iid, out)
+            }
+            Kind::SwapChain => {
+                SwapChainMethods::QueryInterface(&*(address as *const SwapChain), iid, out)
+            }
         }
     }
 }
@@ -224,7 +230,12 @@ impl Factory {
 
     /// Replaces the real swap chain the factory wrote to `out` with a wrapper, if the game passed one of our devices
     /// or queues.
-    unsafe fn wrap_swapchain(&self, hr: HRESULT, device: *mut c_void, out: *mut *mut c_void) -> HRESULT {
+    unsafe fn wrap_swapchain(
+        &self,
+        hr: HRESULT,
+        device: *mut c_void,
+        out: *mut *mut c_void,
+    ) -> HRESULT {
         if hr.is_err() || out.is_null() || unsafe { (*out).is_null() } {
             return hr;
         }
@@ -431,7 +442,13 @@ unsafe impl FactoryMethods for Factory {
     }
 
     unsafe fn EnumAdapterByLuid(&self, a0: LUID, a1: *const GUID, a2: *mut *mut c_void) -> HRESULT {
-        unsafe { give(real_factory::EnumAdapterByLuid(self.inner(), a0, a1, a2), a1, a2) }
+        unsafe {
+            give(
+                real_factory::EnumAdapterByLuid(self.inner(), a0, a1, a2),
+                a1,
+                a2,
+            )
+        }
     }
 
     unsafe fn EnumWarpAdapter(&self, a0: *const GUID, a1: *mut *mut c_void) -> HRESULT {
@@ -576,10 +593,17 @@ unsafe impl SwapChainMethods for SwapChain {
     }
 
     unsafe fn Present(&self, a0: u32, a1: DXGI_PRESENT) -> HRESULT {
-        self.present(a1, || unsafe { real_swapchain::Present(self.inner(), a0, a1) })
+        self.present(a1, || unsafe {
+            real_swapchain::Present(self.inner(), a0, a1)
+        })
     }
 
-    unsafe fn Present1(&self, a0: u32, a1: DXGI_PRESENT, a2: *const DXGI_PRESENT_PARAMETERS) -> HRESULT {
+    unsafe fn Present1(
+        &self,
+        a0: u32,
+        a1: DXGI_PRESENT,
+        a2: *const DXGI_PRESENT_PARAMETERS,
+    ) -> HRESULT {
         self.present(a1, || unsafe {
             real_swapchain::Present1(self.inner(), a0, a1, a2)
         })
@@ -622,7 +646,9 @@ unsafe impl SwapChainMethods for SwapChain {
             a0
         };
         let queues = unsafe { crate::d3d12::inputs::objects(a6, count) };
-        unsafe { real_swapchain::ResizeBuffers1(self.inner(), a0, a1, a2, a3, a4, a5, queues.ptr()) }
+        unsafe {
+            real_swapchain::ResizeBuffers1(self.inner(), a0, a1, a2, a3, a4, a5, queues.ptr())
+        }
     }
 }
 
@@ -631,7 +657,8 @@ impl SwapChain {
     fn d3d11_back_buffer(&self) -> Option<u64> {
         use windows::Win32::Graphics::Direct3D11::ID3D11Resource;
         let mut out = core::ptr::null_mut();
-        let hr = unsafe { real_swapchain::GetBuffer(self.inner(), 0, &ID3D11Resource::IID, &mut out) };
+        let hr =
+            unsafe { real_swapchain::GetBuffer(self.inner(), 0, &ID3D11Resource::IID, &mut out) };
         if hr.is_err() || out.is_null() {
             return None;
         }
@@ -642,7 +669,8 @@ impl SwapChain {
     /// The real immediate context of the device a Direct3D 11 swap chain presents for.
     fn d3d11_immediate(&self) -> Option<ID3D11DeviceContext4> {
         let mut device = core::ptr::null_mut();
-        let hr = unsafe { real_swapchain::GetDevice(self.inner(), &ID3D11Device::IID, &mut device) };
+        let hr =
+            unsafe { real_swapchain::GetDevice(self.inner(), &ID3D11Device::IID, &mut device) };
         if hr.is_err() || device.is_null() {
             return None;
         }
@@ -723,9 +751,11 @@ impl SwapChain {
         Some(
             match self.api {
                 Api::D3d11 => {
-                    unsafe { real_swapchain::GetDevice(self.inner(), &ID3D11Device::IID, &mut device) }
-                        .ok()
-                        .ok()?;
+                    unsafe {
+                        real_swapchain::GetDevice(self.inner(), &ID3D11Device::IID, &mut device)
+                    }
+                    .ok()
+                    .ok()?;
                     let device = unsafe { ID3D11Device::from_raw(device) };
                     unsafe { device.GetDeviceRemovedReason() }
                 }
@@ -760,7 +790,10 @@ fn count_frame() -> u64 {
         let now = Instant::now();
         if let Some(t) = *since {
             let secs = now.duration_since(t).as_secs_f64();
-            log!("frame {frame}: {:.2} frames/s over the last 600", 600.0 / secs);
+            log!(
+                "frame {frame}: {:.2} frames/s over the last 600",
+                600.0 / secs
+            );
             log!("  {}", crate::cost::line());
         } else {
             log!("first present");

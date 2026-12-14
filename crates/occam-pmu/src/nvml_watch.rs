@@ -181,12 +181,12 @@ pub fn pcie_theoretical_gb_s(pcie_gen: u32, width: u32) -> Option<f64> {
         return None;
     }
     let per_lane_gb_s = match pcie_gen {
-        1 => 0.250,   // 2.5 GT/s * 8/10
-        2 => 0.500,   // 5.0 GT/s * 8/10
-        3 => 0.9846,  // 8.0 GT/s * 128/130
-        4 => 1.9692,  // 16.0 GT/s * 128/130 (~31.508 GB/s @ x16)
-        5 => 3.9385,  // 32.0 GT/s * 128/130 (~63.015 GB/s @ x16)
-        6 => 7.563,   // 64.0 GT/s PAM4 FLIT
+        1 => 0.250,  // 2.5 GT/s * 8/10
+        2 => 0.500,  // 5.0 GT/s * 8/10
+        3 => 0.9846, // 8.0 GT/s * 128/130
+        4 => 1.9692, // 16.0 GT/s * 128/130 (~31.508 GB/s @ x16)
+        5 => 3.9385, // 32.0 GT/s * 128/130 (~63.015 GB/s @ x16)
+        6 => 7.563,  // 64.0 GT/s PAM4 FLIT
         _ => return None,
     };
     Some(per_lane_gb_s * width as f64)
@@ -268,8 +268,7 @@ struct NvmlHandle {
     get_temp: Option<unsafe extern "C" fn(*mut c_void, c_uint, *mut c_uint) -> c_int>,
     get_pwr: Option<unsafe extern "C" fn(*mut c_void, *mut c_uint) -> c_int>,
     get_pcie: Option<unsafe extern "C" fn(*mut c_void, c_uint, *mut c_uint) -> c_int>,
-    get_clocks_reasons:
-        Option<unsafe extern "C" fn(*mut c_void, *mut c_ulonglong) -> c_int>,
+    get_clocks_reasons: Option<unsafe extern "C" fn(*mut c_void, *mut c_ulonglong) -> c_int>,
 }
 
 impl Drop for NvmlHandle {
@@ -339,24 +338,23 @@ impl NvmlHandle {
 
             let get_mem: Option<unsafe extern "C" fn(*mut c_void, *mut NvmlMemory) -> c_int> =
                 get_fn(lib.0, windows::core::s!("nvmlDeviceGetMemoryInfo"));
-            let get_bar1: Option<
-                unsafe extern "C" fn(*mut c_void, *mut NvmlBar1Memory) -> c_int,
-            > = get_fn(lib.0, windows::core::s!("nvmlDeviceGetBAR1MemoryInfo"));
+            let get_bar1: Option<unsafe extern "C" fn(*mut c_void, *mut NvmlBar1Memory) -> c_int> =
+                get_fn(lib.0, windows::core::s!("nvmlDeviceGetBAR1MemoryInfo"));
             let get_clk: Option<unsafe extern "C" fn(*mut c_void, c_uint, *mut c_uint) -> c_int> =
                 get_fn(lib.0, windows::core::s!("nvmlDeviceGetClockInfo"));
-            let get_util: Option<
-                unsafe extern "C" fn(*mut c_void, *mut NvmlUtilization) -> c_int,
-            > = get_fn(lib.0, windows::core::s!("nvmlDeviceGetUtilizationRates"));
-            let get_temp: Option<
-                unsafe extern "C" fn(*mut c_void, c_uint, *mut c_uint) -> c_int,
-            > = get_fn(lib.0, windows::core::s!("nvmlDeviceGetTemperature"));
+            let get_util: Option<unsafe extern "C" fn(*mut c_void, *mut NvmlUtilization) -> c_int> =
+                get_fn(lib.0, windows::core::s!("nvmlDeviceGetUtilizationRates"));
+            let get_temp: Option<unsafe extern "C" fn(*mut c_void, c_uint, *mut c_uint) -> c_int> =
+                get_fn(lib.0, windows::core::s!("nvmlDeviceGetTemperature"));
             let get_pwr: Option<unsafe extern "C" fn(*mut c_void, *mut c_uint) -> c_int> =
                 get_fn(lib.0, windows::core::s!("nvmlDeviceGetPowerUsage"));
             let get_pwr_lim: Option<unsafe extern "C" fn(*mut c_void, *mut c_uint) -> c_int> =
-                get_fn(lib.0, windows::core::s!("nvmlDeviceGetPowerManagementLimit"));
-            let get_pcie: Option<
-                unsafe extern "C" fn(*mut c_void, c_uint, *mut c_uint) -> c_int,
-            > = get_fn(lib.0, windows::core::s!("nvmlDeviceGetPcieThroughput"));
+                get_fn(
+                    lib.0,
+                    windows::core::s!("nvmlDeviceGetPowerManagementLimit"),
+                );
+            let get_pcie: Option<unsafe extern "C" fn(*mut c_void, c_uint, *mut c_uint) -> c_int> =
+                get_fn(lib.0, windows::core::s!("nvmlDeviceGetPcieThroughput"));
             let get_clocks_reasons: Option<
                 unsafe extern "C" fn(*mut c_void, *mut c_ulonglong) -> c_int,
             > = get_fn(
@@ -392,8 +390,7 @@ impl NvmlHandle {
                 (f(dev, &mut mw) == NVML_SUCCESS).then_some(mw as f64 / 1000.0)
             });
 
-            let pcie_curr_gen =
-                read_u32(windows::core::s!("nvmlDeviceGetCurrPcieLinkGeneration"));
+            let pcie_curr_gen = read_u32(windows::core::s!("nvmlDeviceGetCurrPcieLinkGeneration"));
             let pcie_curr_width = read_u32(windows::core::s!("nvmlDeviceGetCurrPcieLinkWidth"));
             let pcie_max_gen = read_u32(windows::core::s!("nvmlDeviceGetMaxPcieLinkGeneration"));
             let pcie_max_width = read_u32(windows::core::s!("nvmlDeviceGetMaxPcieLinkWidth"));
@@ -524,8 +521,8 @@ fn query_pid_vram_d3dkmt(adapter_handle: u32, pid: u32) -> (Option<f64>, Option<
             MemorySegmentGroup: D3DKMT_MEMORY_SEGMENT_GROUP_LOCAL,
             ..Default::default()
         };
-        let local = (D3DKMTQueryVideoMemoryInfo(&mut q_local).0 == 0)
-            .then(|| mib(q_local.CurrentUsage));
+        let local =
+            (D3DKMTQueryVideoMemoryInfo(&mut q_local).0 == 0).then(|| mib(q_local.CurrentUsage));
 
         let mut q_non_local = D3DKMT_QUERYVIDEOMEMORYINFO {
             hProcess: hproc,

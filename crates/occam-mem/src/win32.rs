@@ -8,9 +8,10 @@ use std::ffi::c_void;
 
 use serde::{Deserialize, Serialize};
 use windows::Wdk::Graphics::Direct3D::{
-    D3DKMT_ADAPTERINFO, D3DKMT_CLOSEADAPTER, D3DKMT_ENUMADAPTERS2, D3DKMT_MEMORY_SEGMENT_GROUP_LOCAL,
-    D3DKMT_MEMORY_SEGMENT_GROUP_NON_LOCAL, D3DKMT_QUERYVIDEOMEMORYINFO, D3DKMTCloseAdapter,
-    D3DKMTEnumAdapters2, D3DKMTQueryVideoMemoryInfo,
+    D3DKMT_ADAPTERINFO, D3DKMT_CLOSEADAPTER, D3DKMT_ENUMADAPTERS2,
+    D3DKMT_MEMORY_SEGMENT_GROUP_LOCAL, D3DKMT_MEMORY_SEGMENT_GROUP_NON_LOCAL,
+    D3DKMT_QUERYVIDEOMEMORYINFO, D3DKMTCloseAdapter, D3DKMTEnumAdapters2,
+    D3DKMTQueryVideoMemoryInfo,
 };
 use windows::Win32::Foundation::{CloseHandle, HANDLE, LUID};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory4};
@@ -18,20 +19,20 @@ use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::Memory::{
-    MEM_COMMIT, MEM_IMAGE, MEM_MAPPED, MEM_PRIVATE, MEM_RESERVE, MEMORY_BASIC_INFORMATION, PAGE_GUARD,
-    PAGE_NOACCESS, PAGE_WRITECOMBINE, VirtualQueryEx,
-};
-use windows::Win32::System::ProcessStatus::{
-    GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX, PROCESS_MEMORY_COUNTERS_EX2,
-    PSAPI_WORKING_SET_EX_INFORMATION, QueryWorkingSetEx,
-};
-use windows::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
     SetInformationJobObject, TerminateJobObject,
 };
+use windows::Win32::System::Memory::{
+    MEM_COMMIT, MEM_IMAGE, MEM_MAPPED, MEM_PRIVATE, MEM_RESERVE, MEMORY_BASIC_INFORMATION,
+    PAGE_GUARD, PAGE_NOACCESS, PAGE_WRITECOMBINE, VirtualQueryEx,
+};
+use windows::Win32::System::ProcessStatus::{
+    GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+    PROCESS_MEMORY_COUNTERS_EX2, PSAPI_WORKING_SET_EX_INFORMATION, QueryWorkingSetEx,
+};
+use windows::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
 use windows::Win32::System::Threading::{
     GetExitCodeProcess, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
     PROCESS_VM_READ,
@@ -261,7 +262,8 @@ fn inspect_handle(
 
     while addr < max_addr {
         let mut mbi = MEMORY_BASIC_INFORMATION::default();
-        let ret = unsafe { VirtualQueryEx(handle, Some(addr as *const c_void), &mut mbi, mbi_size) };
+        let ret =
+            unsafe { VirtualQueryEx(handle, Some(addr as *const c_void), &mut mbi, mbi_size) };
         if ret == 0 || mbi.RegionSize == 0 {
             break;
         }
@@ -326,7 +328,9 @@ fn inspect_handle(
                         entry.VirtualAttributes.Flags = 0;
                     }
                     let cb = (chunk * size_of::<PSAPI_WORKING_SET_EX_INFORMATION>()) as u32;
-                    let ok = unsafe { QueryWorkingSetEx(handle, ws_buf.as_mut_ptr().cast::<c_void>(), cb) };
+                    let ok = unsafe {
+                        QueryWorkingSetEx(handle, ws_buf.as_mut_ptr().cast::<c_void>(), cb)
+                    };
                     if ok.is_ok() {
                         totals.pages_queried += chunk as u64;
                         for entry in &ws_buf[..chunk] {
@@ -554,7 +558,9 @@ fn format_ntstatus(status: i32) -> String {
     }
 }
 
-fn query_video_memory_info_with_err(handle: HANDLE) -> (Vec<AdapterVideoMemoryInfo>, Option<String>) {
+fn query_video_memory_info_with_err(
+    handle: HANDLE,
+) -> (Vec<AdapterVideoMemoryInfo>, Option<String>) {
     let mut enum_req = D3DKMT_ENUMADAPTERS2::default();
     let status = unsafe { D3DKMTEnumAdapters2(&mut enum_req) };
     if status.0 != 0 {
@@ -567,7 +573,10 @@ fn query_video_memory_info_with_err(handle: HANDLE) -> (Vec<AdapterVideoMemoryIn
         );
     }
     if enum_req.NumAdapters == 0 {
-        return (Vec::new(), Some("D3DKMTEnumAdapters2 returned 0 adapters".into()));
+        return (
+            Vec::new(),
+            Some("D3DKMTEnumAdapters2 returned 0 adapters".into()),
+        );
     }
     let mut adapters = vec![D3DKMT_ADAPTERINFO::default(); enum_req.NumAdapters as usize];
     enum_req.pAdapters = adapters.as_mut_ptr();
@@ -620,7 +629,12 @@ fn query_video_memory_info_with_err(handle: HANDLE) -> (Vec<AdapterVideoMemoryIn
                     .trim_end_matches('\0')
                     .to_string()
             })
-            .unwrap_or_else(|| format!("LUID {:#x}:{:#x}", a.AdapterLuid.HighPart, a.AdapterLuid.LowPart));
+            .unwrap_or_else(|| {
+                format!(
+                    "LUID {:#x}:{:#x}",
+                    a.AdapterLuid.HighPart, a.AdapterLuid.LowPart
+                )
+            });
 
         if s_loc.0 == 0 || s_non.0 == 0 {
             out.push(AdapterVideoMemoryInfo {
@@ -629,8 +643,16 @@ fn query_video_memory_info_with_err(handle: HANDLE) -> (Vec<AdapterVideoMemoryIn
                 adapter_name,
                 local_usage: if s_loc.0 == 0 { local.CurrentUsage } else { 0 },
                 local_budget: if s_loc.0 == 0 { local.Budget } else { 0 },
-                local_reservation: if s_loc.0 == 0 { local.CurrentReservation } else { 0 },
-                non_local_usage: if s_non.0 == 0 { nonlocal.CurrentUsage } else { 0 },
+                local_reservation: if s_loc.0 == 0 {
+                    local.CurrentReservation
+                } else {
+                    0
+                },
+                non_local_usage: if s_non.0 == 0 {
+                    nonlocal.CurrentUsage
+                } else {
+                    0
+                },
                 non_local_budget: if s_non.0 == 0 { nonlocal.Budget } else { 0 },
                 non_local_reservation: if s_non.0 == 0 {
                     nonlocal.CurrentReservation
@@ -642,7 +664,9 @@ fn query_video_memory_info_with_err(handle: HANDLE) -> (Vec<AdapterVideoMemoryIn
             last_err = Some(s_loc.0);
         }
 
-        let close = D3DKMT_CLOSEADAPTER { hAdapter: a.hAdapter };
+        let close = D3DKMT_CLOSEADAPTER {
+            hAdapter: a.hAdapter,
+        };
         unsafe {
             let _ = D3DKMTCloseAdapter(&close);
         }
@@ -755,7 +779,8 @@ mod tests {
         );
         // Combined --pid-of-child + --exe-name can match grandchild too
         assert_eq!(
-            resolve_target_pid_from_list(&procs, None, Some(100), Some("crashhelper"), 999).unwrap(),
+            resolve_target_pid_from_list(&procs, None, Some(100), Some("crashhelper"), 999)
+                .unwrap(),
             300
         );
         // --exe-name works with or without .exe, case-insensitively
@@ -870,7 +895,9 @@ pub fn resolve_target_pid(
         return Ok(p);
     }
     if pid_of_child.is_none() && exe_name.is_none() {
-        return Err("specify one of --pid <PID>, --pid-of-child <PARENT_PID>, or --exe-name <NAME>".into());
+        return Err(
+            "specify one of --pid <PID>, --pid-of-child <PARENT_PID>, or --exe-name <NAME>".into(),
+        );
     }
     let procs = list_processes()?;
     resolve_target_pid_from_list(&procs, pid, pid_of_child, exe_name, std::process::id())
@@ -1023,7 +1050,10 @@ pub fn live_children_of(ppid: u32) -> Vec<ProcessEntry> {
     procs
         .into_iter()
         .filter(|p| {
-            p.parent_pid == ppid && p.pid != 0 && p.pid != self_pid && !is_console_helper(&p.exe_name)
+            p.parent_pid == ppid
+                && p.pid != 0
+                && p.pid != self_pid
+                && !is_console_helper(&p.exe_name)
         })
         .collect()
 }
@@ -1091,7 +1121,10 @@ pub fn inspect_process_lightweight(pid: u32) -> Result<LightweightProcessMemory,
 
 /// Same as `inspect_process_lightweight`, operating on an already-open `HANDLE` (works even after
 /// the process terminates for peak counters and exit code).
-pub fn inspect_handle_lightweight(handle: HANDLE, pid: u32) -> Result<LightweightProcessMemory, String> {
+pub fn inspect_handle_lightweight(
+    handle: HANDLE,
+    pid: u32,
+) -> Result<LightweightProcessMemory, String> {
     let exit_code = check_process_exited(handle);
     let counters = query_process_counters(handle)?;
     let (video_memory, video_memory_error) = if exit_code.is_some() {
@@ -1156,13 +1189,14 @@ pub fn pick_best_descendant_candidate<'a>(
     if exe_name.is_some() {
         return best_desc;
     }
-    if prefer_child && root_gpu == 0
+    if prefer_child
+        && root_gpu == 0
         && (best_desc.private_commit_bytes > root.private_commit_bytes
             || best_desc.working_set_bytes > root.working_set_bytes
             || root.working_set_bytes < 128 * 1024 * 1024)
-        {
-            return best_desc;
-        }
+    {
+        return best_desc;
+    }
     root
 }
 
@@ -1203,10 +1237,19 @@ fn open_all_d3dkmt_adapters() -> Vec<u32> {
         return Vec::new();
     }
     adapters.truncate(enum_req.NumAdapters as usize);
-    adapters.into_iter().map(|a| a.hAdapter).filter(|&h| h != 0).collect()
+    adapters
+        .into_iter()
+        .map(|a| a.hAdapter)
+        .filter(|&h| h != 0)
+        .collect()
 }
 
-fn query_candidate_fast(pid: u32, depth: usize, exe_name: String, adapters: &[u32]) -> ProcessCandidate {
+fn query_candidate_fast(
+    pid: u32,
+    depth: usize,
+    exe_name: String,
+    adapters: &[u32],
+) -> ProcessCandidate {
     let mut cand = ProcessCandidate {
         pid,
         depth,
@@ -1381,9 +1424,7 @@ impl ChildProcessGuard {
     }
 
     pub fn wait(&mut self) -> Result<std::process::ExitStatus, String> {
-        self.child
-            .wait()
-            .map_err(|e| format!("wait child: {e}"))
+        self.child.wait().map_err(|e| format!("wait child: {e}"))
     }
 
     pub fn set_kill_on_drop(&mut self, kill: bool) {

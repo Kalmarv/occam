@@ -13,10 +13,16 @@ unsafe fn output<T: Interface>(out: *mut *mut c_void) -> Option<T> {
         return None;
     }
     let pointer = super::unwrap(unsafe { *out });
-    unsafe { IUnknown::from_raw_borrowed(&pointer) }?.cast().ok()
+    unsafe { IUnknown::from_raw_borrowed(&pointer) }?
+        .cast()
+        .ok()
 }
 
-pub unsafe fn created_queue(device: u64, out: *mut *mut c_void, desc: *const D3D12_COMMAND_QUEUE_DESC) {
+pub unsafe fn created_queue(
+    device: u64,
+    out: *mut *mut c_void,
+    desc: *const D3D12_COMMAND_QUEUE_DESC,
+) {
     if out.is_null() {
         return;
     }
@@ -62,13 +68,16 @@ pub unsafe fn created_command_signature(
                         v["offset"] = json!(c.DestOffsetIn32BitValues);
                     }
                     D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW => {
-                        v["root_parameter"] = json!(a.Anonymous.ConstantBufferView.RootParameterIndex);
+                        v["root_parameter"] =
+                            json!(a.Anonymous.ConstantBufferView.RootParameterIndex);
                     }
                     D3D12_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW => {
-                        v["root_parameter"] = json!(a.Anonymous.ShaderResourceView.RootParameterIndex);
+                        v["root_parameter"] =
+                            json!(a.Anonymous.ShaderResourceView.RootParameterIndex);
                     }
                     D3D12_INDIRECT_ARGUMENT_TYPE_UNORDERED_ACCESS_VIEW => {
-                        v["root_parameter"] = json!(a.Anonymous.UnorderedAccessView.RootParameterIndex);
+                        v["root_parameter"] =
+                            json!(a.Anonymous.UnorderedAccessView.RootParameterIndex);
                     }
                     _ => {}
                 }
@@ -76,8 +85,7 @@ pub unsafe fn created_command_signature(
             v
         })
         .collect();
-    let description =
-        json!({"stride":d.ByteStride,"node_mask":d.NodeMask,"root_signature":id(root),"arguments":arguments});
+    let description = json!({"stride":d.ByteStride,"node_mask":d.NodeMask,"root_signature":id(root),"arguments":arguments});
     super::passes::command_signature(id(unsafe { *out }), &description);
     super::outputs::signature(id(unsafe { *out }), &description);
     super::journal::describe(id(unsafe { *out }), device, description);
@@ -95,7 +103,12 @@ pub enum Placement {
     Reserved,
 }
 
-pub unsafe fn created_resource(device: u64, out: *mut *mut c_void, initial: Initial, placement: Placement) {
+pub unsafe fn created_resource(
+    device: u64,
+    out: *mut *mut c_void,
+    initial: Initial,
+    placement: Placement,
+) {
     let Some(resource) = (unsafe { output::<ID3D12Resource>(out) }) else {
         return;
     };
@@ -235,7 +248,9 @@ pub unsafe fn viewports(p: *const D3D12_VIEWPORT, n: u32) -> Value {
     json!(
         unsafe { slice(p, n as usize) }
             .iter()
-            .map(|v| [v.TopLeftX, v.TopLeftY, v.Width, v.Height, v.MinDepth, v.MaxDepth])
+            .map(|v| [
+                v.TopLeftX, v.TopLeftY, v.Width, v.Height, v.MinDepth, v.MaxDepth
+            ])
             .collect::<Vec<_>>()
     )
 }
@@ -342,7 +357,11 @@ pub unsafe fn dependent_resources(
         .map(|(r, s)| json!({"resource":id(*r),"subresource":s.Subresource,"begin":s.Range.Begin,"end":s.Range.End}))
         .collect::<Vec<_>>())
 }
-pub unsafe fn sample_positions(p: *const D3D12_SAMPLE_POSITION, samples: u32, pixels: u32) -> Value {
+pub unsafe fn sample_positions(
+    p: *const D3D12_SAMPLE_POSITION,
+    samples: u32,
+    pixels: u32,
+) -> Value {
     json!(
         unsafe { slice(p, (samples * pixels) as usize) }
             .iter()
@@ -373,13 +392,14 @@ unsafe fn ending_access(e: &D3D12_RENDER_PASS_ENDING_ACCESS) -> Value {
     }
     let r = unsafe { &*e.Anonymous.Resolve };
     let resource = |r: &Option<ID3D12Resource>| r.as_ref().map_or(0, |r| id(r.as_raw()));
-    let subresources: Vec<_> = unsafe { slice(r.pSubresourceParameters, r.SubresourceCount as usize) }
-        .iter()
-        .map(|s| {
-            json!({"src":s.SrcSubresource,"dst":s.DstSubresource,"x":s.DstX,"y":s.DstY,
+    let subresources: Vec<_> =
+        unsafe { slice(r.pSubresourceParameters, r.SubresourceCount as usize) }
+            .iter()
+            .map(|s| {
+                json!({"src":s.SrcSubresource,"dst":s.DstSubresource,"x":s.DstX,"y":s.DstY,
                 "rect":[s.SrcRect.left,s.SrcRect.top,s.SrcRect.right,s.SrcRect.bottom]})
-        })
-        .collect();
+            })
+            .collect();
     json!({"type":e.Type.0,"resolve":{"src":resource(&r.pSrcResource),"dst":resource(&r.pDstResource),
         "subresources":subresources,"format":r.Format.0,"mode":r.ResolveMode.0,"preserve_source":r.PreserveResolveSource.as_bool()}})
 }
@@ -538,7 +558,9 @@ pub unsafe fn dispatch_graph(p: *const D3D12_DISPATCH_GRAPH_DESC) -> Value {
     unsafe { p.as_ref() }.map_or(Value::Null, |d| unsafe {
         let input = match d.Mode {
             D3D12_DISPATCH_MODE_NODE_CPU_INPUT => node_cpu_input(&d.Anonymous.NodeCPUInput),
-            D3D12_DISPATCH_MODE_NODE_GPU_INPUT => json!({"address":address(d.Anonymous.NodeGPUInput)}),
+            D3D12_DISPATCH_MODE_NODE_GPU_INPUT => {
+                json!({"address":address(d.Anonymous.NodeGPUInput)})
+            }
             D3D12_DISPATCH_MODE_MULTI_NODE_CPU_INPUT => {
                 let m = &d.Anonymous.MultiNodeCPUInput;
                 let base = m.pNodeInputs.cast::<u8>();
@@ -576,12 +598,20 @@ mod tests {
         let bits = unsafe { float_bits(vals.as_ptr(), 4) };
         assert_eq!(
             bits,
-            json!([0x7fc0_1234u32, 0x8000_0000u32, 0x3f80_0000u32, 0x7f80_0000u32])
+            json!([
+                0x7fc0_1234u32,
+                0x8000_0000u32,
+                0x3f80_0000u32,
+                0x7f80_0000u32
+            ])
         );
         assert_eq!(f32_bits(vals[0]), 0x7fc0_1234);
         let dvals = [f64::from_bits(0x7ff8_0000_dead_beef), -0.0f64];
         let dbits = unsafe { double_bits(dvals.as_ptr(), 2) };
-        assert_eq!(dbits, json!([0x7ff8_0000_dead_beefu64, 0x8000_0000_0000_0000u64]));
+        assert_eq!(
+            dbits,
+            json!([0x7ff8_0000_dead_beefu64, 0x8000_0000_0000_0000u64])
+        );
         assert_eq!(f64_bits(dvals[0]), 0x7ff8_0000_dead_beef);
 
         let cv_color = D3D12_CLEAR_VALUE {
@@ -591,7 +621,12 @@ mod tests {
         let cv_json = unsafe { clear_value(&cv_color, false) };
         assert_eq!(
             cv_json["color_bits"],
-            json!([0x7fc0_1234u32, 0x8000_0000u32, 0x3f80_0000u32, 0x7f80_0000u32])
+            json!([
+                0x7fc0_1234u32,
+                0x8000_0000u32,
+                0x3f80_0000u32,
+                0x7f80_0000u32
+            ])
         );
         let cv_depth = D3D12_CLEAR_VALUE {
             Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_D32_FLOAT,

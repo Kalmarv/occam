@@ -35,7 +35,10 @@ pub(super) struct Timing {
 
 impl Timing {
     /// None unless `--times` named a file; an error when it did and the file or queries cannot be made.
-    pub(super) fn new(device: &ID3D12Device2, queue: &ID3D12CommandQueue) -> Result<Option<Timing>, String> {
+    pub(super) fn new(
+        device: &ID3D12Device2,
+        queue: &ID3D12CommandQueue,
+    ) -> Result<Option<Timing>, String> {
         let Some(path) = TIMES.get() else {
             return Ok(None);
         };
@@ -166,7 +169,8 @@ impl Timing {
         };
         let mut rows = String::new();
         for (i, what) in marks.iter().enumerate() {
-            let us = ticks[2 * i + 1].saturating_sub(ticks[2 * i]) as f64 * 1e6 / self.frequency as f64;
+            let us =
+                ticks[2 * i + 1].saturating_sub(ticks[2 * i]) as f64 * 1e6 / self.frequency as f64;
             rows += &format!("{what}\t{us:.1}\n");
         }
         self.out

@@ -1,5 +1,5 @@
 use super::*;
-use ash::{vk, Entry};
+use ash::{Entry, vk};
 use std::ffi::CString;
 
 struct Gpu {
@@ -482,7 +482,9 @@ pub(super) fn verify(store: &Store, c: &Capture) -> Result<()> {
         }
         let shader = store.get_blob(&c.shader)?;
         let words: Vec<u32> = shader
-            .as_chunks::<4>().0.iter()
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|b| u32::from_le_bytes(*b))
             .collect();
         gpu.module = gpu
@@ -531,7 +533,9 @@ pub(super) fn verify(store: &Store, c: &Capture) -> Result<()> {
                 .copy_from_slice(&desc_buffers[set as usize].address.to_le_bytes());
             let shader = store.get_blob(&w.shader)?;
             let words: Vec<u32> = shader
-                .as_chunks::<4>().0.iter()
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|b| u32::from_le_bytes(*b))
                 .collect();
             gpu.writer_module = gpu

@@ -30,7 +30,9 @@ pub struct OrderDependence {
 /// The atomics whose effect can depend on which thread gets there first: the conditional store (172) and every atomic
 /// that returns the value it replaced (178 to 189, `imm_atomic_*`). D3D10_SB_OPCODE_TYPE in Microsoft's
 /// D3D12TokenizedProgramFormat.hpp.
-const ATOMICS: [u16; 13] = [172, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189];
+const ATOMICS: [u16; 13] = [
+    172, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189,
+];
 
 /// Find atomics whose returned old value or conditional store can depend on
 /// thread scheduling. This is a conservative opcode scan, not a data-flow proof:
@@ -50,7 +52,11 @@ pub fn order_dependent(bytecode: &[u8]) -> Result<Option<OrderDependence>, Strin
     let ops: Vec<_> = ATOMICS
         .iter()
         .filter_map(|&opcode| {
-            let count = program.instructions.iter().filter(|i| i.opcode == opcode).count();
+            let count = program
+                .instructions
+                .iter()
+                .filter(|i| i.opcode == opcode)
+                .count();
             (count != 0).then(|| AtomicOp {
                 opcode,
                 name: dxbc_reader::opcode_name(opcode),
@@ -73,17 +79,20 @@ fn dxil(bytecode: &[u8]) -> Result<Option<OrderDependence>, String> {
         .ok_or("no DXIL part")?;
     let mut counts: std::collections::BTreeMap<(u16, &'static str), usize> = Default::default();
     for f in &module.functions {
-        let used: std::collections::HashSet<_> =
-            f.instructions.iter().flat_map(|i| i.op.operands()).collect();
+        let used: std::collections::HashSet<_> = f
+            .instructions
+            .iter()
+            .flat_map(|i| i.op.operands())
+            .collect();
         let constant = |id: dxil_reader::module::ValueId| {
             let value = match id.checked_sub(f.first) {
                 None => module.values.get(id),
                 Some(local) => f.locals.get(local),
             };
             match value {
-                Some(dxil_reader::module::Value::Constant(dxil_reader::module::Constant::Integer(i))) => {
-                    Some(i)
-                }
+                Some(dxil_reader::module::Value::Constant(
+                    dxil_reader::module::Constant::Integer(i),
+                )) => Some(i),
                 _ => None,
             }
         };
@@ -93,7 +102,9 @@ fn dxil(bytecode: &[u8]) -> Result<Option<OrderDependence>, String> {
             }
             let op = match &inst.op {
                 Op::Call { function, args, .. }
-                    if module.name(*function).is_some_and(|n| n.starts_with("dx.op.")) =>
+                    if module
+                        .name(*function)
+                        .is_some_and(|n| n.starts_with("dx.op.")) =>
                 {
                     match args.first().and_then(|&a| constant(a)) {
                         Some(70) => (70, "bufferUpdateCounter"),
@@ -111,7 +122,11 @@ fn dxil(bytecode: &[u8]) -> Result<Option<OrderDependence>, String> {
     }
     let ops: Vec<_> = counts
         .into_iter()
-        .map(|((opcode, name), count)| AtomicOp { opcode, name, count })
+        .map(|((opcode, name), count)| AtomicOp {
+            opcode,
+            name,
+            count,
+        })
         .collect();
     Ok((!ops.is_empty()).then_some(OrderDependence { ops }))
 }
@@ -125,19 +140,20 @@ mod tests {
     /// b.InterlockedOr(4, 1); b.InterlockedCompareStore(8, 0, 1); b.Store(12, o); }`, its token stream after the
     /// version and length.
     const DECLARATIONS: [u32; 10] = [
-        0x0100086a, 0x0300009d, 0x0011e000, 0x00000000, 0x02000068, 0x00000001, 0x0400009b, 0x00000001,
-        0x00000001, 0x00000001,
+        0x0100086a, 0x0300009d, 0x0011e000, 0x00000000, 0x02000068, 0x00000001, 0x0400009b,
+        0x00000001, 0x00000001, 0x00000001,
     ];
     /// `imm_atomic_iadd r0.x, u0, l(0), l(1)`
     const IADD: [u32; 9] = [
-        0x090000b4, 0x00100012, 0x00000000, 0x0011e000, 0x00000000, 0x00004001, 0x00000000, 0x00004001,
-        0x00000001,
+        0x090000b4, 0x00100012, 0x00000000, 0x0011e000, 0x00000000, 0x00004001, 0x00000000,
+        0x00004001, 0x00000001,
     ];
     /// `atomic_or u0, l(4), l(1)`, `atomic_cmp_store u0, l(8), l(0), l(1)`, `store_raw u0.x, l(12), r0.x`
     const REST: [u32; 23] = [
-        0x070000aa, 0x0011e000, 0x00000000, 0x00004001, 0x00000004, 0x00004001, 0x00000001, 0x090000ac,
-        0x0011e000, 0x00000000, 0x00004001, 0x00000008, 0x00004001, 0x00000000, 0x00004001, 0x00000001,
-        0x070000a6, 0x0011e012, 0x00000000, 0x00004001, 0x0000000c, 0x0010000a, 0x00000000,
+        0x070000aa, 0x0011e000, 0x00000000, 0x00004001, 0x00000004, 0x00004001, 0x00000001,
+        0x090000ac, 0x0011e000, 0x00000000, 0x00004001, 0x00000008, 0x00004001, 0x00000000,
+        0x00004001, 0x00000001, 0x070000a6, 0x0011e012, 0x00000000, 0x00004001, 0x0000000c,
+        0x0010000a, 0x00000000,
     ];
     const RET: u32 = 0x0100003e;
 
@@ -209,9 +225,15 @@ mod tests {
     fn accepts_sm4_and_empty_programs() {
         // a pixel program of each model that only returns
         for version in [0x40u32, 0x41, 0x50, 0x51] {
-            assert_eq!(order_dependent(&container(b"SHDR", version, &[RET])), Ok(None));
+            assert_eq!(
+                order_dependent(&container(b"SHDR", version, &[RET])),
+                Ok(None)
+            );
         }
-        assert_eq!(order_dependent(&container(b"SHEX", 0x5_0050, &[])), Ok(None));
+        assert_eq!(
+            order_dependent(&container(b"SHEX", 0x5_0050, &[])),
+            Ok(None)
+        );
     }
 
     #[test]

@@ -94,7 +94,11 @@ type CreateDeviceAndSwapChainFn = unsafe extern "system" fn(
 
 /// Hands the wrapped device and its immediate context to the caller's out pointers (either may be null). Takes over
 /// `device`'s reference.
-unsafe fn give_device(device: *mut c_void, device_out: *mut *mut c_void, context_out: *mut *mut c_void) {
+unsafe fn give_device(
+    device: *mut c_void,
+    device_out: *mut *mut c_void,
+    context_out: *mut *mut c_void,
+) {
     let real = unsafe { ID3D11Device::from_raw(device) };
     let wrapped = Device::wrap(real);
     if wrapped.is_ok() {
@@ -151,7 +155,8 @@ pub unsafe extern "system" fn D3D11CreateDevice(
 ) -> HRESULT {
     hello();
     let caller = caller_of_caller();
-    let Some(real) = (unsafe { export::<CreateDeviceFn>(system().d3d11, c"D3D11CreateDevice") }) else {
+    let Some(real) = (unsafe { export::<CreateDeviceFn>(system().d3d11, c"D3D11CreateDevice") })
+    else {
         return E_NOTIMPL;
     };
     let adapter = Adapter::unwrap_raw(adapter);
@@ -190,7 +195,11 @@ pub unsafe extern "system" fn D3D11CreateDevice(
             levels,
             level_count,
             sdk_version,
-            if wants { &mut device } else { core::ptr::null_mut() },
+            if wants {
+                &mut device
+            } else {
+                core::ptr::null_mut()
+            },
             level_out,
             core::ptr::null_mut(),
         )
@@ -223,9 +232,9 @@ pub unsafe extern "system" fn D3D11CreateDeviceAndSwapChain(
 ) -> HRESULT {
     hello();
     let caller = caller_of_caller();
-    let Some(real) =
-        (unsafe { export::<CreateDeviceAndSwapChainFn>(system().d3d11, c"D3D11CreateDeviceAndSwapChain") })
-    else {
+    let Some(real) = (unsafe {
+        export::<CreateDeviceAndSwapChainFn>(system().d3d11, c"D3D11CreateDeviceAndSwapChain")
+    }) else {
         return E_NOTIMPL;
     };
     let adapter = Adapter::unwrap_raw(adapter);
@@ -252,7 +261,11 @@ pub unsafe extern "system" fn D3D11CreateDeviceAndSwapChain(
             } else {
                 &mut swapchain
             },
-            if wants { &mut device } else { core::ptr::null_mut() },
+            if wants {
+                &mut device
+            } else {
+                core::ptr::null_mut()
+            },
             level_out,
             core::ptr::null_mut(),
         )
@@ -302,7 +315,12 @@ type CreateFactory2Fn = unsafe extern "system" fn(u32, *const GUID, *mut *mut c_
 
 /// A factory the real DXGI made, wrapped unless Windows or the driver asked for it (the real d3d11.dll gets its
 /// factory from `CreateDXGIFactory2`, and with our dxgi.dll loaded under that name the call can land here).
-unsafe fn give_factory(name: &str, caller: *const c_void, hr: HRESULT, out: *mut *mut c_void) -> HRESULT {
+unsafe fn give_factory(
+    name: &str,
+    caller: *const c_void,
+    hr: HRESULT,
+    out: *mut *mut c_void,
+) -> HRESULT {
     let system_caller = is_system_caller(caller);
     log!(
         "{name} from {} -> {hr:?}{}",
@@ -321,13 +339,17 @@ unsafe fn give_factory(name: &str, caller: *const c_void, hr: HRESULT, out: *mut
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn CreateDXGIFactory(iid: *const GUID, out: *mut *mut c_void) -> HRESULT {
+pub unsafe extern "system" fn CreateDXGIFactory(
+    iid: *const GUID,
+    out: *mut *mut c_void,
+) -> HRESULT {
     hello();
     let caller = caller_of_caller();
     if out.is_null() {
         return E_POINTER;
     }
-    let Some(real) = (unsafe { export::<CreateFactoryFn>(system().dxgi, c"CreateDXGIFactory") }) else {
+    let Some(real) = (unsafe { export::<CreateFactoryFn>(system().dxgi, c"CreateDXGIFactory") })
+    else {
         return E_NOTIMPL;
     };
     let hr = unsafe { real(iid, out) };
@@ -335,13 +357,17 @@ pub unsafe extern "system" fn CreateDXGIFactory(iid: *const GUID, out: *mut *mut
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn CreateDXGIFactory1(iid: *const GUID, out: *mut *mut c_void) -> HRESULT {
+pub unsafe extern "system" fn CreateDXGIFactory1(
+    iid: *const GUID,
+    out: *mut *mut c_void,
+) -> HRESULT {
     hello();
     let caller = caller_of_caller();
     if out.is_null() {
         return E_POINTER;
     }
-    let Some(real) = (unsafe { export::<CreateFactoryFn>(system().dxgi, c"CreateDXGIFactory1") }) else {
+    let Some(real) = (unsafe { export::<CreateFactoryFn>(system().dxgi, c"CreateDXGIFactory1") })
+    else {
         return E_NOTIMPL;
     };
     let hr = unsafe { real(iid, out) };
@@ -359,7 +385,8 @@ pub unsafe extern "system" fn CreateDXGIFactory2(
     if out.is_null() {
         return E_POINTER;
     }
-    let Some(real) = (unsafe { export::<CreateFactory2Fn>(system().dxgi, c"CreateDXGIFactory2") }) else {
+    let Some(real) = (unsafe { export::<CreateFactory2Fn>(system().dxgi, c"CreateDXGIFactory2") })
+    else {
         return E_NOTIMPL;
     };
     let hr = unsafe { real(flags, iid, out) };

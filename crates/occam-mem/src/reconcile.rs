@@ -186,7 +186,11 @@ pub fn alloc_placement_label(e: &EtwReport, a: &VidMmAllocation) -> &'static str
         .unwrap_or("unknown")
 }
 
-pub fn alloc_matches_placement(e: &EtwReport, a: &VidMmAllocation, filter: PlacementFilter) -> bool {
+pub fn alloc_matches_placement(
+    e: &EtwReport,
+    a: &VidMmAllocation,
+    filter: PlacementFilter,
+) -> bool {
     match filter {
         PlacementFilter::All => true,
         PlacementFilter::Demoted => a.demoted,
@@ -202,7 +206,9 @@ pub fn alloc_matches_placement(e: &EtwReport, a: &VidMmAllocation, filter: Place
                 PlacementFilter::Bar => kind == SegmentKind::LocalCpuVisibleVram,
                 PlacementFilter::Host => kind.is_non_local() || a.demoted,
                 PlacementFilter::Unknown => kind == SegmentKind::Unknown,
-                PlacementFilter::All | PlacementFilter::Demoted | PlacementFilter::Evicted => unreachable!(),
+                PlacementFilter::All | PlacementFilter::Demoted | PlacementFilter::Evicted => {
+                    unreachable!()
+                }
             }
         }
     }
@@ -320,10 +326,12 @@ pub fn reconcile(
 
     // Pre-seed every label from ranges.tsv so even 0-byte or untouched owners appear explicitly.
     for r in labels.ranges() {
-        owners.entry(r.owner.clone()).or_insert_with(|| OwnerBreakdown {
-            owner: r.owner.clone(),
-            ..Default::default()
-        });
+        owners
+            .entry(r.owner.clone())
+            .or_insert_with(|| OwnerBreakdown {
+                owner: r.owner.clone(),
+                ..Default::default()
+            });
     }
 
     // 1. Attribute Win32 VA regions across --labels (splitting regions that straddle label boundaries).
@@ -347,10 +355,12 @@ pub fn reconcile(
                         }
                     }
                 };
-                let entry = owners.entry(owner_key.clone()).or_insert_with(|| OwnerBreakdown {
-                    owner: owner_key,
-                    ..Default::default()
-                });
+                let entry = owners
+                    .entry(owner_key.clone())
+                    .or_insert_with(|| OwnerBreakdown {
+                        owner: owner_key,
+                        ..Default::default()
+                    });
                 entry.region_count += 1;
                 if reg.committed {
                     entry.va_commit_bytes += len;
@@ -363,7 +373,10 @@ pub fn reconcile(
                     let bar = frac(reg.bar_mapped_bytes);
                     let po = frac(reg.paged_out_bytes);
                     let res = rp + rs;
-                    let unt = len.saturating_sub(res).saturating_sub(bar).saturating_sub(po);
+                    let unt = len
+                        .saturating_sub(res)
+                        .saturating_sub(bar)
+                        .saturating_sub(po);
                     entry.resident_private_bytes += rp;
                     entry.resident_shared_bytes += rs;
                     entry.resident_bytes += res;
@@ -393,10 +406,12 @@ pub fn reconcile(
                 .and_then(|va| labels.owner_of(va))
                 .or_else(|| a.gpu_va_start.and_then(|va| labels.owner_of(va)));
             let owner_key = owner_opt.unwrap_or("<unlabeled>").to_string();
-            let entry = owners.entry(owner_key.clone()).or_insert_with(|| OwnerBreakdown {
-                owner: owner_key,
-                ..Default::default()
-            });
+            let entry = owners
+                .entry(owner_key.clone())
+                .or_insert_with(|| OwnerBreakdown {
+                    owner: owner_key,
+                    ..Default::default()
+                });
             let kind = a
                 .current_segment_id
                 .map(|s| e.segment_kind(a.adapter, s))
@@ -428,10 +443,12 @@ pub fn reconcile(
 
         for &va in &e.hard_faults.target_fault_vas {
             let owner_key = labels.owner_of(va).unwrap_or("<unlabeled>").to_string();
-            let entry = owners.entry(owner_key.clone()).or_insert_with(|| OwnerBreakdown {
-                owner: owner_key,
-                ..Default::default()
-            });
+            let entry = owners
+                .entry(owner_key.clone())
+                .or_insert_with(|| OwnerBreakdown {
+                    owner: owner_key,
+                    ..Default::default()
+                });
             entry.hard_fault_count += 1;
         }
     }
@@ -439,10 +456,12 @@ pub fn reconcile(
     // 3. Attribute capture.db descriptor join to owners.
     if let Some(ref cap) = capture {
         for o in &cap.by_owner {
-            let entry = owners.entry(o.owner.clone()).or_insert_with(|| OwnerBreakdown {
-                owner: o.owner.clone(),
-                ..Default::default()
-            });
+            let entry = owners
+                .entry(o.owner.clone())
+                .or_insert_with(|| OwnerBreakdown {
+                    owner: o.owner.clone(),
+                    ..Default::default()
+                });
             entry.capture_descriptors += o.descriptor_rows;
             entry.capture_draws += o.distinct_draws;
         }
@@ -457,16 +476,20 @@ pub fn reconcile(
     if let Some(ref w) = win32 {
         cons.os_working_set_bytes = w.counters.working_set_size;
         cons.accounted_working_set_bytes = w.totals.resident_bytes;
-        cons.working_set_accounted_pct = pct(cons.accounted_working_set_bytes, cons.os_working_set_bytes);
+        cons.working_set_accounted_pct =
+            pct(cons.accounted_working_set_bytes, cons.os_working_set_bytes);
 
         cons.os_private_usage_bytes = w.counters.private_usage;
         cons.va_private_commit_bytes = w.totals.private_commit_bytes;
 
         for vm in &w.video_memory {
             cons.qvmi_local_bytes = cons.qvmi_local_bytes.saturating_add(vm.local_usage);
-            cons.qvmi_non_local_bytes = cons.qvmi_non_local_bytes.saturating_add(vm.non_local_usage);
+            cons.qvmi_non_local_bytes =
+                cons.qvmi_non_local_bytes.saturating_add(vm.non_local_usage);
         }
-        cons.qvmi_total_bytes = cons.qvmi_local_bytes.saturating_add(cons.qvmi_non_local_bytes);
+        cons.qvmi_total_bytes = cons
+            .qvmi_local_bytes
+            .saturating_add(cons.qvmi_non_local_bytes);
     }
 
     if let Some(ref e) = etw {
@@ -479,7 +502,8 @@ pub fn reconcile(
         if let Some(target_pid) = pid {
             if let Some(pc) = e.process_counters.get(&target_pid) {
                 cons.etw_process_local_commitment = pc.local_commitment.or(pc.local_usage);
-                cons.etw_process_non_local_commitment = pc.non_local_commitment.or(pc.non_local_usage);
+                cons.etw_process_non_local_commitment =
+                    pc.non_local_commitment.or(pc.non_local_usage);
                 cons.etw_process_demoted_commitment = pc.demoted_commitment;
                 if pc.max_demoted_commitment > 0 {
                     alerts.push(PlacementAlert {
@@ -551,13 +575,17 @@ pub fn reconcile(
         cons.accounted_private_usage_bytes = cons
             .va_private_commit_bytes
             .saturating_add(cons.vidmm_kernel_backing_estimate_bytes);
-        cons.private_usage_accounted_pct =
-            pct(cons.accounted_private_usage_bytes, cons.os_private_usage_bytes);
+        cons.private_usage_accounted_pct = pct(
+            cons.accounted_private_usage_bytes,
+            cons.os_private_usage_bytes,
+        );
 
         // Silent host-fallback detection:
         // Case A: QueryVideoMemoryInfo reports `local_usage`, while ETW VidMm true placement shows
         // substantially less in Local+BAR VRAM (and/or substantially more in NonLocal host / demoted).
-        let etw_true_local = cons.etw_local_bytes.saturating_add(cons.etw_local_bar_bytes);
+        let etw_true_local = cons
+            .etw_local_bytes
+            .saturating_add(cons.etw_local_bar_bytes);
         if cons.qvmi_local_bytes >= (64 << 20)
             && etw.is_some()
             && (etw_true_local > 0 || cons.etw_non_local_bytes > 0)
@@ -640,11 +668,13 @@ pub fn reconcile(
             cons.vidmm_reference_bytes = cons.qvmi_total_bytes;
             if etw_tracked > 0 {
                 cons.vidmm_accounted_bytes = etw_tracked;
-                cons.vidmm_accounted_pct = Some(pct(cons.vidmm_accounted_bytes, cons.vidmm_reference_bytes));
+                cons.vidmm_accounted_pct =
+                    Some(pct(cons.vidmm_accounted_bytes, cons.vidmm_reference_bytes));
                 cons.vidmm_conservation_scope = "pid_allocations_vs_qvmi".into();
             } else if etw_proc_total > 0 {
                 cons.vidmm_accounted_bytes = etw_proc_total;
-                cons.vidmm_accounted_pct = Some(pct(cons.vidmm_accounted_bytes, cons.vidmm_reference_bytes));
+                cons.vidmm_accounted_pct =
+                    Some(pct(cons.vidmm_accounted_bytes, cons.vidmm_reference_bytes));
                 cons.vidmm_conservation_scope = "pid_process_counters_vs_qvmi".into();
             } else {
                 cons.vidmm_accounted_bytes = 0;
@@ -658,7 +688,8 @@ pub fn reconcile(
         } else if etw_proc_total > 0 && etw_tracked > 0 {
             cons.vidmm_reference_bytes = etw_proc_total;
             cons.vidmm_accounted_bytes = etw_tracked;
-            cons.vidmm_accounted_pct = Some(pct(cons.vidmm_accounted_bytes, cons.vidmm_reference_bytes));
+            cons.vidmm_accounted_pct =
+                Some(pct(cons.vidmm_accounted_bytes, cons.vidmm_reference_bytes));
             cons.vidmm_conservation_scope = if pid.is_some() {
                 "pid_allocations_vs_process_counters".into()
             } else {
@@ -690,8 +721,9 @@ pub fn reconcile(
         cons.vidmm_conservation_scope = "unavailable".into();
         if cons.qvmi_total_bytes > 0 {
             cons.vidmm_reference_bytes = cons.qvmi_total_bytes;
-            cons.vidmm_conservation_unavailable_reason =
-                Some("no DxgKrnl ETW trace supplied to reconcile against QueryVideoMemoryInfo".into());
+            cons.vidmm_conservation_unavailable_reason = Some(
+                "no DxgKrnl ETW trace supplied to reconcile against QueryVideoMemoryInfo".into(),
+            );
         }
     }
 
@@ -745,9 +777,9 @@ pub fn reconcile(
     }
     // Warn if the inspected/traced PID has no D3D device usage or non-page-table VidMm allocations
     // and has live child processes (common when passing a launcher/runner PID instead of the title PID).
-    let has_non_pt_vidmm = etw
-        .as_ref()
-        .is_some_and(|e| e.tracked_total_bytes > 0 || e.allocations.iter().any(|a| !a.page_table_or_dir));
+    let has_non_pt_vidmm = etw.as_ref().is_some_and(|e| {
+        e.tracked_total_bytes > 0 || e.allocations.iter().any(|a| !a.page_table_or_dir)
+    });
     if let Some(target_pid) = pid
         && cons.qvmi_total_bytes == 0
         && !has_non_pt_vidmm
@@ -803,12 +835,19 @@ pub fn format_text(rep: &MemReport, top: usize) -> String {
 }
 
 /// Renders a structured text report with explicit filtering, sorting, histograms, and owner labels.
-pub fn format_text_with_options(rep: &MemReport, labels: Option<&LabelMap>, opts: &FormatOptions) -> String {
+pub fn format_text_with_options(
+    rep: &MemReport,
+    labels: Option<&LabelMap>,
+    opts: &FormatOptions,
+) -> String {
     let mut out = String::new();
     use std::fmt::Write;
     let top = opts.top;
 
-    let pid_str = rep.pid.map(|p| p.to_string()).unwrap_or_else(|| "all".into());
+    let pid_str = rep
+        .pid
+        .map(|p| p.to_string())
+        .unwrap_or_else(|| "all".into());
     let _ = writeln!(
         out,
         "occam-mem ground-truth report | pid={pid_str} | thread_suspends={}",
@@ -872,7 +911,10 @@ pub fn format_text_with_options(rep: &MemReport, labels: Option<&LabelMap>, opts
             }
             (pp, nm)
         } else {
-            (w.totals.paged_out_private_bytes, w.totals.non_ws_mapped_bytes)
+            (
+                w.totals.paged_out_private_bytes,
+                w.totals.non_ws_mapped_bytes,
+            )
         };
         let _ = writeln!(
             out,
@@ -958,7 +1000,10 @@ pub fn format_text_with_options(rep: &MemReport, labels: Option<&LabelMap>, opts
                     row[b].0 += 1;
                     row[b].1 += a.commit;
                 }
-                let _ = writeln!(out, "\n  Win32 Committed VA Size Histogram (by allocation_base):");
+                let _ = writeln!(
+                    out,
+                    "\n  Win32 Committed VA Size Histogram (by allocation_base):"
+                );
                 let _ = writeln!(
                     out,
                     "    {:<12} {:>12} {:>12} {:>12} {:>12} {:>12} {:>12} {:>12}",
@@ -1007,7 +1052,14 @@ pub fn format_text_with_options(rep: &MemReport, labels: Option<&LabelMap>, opts
                     let _ = writeln!(
                         out,
                         "    {:>9} {:>8} {:>8} {:>9} {:>9} {:>8} {:<10} {:>18} owner",
-                        "commit_M", "ram_M", "bar_M", "privpg_M", "mapnws_M", "untch_M", "type", "alloc_base"
+                        "commit_M",
+                        "ram_M",
+                        "bar_M",
+                        "privpg_M",
+                        "mapnws_M",
+                        "untch_M",
+                        "type",
+                        "alloc_base"
                     );
                     for a in list.iter().take(top) {
                         let ty = if a.wc {
@@ -1015,7 +1067,9 @@ pub fn format_text_with_options(rep: &MemReport, labels: Option<&LabelMap>, opts
                         } else {
                             a.mem_type.as_str().into()
                         };
-                        let owner = labels.and_then(|l| l.owner_of(a.base)).unwrap_or("<unlabeled>");
+                        let owner = labels
+                            .and_then(|l| l.owner_of(a.base))
+                            .unwrap_or("<unlabeled>");
                         let _ = writeln!(
                             out,
                             "    {:>9.2} {:>8.2} {:>8.2} {:>9.2} {:>9.2} {:>8.2} {:<10} {:>18} {}",
@@ -1051,10 +1105,9 @@ pub fn format_text_with_options(rep: &MemReport, labels: Option<&LabelMap>, opts
                 );
             }
         } else {
-            let reason = w
-                .video_memory_error
-                .as_deref()
-                .unwrap_or("no adapters returned; process may be terminating or have no D3D device");
+            let reason = w.video_memory_error.as_deref().unwrap_or(
+                "no adapters returned; process may be terminating or have no D3D device",
+            );
             let _ = writeln!(out, "  unavailable ({reason})");
         }
     }
@@ -1157,7 +1210,11 @@ pub fn format_text_with_options(rep: &MemReport, labels: Option<&LabelMap>, opts
             .map(|p| format!("pid={p}"))
             .unwrap_or_else(|| "all pids".into());
         if e.coverage.has_allocation_rundown {
-            let non_pt_count = e.allocations.iter().filter(|a| !a.page_table_or_dir).count();
+            let non_pt_count = e
+                .allocations
+                .iter()
+                .filter(|a| !a.page_table_or_dir)
+                .count();
             let pt_count = e.allocations.len().saturating_sub(non_pt_count);
             let alloc_count_str = if pt_count > 0 {
                 format!("{non_pt_count} allocs (+{pt_count} page-table)")
@@ -1216,7 +1273,9 @@ pub fn format_text_with_options(rep: &MemReport, labels: Option<&LabelMap>, opts
             let _ = writeln!(
                 out,
                 "  Paging / Faults (pid={pid}, thread-context only): MakeResident={} VidMmEvict={} PagingPkts={}",
-                e.paging.make_resident_calls, e.paging.vidmm_evict_calls, e.paging.paging_queue_packets,
+                e.paging.make_resident_calls,
+                e.paging.vidmm_evict_calls,
+                e.paging.paging_queue_packets,
             );
             if let Some(ref u) = e.unattributed_paging {
                 let _ = writeln!(
@@ -1416,7 +1475,10 @@ pub fn format_text_with_options(rep: &MemReport, labels: Option<&LabelMap>, opts
                 } else {
                     "rundown".into()
                 };
-                let cpu = a.cpu_va.map(|v| format!("{v:#x}")).unwrap_or_else(|| "-".into());
+                let cpu = a
+                    .cpu_va
+                    .map(|v| format!("{v:#x}"))
+                    .unwrap_or_else(|| "-".into());
                 let gpu = a
                     .gpu_va_start
                     .map(|v| format!("{v:#x}"))
@@ -1446,9 +1508,19 @@ pub fn format_text_with_options(rep: &MemReport, labels: Option<&LabelMap>, opts
     }
 
     if !rep.alerts.is_empty() {
-        let _ = writeln!(out, "\n== Placement / Fallback Alerts ({}) ==", rep.alerts.len());
+        let _ = writeln!(
+            out,
+            "\n== Placement / Fallback Alerts ({}) ==",
+            rep.alerts.len()
+        );
         for a in &rep.alerts {
-            let _ = writeln!(out, "  [!] {} ({:.2} MiB): {}", a.kind, mib(a.bytes), a.detail);
+            let _ = writeln!(
+                out,
+                "  [!] {} ({:.2} MiB): {}",
+                a.kind,
+                mib(a.bytes),
+                a.detail
+            );
         }
     }
 
@@ -1458,7 +1530,10 @@ pub fn format_text_with_options(rep: &MemReport, labels: Option<&LabelMap>, opts
             .etw
             .as_ref()
             .is_some_and(|e| e.coverage.has_allocation_rundown);
-        let has_hard_faults = rep.etw.as_ref().is_some_and(|e| e.coverage.hard_faults_available);
+        let has_hard_faults = rep
+            .etw
+            .as_ref()
+            .is_some_and(|e| e.coverage.hard_faults_available);
         let limit = top.max(40);
         let owner_w = rep
             .by_owner
@@ -1528,7 +1603,10 @@ pub fn format_text_with_options(rep: &MemReport, labels: Option<&LabelMap>, opts
             };
             let (vram_s, host_s, demot_s) = if has_vidmm_allocs {
                 (
-                    format!("{:>8.2}", mib(o.vidmm_local_bytes + o.vidmm_local_bar_bytes)),
+                    format!(
+                        "{:>8.2}",
+                        mib(o.vidmm_local_bytes + o.vidmm_local_bar_bytes)
+                    ),
                     format!("{:>8.2}", mib(o.vidmm_non_local_bytes)),
                     format!("{:>8.2}", mib(o.vidmm_demoted_bytes)),
                 )
@@ -1664,12 +1742,9 @@ mod tests {
         assert!(!etw.coverage.hard_faults_available);
         assert!(!etw.coverage.can_attribute_heap_demotion);
         assert!(etw.warnings.len() >= 4);
-        assert!(
-            etw.coverage
-                .capture_guidance
-                .as_deref()
-                .is_some_and(|g| g.contains("0x001000c5") && g.contains("occam d3d mem trace --pid 22328"))
-        );
+        assert!(etw.coverage.capture_guidance.as_deref().is_some_and(
+            |g| g.contains("0x001000c5") && g.contains("occam d3d mem trace --pid 22328")
+        ));
 
         let rep = reconcile(None, Some(etw), &LabelMap::default(), None);
         assert_eq!(rep.conservation.vidmm_accounted_pct, None);
@@ -1678,10 +1753,16 @@ mod tests {
             rep.conservation.adapter_segment_resident_bytes,
             16_712_294_400 + 8_209_506_304
         );
-        assert!(rep.conservation.vidmm_conservation_unavailable_reason.is_some());
+        assert!(
+            rep.conservation
+                .vidmm_conservation_unavailable_reason
+                .is_some()
+        );
 
         let text = format_text(&rep, 10);
-        assert!(text.contains("Adapter-Wide Segments (all processes on adapter; NOT filtered to pid=22328)"));
+        assert!(text.contains(
+            "Adapter-Wide Segments (all processes on adapter; NOT filtered to pid=22328)"
+        ));
         assert!(text.contains("unknown (no ReportSegment)"));
         assert!(text.contains("Tracked Live Allocs (pid=22328) : unavailable"));
         assert!(text.contains("VidMm Conservation    : unavailable"));
@@ -1714,7 +1795,8 @@ mod tests {
 
     #[test]
     fn owner_breakdown_prints_na_without_etw() {
-        let labels = LabelMap::parse("[0x1000..0x3000] -> outer_res\n0x2000\t0x2800\tinner_win\n").unwrap();
+        let labels =
+            LabelMap::parse("[0x1000..0x3000] -> outer_res\n0x2000\t0x2800\tinner_win\n").unwrap();
         let snap = ProcessMemorySnapshot {
             pid: 99,
             page_size: 4096,
@@ -1753,7 +1835,8 @@ mod tests {
             process_exited: false,
             exit_code: None,
             video_memory_error: Some(
-                "D3DKMTQueryVideoMemoryInfo failed: STATUS_PROCESS_IS_TERMINATING (0xc000010a)".into(),
+                "D3DKMTQueryVideoMemoryInfo failed: STATUS_PROCESS_IS_TERMINATING (0xc000010a)"
+                    .into(),
             ),
             counters: Default::default(),
             totals: crate::win32::VaTotals {
@@ -1777,9 +1860,9 @@ mod tests {
         );
         let text = format_text(&rep, 10);
         assert!(text.contains("== Out-of-Process QueryVideoMemoryInfo (D3DKMT) =="));
-        assert!(
-            text.contains("unavailable (D3DKMTQueryVideoMemoryInfo failed: STATUS_PROCESS_IS_TERMINATING")
-        );
+        assert!(text.contains(
+            "unavailable (D3DKMTQueryVideoMemoryInfo failed: STATUS_PROCESS_IS_TERMINATING"
+        ));
     }
 
     #[test]

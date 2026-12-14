@@ -8,9 +8,9 @@
 //!   - `oom`:           Live allocations across sizes + intentional VK_ERROR_OUT_OF_DEVICE_MEMORY
 
 #![allow(unsafe_op_in_unsafe_fn)]
-use ash::{vk, Entry};
+use ash::{Entry, vk};
 use std::{
-    ffi::{c_void, CStr},
+    ffi::{CStr, c_void},
     mem::size_of,
 };
 
@@ -153,9 +153,9 @@ impl VkCtx {
         let inst_exts_avail = entry
             .enumerate_instance_extension_properties(None)
             .unwrap_or_default();
-        let has_debug_utils = inst_exts_avail.iter().any(|e| {
-            CStr::from_ptr(e.extension_name.as_ptr()) == c"VK_EXT_debug_utils"
-        });
+        let has_debug_utils = inst_exts_avail
+            .iter()
+            .any(|e| CStr::from_ptr(e.extension_name.as_ptr()) == c"VK_EXT_debug_utils");
         let mut inst_exts = Vec::new();
         if has_debug_utils {
             inst_exts.push(c"VK_EXT_debug_utils".as_ptr());
@@ -305,13 +305,8 @@ impl VkCtx {
             .name(c"main")
             .push_constant_ranges(&push_ranges);
         let mut shader = vk::ShaderEXT::null();
-        let r = (self.create_shaders_ext)(
-            self.device.handle(),
-            1,
-            &ci,
-            std::ptr::null(),
-            &mut shader,
-        );
+        let r =
+            (self.create_shaders_ext)(self.device.handle(), 1, &ci, std::ptr::null(), &mut shader);
         assert_eq!(r, vk::Result::SUCCESS, "vkCreateShadersEXT failed: {r:?}");
         shader
     }
@@ -377,7 +372,12 @@ impl VkCtx {
         }
     }
 
-    unsafe fn record_compute_dispatch(&self, shader: vk::ShaderEXT, push: PushArgs, groups: [u32; 3]) {
+    unsafe fn record_compute_dispatch(
+        &self,
+        shader: vk::ShaderEXT,
+        push: PushArgs,
+        groups: [u32; 3],
+    ) {
         let stage = vk::ShaderStageFlags::COMPUTE;
         (self.cmd_bind_shaders_ext)(self.cmd, 1, &stage, &shader);
         let bytes = std::slice::from_raw_parts(
@@ -476,7 +476,11 @@ unsafe fn run_sparse_unbind() {
             None,
         )
         .expect("create sparse buffer");
-    ctx.name_object(vk::ObjectType::BUFFER, buf.as_raw(), c"xbox_sparse_aperture");
+    ctx.name_object(
+        vk::ObjectType::BUFFER,
+        buf.as_raw(),
+        c"xbox_sparse_aperture",
+    );
 
     let req = ctx.device.get_buffer_memory_requirements(buf);
     // Use 2 MiB sparse tile so NVIDIA large-page/PDE unbind definitely clears hardware PTEs.
@@ -555,9 +559,7 @@ unsafe fn run_sparse_unbind() {
             vk::Fence::null(),
         )
         .expect("sparse unbind");
-    ctx.device
-        .queue_wait_idle(ctx.queue)
-        .expect("wait unbind");
+    ctx.device.queue_wait_idle(ctx.queue).expect("wait unbind");
 
     // 4. Immediately dispatch a write into the just-unbound tile!
     let race_va = bda + tile_offset + 0x400;
@@ -581,7 +583,9 @@ unsafe fn run_sparse_unbind() {
         // On some NVIDIA WDDM drivers, unbinding via vkQueueBindSparse alone maps the tile to
         // a hardware null-sink PTE while the backing memory/buffer stays live; freeing the
         // backing allocation and retrying tests the real unmapped VA page fault as well.
-        eprintln!("sparse-unbind: driver kept null-sink PTE after unbind; freeing memory and retrying...");
+        eprintln!(
+            "sparse-unbind: driver kept null-sink PTE after unbind; freeing memory and retrying..."
+        );
         ctx.device.free_memory(mem, None);
         ctx.device.destroy_buffer(buf, None);
         ctx.device

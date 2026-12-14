@@ -145,7 +145,8 @@ impl Bound<'_> {
     }
 
     fn holds(&mut self, rule: &Rule) -> bool {
-        rule.rule.holds(|stage| self.hash(STAGES[stage]).map(u128::from))
+        rule.rule
+            .holds(|stage| self.hash(STAGES[stage]).map(u128::from))
     }
 }
 
@@ -161,8 +162,13 @@ pub unsafe fn around(
     mut applied: impl FnMut(&str),
     draw: impl FnOnce(),
 ) {
-    let Some(rules) = current() else { return draw() };
-    let mut bound = Bound { c, hashes: [None; 6] };
+    let Some(rules) = current() else {
+        return draw();
+    };
+    let mut bound = Bound {
+        c,
+        hashes: [None; 6],
+    };
     let applies = |r: &Rule| r.rule.applies(compute);
     if rules.rules.iter().any(|r| {
         matches!(r.rule.action, Action::Skip) && applies(r) && bound.holds(r) && {
@@ -223,7 +229,10 @@ unsafe fn replacement(c: &ID3D11DeviceContext4, r: &Rule) -> Option<ID3D11Device
         match unsafe { stages::create_shader(&device, r.stage, &code) } {
             Ok(s) => Some(s),
             Err(e) => {
-                log!("override {:?}: the shader could not be made: {e}", r.rule.text);
+                log!(
+                    "override {:?}: the shader could not be made: {e}",
+                    r.rule.text
+                );
                 None
             }
         }
@@ -297,7 +306,11 @@ unsafe fn patched(
 }
 
 /// A default-usage constant buffer of `bytes`, holding `bits` if given.
-unsafe fn buffer(device: &ID3D11Device, bytes: u32, bits: Option<&[u32; 4]>) -> Option<ID3D11Buffer> {
+unsafe fn buffer(
+    device: &ID3D11Device,
+    bytes: u32,
+    bits: Option<&[u32; 4]>,
+) -> Option<ID3D11Buffer> {
     let desc = D3D11_BUFFER_DESC {
         ByteWidth: bytes,
         Usage: D3D11_USAGE_DEFAULT,
@@ -309,7 +322,8 @@ unsafe fn buffer(device: &ID3D11Device, bytes: u32, bits: Option<&[u32; 4]>) -> 
         ..Default::default()
     });
     let mut out = None;
-    unsafe { device.CreateBuffer(&desc, init.as_ref().map(|i| i as *const _), Some(&mut out)) }.ok()?;
+    unsafe { device.CreateBuffer(&desc, init.as_ref().map(|i| i as *const _), Some(&mut out)) }
+        .ok()?;
     out
 }
 

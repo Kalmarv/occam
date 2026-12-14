@@ -33,7 +33,10 @@ fn buf_desc(size: u64, flags: D3D12_RESOURCE_FLAGS) -> D3D12_RESOURCE_DESC {
         Height: 1,
         DepthOrArraySize: 1,
         MipLevels: 1,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
         Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
         Flags: flags,
         ..Default::default()
@@ -372,14 +375,17 @@ fn main() {
                     h ^= h >> 7;
                     h ^= h << 17;
                     let off = (h as usize % ((sz.min(64 * MIB) as usize) / 64)) * 64;
-                    acc = acc.wrapping_add((ptr.cast::<u8>().add(off) as *const u64).read_volatile());
+                    acc =
+                        acc.wrapping_add((ptr.cast::<u8>().add(off) as *const u64).read_volatile());
                 }
                 std::hint::black_box(acc);
                 t.elapsed().as_nanos() as f64 / n as f64
             } else {
                 0.0
             };
-            println!("diag {lbl:<18} ptr={ptr:p} ws_flags={flags:#018x} cpu_rand_read_ns={rand_ns:.1}");
+            println!(
+                "diag {lbl:<18} ptr={ptr:p} ws_flags={flags:#018x} cpu_rand_read_ns={rand_ns:.1}"
+            );
         }
 
         if let Some(ref lp) = labels_out {

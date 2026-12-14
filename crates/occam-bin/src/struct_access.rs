@@ -322,9 +322,10 @@ impl BinDb {
             e.2.insert(a.ty.clone());
             e.3 += 1;
             if let Some(v) = a.value
-                && e.4.len() < 8 {
-                    e.4.insert(v);
-                }
+                && e.4.len() < 8
+            {
+                e.4.insert(v);
+            }
             if let Some(s) = a.vcall_slot {
                 e.5.insert(s);
             }
@@ -936,47 +937,35 @@ impl Walker<'_> {
             && ins.ip_rel_memory_address() == g
         {
             loaded = Some((ins.op0_register(), Alias::root(0)));
-        } else if has_mem && mem_index == Register::None
-            && let Some(a) = st.regs.get(&mem_base).cloned() {
-                let off = a.bias + ins.memory_displacement64() as i64;
-                let imm = (0..ins.op_count()).find_map(|i| match ins.op_kind(i) {
-                    OpKind::Immediate8
-                    | OpKind::Immediate16
-                    | OpKind::Immediate32
-                    | OpKind::Immediate64
-                    | OpKind::Immediate8to16
-                    | OpKind::Immediate8to32
-                    | OpKind::Immediate8to64
-                    | OpKind::Immediate32to64 => Some(ins.immediate(i) as i64),
-                    _ => None,
-                });
-                if fc == FlowControl::IndirectCall
-                    && !a.path.is_empty()
-                    && *a.path.last().unwrap() == 0
-                {
-                    // call [vptr+slot*8] where vptr = [obj+0]
-                    let slot = (off / 8) as u32;
-                    let parent = Alias {
-                        path: a.path.clone(),
-                        bias: 0,
-                    };
-                    self.record(ins, rva, fname, &parent, off, ("vcall", None, Some(slot)));
-                } else if (a.path.len() as u32) > self.opts.deref {
-                    // A pointer loaded one level past `--deref`: its fields are not reported,
-                    // so using it as an address leaves the walk.
-                    if m == M::Lea {
-                        loaded = Some((
-                            ins.op0_register().full_register(),
-                            Alias {
-                                path: a.path.clone(),
-                                bias: off,
-                            },
-                        ));
-                    } else {
-                        self.escape(ins, rva, fname, "deref_limit", mem_base, &a);
-                    }
-                } else if m == M::Lea {
-                    self.record(ins, rva, fname, &a, off, ("addr", None, None));
+        } else if has_mem
+            && mem_index == Register::None
+            && let Some(a) = st.regs.get(&mem_base).cloned()
+        {
+            let off = a.bias + ins.memory_displacement64() as i64;
+            let imm = (0..ins.op_count()).find_map(|i| match ins.op_kind(i) {
+                OpKind::Immediate8
+                | OpKind::Immediate16
+                | OpKind::Immediate32
+                | OpKind::Immediate64
+                | OpKind::Immediate8to16
+                | OpKind::Immediate8to32
+                | OpKind::Immediate8to64
+                | OpKind::Immediate32to64 => Some(ins.immediate(i) as i64),
+                _ => None,
+            });
+            if fc == FlowControl::IndirectCall && !a.path.is_empty() && *a.path.last().unwrap() == 0
+            {
+                // call [vptr+slot*8] where vptr = [obj+0]
+                let slot = (off / 8) as u32;
+                let parent = Alias {
+                    path: a.path.clone(),
+                    bias: 0,
+                };
+                self.record(ins, rva, fname, &parent, off, ("vcall", None, Some(slot)));
+            } else if (a.path.len() as u32) > self.opts.deref {
+                // A pointer loaded one level past `--deref`: its fields are not reported,
+                // so using it as an address leaves the walk.
+                if m == M::Lea {
                     loaded = Some((
                         ins.op0_register().full_register(),
                         Alias {
@@ -985,32 +974,44 @@ impl Walker<'_> {
                         },
                     ));
                 } else {
-                    let acc = info
-                        .used_memory()
-                        .first()
-                        .map(|m| m.access())
-                        .unwrap_or(OpAccess::Read);
-                    let kind = match acc {
-                        OpAccess::Write | OpAccess::CondWrite => "store",
-                        OpAccess::ReadWrite | OpAccess::ReadCondWrite => "rmw",
-                        _ => "load",
-                    };
-                    self.record(ins, rva, fname, &a, off, (kind, imm, None));
-                    let dest = match xchg_reg {
-                        Some(r) => Some(r),
-                        None if kind == "load" && (m == M::Mov || is_cmov(m)) => r0,
-                        None => None,
-                    };
-                    if let Some(r) = dest
-                        && r.size() == 8
-                        && (a.path.len() as u32) <= self.opts.deref
-                    {
-                        let mut p = a.path.clone();
-                        p.push(off);
-                        loaded = Some((r, Alias { path: p, bias: 0 }));
-                    }
+                    self.escape(ins, rva, fname, "deref_limit", mem_base, &a);
+                }
+            } else if m == M::Lea {
+                self.record(ins, rva, fname, &a, off, ("addr", None, None));
+                loaded = Some((
+                    ins.op0_register().full_register(),
+                    Alias {
+                        path: a.path.clone(),
+                        bias: off,
+                    },
+                ));
+            } else {
+                let acc = info
+                    .used_memory()
+                    .first()
+                    .map(|m| m.access())
+                    .unwrap_or(OpAccess::Read);
+                let kind = match acc {
+                    OpAccess::Write | OpAccess::CondWrite => "store",
+                    OpAccess::ReadWrite | OpAccess::ReadCondWrite => "rmw",
+                    _ => "load",
+                };
+                self.record(ins, rva, fname, &a, off, (kind, imm, None));
+                let dest = match xchg_reg {
+                    Some(r) => Some(r),
+                    None if kind == "load" && (m == M::Mov || is_cmov(m)) => r0,
+                    None => None,
+                };
+                if let Some(r) = dest
+                    && r.size() == 8
+                    && (a.path.len() as u32) <= self.opts.deref
+                {
+                    let mut p = a.path.clone();
+                    p.push(off);
+                    loaded = Some((r, Alias { path: p, bias: 0 }));
                 }
             }
+        }
         // 2. Control leaving the function.
         let direct_target = || {
             self.db

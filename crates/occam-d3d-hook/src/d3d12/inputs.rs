@@ -63,19 +63,26 @@ pub unsafe fn compute(
     }
     out
 }
-pub unsafe fn texture_copy(p: *const D3D12_TEXTURE_COPY_LOCATION) -> Input<D3D12_TEXTURE_COPY_LOCATION> {
+pub unsafe fn texture_copy(
+    p: *const D3D12_TEXTURE_COPY_LOCATION,
+) -> Input<D3D12_TEXTURE_COPY_LOCATION> {
     let mut out = unsafe { copy(p, 1) };
     for v in &mut out.values {
         unsafe { field(&mut v.pResource) };
     }
     out
 }
-pub unsafe fn barriers(p: *const D3D12_RESOURCE_BARRIER, count: u32) -> Input<D3D12_RESOURCE_BARRIER> {
+pub unsafe fn barriers(
+    p: *const D3D12_RESOURCE_BARRIER,
+    count: u32,
+) -> Input<D3D12_RESOURCE_BARRIER> {
     let mut out = unsafe { copy(p, count as usize) };
     for v in &mut out.values {
         unsafe {
             match v.Type {
-                D3D12_RESOURCE_BARRIER_TYPE_TRANSITION => field(&mut (*v.Anonymous.Transition).pResource),
+                D3D12_RESOURCE_BARRIER_TYPE_TRANSITION => {
+                    field(&mut (*v.Anonymous.Transition).pResource)
+                }
                 D3D12_RESOURCE_BARRIER_TYPE_ALIASING => {
                     field(&mut (*v.Anonymous.Aliasing).pResourceBefore);
                     field(&mut (*v.Anonymous.Aliasing).pResourceAfter);
@@ -138,7 +145,8 @@ pub(super) fn payload(t: D3D12_PIPELINE_STATE_SUBOBJECT_TYPE) -> Option<(usize, 
         | D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_MS => ty!(D3D12_SHADER_BYTECODE),
         D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_STREAM_OUTPUT => ty!(D3D12_STREAM_OUTPUT_DESC),
         D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_BLEND => ty!(D3D12_BLEND_DESC),
-        D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK | D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_NODE_MASK => {
+        D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK
+        | D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_NODE_MASK => {
             ty!(u32)
         }
         D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER => ty!(D3D12_RASTERIZER_DESC),
@@ -148,8 +156,12 @@ pub(super) fn payload(t: D3D12_PIPELINE_STATE_SUBOBJECT_TYPE) -> Option<(usize, 
         D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL1 => ty!(D3D12_DEPTH_STENCIL_DESC1),
         D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL2 => ty!(D3D12_DEPTH_STENCIL_DESC2),
         D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_INPUT_LAYOUT => ty!(D3D12_INPUT_LAYOUT_DESC),
-        D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_IB_STRIP_CUT_VALUE => ty!(D3D12_INDEX_BUFFER_STRIP_CUT_VALUE),
-        D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PRIMITIVE_TOPOLOGY => ty!(D3D12_PRIMITIVE_TOPOLOGY_TYPE),
+        D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_IB_STRIP_CUT_VALUE => {
+            ty!(D3D12_INDEX_BUFFER_STRIP_CUT_VALUE)
+        }
+        D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PRIMITIVE_TOPOLOGY => {
+            ty!(D3D12_PRIMITIVE_TOPOLOGY_TYPE)
+        }
         D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS => ty!(D3D12_RT_FORMAT_ARRAY),
         D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL_FORMAT => {
             ty!(windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT)
@@ -181,11 +193,20 @@ pub unsafe fn stream(p: *const D3D12_PIPELINE_STATE_STREAM_DESC) -> Stream {
         words.resize(d.SizeInBytes.div_ceil(size_of::<usize>()), 0);
         let bytes = words.as_mut_ptr().cast::<u8>();
         unsafe {
-            core::ptr::copy_nonoverlapping(d.pPipelineStateSubobjectStream.cast::<u8>(), bytes, d.SizeInBytes)
+            core::ptr::copy_nonoverlapping(
+                d.pPipelineStateSubobjectStream.cast::<u8>(),
+                bytes,
+                d.SizeInBytes,
+            )
         };
         let mut at = 0;
         while at + size_of::<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE>() <= d.SizeInBytes {
-            let t = unsafe { bytes.add(at).cast::<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE>().read() };
+            let t = unsafe {
+                bytes
+                    .add(at)
+                    .cast::<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE>()
+                    .read()
+            };
             let Some((size, alignment)) = payload(t) else {
                 break;
             };
@@ -200,7 +221,10 @@ pub unsafe fn stream(p: *const D3D12_PIPELINE_STATE_STREAM_DESC) -> Stream {
         }
         d.pPipelineStateSubobjectStream = bytes.cast();
     }
-    Stream { desc, _words: words }
+    Stream {
+        desc,
+        _words: words,
+    }
 }
 
 // Subobjects point into these boxes while the vectors can still grow.
@@ -252,7 +276,9 @@ pub unsafe fn state_object(p: *const D3D12_STATE_OBJECT_DESC) -> StateObject {
                 }
                 D3D12_STATE_SUBOBJECT_TYPE_SUBOBJECT_TO_EXPORTS_ASSOCIATION => {
                     let mut a = Box::new(unsafe {
-                        sub.pDesc.cast::<D3D12_SUBOBJECT_TO_EXPORTS_ASSOCIATION>().read()
+                        sub.pDesc
+                            .cast::<D3D12_SUBOBJECT_TO_EXPORTS_ASSOCIATION>()
+                            .read()
                     });
                     let offset = (a.pSubobjectToAssociate as usize).wrapping_sub(original as usize);
                     if offset.is_multiple_of(size_of::<D3D12_STATE_SUBOBJECT>())

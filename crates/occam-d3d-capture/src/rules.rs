@@ -266,7 +266,9 @@ pub type ResolveDraw<'a> = &'a dyn Fn(i64) -> Result<i64, String>;
 
 /// Default draw resolver when no capture is attached (rejects `draw <N>`).
 pub fn no_draws(draw: i64) -> Result<i64, String> {
-    Err(format!("draw {draw} requires a capture to resolve to an event"))
+    Err(format!(
+        "draw {draw} requires a capture to resolve to an event"
+    ))
 }
 
 /// The text read as the hash, in hex: for the game, where a rule can name a shader made after it is read.
@@ -285,7 +287,8 @@ fn condition(word: &str, resolve: Resolve) -> Result<(usize, u128), String> {
 
 fn value_bits(word: &str) -> Result<u32, String> {
     if let Some(hex) = word.strip_prefix("0x") {
-        return u32::from_str_radix(hex, 16).map_err(|_| format!("{word:?} is not 0x and hex digits"));
+        return u32::from_str_radix(hex, 16)
+            .map_err(|_| format!("{word:?} is not 0x and hex digits"));
     }
     word.parse::<f32>()
         .map(f32::to_bits)
@@ -365,13 +368,18 @@ fn parse_timing<'a>(
         None => Ok(Timing::Before(None)),
         Some("at" | "before") => {
             words.next();
-            Ok(Timing::Before(Some(parse_event_or_draw(words, resolve_draw)?)))
+            Ok(Timing::Before(Some(parse_event_or_draw(
+                words,
+                resolve_draw,
+            )?)))
         }
         Some("after") => {
             words.next();
             Ok(Timing::After(parse_event_or_draw(words, resolve_draw)?))
         }
-        Some(other) => Err(format!("expected before|after|at <event|draw N>, got {other:?}")),
+        Some(other) => Err(format!(
+            "expected before|after|at <event|draw N>, got {other:?}"
+        )),
     }
 }
 
@@ -415,7 +423,8 @@ fn parse_seed_target(word: Option<&str>) -> Result<(i64, Option<u32>, Option<See
 pub fn parse_state(word: Option<&str>) -> Result<i32, String> {
     let w = word.ok_or("expected a D3D12 resource state")?;
     if let Some(hex) = w.strip_prefix("0x").or_else(|| w.strip_prefix("0X")) {
-        return i32::from_str_radix(hex, 16).map_err(|_| format!("{w:?} is not a valid resource state"));
+        return i32::from_str_radix(hex, 16)
+            .map_err(|_| format!("{w:?} is not a valid resource state"));
     }
     if let Ok(n) = w.parse::<i32>() {
         return Ok(n);
@@ -640,7 +649,9 @@ pub fn parse_with(
             (0, Action::SkipClear { resource, event })
         }
         "skip-event" => {
-            let span = words.next().ok_or("skip-event needs <seq> or <start>..<end>")?;
+            let span = words
+                .next()
+                .ok_or("skip-event needs <seq> or <start>..<end>")?;
             let (start, end) = if let Some((a, b)) = span.split_once("..") {
                 let s = parse_event(Some(a))?;
                 let e = parse_event(Some(b))?;
@@ -662,7 +673,13 @@ pub fn parse_with(
                 .filter(|&n| n >= 0)
                 .ok_or_else(|| format!("{w:?} is not a draw number"))?;
             let seq = resolve_draw(n)?;
-            (0, Action::SkipEvent { start: seq, end: seq })
+            (
+                0,
+                Action::SkipEvent {
+                    start: seq,
+                    end: seq,
+                },
+            )
         }
         "clear-color" => {
             let resource = parse_id(words.next(), "resource id")?;
@@ -684,7 +701,9 @@ pub fn parse_with(
         "clear-depth" => {
             let resource = parse_id(words.next(), "resource id")?;
             let w = words.next().ok_or("clear-depth needs D [S]")?;
-            let depth: f32 = w.parse().map_err(|_| format!("{w:?} is not a depth float"))?;
+            let depth: f32 = w
+                .parse()
+                .map_err(|_| format!("{w:?} is not a depth float"))?;
             let stencil = match words.peek().copied() {
                 None | Some("at" | "before" | "after") => None,
                 Some(sw) => {
@@ -721,7 +740,9 @@ pub fn parse_with(
                 }
             }
             if count == 0 {
-                return Err("clear-bits needs 1 to 4 raw 32-bit values (0xXXXXXXXX or float)".into());
+                return Err(
+                    "clear-bits needs 1 to 4 raw 32-bit values (0xXXXXXXXX or float)".into(),
+                );
             }
             let when = parse_timing(&mut words, resolve_draw)?;
             (
@@ -1061,7 +1082,9 @@ impl Rule {
             Action::CopyBuffer { dst, src, .. }
             | Action::CopyResource { dst, src, .. }
             | Action::AliasTiles { dst, src, .. } => vec![*dst, *src],
-            Action::Seed { resource, source, .. } => match source {
+            Action::Seed {
+                resource, source, ..
+            } => match source {
                 SeedSource::Resource(src) => vec![*resource, *src],
                 SeedSource::File(_) => vec![*resource],
             },
@@ -1083,7 +1106,9 @@ impl Rule {
 /// HLSL (shader model 5) for a pixel shader writing `colour` to all eight targets.
 pub fn solid_source(colour: &[f32; 4]) -> String {
     let [r, g, b, a] = colour;
-    let targets: String = (0..8).map(|i| format!("float4 c{i} : SV_Target{i}; ")).collect();
+    let targets: String = (0..8)
+        .map(|i| format!("float4 c{i} : SV_Target{i}; "))
+        .collect();
     let fill: String = (0..8).map(|i| format!("o.c{i} = k; ")).collect();
     format!(
         "struct O {{ {targets}}}; O main() {{ float4 k = float4({r:?}, {g:?}, {b:?}, {a:?}); O o; {fill}return o; }}"

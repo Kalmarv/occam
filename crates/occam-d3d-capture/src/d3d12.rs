@@ -18,7 +18,10 @@ pub mod tables;
 pub use bindings::{FLAGS, reproject};
 
 /// Makes `d12_draw_descriptors` and writes `rows` into it: a capture's, or `upgrade`'s for a capture from before it.
-pub fn write_draw_descriptors(tx: &Transaction<'_>, rows: &[db::DrawDescriptor]) -> rusqlite::Result<()> {
+pub fn write_draw_descriptors(
+    tx: &Transaction<'_>,
+    rows: &[db::DrawDescriptor],
+) -> rusqlite::Result<()> {
     tx.execute_batch(
         "CREATE TABLE d12_draw_descriptors(draw INTEGER NOT NULL,stage TEXT NOT NULL,kind TEXT NOT NULL,
          slot INTEGER NOT NULL,space INTEGER NOT NULL,parameter INTEGER NOT NULL,heap INTEGER,heap_slot INTEGER,
@@ -225,7 +228,11 @@ pub fn instance_pointers(build: &Value) -> u64 {
 
 /// The GPU addresses an array of instance pointers holds (`bytes`, as copied).
 pub fn pointers(bytes: &[u8]) -> impl Iterator<Item = u64> + '_ {
-    bytes.as_chunks::<8>().0.iter().map(|p| u64::from_le_bytes(*p))
+    bytes
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|p| u64::from_le_bytes(*p))
 }
 
 /// An ExecuteIndirect event whose argument records were copied, a DispatchRays whose shader tables were, or a
@@ -280,7 +287,9 @@ impl Recording {
     }
 
     pub fn checkpoint(&mut self, checkpoint: Checkpoint) {
-        Arc::make_mut(&mut self.current).checkpoints.push(checkpoint);
+        Arc::make_mut(&mut self.current)
+            .checkpoints
+            .push(checkpoint);
     }
 
     pub fn output(&mut self, output: Output) {
@@ -292,13 +301,18 @@ impl Recording {
     }
 
     pub fn range_snapshot(&mut self, snapshot: ListRangeSnapshot) {
-        Arc::make_mut(&mut self.current).range_snapshots.push(snapshot);
+        Arc::make_mut(&mut self.current)
+            .range_snapshots
+            .push(snapshot);
     }
 
     /// A copy of occam's read buffer `resource` by implicit promotion (see [`Promoted`]).
     pub fn promote(&mut self, resource: u64) {
         let promoted = &mut Arc::make_mut(&mut self.current).promoted;
-        if !promoted.iter().any(|p| p.resource == resource && !p.settled) {
+        if !promoted
+            .iter()
+            .any(|p| p.resource == resource && !p.settled)
+        {
             promoted.push(Promoted {
                 resource,
                 settled: false,
@@ -638,7 +652,10 @@ pub fn named_by_tables<'d>(
             };
             let count = objects[&heap]["count"].as_u64().unwrap_or(0) as u32;
             for (start, end, kind) in tables::ranges(ranges, base, count) {
-                for d in descriptors.range((heap, start)..(heap, end)).map(|(_, d)| d) {
+                for d in descriptors
+                    .range((heap, start)..(heap, end))
+                    .map(|(_, d)| d)
+                {
                     if d.kind != kind {
                         continue;
                     }
@@ -933,7 +950,9 @@ impl Prepared {
                     }
                     // An upload buffer's contents are its copy at the frame's first submission; only the GPU writes a
                     // readback buffer (as `contents` says).
-                    Some(d) if matches!(d["heap_properties"]["type"].as_u64(), Some(2 | 3)) => continue,
+                    Some(d) if matches!(d["heap_properties"]["type"].as_u64(), Some(2 | 3)) => {
+                        continue;
+                    }
                     Some(d) if d["dimension"] != 1 => {
                         "an argument record's address names it, but it is not a buffer"
                     }
@@ -960,7 +979,10 @@ impl Prepared {
                 "the frame writes it again later"
             } else if all.iter().any(|w| queues.get(w) != queue.as_ref()) {
                 "the frame also writes it on another queue"
-            } else if descriptions.get(&resource).is_none_or(|d| d["dimension"] != 1) {
+            } else if descriptions
+                .get(&resource)
+                .is_none_or(|d| d["dimension"] != 1)
+            {
                 "it is not a buffer occam knows"
             } else if let (Some(queue), Some(&submission)) = (queue, submissions.get(&event)) {
                 planned.insert(resource, (AfterFrame::Output(event), submission, queue));
@@ -1017,7 +1039,12 @@ impl Prepared {
     }
     /// Upload copies a submission made, read back after the frame (in one batch or several).
     pub fn add_uploads(&mut self, submission: u64, uploads: Vec<(u64, Value)>) {
-        if let Some(s) = self.frame.submissions.iter_mut().find(|s| s.id == submission) {
+        if let Some(s) = self
+            .frame
+            .submissions
+            .iter_mut()
+            .find(|s| s.id == submission)
+        {
             s.uploads.extend(uploads);
         }
     }
@@ -1153,7 +1180,8 @@ impl Prepared {
             if binding.kind != "cb" || binding.content.is_some() {
                 continue;
             }
-            let (Some(resource), Some(event)) = (binding.resource, draw_events.get(&binding.draw)) else {
+            let (Some(resource), Some(event)) = (binding.resource, draw_events.get(&binding.draw))
+            else {
                 continue;
             };
             let offset = binding.offset.unwrap_or(0);
@@ -1196,8 +1224,9 @@ impl Prepared {
             {
                 resource.content = Some(key.into());
                 resource.content_source = Some("upload-at-first-submission");
-                resource.content_note =
-                    Some("upload bytes as the GPU reached the frame's first captured submission".into());
+                resource.content_note = Some(
+                    "upload bytes as the GPU reached the frame's first captured submission".into(),
+                );
             } else if let Some(first) = self.first_use.get(&resource.id) {
                 match &first.content {
                     Ok((key, subs)) if self.named.contents.contains(&resource.id) => {
@@ -1285,7 +1314,10 @@ impl Prepared {
             }
         }
         for (res_id, sub_id, key) in synthesized_first_use {
-            let need_insert = self.first_use.get(&res_id).is_none_or(|f| f.content.is_err());
+            let need_insert = self
+                .first_use
+                .get(&res_id)
+                .is_none_or(|f| f.content.is_err());
             if need_insert {
                 self.first_use.insert(
                     res_id,
@@ -1365,17 +1397,22 @@ impl Prepared {
         let mut unrecorded = BTreeMap::<String, u64>::new();
         // What draws, dispatches and clears wrote through views the list bound, copied right after each; then what
         // ExecuteIndirects wrote through root UAVs their records set, copied after the frame.
-        let copies =
-            self.projection
-                .outputs
-                .iter()
-                .map(|&(id, event, resource, sub, range)| {
-                    let content = self.checkpoints.get(&id).cloned();
-                    (event, resource, sub, range, content)
-                })
-                .chain(self.named.outputs.iter().map(|(&(event, resource), content)| {
-                    (event, resource, None, None, Some(content.clone()))
-                }));
+        let copies = self
+            .projection
+            .outputs
+            .iter()
+            .map(|&(id, event, resource, sub, range)| {
+                let content = self.checkpoints.get(&id).cloned();
+                (event, resource, sub, range, content)
+            })
+            .chain(
+                self.named
+                    .outputs
+                    .iter()
+                    .map(|(&(event, resource), content)| {
+                        (event, resource, None, None, Some(content.clone()))
+                    }),
+            );
         for (event, resource, sub, range, content) in copies {
             match content {
                 Some(Ok(key)) => capture.results.push(db::Output {
@@ -1426,7 +1463,9 @@ impl Prepared {
         for (why, count) in unbuilt {
             capture.gap(
                 "d3d12-acceleration-structures",
-                format!("a structure the frame began with, in a buffer it uses, is built empty: {why}"),
+                format!(
+                    "a structure the frame began with, in a buffer it uses, is built empty: {why}"
+                ),
                 count,
             );
         }
@@ -1501,7 +1540,14 @@ impl Composer<'_> {
     }
 
     /// `resource`'s bytes `[offset, offset + len)` just before `event`, or why they are not known.
-    fn at(&self, resource: u64, offset: u64, len: u64, event: u64, depth: u32) -> Result<Vec<u8>, String> {
+    fn at(
+        &self,
+        resource: u64,
+        offset: u64,
+        len: u64,
+        event: u64,
+        depth: u32,
+    ) -> Result<Vec<u8>, String> {
         if depth > Self::DEPTH {
             return Err(format!("copied through more than {} buffers", Self::DEPTH));
         }
@@ -1545,7 +1591,8 @@ impl Composer<'_> {
                     ));
                 }
             };
-            let (Some(to), Some(from), Some(from_offset), Some(n)) = (to, from, from_offset, n) else {
+            let (Some(to), Some(from), Some(from_offset), Some(n)) = (to, from, from_offset, n)
+            else {
                 return Err(format!(
                     "a {} into it whose arguments occam cannot read",
                     write.call
@@ -1578,7 +1625,9 @@ impl Composer<'_> {
 /// Whether a root signature lets its programs index the CBV, SRV and UAV heap directly
 /// (`D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED`, which `ResourceDescriptorHeap` needs).
 fn directly_indexed(root: &Value) -> bool {
-    root["decoded"]["flags"].as_u64().is_some_and(|f| f & 0x400 != 0)
+    root["decoded"]["flags"]
+        .as_u64()
+        .is_some_and(|f| f & 0x400 != 0)
 }
 
 fn indirect(signature: Option<&Value>) -> &'static str {
@@ -1614,7 +1663,11 @@ fn synthesize_range_blob(
     snaps: &[&RangeSnapshot],
     blobs: &crate::blobs::Blobs,
 ) -> Option<(String, u64, usize, u64)> {
-    let start_snaps: Vec<&RangeSnapshot> = snaps.iter().copied().filter(|s| s.phase == "start").collect();
+    let start_snaps: Vec<&RangeSnapshot> = snaps
+        .iter()
+        .copied()
+        .filter(|s| s.phase == "start")
+        .collect();
     let chosen: &[&RangeSnapshot] = if !start_snaps.is_empty() {
         &start_snaps
     } else {
@@ -1777,8 +1830,10 @@ impl Pipeline {
                     return;
                 }
                 self.descriptor_heaps = a[0].clone();
-                self.graphics_args.retain(|_, v| v["kind"] != "DescriptorTable");
-                self.compute_args.retain(|_, v| v["kind"] != "DescriptorTable");
+                self.graphics_args
+                    .retain(|_, v| v["kind"] != "DescriptorTable");
+                self.compute_args
+                    .retain(|_, v| v["kind"] != "DescriptorTable");
             }
             call => {
                 let (args, kind) = if let Some(k) = call.strip_prefix("SetGraphicsRoot") {
@@ -1809,7 +1864,8 @@ impl Pipeline {
                         return;
                     }
                     words.resize(words.len().max(offset as usize + values.len()), Value::Null);
-                    words[offset as usize..offset as usize + values.len()].clone_from_slice(&values);
+                    words[offset as usize..offset as usize + values.len()]
+                        .clone_from_slice(&values);
                 } else {
                     args.insert(index, serde_json::json!({"kind":kind,"value":a[1]}));
                 }
@@ -2257,7 +2313,10 @@ impl Projection {
             next_execution: 1,
             executions: Vec::new(),
             locations: Vec::new(),
-            objects: objects.iter().map(|o| (o.id, o.description.clone())).collect(),
+            objects: objects
+                .iter()
+                .map(|o| (o.id, o.description.clone()))
+                .collect(),
             draw_states: Vec::new(),
             descriptors: BTreeMap::new(),
             executed: std::collections::HashSet::new(),
@@ -2313,7 +2372,13 @@ impl Projection {
 
     /// The argument records a list copied, each on the event of its ExecuteIndirect (`seqs`, the events of the list's
     /// commands). Every execution of a generation copies them again: read after the frame, they hold its last.
-    fn arguments(&mut self, list: &List, seqs: &[u64], state_objects: &[u64], submission: &Submission) {
+    fn arguments(
+        &mut self,
+        list: &List,
+        seqs: &[u64],
+        state_objects: &[u64],
+        submission: &Submission,
+    ) {
         for a in &list.arguments {
             match (&a.gap, seqs.get(a.command)) {
                 (None, Some(&event)) => self.indirect.push(Indirect {
@@ -2337,12 +2402,15 @@ impl Projection {
         let uncopied = list.commands.iter().enumerate().filter(|(index, c)| {
             !list.arguments.iter().any(|a| a.command == *index)
                 && (c.call == "DispatchRays"
-                    || c.call == "BuildRaytracingAccelerationStructure" && instance_pointers(&c.args[0]) > 0
+                    || c.call == "BuildRaytracingAccelerationStructure"
+                        && instance_pointers(&c.args[0]) > 0
                     || c.call == "ExecuteIndirect"
                         && self
                             .objects
                             .get(&c.args[0].as_u64().unwrap_or(0))
-                            .is_none_or(|s| indirect::layout(s).map_or(true, |l| !l.addresses.is_empty())))
+                            .is_none_or(|s| {
+                                indirect::layout(s).map_or(true, |l| !l.addresses.is_empty())
+                            }))
         });
         let uncopied = uncopied.count() as u64;
         if uncopied > 0 {
@@ -2371,7 +2439,9 @@ impl Projection {
                 )
             };
             match (why, seqs.get(o.command)) {
-                (None, Some(&event)) => self.outputs.push((o.id, event, o.resource, o.sub, o.range)),
+                (None, Some(&event)) => {
+                    self.outputs.push((o.id, event, o.resource, o.sub, o.range))
+                }
                 (Some(why), _) => *self.unrecorded.entry(why).or_default() += 1,
                 (None, None) => {
                     *self
@@ -2467,7 +2537,10 @@ impl Projection {
             buffers_at,
         };
         named_by_tables(read, rays.state_object, tables, bytes, || {
-            self.descriptors.iter().map(|(&slot, d)| (slot, d)).collect()
+            self.descriptors
+                .iter()
+                .map(|(&slot, d)| (slot, d))
+                .collect()
         })
     }
 
@@ -2599,7 +2672,9 @@ impl Projection {
                 "DrawInstanced" | "DrawIndexedInstanced" | "DispatchMesh" => "draw",
                 // Ray and graph dispatches bind through the compute root signature, as a dispatch does.
                 "Dispatch" | "DispatchRays" | "DispatchGraph" => "dispatch",
-                "ExecuteIndirect" => indirect(self.objects.get(&command.args[0].as_u64().unwrap_or(0))),
+                "ExecuteIndirect" => {
+                    indirect(self.objects.get(&command.args[0].as_u64().unwrap_or(0)))
+                }
                 "CopyBufferRegion"
                 | "CopyTextureRegion"
                 | "CopyResource"
@@ -2713,7 +2788,8 @@ impl Projection {
                                         if let Some(d) = self.descriptors.get(&(heap, slot))
                                             && d.resource != 0
                                         {
-                                            let access = if d.kind == "uav" { "write" } else { "read" };
+                                            let access =
+                                                if d.kind == "uav" { "write" } else { "read" };
                                             if seen_usage.insert((heap, slot, access)) {
                                                 self.bindless_usage.push(BindlessUsage {
                                                     draw: n,
@@ -2756,9 +2832,11 @@ impl Projection {
                                             .or_else(|| range["count"].as_u64())
                                             .unwrap_or(1)
                                             as u32;
-                                        let capped = if count == u32::MAX { 1 } else { count.min(256) };
+                                        let capped =
+                                            if count == u32::MAX { 1 } else { count.min(256) };
                                         for k in 0..capped {
-                                            slots_to_check.push(base_slot.saturating_add(start + k));
+                                            slots_to_check
+                                                .push(base_slot.saturating_add(start + k));
                                         }
                                         running = start.saturating_add(capped);
                                     }
@@ -2862,7 +2940,8 @@ impl Projection {
             event.reads.dedup();
             event.writes.sort_unstable();
             event.writes.dedup();
-            self.locations.push((seq, execution, index, submission.queue));
+            self.locations
+                .push((seq, execution, index, submission.queue));
             if let Some(diagnostic) = &command.diagnostic {
                 capture.gap(
                     "d3d12-command",
@@ -2917,7 +2996,8 @@ fn extent(d: &Value) -> (u32, u32) {
 /// RAYTRACING_ACCELERATION_STRUCTURE, or with the flag of that name. It stays so for its life, and no copy may read
 /// or write it: its contents are the builds into it.
 pub fn acceleration_structures(d: &Value) -> bool {
-    d["initial_state"].as_i64() == Some(0x40_0000) || d["flags"].as_i64().is_some_and(|f| f & 0x100 != 0)
+    d["initial_state"].as_i64() == Some(0x40_0000)
+        || d["flags"].as_i64().is_some_and(|f| f & 0x100 != 0)
 }
 
 /// A resource's subresources in the canonical layout (see [`crate::layout`]), from its description. D3D12's planar
@@ -2930,9 +3010,22 @@ pub fn layout(d: &Value) -> Option<Vec<crate::layout::Sub>> {
     }
     let (depth, array) = extent(d);
     if n("sample_count") > 1 {
-        return crate::layout::multisampled(n("format"), n("width"), n("height"), array, n("sample_count"));
+        return crate::layout::multisampled(
+            n("format"),
+            n("width"),
+            n("height"),
+            array,
+            n("sample_count"),
+        );
     }
-    crate::layout::texture(n("format"), n("width"), n("height"), depth, n("mips"), array)
+    crate::layout::texture(
+        n("format"),
+        n("width"),
+        n("height"),
+        depth,
+        n("mips"),
+        array,
+    )
 }
 
 /// The resources a command reads and writes by itself, apart from the views and buffers a draw or dispatch binds
@@ -2940,7 +3033,12 @@ pub fn layout(d: &Value) -> Option<Vec<crate::layout::Sub>> {
 fn accesses(command: &Command, r: &mut Vec<u64>, w: &mut Vec<u64>) {
     let a = &command.args;
     // A resource id, or an address resolved to one.
-    let at = |v: &Value| v["resource"].as_u64().or_else(|| v.as_u64()).filter(|r| *r != 0);
+    let at = |v: &Value| {
+        v["resource"]
+            .as_u64()
+            .or_else(|| v.as_u64())
+            .filter(|r| *r != 0)
+    };
     let view = |v: &Value| v["definition"]["resource"].as_u64().filter(|r| *r != 0);
     match command.call {
         "CopyBufferRegion" => {
@@ -3253,7 +3351,10 @@ pub fn parse_annotations_jsonl(text: &str) -> Vec<Annotation> {
 
 /// Appends bindless usage rows into `d12_bindless_usage` of an existing capture database (creating the table if
 /// absent). Uses `INSERT OR REPLACE` so re-running a runtime GPU trace updates any prior heuristic rows.
-pub fn append_bindless_usage(db_path: &std::path::Path, rows: &[BindlessUsage]) -> rusqlite::Result<()> {
+pub fn append_bindless_usage(
+    db_path: &std::path::Path,
+    rows: &[BindlessUsage],
+) -> rusqlite::Result<()> {
     let mut conn = rusqlite::Connection::open(db_path)?;
     let tx = conn.transaction()?;
     tx.execute_batch(
@@ -3417,8 +3518,10 @@ mod tests {
         prepared.write(&tx).unwrap();
         assert_eq!(
             tx.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
-                .get::<_, i64>(0))
-                .unwrap(),
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
             0
         );
         assert_eq!(
@@ -3427,12 +3530,14 @@ mod tests {
             3
         );
         assert_eq!(
-            tx.query_row("SELECT count(*) FROM d12_executions", [], |r| r.get::<_, i64>(0))
+            tx.query_row("SELECT count(*) FROM d12_executions", [], |r| r
+                .get::<_, i64>(0))
                 .unwrap(),
             5
         );
         assert_eq!(
-            tx.query_row("SELECT value_u64 FROM d12_sync", [], |r| r.get::<_, Vec<u8>>(0))
+            tx.query_row("SELECT value_u64 FROM d12_sync", [], |r| r
+                .get::<_, Vec<u8>>(0))
                 .unwrap(),
             u64::MAX.to_le_bytes()
         );
@@ -3549,14 +3654,28 @@ mod tests {
             Ok(prepared.frame.objects[1].description["decoded"].clone())
         };
         let buffers = |a: u64| if a == 0x9000 { vec![9] } else { Vec::new() };
-        let first = prepared.named_by_tables(&rays[0], &[table], &record, &declared, &mut decode, &buffers);
+        let first = prepared.named_by_tables(
+            &rays[0],
+            &[table],
+            &record,
+            &declared,
+            &mut decode,
+            &buffers,
+        );
         let names = |reads: Vec<u64>, writes: Vec<u64>| TableNames {
             reads,
             writes,
             unplaced: BTreeMap::new(),
         };
         assert_eq!(first, names(vec![9], vec![10, 12, 13]));
-        let second = prepared.named_by_tables(&rays[1], &[table], &record, &declared, &mut decode, &buffers);
+        let second = prepared.named_by_tables(
+            &rays[1],
+            &[table],
+            &record,
+            &declared,
+            &mut decode,
+            &buffers,
+        );
         assert_eq!(second, names(vec![9], vec![10, 11]));
         // An address in no buffer, and a handle in no heap, are counted.
         record[32..40].copy_from_slice(&0x7000u64.to_le_bytes());
@@ -3565,7 +3684,14 @@ mod tests {
             reads,
             writes,
             unplaced,
-        } = prepared.named_by_tables(&rays[0], &[table], &record, &declared, &mut decode, &buffers);
+        } = prepared.named_by_tables(
+            &rays[0],
+            &[table],
+            &record,
+            &declared,
+            &mut decode,
+            &buffers,
+        );
         assert!(reads.is_empty() && writes.is_empty());
         assert_eq!(
             unplaced.into_iter().collect::<Vec<_>>(),
@@ -3574,7 +3700,10 @@ mod tests {
                     "a descriptor table's handle is in no shader-visible heap".to_string(),
                     1
                 ),
-                ("a root descriptor's address is in no live buffer".to_string(), 1)
+                (
+                    "a root descriptor's address is in no live buffer".to_string(),
+                    1
+                )
             ]
         );
     }
@@ -3692,7 +3821,8 @@ mod tests {
             bundle,
             diagnostic: None,
         };
-        let execute = |signature: u64| command("ExecuteIndirect", json!([signature, 2, 8, 0, 0, 0]), None);
+        let execute =
+            |signature: u64| command("ExecuteIndirect", json!([signature, 2, 8, 0, 0, 0]), None);
         let buffer = |id| {
             object(
                 id,
@@ -3858,7 +3988,13 @@ mod tests {
         );
         for id in [10, 11] {
             assert_eq!(r(id).content, None);
-            assert!(r(id).content_note.as_ref().unwrap().contains("a UAV they name"));
+            assert!(
+                r(id)
+                    .content_note
+                    .as_ref()
+                    .unwrap()
+                    .contains("a UAV they name")
+            );
         }
         assert_eq!(r(12).content.as_deref(), Some("k12-before"));
         // A first use's note is the resource's.
@@ -3897,7 +4033,8 @@ mod tests {
 
     #[test]
     fn complete_pass_tables_round_trip() {
-        let dir = std::env::temp_dir().join(format!("occam-d12-tables-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("occam-d12-tables-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db_path = dir.join("capture.db");
@@ -3994,7 +4131,12 @@ mod tests {
             .unwrap();
         assert_eq!(
             fence,
-            ("arm".into(), 61887, 1709u64.to_le_bytes().to_vec(), Some(80))
+            (
+                "arm".into(),
+                61887,
+                1709u64.to_le_bytes().to_vec(),
+                Some(80)
+            )
         );
 
         let sync: (i64, i64, Vec<u8>, Option<i64>, i64) = conn
@@ -4013,14 +4155,18 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .unwrap();
-        assert_eq!(snap, (18, 5, Some("[[0,4,1,0]]".into()), Some("cafe01".into())));
+        assert_eq!(
+            snap,
+            (18, 5, Some("[[0,4,1,0]]".into()), Some("cafe01".into()))
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn bindless_usage_and_annotations_project_and_round_trip() {
-        let dir = std::env::temp_dir().join(format!("occam-d12-bindless-ann-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("occam-d12-bindless-ann-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db_path = dir.join("capture.db");
@@ -4151,7 +4297,8 @@ mod tests {
         drop(conn);
 
         // Offline append_annotations adds rows to existing DB cleanly.
-        let extra = parse_annotations_jsonl("{\"seq\":9,\"cat\":\"xcl.shader\",\"console_hash\":\"abc\"}");
+        let extra =
+            parse_annotations_jsonl("{\"seq\":9,\"cat\":\"xcl.shader\",\"console_hash\":\"abc\"}");
         append_annotations(&db_path, &extra).unwrap();
         let conn = rusqlite::Connection::open(&db_path).unwrap();
         let ann_count2: i64 = conn
@@ -4163,7 +4310,8 @@ mod tests {
 
     #[test]
     fn range_snapshots_synthesize_pieced_content_and_persist_draw_ranges() {
-        let dir = std::env::temp_dir().join(format!("occam_range_snap_test_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("occam_range_snap_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let blobs = crate::blobs::Blobs::new(dir.join("blobs"));
@@ -4299,7 +4447,10 @@ mod tests {
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].0, "start");
         assert_eq!(rows[1].0, "start");
-        assert_eq!(rows[2], ("draw".into(), Some(1), 0x1256_1000, 0x1000, Some(kd)));
+        assert_eq!(
+            rows[2],
+            ("draw".into(), Some(1), 0x1256_1000, 0x1000, Some(kd))
+        );
         drop(conn);
         let _ = std::fs::remove_dir_all(&dir);
     }

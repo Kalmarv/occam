@@ -1,4 +1,4 @@
-use ash::{vk, Entry};
+use ash::{Entry, vk};
 fn main() {
     unsafe {
         let entry = Entry::load().expect("Vulkan loader");
@@ -72,6 +72,8 @@ fn main() {
         device.destroy_command_pool(pool, None);
         device.destroy_device(None);
         instance.destroy_instance(None);
-        println!("PASS: explicit layer instance/device/queue2/command allocation/submit/wait/free/pool destroy");
+        println!(
+            "PASS: explicit layer instance/device/queue2/command allocation/submit/wait/free/pool destroy"
+        );
     }
 }

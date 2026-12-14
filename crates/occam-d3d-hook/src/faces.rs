@@ -242,14 +242,28 @@ unsafe extern "system" fn sentinel_query(
 }
 
 unsafe extern "system" fn sentinel_add_ref(this: *mut c_void) -> u32 {
-    unsafe { (*(this as *const Sentinel)).refs.fetch_add(1, Ordering::Relaxed) + 1 }
+    unsafe {
+        (*(this as *const Sentinel))
+            .refs
+            .fetch_add(1, Ordering::Relaxed)
+            + 1
+    }
 }
 
 unsafe extern "system" fn sentinel_release(this: *mut c_void) -> u32 {
-    let left = unsafe { (*(this as *const Sentinel)).refs.fetch_sub(1, Ordering::AcqRel) - 1 };
+    let left = unsafe {
+        (*(this as *const Sentinel))
+            .refs
+            .fetch_sub(1, Ordering::AcqRel)
+            - 1
+    };
     if left == 0 {
         let sentinel = unsafe { Box::from_raw(this as *mut Sentinel) };
-        let gone = sentinel.gone.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let gone = sentinel
+            .gone
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         drop(sentinel);
         if let Some(gone) = gone {
             gone();
@@ -287,7 +301,13 @@ pub unsafe fn watch(real: *mut c_void, gone: impl FnOnce() + Send + 'static) -> 
         crate::log::log!(
             "object {real:p} takes no private-data interface ({e}): occam cannot see it destroyed"
         );
-        unsafe { (*sentinel).gone.lock().unwrap_or_else(|e| e.into_inner()).take() };
+        unsafe {
+            (*sentinel)
+                .gone
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+        };
     }
     drop(unknown);
     set.is_ok()
@@ -299,7 +319,9 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
     use windows::Win32::Foundation::HMODULE;
-    use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL};
+    use windows::Win32::Graphics::Direct3D::{
+        D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL,
+    };
     use windows::Win32::Graphics::Direct3D11::*;
 
     /// A WARP device from the system's `D3D11CreateDevice` (the `windows` crate's import of it would clash with
@@ -317,9 +339,10 @@ mod tests {
             *mut D3D_FEATURE_LEVEL,
             *mut *mut c_void,
         ) -> HRESULT;
-        let create =
-            unsafe { crate::system::export::<Create>(crate::system::system().d3d11, c"D3D11CreateDevice") }
-                .unwrap();
+        let create = unsafe {
+            crate::system::export::<Create>(crate::system::system().d3d11, c"D3D11CreateDevice")
+        }
+        .unwrap();
         let mut device = core::ptr::null_mut();
         unsafe {
             create(

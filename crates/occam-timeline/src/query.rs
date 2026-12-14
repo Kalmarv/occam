@@ -125,7 +125,9 @@ pub fn open_readonly(path: &Path) -> Result<Connection> {
 /// Execute a read-only SQL query with bounded paging (`limit` + `offset`).
 /// Works with arbitrary read-only SQL (SELECT, WITH CTEs, PRAGMA, EXPLAIN) without rewriting the query.
 pub fn query_bounded(db: &Connection, sql: &str, limit: usize, offset: usize) -> Result<QueryPage> {
-    let mut stmt = db.prepare(sql).with_context(|| "failed to prepare SQL query")?;
+    let mut stmt = db
+        .prepare(sql)
+        .with_context(|| "failed to prepare SQL query")?;
     ensure!(
         stmt.readonly(),
         "occam sql only allows read-only statements (SELECT / WITH / PRAGMA / EXPLAIN)"
@@ -237,9 +239,8 @@ pub fn inspect_schema(db: &Connection, path: &Path) -> Result<SchemaSummary> {
 
     let mut view_names = Vec::new();
     {
-        let mut stmt = db.prepare(
-            "SELECT name FROM sqlite_master WHERE type='view' ORDER BY name",
-        )?;
+        let mut stmt =
+            db.prepare("SELECT name FROM sqlite_master WHERE type='view' ORDER BY name")?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
         for r in rows {
             view_names.push(r?);
@@ -273,7 +274,8 @@ pub fn inspect_schema(db: &Connection, path: &Path) -> Result<SchemaSummary> {
     let mut meta = BTreeMap::new();
     if table_names.iter().any(|t| t == "meta")
         && let Ok(mut stmt) = db.prepare("SELECT key, value FROM meta ORDER BY key")
-        && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        && let Ok(rows) =
+            stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
     {
         for r in rows.flatten() {
             meta.insert(r.0, r.1);
@@ -527,7 +529,11 @@ pub fn format_schema_text(schema: &SchemaSummary) -> String {
         let _ = writeln!(&mut out, "\nPRODUCERS:");
         for p in &schema.producers {
             if p.detail.is_empty() {
-                let _ = writeln!(&mut out, "  {:<14} {:<8} events={}", p.name, p.status, p.event_count);
+                let _ = writeln!(
+                    &mut out,
+                    "  {:<14} {:<8} events={}",
+                    p.name, p.status, p.event_count
+                );
             } else {
                 let _ = writeln!(
                     &mut out,
@@ -550,7 +556,11 @@ pub fn format_schema_text(schema: &SchemaSummary) -> String {
                 );
             }
             if cat.slices_more > 0 {
-                let _ = writeln!(&mut out, "    ... (+{} more distinct slice names)", cat.slices_more);
+                let _ = writeln!(
+                    &mut out,
+                    "    ... (+{} more distinct slice names)",
+                    cat.slices_more
+                );
             }
         }
         if !cat.instants.is_empty() {
@@ -563,7 +573,11 @@ pub fn format_schema_text(schema: &SchemaSummary) -> String {
                 );
             }
             if cat.instants_more > 0 {
-                let _ = writeln!(&mut out, "    ... (+{} more distinct instant names)", cat.instants_more);
+                let _ = writeln!(
+                    &mut out,
+                    "    ... (+{} more distinct instant names)",
+                    cat.instants_more
+                );
             }
         }
         if !cat.counters.is_empty() {
@@ -577,7 +591,11 @@ pub fn format_schema_text(schema: &SchemaSummary) -> String {
                 );
             }
             if cat.counters_more > 0 {
-                let _ = writeln!(&mut out, "    ... (+{} more distinct counters)", cat.counters_more);
+                let _ = writeln!(
+                    &mut out,
+                    "    ... (+{} more distinct counters)",
+                    cat.counters_more
+                );
             }
         }
         if !cat.flows.is_empty() {
@@ -590,7 +608,11 @@ pub fn format_schema_text(schema: &SchemaSummary) -> String {
                 );
             }
             if cat.flows_more > 0 {
-                let _ = writeln!(&mut out, "    ... (+{} more distinct flow kinds)", cat.flows_more);
+                let _ = writeln!(
+                    &mut out,
+                    "    ... (+{} more distinct flow kinds)",
+                    cat.flows_more
+                );
             }
         }
     }
@@ -601,7 +623,11 @@ pub fn format_schema_text(schema: &SchemaSummary) -> String {
             .columns
             .iter()
             .map(|c| {
-                let ty = if c.col_type.is_empty() { "ANY" } else { &c.col_type };
+                let ty = if c.col_type.is_empty() {
+                    "ANY"
+                } else {
+                    &c.col_type
+                };
                 if c.pk {
                     format!("{}:{ty}*", c.name)
                 } else {

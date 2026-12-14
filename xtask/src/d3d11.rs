@@ -3,29 +3,34 @@ use super::{Entry, Vtbl, chain};
 use std::{collections::HashMap, fmt::Write};
 
 pub fn recorded(name: &str) -> bool {
-    !matches!(name, "UpdateSubresource" | "UpdateSubresource1" | "UpdateTiles")
-        && ([
-            "Draw",
-            "Dispatch",
-            "Copy",
-            "Clear",
-            "Discard",
-            "Resolve",
-            "GenerateMips",
-            "UpdateTileMappings",
-            "ResizeTilePool",
-            "TiledResourceBarrier",
-            "IASet",
-            "OMSet",
-            "RSSet",
-            "SOSet",
-        ]
-        .iter()
-        .any(|p| name.starts_with(p))
-            || ["VS", "HS", "DS", "GS", "PS", "CS"]
-                .iter()
-                .any(|s| name.starts_with(&format!("{s}Set")))
-            || matches!(name, "Begin" | "End" | "SetPredication" | "SetResourceMinLOD"))
+    !matches!(
+        name,
+        "UpdateSubresource" | "UpdateSubresource1" | "UpdateTiles"
+    ) && ([
+        "Draw",
+        "Dispatch",
+        "Copy",
+        "Clear",
+        "Discard",
+        "Resolve",
+        "GenerateMips",
+        "UpdateTileMappings",
+        "ResizeTilePool",
+        "TiledResourceBarrier",
+        "IASet",
+        "OMSet",
+        "RSSet",
+        "SOSet",
+    ]
+    .iter()
+    .any(|p| name.starts_with(p))
+        || ["VS", "HS", "DS", "GS", "PS", "CS"]
+            .iter()
+            .any(|s| name.starts_with(&format!("{s}Set")))
+        || matches!(
+            name,
+            "Begin" | "End" | "SetPredication" | "SetResourceMinLOD"
+        ))
 }
 fn count(name: &str, i: usize) -> String {
     if name.ends_with("SetShader") {
@@ -90,7 +95,10 @@ fn fields(e: &Entry) -> Vec<(String, String)> {
             let a = format!("a{i}");
             let count = count(&e.name, i);
             match arg(t) {
-                Arg::Scalar => (format!("self.put({a});"), format!("let {a}: {t} = r.get();")),
+                Arg::Scalar => (
+                    format!("self.put({a});"),
+                    format!("let {a}: {t} = r.get();"),
+                ),
                 Arg::Object => (
                     format!("unsafe {{ self.object({a}) }};"),
                     format!("let {a} = r.object();"),

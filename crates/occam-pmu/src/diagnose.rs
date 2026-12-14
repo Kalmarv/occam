@@ -206,9 +206,7 @@ pub fn classify_bottleneck_with_context(
 
     let pcie_rx_gb_s = pmu_derived
         .and_then(|d| pick_metric(d, &["pcie_rx_gb_s"]))
-        .or_else(|| {
-            pick_metric(pmu_metrics, &["pcie__read_bytes.sum.per_second"]).map(|b| b / 1e9)
-        })
+        .or_else(|| pick_metric(pmu_metrics, &["pcie__read_bytes.sum.per_second"]).map(|b| b / 1e9))
         .or_else(|| nvml.map(|n| n.summary.pcie_rx_gb_s.representative()));
     let pcie_tx_gb_s = pmu_derived
         .and_then(|d| pick_metric(d, &["pcie_tx_gb_s"]))
@@ -407,8 +405,11 @@ pub fn classify_bottleneck_with_context(
         ],
     )
     .or_else(|| {
-        pick_metric(pmu_metrics, &["lts__average_t_sector_hit_rate_realtime.ratio"])
-            .map(|r| if r <= 1.0 { r * 100.0 } else { r })
+        pick_metric(
+            pmu_metrics,
+            &["lts__average_t_sector_hit_rate_realtime.ratio"],
+        )
+        .map(|r| if r <= 1.0 { r * 100.0 } else { r })
     });
 
     let idle_gaps = pmu_idle_gaps.or_else(|| nvml.and_then(|n| n.summary.idle_gaps.as_ref()));
@@ -819,7 +820,12 @@ pub fn classify_bottleneck_with_context(
         let rx_p50 = n.summary.pcie_rx_gb_s.p50;
         let sm_p50 = n.summary.sm_util_pct.p50;
         let mem_p50 = n.summary.mem_util_pct.p50;
-        if rx_max >= 3.0 && rx_p50 > 0.0 && rx_p50 <= rx_max * 0.25 && sm_p50 >= 90.0 && mem_p50 <= 2.0 {
+        if rx_max >= 3.0
+            && rx_p50 > 0.0
+            && rx_p50 <= rx_max * 0.25
+            && sm_p50 >= 90.0
+            && mem_p50 <= 2.0
+        {
             profiler_stalled_workload = true;
             stall_reasons.push(format!(
                 "NVML PCIe RX collapsed {rx_max:.2}->{rx_p50:.2} GB/s with SM={sm_p50:.0}% MemCtrl={mem_p50:.0}%"
@@ -910,43 +916,98 @@ mod tests {
     fn classifies_four_hardware_regimes() {
         // 1. ALU
         let mut alu = BTreeMap::new();
-        alu.insert("gr__cycles_active.sum.pct_of_peak_sustained_elapsed".into(), stat(98.0));
-        alu.insert("sm__cycles_active.avg.pct_of_peak_sustained_elapsed".into(), stat(97.0));
-        alu.insert("sm__inst_executed_realtime.avg.pct_of_peak_sustained_elapsed".into(), stat(85.0));
-        alu.insert("dram__read_throughput.avg.pct_of_peak_sustained_elapsed".into(), stat(1.0));
+        alu.insert(
+            "gr__cycles_active.sum.pct_of_peak_sustained_elapsed".into(),
+            stat(98.0),
+        );
+        alu.insert(
+            "sm__cycles_active.avg.pct_of_peak_sustained_elapsed".into(),
+            stat(97.0),
+        );
+        alu.insert(
+            "sm__inst_executed_realtime.avg.pct_of_peak_sustained_elapsed".into(),
+            stat(85.0),
+        );
+        alu.insert(
+            "dram__read_throughput.avg.pct_of_peak_sustained_elapsed".into(),
+            stat(1.0),
+        );
         alu.insert("pcie__read_bytes.sum.per_second".into(), stat(0.05e9));
-        assert_eq!(classify_bottleneck(&alu, None, None).primary, BottleneckKind::ComputeBound);
+        assert_eq!(
+            classify_bottleneck(&alu, None, None).primary,
+            BottleneckKind::ComputeBound
+        );
 
         // 2. GDDR7
         let mut dram = BTreeMap::new();
-        dram.insert("gr__cycles_active.sum.pct_of_peak_sustained_elapsed".into(), stat(96.0));
-        dram.insert("dram__read_throughput.avg.pct_of_peak_sustained_elapsed".into(), stat(82.0));
+        dram.insert(
+            "gr__cycles_active.sum.pct_of_peak_sustained_elapsed".into(),
+            stat(96.0),
+        );
+        dram.insert(
+            "dram__read_throughput.avg.pct_of_peak_sustained_elapsed".into(),
+            stat(82.0),
+        );
         dram.insert("dram__sectors_op_read.sum.per_second".into(), stat(22e9));
         dram.insert("pcie__read_bytes.sum.per_second".into(), stat(0.1e9));
-        assert_eq!(classify_bottleneck(&dram, None, None).primary, BottleneckKind::DramBandwidthBound);
+        assert_eq!(
+            classify_bottleneck(&dram, None, None).primary,
+            BottleneckKind::DramBandwidthBound
+        );
 
         // 3. PCIe (legacy without aperture split -> PcieSysmemBound)
         let mut pcie = BTreeMap::new();
-        pcie.insert("gr__cycles_active.sum.pct_of_peak_sustained_elapsed".into(), stat(95.0));
-        pcie.insert("dram__read_throughput.avg.pct_of_peak_sustained_elapsed".into(), stat(3.0));
+        pcie.insert(
+            "gr__cycles_active.sum.pct_of_peak_sustained_elapsed".into(),
+            stat(95.0),
+        );
+        pcie.insert(
+            "dram__read_throughput.avg.pct_of_peak_sustained_elapsed".into(),
+            stat(3.0),
+        );
         pcie.insert("pcie__read_bytes.sum.per_second".into(), stat(24.0e9));
-        assert_eq!(classify_bottleneck(&pcie, None, None).primary, BottleneckKind::PcieSysmemBound);
+        assert_eq!(
+            classify_bottleneck(&pcie, None, None).primary,
+            BottleneckKind::PcieSysmemBound
+        );
 
         // 4. LMEM spill
         let mut lmem = BTreeMap::new();
-        lmem.insert("gr__cycles_active.sum.pct_of_peak_sustained_elapsed".into(), stat(95.0));
-        lmem.insert("l1tex__data_pipe_lsu_wavefronts_mem_lgds.avg.pct_of_peak_sustained_elapsed".into(), stat(65.0));
-        lmem.insert("dram__read_throughput.avg.pct_of_peak_sustained_elapsed".into(), stat(22.0));
-        let hints = PipelineHints { lmem_bytes: Some(2048), stack_bytes: Some(0), registers: Some(32) };
-        assert_eq!(classify_bottleneck(&lmem, None, Some(&hints)).primary, BottleneckKind::LmemSpillBound);
+        lmem.insert(
+            "gr__cycles_active.sum.pct_of_peak_sustained_elapsed".into(),
+            stat(95.0),
+        );
+        lmem.insert(
+            "l1tex__data_pipe_lsu_wavefronts_mem_lgds.avg.pct_of_peak_sustained_elapsed".into(),
+            stat(65.0),
+        );
+        lmem.insert(
+            "dram__read_throughput.avg.pct_of_peak_sustained_elapsed".into(),
+            stat(22.0),
+        );
+        let hints = PipelineHints {
+            lmem_bytes: Some(2048),
+            stack_bytes: Some(0),
+            registers: Some(32),
+        };
+        assert_eq!(
+            classify_bottleneck(&lmem, None, Some(&hints)).primary,
+            BottleneckKind::LmemSpillBound
+        );
     }
 
     #[test]
     fn distinguishes_sysmem_read_vs_host_bar1_upload_vs_sysmem_write() {
         // Case A: True GPU SysMem Read-bound (L2 misses hitting DDR5)
         let mut sys_rd = BTreeMap::new();
-        sys_rd.insert("gr__cycles_active.sum.pct_of_peak_sustained_elapsed".into(), stat(92.0));
-        sys_rd.insert("dram__read_throughput.avg.pct_of_peak_sustained_elapsed".into(), stat(3.0));
+        sys_rd.insert(
+            "gr__cycles_active.sum.pct_of_peak_sustained_elapsed".into(),
+            stat(92.0),
+        );
+        sys_rd.insert(
+            "dram__read_throughput.avg.pct_of_peak_sustained_elapsed".into(),
+            stat(3.0),
+        );
         sys_rd.insert("pcie__read_bytes.sum.per_second".into(), stat(22.0e9));
         sys_rd.insert(
             "syslts__t_sectors_op_read_lookup_miss_realtime.sum.per_second".into(),
@@ -957,8 +1018,14 @@ mod tests {
 
         // Case B: High PCIe RX (22 GB/s) but GPU SysMem reads tiny (0.5 GB/s) => Host->BAR1 / DMA upload!
         let mut bar1 = BTreeMap::new();
-        bar1.insert("gr__cycles_active.sum.pct_of_peak_sustained_elapsed".into(), stat(85.0));
-        bar1.insert("dram__read_throughput.avg.pct_of_peak_sustained_elapsed".into(), stat(10.0));
+        bar1.insert(
+            "gr__cycles_active.sum.pct_of_peak_sustained_elapsed".into(),
+            stat(85.0),
+        );
+        bar1.insert(
+            "dram__read_throughput.avg.pct_of_peak_sustained_elapsed".into(),
+            stat(10.0),
+        );
         bar1.insert("pcie__read_bytes.sum.per_second".into(), stat(22.0e9));
         bar1.insert(
             "syslts__t_sectors_op_read_lookup_miss_realtime.sum.per_second".into(),
@@ -969,8 +1036,14 @@ mod tests {
 
         // Case C: GPU SysMem Write-bound (shader stores over PCIe TX)
         let mut sys_wr = BTreeMap::new();
-        sys_wr.insert("gr__cycles_active.sum.pct_of_peak_sustained_elapsed".into(), stat(90.0));
-        sys_wr.insert("dram__read_throughput.avg.pct_of_peak_sustained_elapsed".into(), stat(4.0));
+        sys_wr.insert(
+            "gr__cycles_active.sum.pct_of_peak_sustained_elapsed".into(),
+            stat(90.0),
+        );
+        sys_wr.insert(
+            "dram__read_throughput.avg.pct_of_peak_sustained_elapsed".into(),
+            stat(4.0),
+        );
         sys_wr.insert("pcie__read_bytes.sum.per_second".into(), stat(0.4e9));
         sys_wr.insert("pcie__write_bytes.sum.per_second".into(), stat(14.0e9));
         sys_wr.insert(
@@ -989,12 +1062,30 @@ mod tests {
     fn distinguishes_barrier_drain_vs_idle_gaps_vs_page_fault_storm() {
         // 1. Barrier / micro-dispatch starvation: GR active high, SM active & warps low, barrier+drain high
         let mut bar = BTreeMap::new();
-        bar.insert("gr__cycles_active.sum.pct_of_peak_sustained_elapsed".into(), stat(90.0));
-        bar.insert("sm__cycles_active.avg.pct_of_peak_sustained_elapsed".into(), stat(18.0));
-        bar.insert("sm__warps_active_realtime.avg.pct_of_peak_sustained_active".into(), stat(12.0));
-        bar.insert("smsp__warps_issue_stalled_barrier.avg.pct_of_peak_sustained_elapsed".into(), stat(14.0));
-        bar.insert("smsp__warps_issue_stalled_drain.avg.pct_of_peak_sustained_elapsed".into(), stat(11.0));
-        bar.insert("dram__read_throughput.avg.pct_of_peak_sustained_elapsed".into(), stat(4.0));
+        bar.insert(
+            "gr__cycles_active.sum.pct_of_peak_sustained_elapsed".into(),
+            stat(90.0),
+        );
+        bar.insert(
+            "sm__cycles_active.avg.pct_of_peak_sustained_elapsed".into(),
+            stat(18.0),
+        );
+        bar.insert(
+            "sm__warps_active_realtime.avg.pct_of_peak_sustained_active".into(),
+            stat(12.0),
+        );
+        bar.insert(
+            "smsp__warps_issue_stalled_barrier.avg.pct_of_peak_sustained_elapsed".into(),
+            stat(14.0),
+        );
+        bar.insert(
+            "smsp__warps_issue_stalled_drain.avg.pct_of_peak_sustained_elapsed".into(),
+            stat(11.0),
+        );
+        bar.insert(
+            "dram__read_throughput.avg.pct_of_peak_sustained_elapsed".into(),
+            stat(4.0),
+        );
         assert_eq!(
             classify_bottleneck(&bar, None, None).primary,
             BottleneckKind::BarrierDrainStarvation
@@ -1013,7 +1104,8 @@ mod tests {
         };
         let nvml_gap = dummy_nvml_with_proc_and_gaps(52.0, None, Some(gaps.clone()));
         let empty = BTreeMap::new();
-        let v_gap = classify_bottleneck_with_context(&empty, None, Some(&gaps), Some(&nvml_gap), None);
+        let v_gap =
+            classify_bottleneck_with_context(&empty, None, Some(&gaps), Some(&nvml_gap), None);
         assert_eq!(v_gap.primary, BottleneckKind::CpuSubmitIdleGapLimited);
 
         // 3. OS Page-Fault Storm (20,000 faults/s + elevated kernel share)
@@ -1035,7 +1127,10 @@ mod tests {
         let v_pf = classify_bottleneck(&empty, Some(&nvml_pf), None);
         assert_eq!(v_pf.primary, BottleneckKind::OsPageFaultStorm);
         assert!(!v_pf.warnings.is_empty());
-        assert!(v_pf.secondary.contains(&BottleneckKind::CpuSubmitIdleGapLimited));
+        assert!(
+            v_pf.secondary
+                .contains(&BottleneckKind::CpuSubmitIdleGapLimited)
+        );
 
         // 4. One-shot startup DLL-load page-fault spike (high mean, tiny p50/p90) must NOT false-alarm!
         let mut spike_vals = vec![50.0; 19];

@@ -5,9 +5,9 @@
 
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{
-    MEM_COMMIT, MEM_IMAGE, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE,
-    PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS, PAGE_PROTECTION_FLAGS, PAGE_READONLY, PAGE_READWRITE,
-    PAGE_WRITECOPY, VirtualQuery,
+    MEM_COMMIT, MEM_IMAGE, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ,
+    PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS,
+    PAGE_PROTECTION_FLAGS, PAGE_READONLY, PAGE_READWRITE, PAGE_WRITECOPY, VirtualQuery,
 };
 
 use occam_d3d_capture::values::expr::Num;
@@ -79,7 +79,10 @@ fn mapped(address: u64, len: usize, usage: Use) -> Result<(), String> {
                 Use::Write => "writable data",
                 Use::Execute => "code",
             };
-            return Err(format!("{at:#x} is not {what} (protection {:#x})", m.Protect.0));
+            return Err(format!(
+                "{at:#x} is not {what} (protection {:#x})",
+                m.Protect.0
+            ));
         }
         if usage == Use::Execute && m.Type != MEM_IMAGE {
             return Err(format!("{at:#x} is not in a loaded image"));
@@ -150,7 +153,9 @@ pub fn call(address: u64, args: &[u64]) -> Result<u64, String> {
 
 /// The executable's image: its address and its headers (which lie in its first page).
 fn exe() -> Result<(u64, Vec<u8>), String> {
-    let module = unsafe { GetModuleHandleW(None) }.map_err(|e| e.to_string())?.0 as u64;
+    let module = unsafe { GetModuleHandleW(None) }
+        .map_err(|e| e.to_string())?
+        .0 as u64;
     Ok((module, read_bytes(module, 0x1000)?))
 }
 
@@ -197,8 +202,14 @@ mod tests {
         use windows::Win32::System::Memory::{
             MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, VirtualAlloc, VirtualFree,
         };
-        let p =
-            unsafe { VirtualAlloc(None, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE) } as u64;
+        let p = unsafe {
+            VirtualAlloc(
+                None,
+                0x1000,
+                MEM_COMMIT | MEM_RESERVE,
+                PAGE_EXECUTE_READWRITE,
+            )
+        } as u64;
         assert_ne!(p, 0);
         let e = write(Type::U8, p, Num::Int(1)).unwrap_err();
         assert!(e.contains("may be code"), "{e}");

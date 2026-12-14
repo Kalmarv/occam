@@ -115,8 +115,12 @@ impl Expr {
                 Num::Int(v) => Num::Int(v.wrapping_neg()),
                 Num::Float(f) => Num::Float(-f),
             },
-            Expr::Add(a, b) => arith(a.eval(scope)?, b.eval(scope)?, u64::wrapping_add, |x, y| x + y),
-            Expr::Sub(a, b) => arith(a.eval(scope)?, b.eval(scope)?, u64::wrapping_sub, |x, y| x - y),
+            Expr::Add(a, b) => arith(a.eval(scope)?, b.eval(scope)?, u64::wrapping_add, |x, y| {
+                x + y
+            }),
+            Expr::Sub(a, b) => arith(a.eval(scope)?, b.eval(scope)?, u64::wrapping_sub, |x, y| {
+                x - y
+            }),
         })
     }
 }
@@ -253,7 +257,9 @@ impl Parser<'_> {
                     std::str::from_utf8(&self.s[start..self.at]).unwrap_or(""),
                 )?))
             }
-            Some(c) if c.is_ascii_alphabetic() || c == b'_' => Ok(Expr::Name(self.word().to_string())),
+            Some(c) if c.is_ascii_alphabetic() || c == b'_' => {
+                Ok(Expr::Name(self.word().to_string()))
+            }
             Some(c) => Err(format!("unexpected {:?}", c as char)),
             None => Err("expression ends early".into()),
         }

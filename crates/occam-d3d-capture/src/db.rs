@@ -463,10 +463,12 @@ fn opt_i64(v: Option<u64>) -> Option<i64> {
 /// blob store its `blobs` meta names lists it first, so a collection of that store keeps what it names.
 pub fn write(path: &Path, capture: &Capture) -> rusqlite::Result<()> {
     if let Some((_, store)) = capture.meta.iter().find(|(k, _)| k == "blobs") {
-        crate::blobs::Blobs::new(store).register(path).map_err(|e| {
-            let e = std::io::Error::other(format!("listing it in the blob store {store}: {e}"));
-            rusqlite::Error::ToSqlConversionFailure(Box::new(e))
-        })?;
+        crate::blobs::Blobs::new(store)
+            .register(path)
+            .map_err(|e| {
+                let e = std::io::Error::other(format!("listing it in the blob store {store}: {e}"));
+                rusqlite::Error::ToSqlConversionFailure(Box::new(e))
+            })?;
     }
     let temp = path.with_extension("db.part");
     let _ = std::fs::remove_file(&temp);
@@ -533,7 +535,8 @@ pub fn write(path: &Path, capture: &Capture) -> rusqlite::Result<()> {
                 r.content_note,
             ])?;
         }
-        let mut s = tx.prepare("INSERT INTO subresources VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)")?;
+        let mut s =
+            tx.prepare("INSERT INTO subresources VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)")?;
         for r in &capture.subresources {
             let u = &r.sub;
             s.execute(params![
@@ -628,7 +631,8 @@ pub fn write(path: &Path, capture: &Capture) -> rusqlite::Result<()> {
                 d.predicate_value
             ])?;
         }
-        let mut s = tx.prepare("INSERT INTO bindings VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)")?;
+        let mut s =
+            tx.prepare("INSERT INTO bindings VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)")?;
         for b in &capture.bindings {
             s.execute(params![
                 b.draw as i64,
@@ -665,14 +669,21 @@ pub fn write(path: &Path, capture: &Capture) -> rusqlite::Result<()> {
         }
         let mut s = tx.prepare("INSERT INTO scissors VALUES(?1,?2,?3,?4,?5,?6)")?;
         for v in &capture.scissors {
-            s.execute(params![v.draw as i64, v.i, v.left, v.top, v.right, v.bottom])?;
+            s.execute(params![
+                v.draw as i64,
+                v.i,
+                v.left,
+                v.top,
+                v.right,
+                v.bottom
+            ])?;
         }
         let mut s = tx.prepare("INSERT INTO passes VALUES(?1,?2,?3)")?;
         for p in &capture.passes {
             s.execute(params![p.n as i64, p.first_draw as i64, p.last_draw as i64])?;
         }
-        let mut s =
-            tx.prepare("INSERT OR REPLACE INTO targets VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)")?;
+        let mut s = tx
+            .prepare("INSERT OR REPLACE INTO targets VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)")?;
         for t in &capture.targets {
             s.execute(params![
                 t.draw as i64,
@@ -722,7 +733,8 @@ pub fn write(path: &Path, capture: &Capture) -> rusqlite::Result<()> {
     tx.commit()?;
     drop(db);
     let _ = std::fs::remove_file(path);
-    std::fs::rename(&temp, path).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    std::fs::rename(&temp, path)
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     Ok(())
 }
 
@@ -737,7 +749,9 @@ pub fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
     let db = Connection::open_with_flags(from, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(std::io::Error::other)?;
     let store: Option<String> = db
-        .query_row("SELECT value FROM meta WHERE key = 'blobs'", [], |r| r.get(0))
+        .query_row("SELECT value FROM meta WHERE key = 'blobs'", [], |r| {
+            r.get(0)
+        })
         .optional()
         .map_err(std::io::Error::other)?;
     drop(db);

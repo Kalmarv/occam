@@ -3,7 +3,7 @@
 pub mod dump;
 mod execute;
 mod plan;
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use occam_vk_store::Store;
 use std::path::Path;
 

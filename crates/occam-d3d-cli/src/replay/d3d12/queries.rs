@@ -419,7 +419,9 @@ impl D3d12 {
             for key in targets {
                 match counted {
                     Counted::Timestamp => {
-                        self.queries.ended.insert(key, vec![words[at(AT_TIMESTAMP)]]);
+                        self.queries
+                            .ended
+                            .insert(key, vec![words[at(AT_TIMESTAMP)]]);
                     }
                     Counted::Occlusion => {
                         if let Some(open) = self.queries.open.get_mut(&key) {
@@ -443,8 +445,14 @@ impl D3d12 {
     /// ResolveQueryData: writes what each query in its range holds into the buffer at the offset, as the game's
     /// resolve did (eight bytes each; eleven counters of eight for pipeline statistics).
     pub(super) fn resolve_queries(&mut self, a: &Value) -> Result<(), String> {
-        let (heap, kind, start, count, dst, offset) =
-            (u(a, 0) as i64, u(a, 1), u(a, 2), u(a, 3), u(a, 4) as i64, u(a, 5));
+        let (heap, kind, start, count, dst, offset) = (
+            u(a, 0) as i64,
+            u(a, 1),
+            u(a, 2),
+            u(a, 3),
+            u(a, 4) as i64,
+            u(a, 5),
+        );
         if !matches!(
             kind,
             OCCLUSION | BINARY_OCCLUSION | TIMESTAMP | PIPELINE_STATISTICS

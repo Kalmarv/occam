@@ -155,7 +155,10 @@ impl Call {
 pub(crate) fn drawn(call: &str, args: &str, kind: &str) -> Option<String> {
     let d = Call::of(call, args, |_, _| Err(String::new())).ok()?;
     match (kind, d.indexed) {
-        ("ib", true) => Some(format!("start={} count={} base={}", d.start, d.count, d.base)),
+        ("ib", true) => Some(format!(
+            "start={} count={} base={}",
+            d.start, d.count, d.base
+        )),
         ("vb", true) => Some(format!("base={}", d.base)),
         ("vb", false) => Some(format!("start={} count={}", d.start, d.count)),
         _ => None,
@@ -206,7 +209,9 @@ fn bytes_at(
         warnings.extend(w);
         return Ok(Bytes {
             bytes,
-            source: format!("replayed: as event {event} saw it, from the frame's start with {events} events"),
+            source: format!(
+                "replayed: as event {event} saw it, from the frame's start with {events} events"
+            ),
         });
     }
     type Src = (Option<String>, Option<String>, Option<String>);
@@ -353,7 +358,9 @@ pub fn vertices(c: &Capture, which: &str, o: &Options) -> Result<(), String> {
             .iter()
             .find(|b| b.kind == "ib")
             .ok_or("an indexed draw with no index buffer bound")?;
-        let id = row.resource.ok_or("an indexed draw with no index buffer bound")?;
+        let id = row
+            .resource
+            .ok_or("an indexed draw with no index buffer bound")?;
         let width = match row.format {
             Some(57) => 2,
             Some(42) => 4,
@@ -407,7 +414,13 @@ pub fn vertices(c: &Capture, which: &str, o: &Options) -> Result<(), String> {
         let r = s.range();
         r.get(at..)
             .filter(|b| !b.is_empty())
-            .ok_or_else(|| format!("byte {at} is past the {} bytes bound at vb{}", r.len(), e.slot))
+            .ok_or_else(|| {
+                format!(
+                    "byte {at} is past the {} bytes bound at vb{}",
+                    r.len(),
+                    e.slot
+                )
+            })
             .and_then(|b| texels::element(e.format, b))
     };
 
@@ -420,7 +433,8 @@ pub fn vertices(c: &Capture, which: &str, o: &Options) -> Result<(), String> {
             match index_at(k) {
                 Ok(i)
                     if strip
-                        && (i == u32::MAX || (i == 0xffff && ib.as_ref().is_some_and(|(_, w)| *w == 2))) =>
+                        && (i == u32::MAX
+                            || (i == 0xffff && ib.as_ref().is_some_and(|(_, w)| *w == 2))) =>
                 {
                     (Some(i), None)
                 }
@@ -459,8 +473,10 @@ pub fn vertices(c: &Capture, which: &str, o: &Options) -> Result<(), String> {
     };
     if o.json {
         let stream_json = |slot: u32| match &streams[&slot] {
-            Ok(s) => json!({"slot":slot,"resource":s.row.resource,"offset":s.row.offset,"size":s.row.size,
-                "stride":s.row.stride,"source":s.data.source,"file":names_of(slot)}),
+            Ok(s) => {
+                json!({"slot":slot,"resource":s.row.resource,"offset":s.row.offset,"size":s.row.size,
+                "stride":s.row.stride,"source":s.data.source,"file":names_of(slot)})
+            }
             Err(e) => json!({"slot":slot,"error":e}),
         };
         let mut slots: Vec<u32> = streams.keys().copied().collect();
@@ -531,7 +547,9 @@ pub fn vertices(c: &Capture, which: &str, o: &Options) -> Result<(), String> {
                         .map_or("?".into(), |s| s.to_string()),
                     s.row.offset.unwrap_or(0),
                     s.row.stride.unwrap_or(0),
-                    names_of(slot).map(|f| format!(" = {f}")).unwrap_or_default(),
+                    names_of(slot)
+                        .map(|f| format!(" = {f}"))
+                        .unwrap_or_default(),
                     s.data.source
                 ),
                 Err(e) => eprintln!("  vb{slot}: {e}"),
@@ -545,7 +563,10 @@ pub fn vertices(c: &Capture, which: &str, o: &Options) -> Result<(), String> {
                 e.offset,
                 format::name(e.format),
                 if e.per_instance {
-                    format!(" per instance (step {}; instance {} shown)", e.step, o.instance)
+                    format!(
+                        " per instance (step {}; instance {} shown)",
+                        e.step, o.instance
+                    )
                 } else {
                     String::new()
                 }
@@ -565,10 +586,17 @@ pub fn vertices(c: &Capture, which: &str, o: &Options) -> Result<(), String> {
             cells.push(i.to_string());
         }
         cells.push(f.vertex.map_or("restart".into(), |v| v.to_string()));
-        cells.extend(f.values.iter().map(|v| match v {
-            Ok(v) => v.iter().copied().map(number_text).collect::<Vec<_>>().join(" "),
-            Err(e) if e == "restart" => String::new(),
-            Err(_) => "?".into(),
+        cells.extend(f.values.iter().map(|v| {
+            match v {
+                Ok(v) => v
+                    .iter()
+                    .copied()
+                    .map(number_text)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                Err(e) if e == "restart" => String::new(),
+                Err(_) => "?".into(),
+            }
         }));
         out!("{}", cells.join("\t"));
     }
@@ -577,7 +605,11 @@ pub fn vertices(c: &Capture, which: &str, o: &Options) -> Result<(), String> {
     }
     if !quiet {
         let more = d.count.saturating_sub(k);
-        let total = if o.unique { "vertices read" } else { "vertices" };
+        let total = if o.unique {
+            "vertices read"
+        } else {
+            "vertices"
+        };
         if more > 0 {
             eprintln!(
                 "({} listed, places {}..{} of the draw's {} {total}; --from and --limit (0: all) list others)",
@@ -615,7 +647,10 @@ mod tests {
             Call::of("DrawIndexed", "[6,3,10]", none).unwrap(),
             Call::indexed(6, 1, 3, 10, 0)
         );
-        assert_eq!(Call::of("Draw", "[4,8]", none).unwrap(), Call::plain(4, 1, 8, 0));
+        assert_eq!(
+            Call::of("Draw", "[4,8]", none).unwrap(),
+            Call::plain(4, 1, 8, 0)
+        );
         assert_eq!(
             Call::of("DrawInstanced", "[3,5,1,2]", none).unwrap(),
             Call::plain(3, 5, 1, 2)

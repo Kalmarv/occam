@@ -128,7 +128,11 @@ fn write_mask(m: u64) -> String {
 }
 
 fn on(v: &Value) -> &'static str {
-    if v.as_bool().unwrap_or(false) { "on" } else { "off" }
+    if v.as_bool().unwrap_or(false) {
+        "on"
+    } else {
+        "off"
+    }
 }
 
 /// A state of `kind` from its description, on one line (an input layout: one line per element, each starting with a
@@ -235,7 +239,10 @@ fn blend_target(t: &Value) -> String {
     if t["logic"].as_bool().unwrap_or(false) {
         s += &format!(", logic {}", named(LOGIC_OP, &t["logic_op"]));
     }
-    s + &format!(", write {}", write_mask(t["write_mask"].as_u64().unwrap_or(0)))
+    s + &format!(
+        ", write {}",
+        write_mask(t["write_mask"].as_u64().unwrap_or(0))
+    )
 }
 
 fn blend(j: &Value) -> Option<String> {

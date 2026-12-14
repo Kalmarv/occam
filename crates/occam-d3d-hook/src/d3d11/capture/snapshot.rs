@@ -88,7 +88,10 @@ pub(super) unsafe fn snapshot(c: &ID3D11DeviceContext4, compute: bool, draw: &mu
             });
             draw.bindings.push(row);
         }
-        for (slot, view) in unsafe { stages::shader_resources(c, stage) }.iter().enumerate() {
+        for (slot, view) in unsafe { stages::shader_resources(c, stage) }
+            .iter()
+            .enumerate()
+        {
             let Some(view) = view else { continue };
             let v: ID3D11View = view.cast().expect("a shader resource view is a view");
             let (id, resource) = view_ids(&v);
@@ -98,7 +101,10 @@ pub(super) unsafe fn snapshot(c: &ID3D11DeviceContext4, compute: bool, draw: &mu
             row.resource = Some(resource);
             draw.bindings.push(row);
         }
-        for (slot, sampler) in unsafe { stages::samplers(c, stage) }.into_iter().enumerate() {
+        for (slot, sampler) in unsafe { stages::samplers(c, stage) }
+            .into_iter()
+            .enumerate()
+        {
             let Some(id) = state_id(sampler, "sampler") else {
                 continue;
             };

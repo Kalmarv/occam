@@ -103,7 +103,9 @@ impl Relocation {
         for s in spans.iter().filter(|s| s.game_end() > s.start) {
             let a = starts.entry(s.start).or_insert(1);
             *a = (*a).max(s.alignment);
-            ends.entry(s.game_end()).or_default().push((s.start, s.bytes));
+            ends.entry(s.game_end())
+                .or_default()
+                .push((s.start, s.bytes));
             points.insert(s.start);
             points.insert(s.game_end());
         }
@@ -456,8 +458,14 @@ impl Memory {
                     continue;
                 };
                 if let Some(ib) = st["graphics"]["index"].as_object() {
-                    let res = ib.get("buffer").and_then(|b| b["resource"].as_i64()).unwrap_or(0);
-                    let off = ib.get("buffer").and_then(|b| b["offset"].as_u64()).unwrap_or(0);
+                    let res = ib
+                        .get("buffer")
+                        .and_then(|b| b["resource"].as_i64())
+                        .unwrap_or(0);
+                    let off = ib
+                        .get("buffer")
+                        .and_then(|b| b["offset"].as_u64())
+                        .unwrap_or(0);
                     let bytes = ib.get("bytes").and_then(Value::as_u64).unwrap_or(0);
                     add_touched_range(&mut self.touched_tiles, res, off, bytes, 1024);
                 }
@@ -591,9 +599,11 @@ impl Memory {
         // captured reserved resources (e.g. `#24`'s heaps shared with `#25`/`#26`).
         let mut placed_by_heap: HashMap<i64, Vec<(i64, bool, bool, u64)>> = HashMap::new();
         let has_content_set: HashSet<i64> = c
-            .rows("SELECT id FROM resources WHERE content IS NOT NULL", [], |r| {
-                r.get(0)
-            })
+            .rows(
+                "SELECT id FROM resources WHERE content IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
             .into_iter()
             .collect();
         for &pid in planned_res {
@@ -636,7 +646,9 @@ impl Memory {
             let captured_reserved: HashSet<i64> = planned_res
                 .iter()
                 .copied()
-                .filter(|id| has_content_set.contains(id) && !self.range_snapshot_buffers.contains(id))
+                .filter(|id| {
+                    has_content_set.contains(id) && !self.range_snapshot_buffers.contains(id)
+                })
                 .collect();
             for (rid, pages) in page_tables(c, Some(&captured_reserved)) {
                 if !pages.tiles.is_empty() && has_content_set.contains(&rid) {
@@ -654,7 +666,11 @@ impl Memory {
             id,
             Ok((
                 heap,
-                std::rc::Rc::new(Relocation::new(&[], 0, occam_d3d_capture::tiles::TILE_BYTES)),
+                std::rc::Rc::new(Relocation::new(
+                    &[],
+                    0,
+                    occam_d3d_capture::tiles::TILE_BYTES,
+                )),
             )),
         );
     }
@@ -787,7 +803,9 @@ fn page_tables(c: &Capture, only: Option<&HashSet<i64>>) -> Vec<(i64, Pages)> {
         } else {
             tables.extend(
                 c.rows(
-                    &format!("SELECT resource, pages_json FROM {table} WHERE pages_json IS NOT NULL"),
+                    &format!(
+                        "SELECT resource, pages_json FROM {table} WHERE pages_json IS NOT NULL"
+                    ),
                     [],
                     |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
                 )
@@ -882,7 +900,11 @@ impl D3d12 {
 
     /// The game's heap `id`, made from its description on first use, laid out for this device: with where the game's
     /// offsets in it are here.
-    fn game_heap(&mut self, c: &Capture, id: i64) -> Result<(ID3D12Heap, std::rc::Rc<Relocation>), String> {
+    fn game_heap(
+        &mut self,
+        c: &Capture,
+        id: i64,
+    ) -> Result<(ID3D12Heap, std::rc::Rc<Relocation>), String> {
         if !self.memory.heaps.contains_key(&id) {
             let heap_tiles = self.mapped_tiles_in_heap(c, id);
             let made = self
@@ -893,26 +915,31 @@ impl D3d12 {
                     let widest = spans.iter().map(|s| s.alignment).max().unwrap_or(0);
                     desc.Alignment = desc.Alignment.max(widest).max(64 << 10);
                     let relocation = Relocation::new(&spans, desc.SizeInBytes, desc.Alignment);
-                    let moved = spans.iter().filter(|s| relocation.at(s.start) != s.start).count();
+                    let moved = spans
+                        .iter()
+                        .filter(|s| relocation.at(s.start) != s.start)
+                        .count();
                     let lost = relocation.lost(&spans);
                     desc.SizeInBytes = relocation.size;
                     let mut heap: Option<ID3D12Heap> = None;
-                    let created = unsafe { self.device.CreateHeap(&desc, &mut heap) }.or_else(|e| {
-                        // D3D12_HEAP_TYPE_GPU_UPLOAD (5) is not supported on older devices/WARP: fall back to DEFAULT.
-                        if desc.Properties.Type.0 == 5 {
-                            let fallback = D3D12_HEAP_DESC {
-                                Properties: D3D12_HEAP_PROPERTIES {
-                                    Type: D3D12_HEAP_TYPE_DEFAULT,
-                                    ..Default::default()
-                                },
-                                ..desc
-                            };
-                            unsafe { self.device.CreateHeap(&fallback, &mut heap) }
-                        } else {
-                            Err(e)
-                        }
-                    });
-                    created.map_err(|e| format!("their heap could not be made on this device: {e}"))?;
+                    let created =
+                        unsafe { self.device.CreateHeap(&desc, &mut heap) }.or_else(|e| {
+                            // D3D12_HEAP_TYPE_GPU_UPLOAD (5) is not supported on older devices/WARP: fall back to DEFAULT.
+                            if desc.Properties.Type.0 == 5 {
+                                let fallback = D3D12_HEAP_DESC {
+                                    Properties: D3D12_HEAP_PROPERTIES {
+                                        Type: D3D12_HEAP_TYPE_DEFAULT,
+                                        ..Default::default()
+                                    },
+                                    ..desc
+                                };
+                                unsafe { self.device.CreateHeap(&fallback, &mut heap) }
+                            } else {
+                                Err(e)
+                            }
+                        });
+                    created
+                        .map_err(|e| format!("their heap could not be made on this device: {e}"))?;
                     let heap = heap.ok_or("CreateHeap gave no heap")?;
                     super::name(&heap, format!("#{id}"));
                     Ok((heap, relocation, inferred, moved, lost))
@@ -1002,7 +1029,12 @@ impl D3d12 {
     /// at its offset as this device lays it out (or as the game did, where the capture says and it is more) and each
     /// reserved tile mapped into it, in whole units of its alignment: 4 MiB with a multisampled resource in it, else
     /// 64 KiB.
-    fn inferred_heap(&self, c: &Capture, id: i64, tiles: &BTreeSet<u32>) -> Result<D3D12_HEAP_DESC, String> {
+    fn inferred_heap(
+        &self,
+        c: &Capture,
+        id: i64,
+        tiles: &BTreeSet<u32>,
+    ) -> Result<D3D12_HEAP_DESC, String> {
         const UNDESCRIBED: &str = "the capture does not describe their heap (captured before heaps were described), nor does any resource \
              placed in it";
         let placed: Vec<Value> = c
@@ -1015,7 +1047,10 @@ impl D3d12 {
             .iter()
             .filter_map(|d| serde_json::from_str(d).ok())
             .collect();
-        let said: BTreeSet<String> = placed.iter().map(|d| d["heap_properties"].to_string()).collect();
+        let said: BTreeSet<String> = placed
+            .iter()
+            .map(|d| d["heap_properties"].to_string())
+            .collect();
         let p = match (placed.first(), said.len()) {
             (Some(d), 1) if d["heap_properties"].is_object() => &d["heap_properties"],
             (_, 0 | 1) => return Err(UNDESCRIBED.into()),
@@ -1066,11 +1101,13 @@ impl D3d12 {
             Placement::Committed => return Err("committed".into()),
             Placement::Placed { heap, offset } => {
                 let (h, relocation) = self.game_heap(c, heap)?;
-                let (desc, info) =
-                    allocation(&self.device, desc).ok_or("this device refuses their descriptions")?;
+                let (desc, info) = allocation(&self.device, desc)
+                    .ok_or("this device refuses their descriptions")?;
                 // The heap was laid out for what this device takes of each: the resource fits where it is here.
                 let at = relocation.at(offset);
-                if info.Alignment == 0 || at % info.Alignment != 0 || at + info.SizeInBytes > relocation.size
+                if info.Alignment == 0
+                    || at % info.Alignment != 0
+                    || at + info.SizeInBytes > relocation.size
                 {
                     return Err("their offsets do not fit their heaps on this device".into());
                 }
@@ -1079,7 +1116,9 @@ impl D3d12 {
                         .CreatePlacedResource(&h, at, &desc, state, None, &mut r)
                 }
                 .map_err(|e| format!("CreatePlacedResource refused them: {e}"))?;
-                self.memory.placed_info.insert(id, (heap, at, info.SizeInBytes));
+                self.memory
+                    .placed_info
+                    .insert(id, (heap, at, info.SizeInBytes));
                 self.memory.placed += 1;
             }
             Placement::Reserved => {
@@ -1134,13 +1173,17 @@ impl D3d12 {
                             self.device
                                 .CreateReservedResource(&clamped_desc, state, None, &mut r)
                         }
-                        .map_err(|e| format!("CreateReservedResource refused them (and clamped): {e}"))?;
+                        .map_err(|e| {
+                            format!("CreateReservedResource refused them (and clamped): {e}")
+                        })?;
                         clamped = true;
                     } else {
                         return Err(format!("CreateReservedResource refused them: {first_err}"));
                     }
                 }
-                let resource = r.as_ref().ok_or("CreateReservedResource gave no resource")?;
+                let resource = r
+                    .as_ref()
+                    .ok_or("CreateReservedResource gave no resource")?;
                 let layout = occam_d3d_capture::tiles::d3d12(resource)?;
                 let compatible = if clamped {
                     layout.mips == recorded.mips
@@ -1181,7 +1224,9 @@ impl D3d12 {
                         && e.starts.last().is_some_and(|prev| {
                             let prev_count = e.sizes.last().map_or(0, |s| s.NumTiles);
                             let prev_off = e.offsets.last().copied().unwrap_or(0);
-                            prev.Subresource == sub && prev.X + prev_count == x && prev_off + prev_count == at
+                            prev.Subresource == sub
+                                && prev.X + prev_count == x
+                                && prev_off + prev_count == at
                         });
                     if can_extend {
                         e.sizes.last_mut().expect("region").NumTiles += 1;
@@ -1213,7 +1258,8 @@ impl D3d12 {
                 // - tiles covered by explicit touched ranges in the plan are backed 64 KiB at a time from the compact
                 //   sparse tile pool, keyed by `(game_heap, game_tile)` so shared tiles across #25/#26 still alias;
                 // - untouched private tiles stay unmapped (0 bytes committed; D3D12 reads return 0).
-                let sparse_mode = (!has_content || self.memory.range_snapshot_buffers.contains(&id))
+                let sparse_mode = (!has_content
+                    || self.memory.range_snapshot_buffers.contains(&id))
                     && is_buffer
                     && (!self.memory.written_before_target.contains(&id)
                         || make_desc.Width >= SPARSE_RESERVED_BUFFER_BYTES)
@@ -1225,10 +1271,15 @@ impl D3d12 {
                     let heap_already_needed = self.memory.heaps.contains_key(&heap)
                         || self.memory.shared_content_heaps.contains(&heap);
                     if sparse_mode && !heap_already_needed {
-                        for ((start, sz), off) in runs.starts.iter().zip(&runs.sizes).zip(&runs.offsets) {
+                        for ((start, sz), off) in
+                            runs.starts.iter().zip(&runs.sizes).zip(&runs.offsets)
+                        {
                             for k in 0..sz.NumTiles {
                                 let res_tile = start.X + k;
-                                if touched_for_id.as_ref().is_some_and(|t| t.contains(&res_tile)) {
+                                if touched_for_id
+                                    .as_ref()
+                                    .is_some_and(|t| t.contains(&res_tile))
+                                {
                                     let (pool_heap, pool_tile) =
                                         self.alloc_sparse_tile(Some((heap, *off + k)))?;
                                     pool_mappings.push((res_tile, pool_heap, pool_tile));
@@ -1259,7 +1310,10 @@ impl D3d12 {
                             for ((start, sz), off) in starts.iter().zip(&sizes).zip(&offsets) {
                                 for k in 0..sz.NumTiles {
                                     let res_tile = start.X + k;
-                                    if touched_for_id.as_ref().is_some_and(|t| t.contains(&res_tile)) {
+                                    if touched_for_id
+                                        .as_ref()
+                                        .is_some_and(|t| t.contains(&res_tile))
+                                    {
                                         let (pool_heap, pool_tile) =
                                             self.alloc_sparse_tile(Some((heap, *off + k)))?;
                                         pool_mappings.push((res_tile, pool_heap, pool_tile));
@@ -1277,8 +1331,10 @@ impl D3d12 {
                     // Re-split any run whose heap tiles were separated by relocation.
                     let (mut r_starts, mut r_sizes, mut r_offsets, mut r_counts) =
                         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-                    for ((start, sz), (off, cnt)) in
-                        starts.into_iter().zip(sizes).zip(offsets.into_iter().zip(counts))
+                    for ((start, sz), (off, cnt)) in starts
+                        .into_iter()
+                        .zip(sizes)
+                        .zip(offsets.into_iter().zip(counts))
                     {
                         if is_buffer {
                             for k in 0..cnt {
@@ -1414,7 +1470,11 @@ impl D3d12 {
 
     /// Maps `(resource_tile, pool_heap_id, pool_tile)` entries onto reserved buffer `resource`, coalescing
     /// contiguous runs per backing heap.
-    fn map_pool_runs(&self, resource: &ID3D12Resource, mappings: &[(u32, i64, u32)]) -> Result<(), String> {
+    fn map_pool_runs(
+        &self,
+        resource: &ID3D12Resource,
+        mappings: &[(u32, i64, u32)],
+    ) -> Result<(), String> {
         let mut by_heap: BTreeMap<i64, Vec<(u32, u32, u32)>> = BTreeMap::new();
         let mut sorted = mappings.to_vec();
         sorted.sort_unstable();
@@ -1511,10 +1571,14 @@ impl D3d12 {
                     self.device
                         .CreateReservedResource(&clamped_desc, state, None, &mut r)
                 }
-                .map_err(|e| format!("sparse buffer #{id} CreateReservedResource (clamped): {e}"))?;
+                .map_err(|e| {
+                    format!("sparse buffer #{id} CreateReservedResource (clamped): {e}")
+                })?;
                 clamped = true;
             } else {
-                return Err(format!("sparse buffer #{id} CreateReservedResource: {first_err}"));
+                return Err(format!(
+                    "sparse buffer #{id} CreateReservedResource: {first_err}"
+                ));
             }
         }
         let resource = r.ok_or("sparse buffer: CreateReservedResource gave no resource")?;
@@ -1556,9 +1620,13 @@ impl D3d12 {
                 mapped_tiles: want.clone(),
             },
         );
-        self.memory
-            .mapped
-            .insert(id, super::staging::Mapped { layout, tiles: want });
+        self.memory.mapped.insert(
+            id,
+            super::staging::Mapped {
+                layout,
+                tiles: want,
+            },
+        );
         self.memory.shared.insert(id);
         self.memory.sparse_buffers.insert(id);
         self.memory.sparse_converted += 1;
@@ -1577,7 +1645,11 @@ impl D3d12 {
         let Some((submission, key)) = found else {
             return false;
         };
-        self.memory.pending.entry(submission).or_default().push((id, key));
+        self.memory
+            .pending
+            .entry(submission)
+            .or_default()
+            .push((id, key));
         self.memory.waiting.insert(id, submission);
         self.memory.blobs.get_or_insert_with(|| c.blobs.clone());
         true
@@ -1667,7 +1739,8 @@ impl D3d12 {
             if skip {
                 continue;
             }
-            let shared = |id: i64| self.memory.shared.contains(&id) && self.resources.contains_key(&id);
+            let shared =
+                |id: i64| self.memory.shared.contains(&id) && self.resources.contains_key(&id);
             if !shared(resource) || source.is_some_and(|s| !shared(s)) {
                 // A resource the plan does not make needs none of its changes; one made committed cannot take them.
                 if self.resources.contains_key(&resource) {
@@ -1710,7 +1783,12 @@ impl D3d12 {
                     self.memory.tile_map.insert(resource, updated);
                 }
                 if let Some(info) = self.memory.reserved_info.get_mut(&resource) {
-                    info.mapped_tiles = parsed.tiles.keys().copied().filter(|&t| t < limit).collect();
+                    info.mapped_tiles = parsed
+                        .tiles
+                        .keys()
+                        .copied()
+                        .filter(|&t| t < limit)
+                        .collect();
                 }
             }
             self.memory.remaps += 1;
@@ -1814,7 +1892,12 @@ impl D3d12 {
     }
 
     /// Replay state rule: unmaps (maps to NULL) `count` tiles of reserved `resource` starting at `tile`.
-    pub(super) fn rule_tile_unmap(&mut self, resource: i64, tile: u32, count: u32) -> Result<(), String> {
+    pub(super) fn rule_tile_unmap(
+        &mut self,
+        resource: i64,
+        tile: u32,
+        count: u32,
+    ) -> Result<(), String> {
         let r = self.resource(resource)?;
         let start = D3D12_TILED_RESOURCE_COORDINATE {
             X: tile,
@@ -1943,7 +2026,11 @@ impl D3d12 {
             } else {
                 let start_tile = tile.unwrap_or(0);
                 let want_count = count
-                    .unwrap_or_else(|| total_tiles.saturating_sub(start_tile).min(DEFAULT_MAX_TILES))
+                    .unwrap_or_else(|| {
+                        total_tiles
+                            .saturating_sub(start_tile)
+                            .min(DEFAULT_MAX_TILES)
+                    })
                     .min(total_tiles.saturating_sub(start_tile));
                 (start_tile..start_tile + want_count).collect()
             };
@@ -1955,7 +2042,8 @@ impl D3d12 {
             let flags = if is_buffer {
                 D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS
             } else if res_flags
-                & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET.0 | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL.0)
+                & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET.0
+                    | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL.0)
                 != 0
             {
                 D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES
@@ -1992,12 +2080,15 @@ impl D3d12 {
                 let mut counts = Vec::new();
                 for (k, &t) in tiles_to_map.iter().enumerate() {
                     let heap_off = k as u32;
-                    let can_extend = starts
-                        .last()
-                        .is_some_and(|prev: &D3D12_TILED_RESOURCE_COORDINATE| {
-                            let prev_cnt = sizes.last().map_or(0, |s: &D3D12_TILE_REGION_SIZE| s.NumTiles);
-                            prev.X + prev_cnt == t
-                        });
+                    let can_extend =
+                        starts
+                            .last()
+                            .is_some_and(|prev: &D3D12_TILED_RESOURCE_COORDINATE| {
+                                let prev_cnt = sizes
+                                    .last()
+                                    .map_or(0, |s: &D3D12_TILE_REGION_SIZE| s.NumTiles);
+                                prev.X + prev_cnt == t
+                            });
                     if can_extend {
                         sizes.last_mut().expect("size").NumTiles += 1;
                         *counts.last_mut().expect("count") += 1;
@@ -2088,7 +2179,11 @@ impl D3d12 {
             let skipped_note = if skipped_large.is_empty() {
                 String::new()
             } else {
-                let list: Vec<String> = skipped_large.iter().take(8).map(|id| format!("#{id}")).collect();
+                let list: Vec<String> = skipped_large
+                    .iter()
+                    .take(8)
+                    .map(|id| format!("#{id}"))
+                    .collect();
                 format!(
                     "; skipped {} large (>= 64 MiB) sparse buffers ({}) — use explicit `map #<id> <tile> <count>` \
                      for buffer ranges",
@@ -2133,7 +2228,9 @@ impl D3d12 {
                     }
                 }
             }
-        } else if let Some(&(heap_id, placed_offset, placed_bytes)) = self.memory.placed_info.get(&src) {
+        } else if let Some(&(heap_id, placed_offset, placed_bytes)) =
+            self.memory.placed_info.get(&src)
+        {
             let base_tile = (placed_offset / tile_bytes) as u32;
             let total_tiles = placed_bytes.div_ceil(tile_bytes) as u32;
             let cnt = count
@@ -2225,7 +2322,12 @@ impl D3d12 {
 
     /// Breaks bytes `offset..offset+len` of reserved buffer `id` into contiguous backing-heap runs so WARP can
     /// copy to/from tiles `>= 2 GiB` via placed buffer aliases without hitting WARP's 2 GiB `CopyBufferRegion` bug.
-    pub(super) fn placed_alias_runs(&self, id: i64, offset: u64, len: u64) -> Option<Vec<PlacedRun>> {
+    pub(super) fn placed_alias_runs(
+        &self,
+        id: i64,
+        offset: u64,
+        len: u64,
+    ) -> Option<Vec<PlacedRun>> {
         let map = self.memory.tile_map.get(&id)?;
         if len == 0 {
             return Some(Vec::new());
@@ -2240,12 +2342,14 @@ impl D3d12 {
             };
             let b0 = (u64::from(t) * tile).max(offset);
             let b1 = ((u64::from(t) + 1) * tile).min(offset + len);
-            let can_extend = runs.last().is_some_and(|(prev_heap, next_ht, prev_end, run)| {
-                *prev_heap == heap_id
-                    && *next_ht == heap_tile
-                    && *prev_end == b0
-                    && run.width + tile <= self.limit
-            });
+            let can_extend = runs
+                .last()
+                .is_some_and(|(prev_heap, next_ht, prev_end, run)| {
+                    *prev_heap == heap_id
+                        && *next_ht == heap_tile
+                        && *prev_end == b0
+                        && run.width + tile <= self.limit
+                });
             if can_extend {
                 let (_, next_ht, prev_end, run) = runs.last_mut().expect("last");
                 *next_ht += 1;
@@ -2310,8 +2414,8 @@ impl D3d12 {
                 let mut offsets = array(&a["offsets"], n);
                 // Null counts mean one tile a range when there are several: spelled out, as WARP needs them.
                 let mut ranges = n(&a["ranges"]);
-                let mut counts =
-                    array(&a["counts"], n).or_else(|| (ranges > 1).then(|| vec![1; ranges as usize]));
+                let mut counts = array(&a["counts"], n)
+                    .or_else(|| (ranges > 1).then(|| vec![1; ranges as usize]));
                 // The heap's tiles where they are here.
                 if let (Some((_, relocation)), Some(at)) = (&heap, &offsets) {
                     let regions = n(&a["regions"]);
@@ -2381,7 +2485,12 @@ impl D3d12 {
     }
 
     /// The game's aliasing barriers among the resources made in its memory.
-    pub(super) fn aliasing(&mut self, seq: i64, a: &Value, rules: &[occam_d3d_capture::rules::Rule]) {
+    pub(super) fn aliasing(
+        &mut self,
+        seq: i64,
+        a: &Value,
+        rules: &[occam_d3d_capture::rules::Rule],
+    ) {
         let skip_res = |id: i64| {
             rules.iter().any(|r| {
                 matches!(
@@ -2412,7 +2521,8 @@ impl D3d12 {
                 let p = &b["payload"];
                 let before_id = p["before"].as_i64().unwrap_or(0);
                 let after_id = p["after"].as_i64().unwrap_or(0);
-                if (before_id != 0 && skip_res(before_id)) || (after_id != 0 && skip_res(after_id)) {
+                if (before_id != 0 && skip_res(before_id)) || (after_id != 0 && skip_res(after_id))
+                {
                     return None;
                 }
                 let (before, after) = (shared(before_id), shared(after_id));
@@ -2510,14 +2620,18 @@ pub(super) fn aliases(c: &Capture, relevant: Option<&HashSet<i64>>) -> HashMap<i
         let Ok(d) = serde_json::from_str::<Value>(&d) else {
             continue;
         };
-        let (Some(heap), offset) = (d["heap"].as_i64(), d["heap_offset"].as_u64().unwrap_or(0)) else {
+        let (Some(heap), offset) = (d["heap"].as_i64(), d["heap_offset"].as_u64().unwrap_or(0))
+        else {
             continue;
         };
-        let bytes = d["bytes"]
-            .as_u64()
-            .or_else(|| crate::describe::shape(c, id).map(|s| occam_d3d_capture::layout::total(&s.subs())));
+        let bytes = d["bytes"].as_u64().or_else(|| {
+            crate::describe::shape(c, id).map(|s| occam_d3d_capture::layout::total(&s.subs()))
+        });
         if let Some(bytes) = bytes.filter(|b| *b > 0) {
-            ranges.entry(heap).or_default().push((offset, offset + bytes, id));
+            ranges
+                .entry(heap)
+                .or_default()
+                .push((offset, offset + bytes, id));
         }
     }
     let tile = occam_d3d_capture::tiles::TILE_BYTES;
@@ -2529,7 +2643,10 @@ pub(super) fn aliases(c: &Capture, relevant: Option<&HashSet<i64>>) -> HashMap<i
     }
     for (heap, at, id) in tiles {
         let start = u64::from(at) * tile;
-        ranges.entry(heap).or_default().push((start, start + tile, id));
+        ranges
+            .entry(heap)
+            .or_default()
+            .push((start, start + tile, id));
     }
     let mut out: HashMap<i64, BTreeSet<i64>> = HashMap::new();
     for list in ranges.values_mut() {

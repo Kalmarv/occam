@@ -42,7 +42,11 @@ pub fn implementation(c: &Class, levels: &[(String, &Vtbl)]) -> String {
                 .map(|(i, t)| format!("a{i}: {t}"))
                 .collect();
             let mut args: Vec<_> = (0..params.len()).map(|i| format!("a{i}")).collect();
-            let ret = e.ret.as_ref().map(|r| format!(" -> {r}")).unwrap_or_default();
+            let ret = e
+                .ret
+                .as_ref()
+                .map(|r| format!(" -> {r}"))
+                .unwrap_or_default();
             writeln!(
                 s,
                 "unsafe fn {}(&self{}{}){ret} {{ unsafe {{",
@@ -157,7 +161,9 @@ pub fn implementation(c: &Class, levels: &[(String, &Vtbl)]) -> String {
             .unwrap();
             if has_ret && e.ret.as_ref().is_some_and(|r| r.contains("HRESULT")) {
                 if e.name == "SetPrivateDataInterface" {
-                    s.push_str("if result.is_ok() { self.private_interface(a0, !a1.is_null()); }\n");
+                    s.push_str(
+                        "if result.is_ok() { self.private_interface(a0, !a1.is_null()); }\n",
+                    );
                 }
                 if e.name == "SetPrivateData" {
                     s.push_str("if result.is_ok() { self.private_interface(a0, false); }\n");
@@ -166,7 +172,8 @@ pub fn implementation(c: &Class, levels: &[(String, &Vtbl)]) -> String {
                     if e.params[i].replace(' ', "") == "*mut*mutcore::ffi::c_void"
                         && e.params[i - 1].contains("GUID")
                     {
-                        writeln!(s, "crate::d3d12::wrap_output(result, a{}, a{i});", i - 1).unwrap();
+                        writeln!(s, "crate::d3d12::wrap_output(result, a{}, a{i});", i - 1)
+                            .unwrap();
                     }
                 }
                 if e.name == "GetPrivateData" {
@@ -301,7 +308,9 @@ fn arm_early(stage: &std::path::Path) {
         log.contains("settings: arm-early on"),
         "arm-early: the setting is read"
     );
-    println!("ok   D3D12 arm-early on: a list recorded before the request has its pass ends read back");
+    println!(
+        "ok   D3D12 arm-early on: a list recorded before the request has its pass ends read back"
+    );
 }
 
 /// The fixture's hardware scenarios on the default adapter, then their captures replayed there.
@@ -341,7 +350,9 @@ fn hardware_smoke(stage: &std::path::Path, log: &std::path::Path) {
     );
     let (ok, text) = cli(stage, log, &["verify", &capture("indirect")]);
     indirect_verified(ok, &text, targets(stage, log, &capture("indirect")));
-    println!("ok   D3D12 hardware: ExecuteIndirect with GPU addresses in its records replays as the game's");
+    println!(
+        "ok   D3D12 hardware: ExecuteIndirect with GPU addresses in its records replays as the game's"
+    );
     let said = String::from_utf8_lossy(&result.stdout);
     rays_verified(stage, log, &capture, &said, "hardware");
     samples_verified(stage, log, &capture("samples"), "hardware");
@@ -377,7 +388,11 @@ fn samples_verified(stage: &std::path::Path, log: &std::path::Path, capture: &st
         text.lines().nth(1).unwrap_or_default().trim().to_string()
     };
     // The D24S8's texel (0, 0) where its pass ended: each sample's depth and stencil, sample 3 as the frame redrew it.
-    let (ok, text) = cli(stage, log, &["pixel", capture, &format!("#{}", id(44)), "0", "0"]);
+    let (ok, text) = cli(
+        stage,
+        log,
+        &["pixel", capture, &format!("#{}", id(44)), "0", "0"],
+    );
     assert!(
         ok && text.contains("4 samples")
             && text.contains("sample 0: depth 0 stencil 0")
@@ -472,15 +487,19 @@ fn cli(stage: &std::path::Path, log: &std::path::Path, args: &[&str]) -> (bool, 
         .env("OCCAM_DIR", log)
         .output()
         .unwrap_or_else(|e| panic!("occam d3d {args:?}: {e}"));
-    let text =
-        String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr);
+    let text = String::from_utf8_lossy(&output.stdout).into_owned()
+        + &String::from_utf8_lossy(&output.stderr);
     println!("--- occam d3d {}\n{text}", args.join(" "));
     (output.status.success(), text)
 }
 
 /// How many targets capture `capture` read back.
 fn targets(stage: &std::path::Path, log: &std::path::Path, capture: &str) -> usize {
-    let (ok, text) = cli(stage, log, &["sql", capture, "SELECT count(*) FROM targets"]);
+    let (ok, text) = cli(
+        stage,
+        log,
+        &["sql", capture, "SELECT count(*) FROM targets"],
+    );
     assert!(ok, "occam d3d sql {capture}");
     text.lines()
         .nth(1)
@@ -497,7 +516,9 @@ fn indirect_verified(ok: bool, text: &str, targets: usize) {
         "indirect: every ExecuteIndirect's target replays as the game's"
     );
     assert!(
-        text.contains("what draws and dispatches wrote through UAVs: 3 identical to the game's, 0 different"),
+        text.contains(
+            "what draws and dispatches wrote through UAVs: 3 identical to the game's, 0 different"
+        ),
         "indirect: what the root UAVs in records wrote is compared, and the game's"
     );
     assert!(
@@ -551,12 +572,16 @@ fn replay_checks(stage: &std::path::Path, pid: u32, debug: bool) {
         ok && text.lines().filter(|l| l.contains("	0x")).count() == 6,
         "descriptors: the journal's constant buffer views with their GPU addresses"
     );
-    println!("ok   D3D12 descriptors: what each dispatch's constant buffer views point at, by GPU address");
+    println!(
+        "ok   D3D12 descriptors: what each dispatch's constant buffer views point at, by GPU address"
+    );
     // What each dispatch and the clear wrote through UAVs, as replay makes it: the game's bytes, and the tickets the
     // same records whatever order the GPU took them in.
     let (_, text) = run(&["verify", "--warp", &capture("results")]);
     assert!(
-        text.contains("what draws and dispatches wrote through UAVs: 9 identical to the game's, 0 different"),
+        text.contains(
+            "what draws and dispatches wrote through UAVs: 9 identical to the game's, 0 different"
+        ),
         "results: every dispatch's outputs identical on replay"
     );
     assert!(
@@ -575,7 +600,9 @@ fn replay_checks(stage: &std::path::Path, pid: u32, debug: bool) {
         n.len() == 3 && n[0] + n[1] == 2 && n[2] == 0,
         "results: the tickets' outputs: {ordered}"
     );
-    println!("ok   D3D12 verify: what dispatches and a clear wrote through UAVs replays as the game's");
+    println!(
+        "ok   D3D12 verify: what dispatches and a clear wrote through UAVs replays as the game's"
+    );
     // ExecuteIndirect records naming buffers by GPU address (vertex and index buffer views, root CBVs, SRVs and
     // UAVs), with root constants, written by the CPU, by a dispatch with a count, and run by a bundle: replay runs them
     // on its own buffers' addresses, the buffers only the records name have the contents the capture copied after the
@@ -620,7 +647,10 @@ fn replay_checks(stage: &std::path::Path, pid: u32, debug: bool) {
     // What cannot be proven is said: an uninstrumented list's records are a gap, and a buffer only a root UAV names
     // has no contents as the frame began, though what it was written is compared.
     let (ok, text) = run(&["verify", "--warp", &capture("indirect-gaps")]);
-    assert!(!ok, "indirect-gaps: verify must not call the capture complete");
+    assert!(
+        !ok,
+        "indirect-gaps: verify must not call the capture complete"
+    );
     for said in [
         "incomplete: capture gap: d3d12-indirect-arguments its list was not instrumented",
         "resources the frame used have no contents",
@@ -671,7 +701,9 @@ fn replay_checks(stage: &std::path::Path, pid: u32, debug: bool) {
             ),
             "results: verify --debug compares as verify does"
         );
-        println!("ok   D3D12 verify --debug: no validation errors, and the outputs compared as without it");
+        println!(
+            "ok   D3D12 verify --debug: no validation errors, and the outputs compared as without it"
+        );
         let (ok, text) = run(&["verify", "--warp", "--debug", &capture("indirect")]);
         assert!(
             text.lines()
@@ -715,7 +747,9 @@ fn replay_checks(stage: &std::path::Path, pid: u32, debug: bool) {
                 "{name}: verify --debug compares as verify does"
             );
         }
-        println!("ok   D3D12 verify --debug: every capture, no validation errors, compared as without it");
+        println!(
+            "ok   D3D12 verify --debug: every capture, no validation errors, compared as without it"
+        );
     }
     // Passes' targets, drawn from root constants across lists, are the fixture's bit for bit.
     let (_, text) = run(&["verify", "--warp", &capture("passes")]);
@@ -754,7 +788,9 @@ fn replay_checks(stage: &std::path::Path, pid: u32, debug: bool) {
         text.contains("against the game's: identical") && text.contains("64 of 64 texels differ"),
         "replay with a root-constant rule"
     );
-    println!("ok   D3D12 replay: a rule on root constants changes every texel; without it, the game's");
+    println!(
+        "ok   D3D12 replay: a rule on root constants changes every texel; without it, the game's"
+    );
 
     // What draw 6 left in its target, from the replay of the frame up to the event after it.
     let event: i64 = sql("passes", "SELECT event FROM draws WHERE n = 6")
@@ -799,7 +835,9 @@ fn replay_checks(stage: &std::path::Path, pid: u32, debug: bool) {
     let events = |id: &str| -> (i64, i64) {
         let text = sql(
             "reserved",
-            &format!("SELECT min(event) || ' ' || max(event) FROM event_resources WHERE resource = {id}"),
+            &format!(
+                "SELECT min(event) || ' ' || max(event) FROM event_resources WHERE resource = {id}"
+            ),
         );
         let mut n = text.split(' ').map(|n| n.parse().expect("an event"));
         (n.next().unwrap(), n.next().unwrap())
@@ -850,7 +888,11 @@ fn replay_checks(stage: &std::path::Path, pid: u32, debug: bool) {
     );
     let bytes = export(&aliased, events(&aliased).1, "aliased.raw");
     assert!(
-        bytes.len() == 65536 && bytes.iter().enumerate().all(|(i, &b)| b == (i * 7 + 3) as u8),
+        bytes.len() == 65536
+            && bytes
+                .iter()
+                .enumerate()
+                .all(|(i, &b)| b == (i * 7 + 3) as u8),
         "export: a placed buffer reads what the frame wrote through another at its offset"
     );
     println!(
@@ -902,7 +944,11 @@ fn replay_checks(stage: &std::path::Path, pid: u32, debug: bool) {
     );
     let bytes = std::fs::read(&raw).unwrap();
     assert!(
-        bytes.len() == 65536 && bytes.iter().enumerate().all(|(i, &b)| b == (i * 7 + 3) as u8),
+        bytes.len() == 65536
+            && bytes
+                .iter()
+                .enumerate()
+                .all(|(i, &b)| b == (i * 7 + 3) as u8),
         "export: in an inferred heap, a placed buffer reads what the frame wrote through another at its offset"
     );
     println!(
@@ -984,7 +1030,11 @@ fn replay_checks(stage: &std::path::Path, pid: u32, debug: bool) {
     );
     let bytes = from_moved(&aliased, events(&aliased).1, "relocated-aliased.raw");
     assert!(
-        bytes.len() == 65536 && bytes.iter().enumerate().all(|(i, &b)| b == (i * 7 + 3) as u8),
+        bytes.len() == 65536
+            && bytes
+                .iter()
+                .enumerate()
+                .all(|(i, &b)| b == (i * 7 + 3) as u8),
         "export: in a heap laid out again, a placed buffer reads what the frame wrote through another"
     );
     println!(

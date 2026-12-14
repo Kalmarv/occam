@@ -187,9 +187,8 @@ pub fn format_summary(s: &NsysSummary) -> String {
 }
 
 fn list_tables(conn: &Connection) -> Result<Vec<String>> {
-    let mut stmt = conn.prepare(
-        "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY name",
-    )?;
+    let mut stmt = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY name")?;
     let rows = stmt
         .query_map([], |r| r.get::<_, String>(0))?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -213,11 +212,12 @@ fn load_string_ids(conn: &Connection, tables: &HashSet<&str>) -> HashMap<i64, St
         return map;
     }
     if let Ok(mut stmt) = conn.prepare("SELECT id, value FROM StringIds")
-        && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))) {
-            for (id, val) in rows.flatten() {
-                map.insert(id, val);
-            }
+        && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+    {
+        for (id, val) in rows.flatten() {
+            map.insert(id, val);
         }
+    }
     map
 }
 
@@ -262,23 +262,24 @@ fn query_gpu_metrics(conn: &Connection, tables: &HashSet<&str>) -> Vec<MetricSta
             if let Ok(mut stmt) = conn.prepare(&sql)
                 && let Ok(rows) =
                     stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
-                {
-                    for (id, name) in rows.flatten() {
-                        names.insert(id, name);
-                    }
+            {
+                for (id, name) in rows.flatten() {
+                    names.insert(id, name);
                 }
+            }
         }
     }
 
     let mut series: BTreeMap<i64, Vec<f64>> = BTreeMap::new();
     if let Ok(mut stmt) = conn.prepare("SELECT metricId, value FROM GPU_METRICS")
-        && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))) {
-            for (id, val) in rows.flatten() {
-                if val.is_finite() {
-                    series.entry(id).or_default().push(val);
-                }
+        && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)))
+    {
+        for (id, val) in rows.flatten() {
+            if val.is_finite() {
+                series.entry(id).or_default().push(val);
             }
         }
+    }
 
     let mut out = Vec::new();
     for (id, mut vals) in series {
@@ -433,9 +434,7 @@ fn query_top_spans(
                 .get(&id)
                 .cloned()
                 .unwrap_or_else(|| format!("str#{id}")),
-            rusqlite::types::ValueRef::Text(bytes) => {
-                String::from_utf8_lossy(bytes).into_owned()
-            }
+            rusqlite::types::ValueRef::Text(bytes) => String::from_utf8_lossy(bytes).into_owned(),
             _ => "<null>".to_string(),
         };
         let count = r.get::<_, i64>(1)?.max(0) as u64;

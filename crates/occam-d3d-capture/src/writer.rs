@@ -79,7 +79,9 @@ fn writer() -> &'static Writer {
                             let started = std::time::Instant::now();
                             if blobs.append(&key, &data).is_err() {
                                 // Not there after all: the next caller with it queues it again.
-                                if let Some(t) = taken().as_mut().and_then(|t| t.get_mut(blobs.root())) {
+                                if let Some(t) =
+                                    taken().as_mut().and_then(|t| t.get_mut(blobs.root()))
+                                {
                                     t.remove(&key);
                                 }
                             }

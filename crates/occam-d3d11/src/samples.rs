@@ -72,8 +72,12 @@ impl Texture {
             ..self.desc
         };
         let mut twin = None;
-        unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut twin)) }
-            .map_err(|e| format!("a twin of format {}: {e}", format::name(desc.Format.0 as u32)))?;
+        unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut twin)) }.map_err(|e| {
+            format!(
+                "a twin of format {}: {e}",
+                format::name(desc.Format.0 as u32)
+            )
+        })?;
         twin.ok_or_else(|| "no twin".into())
     }
 
@@ -89,7 +93,10 @@ impl Texture {
             MipLevels: 1,
             ArraySize: self.images(),
             Format: DXGI_FORMAT(self.samples.image() as i32),
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Usage: D3D11_USAGE_DEFAULT,
             BindFlags: bind.0 as u32,
             CPUAccessFlags: 0,
@@ -119,10 +126,18 @@ impl Texture {
         };
         let mut images = None;
         unsafe {
-            self.device
-                .CreateTexture2D(&desc, initial.as_ref().map(|i| i.as_ptr()), Some(&mut images))
+            self.device.CreateTexture2D(
+                &desc,
+                initial.as_ref().map(|i| i.as_ptr()),
+                Some(&mut images),
+            )
         }
-        .map_err(|e| format!("images of format {}: {e}", format::name(desc.Format.0 as u32)))?;
+        .map_err(|e| {
+            format!(
+                "images of format {}: {e}",
+                format::name(desc.Format.0 as u32)
+            )
+        })?;
         images.ok_or_else(|| "no images".into())
     }
 
@@ -145,19 +160,25 @@ impl Texture {
     }
 
     /// A view of `resource` as `view`, every slice, multisampled or not as this texture is.
-    fn source_view(&self, resource: &ID3D11Texture2D, view: u32) -> Result<ID3D11ShaderResourceView, String> {
+    fn source_view(
+        &self,
+        resource: &ID3D11Texture2D,
+        view: u32,
+    ) -> Result<ID3D11ShaderResourceView, String> {
         let mut desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
             Format: DXGI_FORMAT(view as i32),
             ..Default::default()
         };
         if self.multisampled() {
-            desc.ViewDimension = windows::Win32::Graphics::Direct3D::D3D11_SRV_DIMENSION_TEXTURE2DMSARRAY;
+            desc.ViewDimension =
+                windows::Win32::Graphics::Direct3D::D3D11_SRV_DIMENSION_TEXTURE2DMSARRAY;
             desc.Anonymous.Texture2DMSArray = D3D11_TEX2DMS_ARRAY_SRV {
                 FirstArraySlice: 0,
                 ArraySize: self.desc.ArraySize,
             };
         } else {
-            desc.ViewDimension = windows::Win32::Graphics::Direct3D::D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+            desc.ViewDimension =
+                windows::Win32::Graphics::Direct3D::D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
             desc.Anonymous.Texture2DArray = D3D11_TEX2D_ARRAY_SRV {
                 MostDetailedMip: 0,
                 MipLevels: 1,
@@ -169,7 +190,11 @@ impl Texture {
     }
 
     /// A view of the images as `format`.
-    fn images_view(&self, images: &ID3D11Texture2D, format: u32) -> Result<ID3D11ShaderResourceView, String> {
+    fn images_view(
+        &self,
+        images: &ID3D11Texture2D,
+        format: u32,
+    ) -> Result<ID3D11ShaderResourceView, String> {
         let mut desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
             Format: DXGI_FORMAT(format as i32),
             ViewDimension: windows::Win32::Graphics::Direct3D::D3D11_SRV_DIMENSION_TEXTURE2DARRAY,
@@ -235,7 +260,11 @@ impl Texture {
     }
 
     /// A depth-stencil view of slice `slice` of the twin.
-    fn depth_target(&self, twin: &ID3D11Texture2D, slice: u32) -> Result<ID3D11DepthStencilView, String> {
+    fn depth_target(
+        &self,
+        twin: &ID3D11Texture2D,
+        slice: u32,
+    ) -> Result<ID3D11DepthStencilView, String> {
         // The family's depth-stencil format: D24_UNORM_S8_UINT or D32_FLOAT_S8X24_UINT.
         let format = self.samples.twin() + 1;
         let mut desc = D3D11_DEPTH_STENCIL_VIEW_DESC {
@@ -329,7 +358,8 @@ impl Texture {
 /// Runs what `context` recorded on `c`, which keeps its state.
 fn run(c: &ID3D11DeviceContext, context: &ID3D11DeviceContext) -> Result<(), String> {
     let mut list = None;
-    unsafe { context.FinishCommandList(false, Some(&mut list)) }.map_err(|e| format!("the passes: {e}"))?;
+    unsafe { context.FinishCommandList(false, Some(&mut list)) }
+        .map_err(|e| format!("the passes: {e}"))?;
     unsafe { c.ExecuteCommandList(list.as_ref().ok_or("no command list")?, true) };
     Ok(())
 }
@@ -340,7 +370,10 @@ fn run(c: &ID3D11DeviceContext, context: &ID3D11DeviceContext) -> Result<(), Str
 ///
 /// # Safety
 /// `c` must be a context of the device that made `texture`.
-pub unsafe fn read(c: &ID3D11DeviceContext, texture: &ID3D11Texture2D) -> Result<ID3D11Texture2D, String> {
+pub unsafe fn read(
+    c: &ID3D11DeviceContext,
+    texture: &ID3D11Texture2D,
+) -> Result<ID3D11Texture2D, String> {
     let t = Texture::of(c, texture)?;
     // A multisampled texture is a render target or a depth-stencil too.
     let bound = match t.samples {
@@ -350,7 +383,9 @@ pub unsafe fn read(c: &ID3D11DeviceContext, texture: &ID3D11Texture2D) -> Result
     let twin = t.twin(D3D11_BIND_SHADER_RESOURCE | bound)?;
     let images = t.images_texture(D3D11_BIND_RENDER_TARGET, None)?;
     let views = match t.samples {
-        Samples::Bits { view, .. } | Samples::Floats { view, .. } => vec![Some(t.source_view(&twin, view)?)],
+        Samples::Bits { view, .. } | Samples::Floats { view, .. } => {
+            vec![Some(t.source_view(&twin, view)?)]
+        }
         Samples::DepthStencil { depth, stencil, .. } => {
             vec![
                 Some(t.source_view(&twin, depth)?),
@@ -412,12 +447,13 @@ pub unsafe fn write(
             let twin = t.twin(D3D11_BIND_DEPTH_STENCIL)?;
             let source = t.images_view(&images, t.samples.image())?;
             let stencil = t.pixel(stencil.expect("a depth-stencil family writes its stencil"))?;
-            let state = |desc: &D3D11_DEPTH_STENCIL_DESC| -> Result<ID3D11DepthStencilState, String> {
-                let mut s = None;
-                unsafe { t.device.CreateDepthStencilState(desc, Some(&mut s)) }
-                    .map_err(|e| format!("a depth-stencil state: {e}"))?;
-                s.ok_or_else(|| "no depth-stencil state".into())
-            };
+            let state =
+                |desc: &D3D11_DEPTH_STENCIL_DESC| -> Result<ID3D11DepthStencilState, String> {
+                    let mut s = None;
+                    unsafe { t.device.CreateDepthStencilState(desc, Some(&mut s)) }
+                        .map_err(|e| format!("a depth-stencil state: {e}"))?;
+                    s.ok_or_else(|| "no depth-stencil state".into())
+                };
             let depth = state(&D3D11_DEPTH_STENCIL_DESC {
                 DepthEnable: true.into(),
                 DepthWriteMask: D3D11_DEPTH_WRITE_MASK_ALL,
@@ -461,7 +497,11 @@ pub unsafe fn write(
                         context.PSSetShader(&stencil, None);
                         for (bit, state) in bits.iter().enumerate() {
                             context.OMSetDepthStencilState(state, 0xFF);
-                            draw(&context, &k, programs::write_k(image, sample, Some(bit as u32)));
+                            draw(
+                                &context,
+                                &k,
+                                programs::write_k(image, sample, Some(bit as u32)),
+                            );
                         }
                     }
                 }

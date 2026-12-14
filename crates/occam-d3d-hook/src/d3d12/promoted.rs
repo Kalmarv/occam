@@ -287,7 +287,10 @@ mod tests {
         let at: Vec<(usize, &model::List)> = lists.iter().enumerate().collect();
         // #1: 0 left it promoted, 1 moves it first: moved back before 1. #4: 2 left it promoted, and 3 copies from
         // it before moving it, which 3 settles itself.
-        assert_eq!(between(&at), vec![(1, vec![moved(1, NPSR | COPY_SOURCE, NPSR)])]);
+        assert_eq!(
+            between(&at),
+            vec![(1, vec![moved(1, NPSR | COPY_SOURCE, NPSR)])]
+        );
     }
 
     #[test]

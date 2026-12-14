@@ -8,16 +8,18 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use windows::Win32::Foundation::{CloseHandle, DBG_CONTINUE, DBG_EXCEPTION_NOT_HANDLED, HANDLE, INVALID_HANDLE_VALUE};
+use windows::Win32::Foundation::{
+    CloseHandle, DBG_CONTINUE, DBG_EXCEPTION_NOT_HANDLED, HANDLE, INVALID_HANDLE_VALUE,
+};
 use windows::Win32::Storage::FileSystem::{
     CREATE_ALWAYS, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
     FILE_SHARE_READ, FlushFileBuffers, GetDiskFreeSpaceExW,
 };
 use windows::Win32::System::Diagnostics::Debug::{
-    CONTEXT, CONTEXT_FULL_AMD64, ContinueDebugEvent, CREATE_PROCESS_DEBUG_EVENT, DEBUG_EVENT,
-    DebugActiveProcess, DebugActiveProcessStop, DebugSetProcessKillOnExit,
-    EXCEPTION_DEBUG_EVENT, EXIT_PROCESS_DEBUG_EVENT, GetThreadContext, MINIDUMP_EXCEPTION_INFORMATION,
-    MINIDUMP_TYPE, MiniDumpWriteDump, WaitForDebugEventEx,
+    CONTEXT, CONTEXT_FULL_AMD64, CREATE_PROCESS_DEBUG_EVENT, ContinueDebugEvent, DEBUG_EVENT,
+    DebugActiveProcess, DebugActiveProcessStop, DebugSetProcessKillOnExit, EXCEPTION_DEBUG_EVENT,
+    EXIT_PROCESS_DEBUG_EVENT, GetThreadContext, MINIDUMP_EXCEPTION_INFORMATION, MINIDUMP_TYPE,
+    MiniDumpWriteDump, WaitForDebugEventEx,
 };
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, TH32CS_SNAPMODULE,
@@ -113,17 +115,21 @@ pub fn snapshot_process(opts: &SnapshotOptions) -> Result<SnapshotReceipt> {
 
     let ct = query_creation_time_100ns(hproc);
     if let Some(expected) = opts.expected_creation_time_100ns
-        && ct != Some(expected) {
-            bail!(
-                "PID {} creation time mismatch: expected {}, observed {:?}",
-                opts.pid,
-                expected,
-                ct
-            );
-        }
+        && ct != Some(expected)
+    {
+        bail!(
+            "PID {} creation time mismatch: expected {}, observed {:?}",
+            opts.pid,
+            expected,
+            ct
+        );
+    }
     let mut exit_code = 0u32;
     if unsafe { GetExitCodeProcess(hproc, &mut exit_code).is_ok() } && exit_code != STILL_ACTIVE {
-        bail!("target PID {} already exited (code=0x{exit_code:x})", opts.pid);
+        bail!(
+            "target PID {} already exited (code=0x{exit_code:x})",
+            opts.pid
+        );
     }
 
     let part_path = PathBuf::from(format!("{}.part", abs_out.display()));
@@ -172,8 +178,13 @@ pub fn snapshot_process(opts: &SnapshotOptions) -> Result<SnapshotReceipt> {
     let summary = validate_diagnostic_mdmp(&part_path)
         .context("written .part file failed structural MDMP validation")?;
     let bytes_written = std::fs::metadata(&part_path)?.len();
-    std::fs::rename(&part_path, &abs_out)
-        .with_context(|| format!("failed to promote {} -> {}", part_path.display(), abs_out.display()))?;
+    std::fs::rename(&part_path, &abs_out).with_context(|| {
+        format!(
+            "failed to promote {} -> {}",
+            part_path.display(),
+            abs_out.display()
+        )
+    })?;
 
     Ok(SnapshotReceipt {
         pid: opts.pid,
@@ -283,8 +294,14 @@ pub fn catch_crash(opts: &CatchOptions) -> Result<CatchReport> {
         unsafe { DebugActiveProcess(pid) }
             .with_context(|| format!("DebugActiveProcess(pid={pid}) failed"))?;
         let _ = unsafe { DebugSetProcessKillOnExit(false) };
-        let h = unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_DUP_HANDLE, false, pid) }
-            .with_context(|| format!("OpenProcess(pid={pid}) failed"))?;
+        let h = unsafe {
+            OpenProcess(
+                PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_DUP_HANDLE,
+                false,
+                pid,
+            )
+        }
+        .with_context(|| format!("OpenProcess(pid={pid}) failed"))?;
         (pid, Some(HandleGuard(h)), None)
     } else {
         if opts.command.is_empty() {
@@ -313,7 +330,11 @@ pub fn catch_crash(opts: &CatchOptions) -> Result<CatchReport> {
         }
         .with_context(|| format!("CreateProcessW({cmdline}) failed"))?;
         let _ = unsafe { DebugSetProcessKillOnExit(true) };
-        (pi.dwProcessId, Some(HandleGuard(pi.hProcess)), Some(HandleGuard(pi.hThread)))
+        (
+            pi.dwProcessId,
+            Some(HandleGuard(pi.hProcess)),
+            Some(HandleGuard(pi.hThread)),
+        )
     };
 
     let mut report = CatchReport {
@@ -335,7 +356,11 @@ pub fn catch_crash(opts: &CatchOptions) -> Result<CatchReport> {
 
     let hproc = hproc_owned.as_ref().unwrap().0;
     let dbghelp = DbgHelpWalker::load().ok();
-    let max_f = if opts.max_frames == 0 { 64 } else { opts.max_frames };
+    let max_f = if opts.max_frames == 0 {
+        64
+    } else {
+        opts.max_frames
+    };
 
     let mut event = DEBUG_EVENT::default();
     let mut seen_initial_bp = false;
@@ -398,29 +423,35 @@ pub fn catch_crash(opts: &CatchOptions) -> Result<CatchReport> {
 
                     // Capture faulting thread registers + stack.
                     if let Ok(modules) = enumerate_process_modules(event.dwProcessId)
-                        && let Some(ref walker) = dbghelp {
-                            let mut sym_cache = ModuleSymbolCache::new(opts.sym_paths.clone());
-                            if let Ok((regs, frames)) = capture_suspended_thread(
-                                hproc,
-                                event.dwThreadId,
-                                &modules,
-                                walker,
-                                &mut sym_cache,
-                                max_f,
-                                opts.with_lines,
-                            ) {
-                                report.registers = Some(regs);
-                                report.faulting_stack = frames;
-                            }
+                        && let Some(ref walker) = dbghelp
+                    {
+                        let mut sym_cache = ModuleSymbolCache::new(opts.sym_paths.clone());
+                        if let Ok((regs, frames)) = capture_suspended_thread(
+                            hproc,
+                            event.dwThreadId,
+                            &modules,
+                            walker,
+                            &mut sym_cache,
+                            max_f,
+                            opts.with_lines,
+                        ) {
+                            report.registers = Some(regs);
+                            report.faulting_stack = frames;
                         }
+                    }
 
                     // Optionally write bounded diagnostic minidump with exception pointers.
                     if let Some(ref out_path) = opts.dump_out
-                        && write_crash_minidump(hproc, event.dwProcessId, event.dwThreadId, out_path)
-                            .is_ok()
-                        {
-                            report.dump_path = Some(out_path.display().to_string());
-                        }
+                        && write_crash_minidump(
+                            hproc,
+                            event.dwProcessId,
+                            event.dwThreadId,
+                            out_path,
+                        )
+                        .is_ok()
+                    {
+                        report.dump_path = Some(out_path.display().to_string());
+                    }
 
                     // Let the OS terminate the crashed process cleanly.
                     continue_status = DBG_EXCEPTION_NOT_HANDLED;
@@ -429,9 +460,7 @@ pub fn catch_crash(opts: &CatchOptions) -> Result<CatchReport> {
             _ => {}
         }
 
-        let _ = unsafe {
-            ContinueDebugEvent(event.dwProcessId, event.dwThreadId, continue_status)
-        };
+        let _ = unsafe { ContinueDebugEvent(event.dwProcessId, event.dwThreadId, continue_status) };
     }
 
     if opts.pid.is_some() {
@@ -440,12 +469,7 @@ pub fn catch_crash(opts: &CatchOptions) -> Result<CatchReport> {
     Ok(report)
 }
 
-fn write_crash_minidump(
-    hproc: HANDLE,
-    pid: u32,
-    faulting_tid: u32,
-    out_path: &Path,
-) -> Result<()> {
+fn write_crash_minidump(hproc: HANDLE, pid: u32, faulting_tid: u32, out_path: &Path) -> Result<()> {
     if let Some(parent) = out_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -583,8 +607,8 @@ pub struct DbgHelpWalker {
 impl DbgHelpWalker {
     pub fn load() -> Result<Self> {
         let wide = to_wide_str("dbghelp.dll");
-        let hmod = unsafe { LoadLibraryW(PCWSTR(wide.as_ptr())) }
-            .context("failed to load dbghelp.dll")?;
+        let hmod =
+            unsafe { LoadLibraryW(PCWSTR(wide.as_ptr())) }.context("failed to load dbghelp.dll")?;
         let sw = unsafe { GetProcAddress(hmod, windows::core::s!("StackWalk64")) }
             .context("StackWalk64 not found in dbghelp.dll")?;
         let fta = unsafe { GetProcAddress(hmod, windows::core::s!("SymFunctionTableAccess64")) }
@@ -597,11 +621,17 @@ impl DbgHelpWalker {
             .context("SymCleanup not found in dbghelp.dll")?;
 
         Ok(Self {
-            stack_walk64: unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, StackWalk64Fn>(sw) },
+            stack_walk64: unsafe {
+                std::mem::transmute::<unsafe extern "system" fn() -> isize, StackWalk64Fn>(sw)
+            },
             sym_function_table_access64: fta as *const c_void,
             sym_get_module_base64: gmb as *const c_void,
-            sym_initialize_w: unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, SymInitializeWFn>(si) },
-            sym_cleanup: unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, SymCleanupFn>(sc) },
+            sym_initialize_w: unsafe {
+                std::mem::transmute::<unsafe extern "system" fn() -> isize, SymInitializeWFn>(si)
+            },
+            sym_cleanup: unsafe {
+                std::mem::transmute::<unsafe extern "system" fn() -> isize, SymCleanupFn>(sc)
+            },
         })
     }
 
@@ -854,7 +884,10 @@ fn to_wide(path: &Path) -> Vec<u16> {
 }
 
 fn to_wide_str(s: &str) -> Vec<u16> {
-    OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    OsStr::new(s)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
 fn utf16_z(slice: &[u16]) -> String {

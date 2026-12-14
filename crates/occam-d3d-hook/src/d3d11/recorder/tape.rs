@@ -61,7 +61,11 @@ impl Tape {
         let at = self.cells.len();
         self.cells.resize(at + bytes.div_ceil(8), 0);
         unsafe {
-            core::ptr::copy_nonoverlapping(p.cast::<u8>(), self.cells[at..].as_mut_ptr().cast::<u8>(), bytes)
+            core::ptr::copy_nonoverlapping(
+                p.cast::<u8>(),
+                self.cells[at..].as_mut_ptr().cast::<u8>(),
+                bytes,
+            )
         };
     }
 

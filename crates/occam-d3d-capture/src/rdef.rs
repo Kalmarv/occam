@@ -488,7 +488,10 @@ pub fn constant_buffers(dxbc: &[u8]) -> Option<Vec<ConstantBuffer>> {
             .map(|cb| {
                 // Constant buffers are bound by name: the binding of type 0 (cbuffer) with the same name gives the
                 // register.
-                let bound = rdef.bindings.iter().find(|b| b.kind == 0 && b.name == cb.name);
+                let bound = rdef
+                    .bindings
+                    .iter()
+                    .find(|b| b.kind == 0 && b.name == cb.name);
                 ConstantBuffer {
                     name: cb.name.clone(),
                     slot: bound.map(|b| b.register),
@@ -583,7 +586,11 @@ impl ConstantBuffer {
     /// declares that holds more elements than the program reads (Sekiro binds 225 light sets of `cbLight`, where a
     /// program declares `FC_DirLight[2]`). None when the last variable is not an array or no further element fits.
     pub fn extended(&self, bytes: u32) -> Option<(ConstantBuffer, String, u16, u16)> {
-        let (i, last) = self.variables.iter().enumerate().max_by_key(|(_, v)| v.offset)?;
+        let (i, last) = self
+            .variables
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, v)| v.offset)?;
         if last.ty.elements == 0 {
             return None;
         }
@@ -863,8 +870,10 @@ mod tests {
     /// `binding_kind`.
     fn laid_out(sm51: bool, buffer_kind: u32, binding_kind: u32) -> Vec<u8> {
         let mut r = vec![0u8; 400];
-        let put = |r: &mut Vec<u8>, at: usize, v: u32| r[at..at + 4].copy_from_slice(&v.to_le_bytes());
-        let text = |r: &mut Vec<u8>, at: usize, t: &str| r[at..at + t.len()].copy_from_slice(t.as_bytes());
+        let put =
+            |r: &mut Vec<u8>, at: usize, v: u32| r[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        let text =
+            |r: &mut Vec<u8>, at: usize, t: &str| r[at..at + t.len()].copy_from_slice(t.as_bytes());
         // cb count, cb at, binding count, binding at, version 5.0 or 5.1 pixel, flags, creator.
         put(&mut r, 0, 1);
         put(&mut r, 4, 100);
@@ -996,8 +1005,14 @@ mod tests {
             d
         };
         assert_eq!(uses_resource_descriptor_heap(&with_sfi0(0)), Some(false));
-        assert_eq!(uses_resource_descriptor_heap(&with_sfi0(1 << 25)), Some(true));
-        assert_eq!(uses_resource_descriptor_heap(&with_sfi0(1 << 26)), Some(false));
+        assert_eq!(
+            uses_resource_descriptor_heap(&with_sfi0(1 << 25)),
+            Some(true)
+        );
+        assert_eq!(
+            uses_resource_descriptor_heap(&with_sfi0(1 << 26)),
+            Some(false)
+        );
         assert_eq!(uses_resource_descriptor_heap(&cb_copy(false)), Some(false));
         assert_eq!(uses_resource_descriptor_heap(b"not dxbc"), None);
     }

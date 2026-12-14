@@ -36,7 +36,9 @@ pub trait Backend {
         Vec::new()
     }
     /// Takes collected runtime `rawBufferLoad` 4 KiB-page hits: `(draw, event, heap, source, byte_start, byte_end)`.
-    fn take_raw_load_trace(&mut self) -> Vec<(i64, i64, i64, crate::dxil::RawLoadSource, u64, u64)> {
+    fn take_raw_load_trace(
+        &mut self,
+    ) -> Vec<(i64, i64, i64, crate::dxil::RawLoadSource, u64, u64)> {
         Vec::new()
     }
     /// Makes resource `id` as the capture describes it, holding `contents` (the canonical layout) if given.
@@ -69,7 +71,13 @@ pub trait Backend {
             })
     }
     /// Replaces bytes `offset..` of buffer `id` with `bytes`.
-    fn write_bytes(&mut self, c: &Capture, id: i64, offset: u64, bytes: &[u8]) -> Result<(), String> {
+    fn write_bytes(
+        &mut self,
+        c: &Capture,
+        id: i64,
+        offset: u64,
+        bytes: &[u8],
+    ) -> Result<(), String> {
         let mut whole = self.read(id)?;
         let len = whole.len();
         whole
@@ -151,9 +159,17 @@ fn touches(c: &Capture) -> BTreeMap<i64, (BTreeSet<i64>, BTreeSet<i64>)> {
     for seq in c.rows("SELECT seq FROM events", [], |r| r.get::<_, i64>(0)) {
         out.insert(seq, Default::default());
     }
-    for (event, resource, access) in c.rows("SELECT event, resource, access FROM event_resources", [], |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
-    }) {
+    for (event, resource, access) in c.rows(
+        "SELECT event, resource, access FROM event_resources",
+        [],
+        |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        },
+    ) {
         let e = out.entry(event).or_default();
         if access == "write" {
             e.1.insert(resource);
@@ -173,7 +189,11 @@ fn touches(c: &Capture) -> BTreeMap<i64, (BTreeSet<i64>, BTreeSet<i64>)> {
         let structures = d3d12::acceleration_structures(c);
         if !structures.is_empty() {
             for (read, written) in out.values_mut() {
-                if read.iter().chain(written.iter()).any(|r| structures.contains(r)) {
+                if read
+                    .iter()
+                    .chain(written.iter())
+                    .any(|r| structures.contains(r))
+                {
                     read.extend(structures.iter().filter(|r| !written.contains(r)));
                 }
             }
@@ -281,7 +301,13 @@ pub fn plan_scoped(
                 }
             }
         }
-        return with_bound(c, vec![target], resources, &written_in_plan, BTreeSet::new());
+        return with_bound(
+            c,
+            vec![target],
+            resources,
+            &written_in_plan,
+            BTreeSet::new(),
+        );
     }
     let mut touches = touches(c);
     if let Some(min_seq) = from_event {
@@ -289,7 +315,9 @@ pub fn plan_scoped(
     }
     if let Some(list_id) = only_list {
         let in_list: HashSet<i64> = c
-            .rows("SELECT seq FROM events WHERE list = ?1", [list_id], |r| r.get(0))
+            .rows("SELECT seq FROM events WHERE list = ?1", [list_id], |r| {
+                r.get(0)
+            })
             .into_iter()
             .collect();
         touches.retain(|&seq, _| seq == target || in_list.contains(&seq));
@@ -321,7 +349,13 @@ pub fn plan_scoped(
         .flat_map(|(_, w)| w.iter().copied())
         .filter(|&id| id >= 0)
         .collect();
-    with_bound(c, events, resources, &written_in_plan, written_before_target)
+    with_bound(
+        c,
+        events,
+        resources,
+        &written_in_plan,
+        written_before_target,
+    )
 }
 
 /// The events to run for resource `id` to hold what it held just before event `before`: every earlier event that
@@ -339,7 +373,13 @@ pub fn plan_before(c: &Capture, id: i64, before: i64) -> Plan {
     let written_before_target = written_in_plan.clone();
     Plan {
         until: Some(before),
-        ..with_bound(c, events, resources, &written_in_plan, written_before_target)
+        ..with_bound(
+            c,
+            events,
+            resources,
+            &written_in_plan,
+            written_before_target,
+        )
     }
 }
 
@@ -380,7 +420,11 @@ fn with_bound(
         ""
     };
     if events.len() <= 32 && !events.is_empty() {
-        let list: String = events.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        let list: String = events
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
         for resource in c.rows(
             &format!(
                 "SELECT DISTINCT b.resource FROM bindings b JOIN draws d ON d.n = b.draw \
@@ -514,7 +558,10 @@ fn sub_of<'a>(
 ) -> Option<(&'a [u8], occam_d3d_capture::layout::Sub)> {
     // A multisampled subresource is its samples stacked, as its targets are captured.
     let x = occam_d3d_capture::layout::stacked(&s.subs(), sub.unwrap_or(0))?;
-    Some((bytes.get(x.offset as usize..(x.offset + x.size) as usize)?, x))
+    Some((
+        bytes.get(x.offset as usize..(x.offset + x.size) as usize)?,
+        x,
+    ))
 }
 
 /// One depth plane, with a shape describing only those bytes.
@@ -647,9 +694,15 @@ fn write_output(
         std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         return Ok(path);
     }
-    let (data, x) = plane_of(s, bytes, output.sub, output.z).ok_or("no such subresource or depth plane")?;
+    let (data, x) =
+        plane_of(s, bytes, output.sub, output.z).ok_or("no such subresource or depth plane")?;
     let path = dir.join(format!("{name}.png"));
-    let image = texels::decode(s.format, x.width, x.height, &data[..x.slice_bytes() as usize])?;
+    let image = texels::decode(
+        s.format,
+        x.width,
+        x.height,
+        &data[..x.slice_bytes() as usize],
+    )?;
     png(&path, x.width, x.height, &image.rgba8(range))?;
     Ok(path)
 }
@@ -718,23 +771,31 @@ fn run_configured(
         missing,
         mut missing_ids,
     } = made_with_fill(c, plan, warp, validation, missing_fill)?;
-    let missing_touches: HashMap<i64, (Vec<i64>, Vec<i64>)> = if log_missing_reads && !missing_ids.is_empty()
-    {
-        let mut map: HashMap<i64, (Vec<i64>, Vec<i64>)> = HashMap::new();
-        for (ev, res, acc) in c.rows("SELECT event, resource, access FROM event_resources", [], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
-        }) {
-            let e = map.entry(ev).or_default();
-            if acc == "write" {
-                e.1.push(res);
-            } else {
-                e.0.push(res);
+    let missing_touches: HashMap<i64, (Vec<i64>, Vec<i64>)> =
+        if log_missing_reads && !missing_ids.is_empty() {
+            let mut map: HashMap<i64, (Vec<i64>, Vec<i64>)> = HashMap::new();
+            for (ev, res, acc) in c.rows(
+                "SELECT event, resource, access FROM event_resources",
+                [],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                },
+            ) {
+                let e = map.entry(ev).or_default();
+                if acc == "write" {
+                    e.1.push(res);
+                } else {
+                    e.0.push(res);
+                }
             }
-        }
-        map
-    } else {
-        HashMap::new()
-    };
+            map
+        } else {
+            HashMap::new()
+        };
     let mut missing_read_notes: Vec<String> = Vec::new();
     // Only order-dependent outputs are put back: the game's bytes for any other would undo what a rule changed.
     let written = recorded(c);
@@ -755,7 +816,9 @@ fn run_configured(
                 .collect();
             if !bad.is_empty() {
                 let call: String = c
-                    .row("SELECT call FROM events WHERE seq = ?1", [seq], |r| r.get(0))
+                    .row("SELECT call FROM events WHERE seq = ?1", [seq], |r| {
+                        r.get(0)
+                    })
                     .unwrap_or_default();
                 missing_read_notes.push(format!(
                     "missing-read: event {seq} ({call}) reads uncaptured {}",
@@ -766,7 +829,8 @@ fn run_configured(
                 missing_ids.remove(w);
             }
         }
-        b.run(c, seq, rules).map_err(|e| format!("event {seq}: {e}"))?;
+        b.run(c, seq, rules)
+            .map_err(|e| format!("event {seq}: {e}"))?;
         settled += settle(c, b.as_mut(), &written, seq, false, None)
             .map_err(|e| format!("event {seq}: {e}"))?
             .iter()
@@ -846,7 +910,9 @@ fn made_with_fill(
     const MAX_FILL_BYTES: u64 = 64 << 20;
     for &id in &plan.resources {
         let key: Option<String> = c
-            .row("SELECT content FROM resources WHERE id = ?1", [id], |r| r.get(0))
+            .row("SELECT content FROM resources WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
             .flatten();
         let is_missing = key.is_none() && lacking.contains(&id);
         if is_missing {
@@ -919,7 +985,9 @@ struct Written {
 /// recorded hold only order-dependent ones, without the column saying so; older ones have none.
 fn recorded(c: &Capture) -> HashMap<i64, Vec<Written>> {
     let mut out: HashMap<i64, Vec<Written>> = HashMap::new();
-    let columns: Vec<String> = c.rows("SELECT name FROM pragma_table_info('results')", [], |r| r.get(0));
+    let columns: Vec<String> = c.rows("SELECT name FROM pragma_table_info('results')", [], |r| {
+        r.get(0)
+    });
     if columns.is_empty() {
         return out;
     }
@@ -1013,7 +1081,9 @@ impl std::fmt::Display for Settled {
                     Length::End(w) => write!(f, "word {w} ends it)"),
                 }
             }
-            Settled::Reordered { stride } => write!(f, "the game's {stride}-byte records in another order"),
+            Settled::Reordered { stride } => {
+                write!(f, "the game's {stride}-byte records in another order")
+            }
             Settled::Identical => write!(f, "identical"),
             Settled::Differs(how) => write!(f, "{how}"),
         }
@@ -1175,7 +1245,8 @@ fn settle(
                     (None, Some((offset, _))) => format!("-at{offset}"),
                     (None, None) => String::new(),
                 };
-                let file = |side: &str| dir.join(format!("event-{seq}-{}{part}.{side}.bin", w.resource));
+                let file =
+                    |side: &str| dir.join(format!("event-{seq}-{}{part}.{side}.bin", w.resource));
                 kept(&file("replay"), &mine)?;
                 kept(&file("game"), &game)?;
             }
@@ -1205,7 +1276,8 @@ fn settle(
                             ));
                         }
                         let mut contents = whole.clone();
-                        contents[x.offset as usize..(x.offset + x.size) as usize].copy_from_slice(&game);
+                        contents[x.offset as usize..(x.offset + x.size) as usize]
+                            .copy_from_slice(&game);
                         contents
                     }
                 };
@@ -1245,7 +1317,8 @@ fn sliced(
     tried
         .filter(|&s| game.len() >= s && mine[game.len() / s * s..] == game[game.len() / s * s..])
         .find_map(|s| {
-            sliced_as(mine, game, s, list, theirs, list_stride).map(|(start, length)| (s, start, length))
+            sliced_as(mine, game, s, list, theirs, list_stride)
+                .map(|(start, length)| (s, start, length))
         })
 }
 
@@ -1283,13 +1356,19 @@ fn sliced_as(
                 Length::Count(k) => Some(word(game, r, k)),
                 Length::Halves(k) => Some((word(game, r, k) & 0xffff) + (word(game, r, k) >> 16)),
                 Length::End(e) => {
-                    let (nm, ng) = (word(mine, r, e).checked_sub(m), word(game, r, e).checked_sub(g));
+                    let (nm, ng) = (
+                        word(mine, r, e).checked_sub(m),
+                        word(game, r, e).checked_sub(g),
+                    );
                     (nm == ng).then_some(ng).flatten()
                 }
             };
             rest_same
                 && n.is_some_and(|n| {
-                    let (a, b) = (slice(list, m, n, list_stride), slice(theirs, g, n, list_stride));
+                    let (a, b) = (
+                        slice(list, m, n, list_stride),
+                        slice(theirs, g, n, list_stride),
+                    );
                     a.is_some() && a == b
                 })
         })
@@ -1319,7 +1398,10 @@ fn same_records(a: &[u8], b: &[u8], stride: usize) -> bool {
 
 fn backend(c: &Capture, warp: bool, validation: Validation) -> Result<Box<dyn Backend>, String> {
     match c.meta("api").as_deref() {
-        Some("d3d11") => Ok(Box::new(d3d11::D3d11::new(warp, validation != Validation::Off)?)),
+        Some("d3d11") => Ok(Box::new(d3d11::D3d11::new(
+            warp,
+            validation != Validation::Off,
+        )?)),
         Some("d3d12") => Ok(Box::new(d3d12::D3d12::new(warp, validation)?)),
         Some(api) => Err(format!("no replay for {api} captures yet")),
         None => Err("the capture names no API to replay".into()),
@@ -1330,7 +1412,9 @@ fn backend(c: &Capture, warp: bool, validation: Validation) -> Result<Box<dyn Ba
 pub fn draw_number(c: &Capture, arg: &str) -> Result<i64, String> {
     if arg == "last" {
         return c
-            .row("SELECT max(n) FROM draws", [], |r| r.get::<_, Option<i64>>(0))
+            .row("SELECT max(n) FROM draws", [], |r| {
+                r.get::<_, Option<i64>>(0)
+            })
             .flatten()
             .ok_or_else(|| "the capture has no draws".into());
     }
@@ -1425,7 +1509,12 @@ fn read_png_rgba(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
     let mut reader = decoder
         .read_info()
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut buf = vec![0u8; reader.output_buffer_size().ok_or("png output size overflow")?];
+    let mut buf = vec![
+        0u8;
+        reader
+            .output_buffer_size()
+            .ok_or("png output size overflow")?
+    ];
     let info = reader
         .next_frame(&mut buf)
         .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -1466,7 +1555,12 @@ fn compare_pngs(ref_path: &Path, cur_path: &Path, diff_path: &Path) -> Result<St
     let mut differ = 0u64;
     let mut max_delta = 0u8;
     let mut out = Vec::with_capacity(ca.len());
-    for (a, b) in ra.as_chunks::<4>().0.iter().zip(ca.as_chunks::<4>().0.iter()) {
+    for (a, b) in ra
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(ca.as_chunks::<4>().0.iter())
+    {
         if a == b {
             let grey = ((u16::from(b[0]) + u16::from(b[1]) + u16::from(b[2])) / 12) as u8;
             out.extend([grey, grey, grey, 255]);
@@ -1608,7 +1702,9 @@ pub fn trace_bindless_with_raw_loads(
     b.prepare(c, &effective_plan);
     for &id in &effective_plan.resources {
         let key: Option<String> = c
-            .row("SELECT content FROM resources WHERE id = ?1", [id], |r| r.get(0))
+            .row("SELECT content FROM resources WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
             .flatten();
         b.create_blob(c, id, key.as_deref())
             .map_err(|e| format!("resource #{id}: {e}"))?;
@@ -1619,7 +1715,8 @@ pub fn trace_bindless_with_raw_loads(
         ) {
             continue;
         }
-        b.run(c, seq, rules).map_err(|e| format!("event {seq}: {e}"))?;
+        b.run(c, seq, rules)
+            .map_err(|e| format!("event {seq}: {e}"))?;
     }
     let raw_hits = b.take_bindless_trace();
     let raw_load_hits = b.take_raw_load_trace();
@@ -1628,9 +1725,11 @@ pub fn trace_bindless_with_raw_loads(
     warnings.extend(b.validation());
 
     // Resolve each `(event, heap, slot)` to the descriptor version active at that event's submission.
-    let order: Vec<i64> = c.rows("SELECT id FROM d12_submissions ORDER BY cpu_seq, id", [], |r| {
-        r.get(0)
-    });
+    let order: Vec<i64> = c.rows(
+        "SELECT id FROM d12_submissions ORDER BY cpu_seq, id",
+        [],
+        |r| r.get(0),
+    );
     let ev_sub: HashMap<i64, i64> = c
         .rows(
             "SELECT l.event, x.submission FROM d12_event_locations l JOIN d12_executions x ON x.id = l.execution",
@@ -1805,7 +1904,11 @@ fn resolve_draw_root_buffers(
     let Ok(state) = serde_json::from_str::<serde_json::Value>(&state_json) else {
         return out;
     };
-    let args = &state[if compute { "compute_args" } else { "graphics_args" }];
+    let args = &state[if compute {
+        "compute_args"
+    } else {
+        "graphics_args"
+    }];
     let root_desc = root_cache.entry(root_id).or_insert_with(|| {
         c.row(
             "SELECT decoded_json FROM d12_roots WHERE id = ?1",
@@ -1830,7 +1933,9 @@ fn resolve_draw_root_buffers(
         if space != 0 {
             continue;
         }
-        let reg = param["value"]["ShaderRegister"].as_u64().unwrap_or(u64::MAX) as u32;
+        let reg = param["value"]["ShaderRegister"]
+            .as_u64()
+            .unwrap_or(u64::MAX) as u32;
         if let Some(arg) = args.get(idx.to_string()) {
             let res = arg["value"]["resource"].as_i64().unwrap_or(0);
             let off = arg["value"]["offset"].as_u64().unwrap_or(0);
@@ -1906,7 +2011,10 @@ fn classify_from_range_snapshots(
 
 /// Classifies traced `(draw, event, source, resource, start, end)` byte ranges against tile tables and
 /// first-use/upload blobs so replay knows which ranges can be pulled vs flagged as uncaptured/unmapped.
-fn classify_raw_loads(c: &Capture, rows: &[(i64, i64, String, i64, u64, u64)]) -> Vec<TracedRawLoad> {
+fn classify_raw_loads(
+    c: &Capture,
+    rows: &[(i64, i64, String, i64, u64, u64)],
+) -> Vec<TracedRawLoad> {
     const TILE_BYTES: u64 = 65_536;
     let mut content_cache: HashMap<i64, (Option<String>, Option<String>)> = HashMap::new();
     let mut reserved_tiles_cache: HashMap<i64, Option<BTreeSet<u32>>> = HashMap::new();
@@ -1935,7 +2043,9 @@ fn classify_raw_loads(c: &Capture, rows: &[(i64, i64, String, i64, u64, u64)]) -
                     .flatten();
                 let pj = pj?;
                 let mut set = BTreeSet::new();
-                if let Ok(serde_json::Value::Array(runs)) = serde_json::from_str::<serde_json::Value>(&pj) {
+                if let Ok(serde_json::Value::Array(runs)) =
+                    serde_json::from_str::<serde_json::Value>(&pj)
+                {
                     for run in runs {
                         if let Some(a) = run.as_array()
                             && a.len() >= 2
@@ -1960,7 +2070,12 @@ fn classify_raw_loads(c: &Capture, rows: &[(i64, i64, String, i64, u64, u64)]) -
                     c.row(
                         "SELECT content, content_source FROM resources WHERE id = ?1",
                         [resource],
-                        |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)),
+                        |r| {
+                            Ok((
+                                r.get::<_, Option<String>>(0)?,
+                                r.get::<_, Option<String>>(1)?,
+                            ))
+                        },
                     )
                     .unwrap_or((None, None))
                 });
@@ -1992,7 +2107,8 @@ fn classify_raw_loads(c: &Capture, rows: &[(i64, i64, String, i64, u64, u64)]) -
                         st
                     } else if range_snaps.is_empty()
                         && let Some(blob_key) = key.as_deref()
-                        && let Ok(Some((covered, _))) = c.blobs.piece_coverage(blob_key, start, end - start)
+                        && let Ok(Some((covered, _))) =
+                            c.blobs.piece_coverage(blob_key, start, end - start)
                         && covered == end - start
                     {
                         let check_len = (end - start).min(1 << 20);
@@ -2086,11 +2202,9 @@ pub fn resolve_include_bindless(c: &Capture, specs: &[String]) -> Result<BTreeSe
     for spec in specs {
         if let Some(rest) = spec.strip_prefix("res:") {
             for tok in rest.split(',').filter(|s| !s.is_empty()) {
-                let id: i64 = tok
-                    .strip_prefix('#')
-                    .unwrap_or(tok)
-                    .parse()
-                    .map_err(|_| format!("--include-bindless {spec:?}: invalid resource id {tok:?}"))?;
+                let id: i64 = tok.strip_prefix('#').unwrap_or(tok).parse().map_err(|_| {
+                    format!("--include-bindless {spec:?}: invalid resource id {tok:?}")
+                })?;
                 out.insert(id);
             }
         } else if let Some(rest) = spec.strip_prefix("slots:") {
@@ -2107,9 +2221,9 @@ pub fn resolve_include_bindless(c: &Capture, specs: &[String]) -> Result<BTreeSe
                         want_slots.insert(s);
                     }
                 } else {
-                    let s: i64 = tok
-                        .parse()
-                        .map_err(|_| format!("--include-bindless {spec:?}: invalid slot {tok:?}"))?;
+                    let s: i64 = tok.parse().map_err(|_| {
+                        format!("--include-bindless {spec:?}: invalid slot {tok:?}")
+                    })?;
                     want_slots.insert(s);
                 }
             }
@@ -2247,7 +2361,14 @@ pub fn replay(c: &Capture, draw: i64, o: &Options) -> Result<(), String> {
             bindless: traced,
             raw_loads,
             warnings: trace_warnings,
-        } = trace_bindless_with_raw_loads(c, &plan, &parsed, o.warp, o.validation, o.trace_raw_loads)?;
+        } = trace_bindless_with_raw_loads(
+            c,
+            &plan,
+            &parsed,
+            o.warp,
+            o.validation,
+            o.trace_raw_loads,
+        )?;
         let mut added = 0usize;
         if o.trace_bindless {
             for u in &traced {
@@ -2292,7 +2413,9 @@ pub fn replay(c: &Capture, draw: i64, o: &Options) -> Result<(), String> {
                 t_trace.elapsed().as_secs_f64()
             );
             for r in &raw_loads {
-                if o.log_missing_reads && (r.status.starts_with("uncaptured") || r.status == "unmapped") {
+                if o.log_missing_reads
+                    && (r.status.starts_with("uncaptured") || r.status == "unmapped")
+                {
                     out!(
                         "  missing-read: draw {} event {} ({}) rawBufferLoad reads {} #{} {:#x}..{:#x} (tiles {}..{})",
                         r.draw,
@@ -2327,13 +2450,15 @@ pub fn replay(c: &Capture, draw: i64, o: &Options) -> Result<(), String> {
     }
     if let Some(spec) = &o.buffer_probe {
         let rb = parse_readback(c, spec)?;
-        let (start, end) = rb
-            .range
-            .ok_or("expected --buffer-probe RESOURCE:START..END (decimal byte offsets, end excluded)")?;
+        let (start, end) = rb.range.ok_or(
+            "expected --buffer-probe RESOURCE:START..END (decimal byte offsets, end excluded)",
+        )?;
         let resource = rb.resource;
         plan.resources.insert(resource);
         if plan.events.pop() != Some(target) {
-            return Err(format!("draw {draw} event {target} is not at end of replay plan"));
+            return Err(format!(
+                "draw {draw} event {target} is not at end of replay plan"
+            ));
         }
         plan.until = Some(target);
         std::fs::create_dir_all(&o.out).map_err(|e| e.to_string())?;
@@ -2407,8 +2532,8 @@ pub fn replay(c: &Capture, draw: i64, o: &Options) -> Result<(), String> {
     let mut outs = Vec::new();
     let mut skipped_uavs = Vec::new();
     for output in all_outs {
-        let too_big =
-            shape(c, output.resource).is_some_and(|s| s.kind == "buffer" && s.bytes > MAX_UAV_DUMP_BYTES);
+        let too_big = shape(c, output.resource)
+            .is_some_and(|s| s.kind == "buffer" && s.bytes > MAX_UAV_DUMP_BYTES);
         if too_big {
             skipped_uavs.push(output);
         } else {
@@ -2436,7 +2561,8 @@ pub fn replay(c: &Capture, draw: i64, o: &Options) -> Result<(), String> {
                 |_, _| Ok(()),
                 |b| {
                     for out_spec in &outs {
-                        if let std::collections::hash_map::Entry::Vacant(e) = results.entry(out_spec.resource)
+                        if let std::collections::hash_map::Entry::Vacant(e) =
+                            results.entry(out_spec.resource)
                         {
                             e.insert(b.read(out_spec.resource)?);
                         }
@@ -2490,7 +2616,8 @@ pub fn replay(c: &Capture, draw: i64, o: &Options) -> Result<(), String> {
                         b.run(c, target, pass_rules)?;
                     }
                     for out_spec in &outs {
-                        if let std::collections::hash_map::Entry::Vacant(e) = results.entry(out_spec.resource)
+                        if let std::collections::hash_map::Entry::Vacant(e) =
+                            results.entry(out_spec.resource)
                         {
                             e.insert(b.read(out_spec.resource)?);
                         }
@@ -2621,7 +2748,8 @@ pub fn replay(c: &Capture, draw: i64, o: &Options) -> Result<(), String> {
             out!("  against the game's: {}", compare(fmt, &x, &game, now));
         }
         if let Some((after, _, _)) = &edited {
-            let Some((then, _)) = plane_of(&s, &after[&output.resource], output.sub, output.z) else {
+            let Some((then, _)) = plane_of(&s, &after[&output.resource], output.sub, output.z)
+            else {
                 continue;
             };
             let p = write_output(
@@ -2655,7 +2783,11 @@ pub fn replay(c: &Capture, draw: i64, o: &Options) -> Result<(), String> {
                 Some((start, end)) => format!("readback-{tag}-r{}-{start}_{end}", rb.resource),
                 None => format!("readback-{tag}-r{}", rb.resource),
             };
-            let suffix = if rules_list.is_some() { ".recorded" } else { "" };
+            let suffix = if rules_list.is_some() {
+                ".recorded"
+            } else {
+                ""
+            };
             let bin_path = o.out.join(format!("{stem}{suffix}.bin"));
             std::fs::write(&bin_path, bytes).map_err(|e| format!("{}: {e}", bin_path.display()))?;
             let mut png_written = None;
@@ -2703,11 +2835,14 @@ pub fn replay(c: &Capture, draw: i64, o: &Options) -> Result<(), String> {
                 );
                 if rb.range.is_none()
                     && s.kind != "buffer"
-                    && let (Some((a_p, x)), Some((b_p, _))) =
-                        (plane_of(&s, bytes, Some(0), 0), plane_of(&s, rbytes, Some(0), 0))
+                    && let (Some((a_p, x)), Some((b_p, _))) = (
+                        plane_of(&s, bytes, Some(0), 0),
+                        plane_of(&s, rbytes, Some(0), 0),
+                    )
                 {
                     let fmt = format::readable(s.format);
-                    if let Ok(img) = texels::decode(fmt, x.width, x.height, &b_p[..x.slice_bytes() as usize])
+                    if let Ok(img) =
+                        texels::decode(fmt, x.width, x.height, &b_p[..x.slice_bytes() as usize])
                     {
                         let rp = o.out.join(format!("{stem}.rules.png"));
                         let dp = o.out.join(format!("{stem}.diff.png"));
@@ -2849,7 +2984,9 @@ fn verified(
         }
         None => {
             let last: i64 = c
-                .row("SELECT max(seq) FROM events", [], |r| r.get::<_, Option<i64>>(0))
+                .row("SELECT max(seq) FROM events", [], |r| {
+                    r.get::<_, Option<i64>>(0)
+                })
                 .flatten()
                 .ok_or_else(|| {
                     let gaps: Vec<String> = c.rows(
@@ -2963,7 +3100,11 @@ fn verified(
         );
     }
     let started = std::time::Instant::now();
-    let validation = if debug { Validation::Layer } else { Validation::Off };
+    let validation = if debug {
+        Validation::Layer
+    } else {
+        Validation::Off
+    };
     let (mut b, _) = made(c, &plan, warp, validation)?;
     out!(
         "planned in {:.1} s; device and resources made in {:.1} s",
@@ -2979,12 +3120,17 @@ fn verified(
     // Draws and dispatches are named by their number, as targets are.
     let numbered: HashMap<i64, (i64, String)> = c
         .rows("SELECT event, n, call FROM draws", [], |r| {
-            Ok((r.get::<_, i64>(0)?, (r.get::<_, i64>(1)?, r.get::<_, String>(2)?)))
+            Ok((
+                r.get::<_, i64>(0)?,
+                (r.get::<_, i64>(1)?, r.get::<_, String>(2)?),
+            ))
         })
         .into_iter()
         .collect();
     let calls: HashMap<i64, String> = c
-        .rows("SELECT seq, call FROM events", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .rows("SELECT seq, call FROM events", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .into_iter()
         .collect();
     let mut next = 0;
@@ -2994,7 +3140,8 @@ fn verified(
     let (mut clears_same, mut clears_differing) = (0, 0);
     let t = std::time::Instant::now();
     for &seq in &plan.events {
-        b.run(c, seq, &[]).map_err(|e| format!("event {seq}: {e}"))?;
+        b.run(c, seq, &[])
+            .map_err(|e| format!("event {seq}: {e}"))?;
         let who = numbered.get(&seq).map_or_else(
             || {
                 format!(
@@ -3004,8 +3151,8 @@ fn verified(
             },
             |(n, call)| format!("{call} {n} (event {seq})"),
         );
-        for out in
-            settle(c, b.as_mut(), &written, seq, true, keep).map_err(|e| format!("event {seq}: {e}"))?
+        for out in settle(c, b.as_mut(), &written, seq, true, keep)
+            .map_err(|e| format!("event {seq}: {e}"))?
         {
             let resource = out.resource;
             let kind = if out.ordered {
@@ -3075,8 +3222,9 @@ fn verified(
                 std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
                 std::collections::hash_map::Entry::Vacant(e) => e.insert(b.read(*resource)?),
             };
-            let (mine, x) = plane_of(&s, now, Some(*sub as u32), *z)
-                .ok_or_else(|| format!("event {seq}: target {name} has no subresource {sub}, plane {z}"))?;
+            let (mine, x) = plane_of(&s, now, Some(*sub as u32), *z).ok_or_else(|| {
+                format!("event {seq}: target {name} has no subresource {sub}, plane {z}")
+            })?;
             let game = c.blob(key)?;
             if game.len() != mine.len() {
                 return Err(format!(
@@ -3189,9 +3337,11 @@ fn verified(
             .filter(|id| lacking.contains(id))
             .collect()
     } else {
-        c.rows("SELECT id FROM resources WHERE used = 1 ORDER BY id", [], |r| {
-            r.get(0)
-        })
+        c.rows(
+            "SELECT id FROM resources WHERE used = 1 ORDER BY id",
+            [],
+            |r| r.get(0),
+        )
         .into_iter()
         .filter(|id| lacking.contains(id))
         .collect()
@@ -3207,7 +3357,11 @@ fn verified(
                 "the frame used"
             },
             named.join(" "),
-            if missing.len() > named.len() { " .." } else { "" }
+            if missing.len() > named.len() {
+                " .."
+            } else {
+                ""
+            }
         ));
     }
     let range_snap_set: HashSet<i64> = c
@@ -3225,16 +3379,22 @@ fn verified(
             .filter(|id| range_snap_set.contains(id))
             .collect()
     } else {
-        c.rows("SELECT id FROM resources WHERE used = 1 ORDER BY id", [], |r| {
-            r.get(0)
-        })
+        c.rows(
+            "SELECT id FROM resources WHERE used = 1 ORDER BY id",
+            [],
+            |r| r.get(0),
+        )
         .into_iter()
         .filter(|id| range_snap_set.contains(id))
         .collect()
     };
     partial_range.sort_unstable();
     if !partial_range.is_empty() {
-        let named: Vec<String> = partial_range.iter().take(12).map(|id| format!("#{id}")).collect();
+        let named: Vec<String> = partial_range
+            .iter()
+            .take(12)
+            .map(|id| format!("#{id}"))
+            .collect();
         incomplete.push(format!(
             "{} resource(s) {} have partial range-snapshot contents only (bytes outside captured ranges are synthesized zeros): {}{}",
             partial_range.len(),
@@ -3351,7 +3511,8 @@ mod tests {
         let b = on("RTX", Some("32.0.16.1100"));
         assert!(ends(Some(&a), &b).ends_with("(another adapter or driver than the capture's)"));
         assert!(
-            ends(None, &a).starts_with("captured on an adapter the capture does not record; replayed on RTX")
+            ends(None, &a)
+                .starts_with("captured on an adapter the capture does not record; replayed on RTX")
         );
         let mut lost = on("RTX", None);
         lost.adapter
@@ -3366,7 +3527,11 @@ mod tests {
              than the capture's)"
         );
         let none = Environment {
-            missing: [("adapter".to_string(), "EnumAdapterByLuid: not found".to_string())].into(),
+            missing: [(
+                "adapter".to_string(),
+                "EnumAdapterByLuid: not found".to_string(),
+            )]
+            .into(),
             ..Default::default()
         };
         assert!(
@@ -3451,7 +3616,8 @@ mod tests {
     fn range_snapshot_synthesized_zeros_classify_uncaptured_and_block_silent_export() {
         use occam_d3d_capture::blobs::{Blobs, ZEROS, pieces_key};
 
-        let dir = std::env::temp_dir().join(format!("occam_range_snap_guard_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("occam_range_snap_guard_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let blobs_dir = dir.join("blobs");
         std::fs::create_dir_all(&blobs_dir).unwrap();
@@ -3529,8 +3695,11 @@ mod tests {
             [occam_d3d_capture::db::D3D12_SCHEMA_VERSION.to_string()],
         )
         .unwrap();
-        conn.execute("UPDATE resources SET content = ?1 WHERE id = 24", [&pieced_key])
-            .unwrap();
+        conn.execute(
+            "UPDATE resources SET content = ?1 WHERE id = 24",
+            [&pieced_key],
+        )
+        .unwrap();
         conn.execute(
             "UPDATE d12_range_snapshots SET blob = ?1 WHERE offset = 131072",
             [&k_nz],

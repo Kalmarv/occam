@@ -120,7 +120,11 @@ pub fn sidecar(c: &Capture, flagged: bool, json: bool) -> Result<(), String> {
             );
         }
     } else {
-        out!("{} from {}", "sidecar", c.meta("sidecar").unwrap_or_default());
+        out!(
+            "{} from {}",
+            "sidecar",
+            c.meta("sidecar").unwrap_or_default()
+        );
         out!("regions: {}", regions.len());
         for (address, bytes, name, content, note) in &regions {
             out!(
@@ -144,11 +148,17 @@ pub fn sidecar(c: &Capture, flagged: bool, json: bool) -> Result<(), String> {
             .iter()
             .map(|(f, _)| (*f, counts.get(f).copied().unwrap_or(0)))
             .collect();
-        let found: Vec<_> = ["matched", "differs", "no-contents", "no-buffer", "not-visible"]
-            .iter()
-            .map(|f| (*f, counts.get(f).copied().unwrap_or(0)))
-            .filter(|(_, n)| *n > 0)
-            .collect();
+        let found: Vec<_> = [
+            "matched",
+            "differs",
+            "no-contents",
+            "no-buffer",
+            "not-visible",
+        ]
+        .iter()
+        .map(|f| (*f, counts.get(f).copied().unwrap_or(0)))
+        .filter(|(_, n)| *n > 0)
+        .collect();
         out!(
             "descriptors: {} ({}; in the capture: {})",
             descriptors.len(),

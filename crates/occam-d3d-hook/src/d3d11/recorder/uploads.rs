@@ -45,7 +45,8 @@ struct Pitches {
 }
 impl Pitches {
     fn new(layout: &Sub, mapped: &D3D11_MAPPED_SUBRESOURCE) -> Option<Self> {
-        if mapped.pData.is_null() || layout.row_bytes == 0 || layout.rows == 0 || layout.depth == 0 {
+        if mapped.pData.is_null() || layout.row_bytes == 0 || layout.rows == 0 || layout.depth == 0
+        {
             return None;
         }
         // The unused pitches can be zero for buffers and one-dimensional resources.
@@ -139,7 +140,8 @@ unsafe fn dimensions(
             layout.row_bytes = f.row_bytes(layout.width);
             layout.rows = f.rows(layout.height);
         }
-        layout.size = u64::from(layout.row_bytes) * u64::from(layout.rows) * u64::from(layout.depth);
+        layout.size =
+            u64::from(layout.row_bytes) * u64::from(layout.rows) * u64::from(layout.depth);
     }
     Some((dims, layout))
 }
@@ -170,7 +172,15 @@ impl Recorder {
             (row, depth)
         };
         let mut bytes = Vec::with_capacity(layout.size as usize);
-        unsafe { layout::pack(&layout, data.cast(), row as usize, depth as usize, &mut bytes) };
+        unsafe {
+            layout::pack(
+                &layout,
+                data.cast(),
+                row as usize,
+                depth as usize,
+                &mut bytes,
+            )
+        };
         let upload = Upload::Update {
             resource: unsafe { Object::copy(resource) },
             sub,
@@ -230,7 +240,9 @@ impl Recorder {
             self.gap("mapped layout is unknown");
             return;
         };
-        if !matches!(kind, D3D11_MAP_WRITE_DISCARD | D3D11_MAP_WRITE_NO_OVERWRITE) || m.pData.is_null() {
+        if !matches!(kind, D3D11_MAP_WRITE_DISCARD | D3D11_MAP_WRITE_NO_OVERWRITE)
+            || m.pData.is_null()
+        {
             self.gap("deferred map type cannot be reconstructed");
             return;
         }
@@ -335,7 +347,14 @@ impl Upload {
                 bytes,
                 flags,
             } => unsafe {
-                real::UpdateTiles(context, resource.raw(), at, region, bytes.as_ptr().cast(), *flags)
+                real::UpdateTiles(
+                    context,
+                    resource.raw(),
+                    at,
+                    region,
+                    bytes.as_ptr().cast(),
+                    *flags,
+                )
             },
             Self::Map {
                 resource,
@@ -385,7 +404,14 @@ mod tests {
         assert_eq!(writes[0].offset, 1);
         assert_eq!(writes[0].bytes, [1, 2, 4, 5, 6, 10, 11, 12]);
         let mut dst = [0xcc; 32];
-        unsafe { copy_writes(&layout, Pitches { row: 5, depth: 16 }, &writes, dst.as_mut_ptr()) };
+        unsafe {
+            copy_writes(
+                &layout,
+                Pitches { row: 5, depth: 16 },
+                &writes,
+                dst.as_mut_ptr(),
+            )
+        };
         assert_eq!(&dst[..8], &[0xcc, 1, 2, 0xcc, 0xcc, 4, 5, 6]);
         assert_eq!(&dst[16..19], &[10, 11, 12]);
         assert!(dst[8..16].iter().all(|&b| b == 0xcc));

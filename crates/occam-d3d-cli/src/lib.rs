@@ -38,7 +38,11 @@ use clap::{Parser, Subcommand};
 use occam_d3d_capture::texels::Range;
 
 #[derive(Parser)]
-#[command(name = "occam d3d", version, about = "Reads occam's captures of a frame")]
+#[command(
+    name = "occam d3d",
+    version,
+    about = "Reads occam's captures of a frame"
+)]
 struct Cli {
     /// The blob store (default: OCCAM_BLOBS, or the one the capture names).
     #[arg(long, global = true)]
@@ -962,8 +966,12 @@ fn sql(c: &open::Capture, query: &str) -> Result<(), String> {
     let words: Vec<&str> = query.split_whitespace().collect();
     let dot;
     let query = match words.as_slice() {
-        [".tables"] => "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY name",
-        [".schema"] => "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type DESC, name",
+        [".tables"] => {
+            "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY name"
+        }
+        [".schema"] => {
+            "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type DESC, name"
+        }
         [".schema", table] => {
             dot = format!(
                 "SELECT sql FROM sqlite_master WHERE tbl_name = '{}' AND sql IS NOT NULL ORDER BY type DESC, name",
@@ -1235,7 +1243,12 @@ fn run(cli: Cli) -> Result<(), String> {
             stage,
             name,
             bindings,
-        } => shaders::shaders(&open(&capture)?, stage.as_deref(), name.as_deref(), bindings),
+        } => shaders::shaders(
+            &open(&capture)?,
+            stage.as_deref(),
+            name.as_deref(),
+            bindings,
+        ),
         Command::Shader {
             capture,
             hash,
@@ -1402,8 +1415,8 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             let c = open(&capture)?;
             let n = replay::draw_number(&c, &draw)?;
-            let mode =
-                replay::Mode::parse(&mode).ok_or_else(|| format!("--mode {mode}: slice, frame or draw"))?;
+            let mode = replay::Mode::parse(&mode)
+                .ok_or_else(|| format!("--mode {mode}: slice, frame or draw"))?;
             let missing_fill = replay::parse_missing_fill(&missing_fill)?;
             replay::replay(
                 &c,
@@ -1459,7 +1472,15 @@ fn run(cli: Cli) -> Result<(), String> {
                 }
                 None => None,
             };
-            replay::verify(&c, warp, debug, limit, scope, out.as_deref(), report.as_deref())
+            replay::verify(
+                &c,
+                warp,
+                debug,
+                limit,
+                scope,
+                out.as_deref(),
+                report.as_deref(),
+            )
         }
         Command::Conform {
             capture,
@@ -1515,7 +1536,9 @@ fn run(cli: Cli) -> Result<(), String> {
                         .parse()
                         .map_err(|_| format!("{}: not a draw number", cb[0]))?,
                     cb[1].clone(),
-                    cb[2].parse().map_err(|_| format!("{}: not a slot", cb[2]))?,
+                    cb[2]
+                        .parse()
+                        .map_err(|_| format!("{}: not a slot", cb[2]))?,
                     register,
                 ),
                 _ => return Err("give one of --float, --int, --bytes or --cb".into()),
@@ -1609,7 +1632,9 @@ fn run(cli: Cli) -> Result<(), String> {
                     .ok_or_else(|| format!("--mode {mode}: expected slice, frame or draw"))?;
                 let draw_n = replay::draw_number(&c, &target_draw)?;
                 let target_seq: i64 = c
-                    .row("SELECT event FROM draws WHERE n = ?1", [draw_n], |r| r.get(0))
+                    .row("SELECT event FROM draws WHERE n = ?1", [draw_n], |r| {
+                        r.get(0)
+                    })
                     .ok_or_else(|| format!("no draw {draw_n}"))?;
                 let parsed_rules = replay::parse_rules(&c, &rule, rules.as_deref())?;
                 let mut plan = replay::plan_scoped(&c, target_seq, mode, from_event, only_list);
@@ -1782,7 +1807,9 @@ fn run(cli: Cli) -> Result<(), String> {
                         })
                     );
                 } else {
-                    out!("draw {d}\tevent {ev}\theap #{heap}[{slot}]\t{kind}\t#{res}\t{access}\t{src}");
+                    out!(
+                        "draw {d}\tevent {ev}\theap #{heap}[{slot}]\t{kind}\t#{res}\t{access}\t{src}"
+                    );
                 }
             }
             Ok(())
@@ -1797,7 +1824,8 @@ fn run(cli: Cli) -> Result<(), String> {
             } = *a;
             let c = open(&capture)?;
             if let Some(path) = import {
-                let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                let text = std::fs::read_to_string(&path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
                 let rows = occam_d3d_capture::d3d12::parse_annotations_jsonl(&text);
                 let count = rows.len();
                 occam_d3d_capture::d3d12::append_annotations(&c.path, &rows)
@@ -1814,17 +1842,28 @@ fn run(cli: Cli) -> Result<(), String> {
                  WHERE (?1 IS NULL OR seq = ?1) \
                  ORDER BY coalesce(seq, 0), id",
                 [seq],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
             );
             for (id, ev, list, sub, cat, payload) in rows {
                 if let Some(filter) = &category
-                    && !cat.to_ascii_lowercase().contains(&filter.to_ascii_lowercase())
+                    && !cat
+                        .to_ascii_lowercase()
+                        .contains(&filter.to_ascii_lowercase())
                 {
                     continue;
                 }
                 if json {
-                    let payload_val: serde_json::Value =
-                        serde_json::from_str(&payload).unwrap_or(serde_json::Value::String(payload));
+                    let payload_val: serde_json::Value = serde_json::from_str(&payload)
+                        .unwrap_or(serde_json::Value::String(payload));
                     out!(
                         "{}",
                         serde_json::json!({
@@ -1895,12 +1934,14 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(8 * 1024 * 1024)
             .spawn(|| {
-                let cli = Cli::try_parse_from(["occam d3d", "conform", "last", "--layer", "dxvk"]).unwrap();
+                let cli = Cli::try_parse_from(["occam d3d", "conform", "last", "--layer", "dxvk"])
+                    .unwrap();
                 assert!(matches!(cli.command, Command::Conform { .. }));
                 assert_eq!(cli.layer.as_deref(), Some(std::path::Path::new("dxvk")));
                 // conform's replays load the layer, each in a process of its own; conform itself does not.
                 assert!(!replays_here(&cli.command));
-                let cli = Cli::try_parse_from(["occam d3d", "--layer", "dxvk", "verify", "last"]).unwrap();
+                let cli = Cli::try_parse_from(["occam d3d", "--layer", "dxvk", "verify", "last"])
+                    .unwrap();
                 assert_eq!(cli.layer.as_deref(), Some(std::path::Path::new("dxvk")));
                 assert!(replays_here(&cli.command));
             })

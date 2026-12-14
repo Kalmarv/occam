@@ -49,7 +49,9 @@ struct Line {
 
 pub fn descriptors(c: &Capture, f: &Filter, json: bool) -> Result<(), String> {
     if c.meta("api").as_deref() != Some("d3d12") {
-        return Err("descriptors: a D3D12 capture's (a D3D11 one's bindings are in `bindings`)".into());
+        return Err(
+            "descriptors: a D3D12 capture's (a D3D11 one's bindings are in `bindings`)".into(),
+        );
     }
     if !c.has_table("d12_draw_descriptors") {
         return Err(
@@ -169,7 +171,10 @@ pub fn descriptors(c: &Capture, f: &Filter, json: bool) -> Result<(), String> {
         };
         shown += 1;
         if json {
-            out!("{}", serde_json::to_string(&line).map_err(|e| e.to_string())?);
+            out!(
+                "{}",
+                serde_json::to_string(&line).map_err(|e| e.to_string())?
+            );
         } else {
             let o = |v: Option<i64>| v.map_or("-".to_string(), |v| v.to_string());
             let t = |v: Option<&str>| v.unwrap_or("-").to_string();

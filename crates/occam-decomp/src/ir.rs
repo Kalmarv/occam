@@ -1486,10 +1486,11 @@ impl<'a> Builder<'a> {
                     !c.is_empty()
                         && c.iter()
                             .all(|&t| inside(t) || self.program.function_at(t).is_none())
-                }) {
-                    work.extend(cases.iter().copied());
-                    self.switches.insert(va, cases);
-                }
+                })
+            {
+                work.extend(cases.iter().copied());
+                self.switches.insert(va, cases);
+            }
             insns.insert(va, d);
         }
         Ok(Some(insns.into_values().collect()))

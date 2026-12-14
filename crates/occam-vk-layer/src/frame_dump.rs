@@ -18,7 +18,9 @@
 
 #![allow(non_snake_case)]
 
-use crate::{command_dispatch, device_dispatch, next_device_proc, next_instance_proc, queue_dispatch};
+use crate::{
+    command_dispatch, device_dispatch, next_device_proc, next_instance_proc, queue_dispatch,
+};
 use ash::vk::{self, Handle};
 use occam_vk_frame::dump::{
     FrameDumpConfig, FrameDumpMode, FrameDumpReport, FramePassRecord, PassAttachmentCapture,
@@ -47,9 +49,7 @@ pub fn enabled() -> bool {
 pub fn exclusive_mode() -> bool {
     static EXCLUSIVE: OnceLock<bool> = OnceLock::new();
     *EXCLUSIVE.get_or_init(|| {
-        enabled()
-            && !crate::fault_guard::enabled()
-            && std::env::var_os("OCCAM_DB").is_none()
+        enabled() && !crate::fault_guard::enabled() && std::env::var_os("OCCAM_DB").is_none()
     })
 }
 
@@ -362,8 +362,7 @@ pub unsafe fn on_device_created(
         .into_owned();
     let mem_props = instance.get_physical_device_memory_properties(physical);
     let qfamilies = instance.get_physical_device_queue_family_properties(physical);
-    let queue_family_flags: Vec<vk::QueueFlags> =
-        qfamilies.iter().map(|q| q.queue_flags).collect();
+    let queue_family_flags: Vec<vk::QueueFlags> = qfamilies.iter().map(|q| q.queue_flags).collect();
 
     macro_rules! load_opt {
         ($ty:ty, $($name:expr),+) => {{
@@ -431,10 +430,7 @@ pub unsafe fn on_device_created(
             c"vkCmdDrawIndexedIndirectCount",
             c"vkCmdDrawIndexedIndirectCountKHR"
         ),
-        cmd_draw_mesh_tasks_ext: load_opt!(
-            vk::PFN_vkCmdDrawMeshTasksEXT,
-            c"vkCmdDrawMeshTasksEXT"
-        ),
+        cmd_draw_mesh_tasks_ext: load_opt!(vk::PFN_vkCmdDrawMeshTasksEXT, c"vkCmdDrawMeshTasksEXT"),
         cmd_draw_mesh_tasks_indirect_ext: load_opt!(
             vk::PFN_vkCmdDrawMeshTasksIndirectEXT,
             c"vkCmdDrawMeshTasksIndirectEXT"
@@ -588,7 +584,9 @@ pub fn on_command_buffers_allocated(
 /// # Safety
 /// Called from `vkFreeCommandBuffers` with the handles being freed.
 pub unsafe fn on_command_buffers_freed(device: vk::Device, cmds: &[vk::CommandBuffer]) {
-    let Some(ctx) = device_ctx(device) else { return };
+    let Some(ctx) = device_ctx(device) else {
+        return;
+    };
     {
         let mut cf = ctx.cmd_families.write().unwrap_or_else(|e| e.into_inner());
         for c in cmds {
@@ -650,9 +648,7 @@ pub unsafe fn filter_device_extensions(
         return r;
     }
     all.truncate(total as usize);
-    all.retain(|e| {
-        CStr::from_ptr(e.extension_name.as_ptr()) != c"VK_KHR_unified_image_layouts"
-    });
+    all.retain(|e| CStr::from_ptr(e.extension_name.as_ptr()) != c"VK_KHR_unified_image_layouts");
     if props.is_null() {
         *count = all.len() as u32;
         return vk::Result::SUCCESS;
@@ -684,8 +680,7 @@ unsafe fn find_host_staging_memory_type(
             return Some(i);
         }
     }
-    let coherent =
-        vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+    let coherent = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
     (0..mem_props.memory_type_count).find(|&i| {
         (type_bits & (1u32 << i)) != 0
             && mem_props.memory_types[i as usize]
@@ -1076,9 +1071,7 @@ unsafe fn finalize_pending_passes(
                     &cfg.pixels,
                     swapchain_extent,
                 ) {
-                    let fmt_name = format_info(c.format)
-                        .map(|f| f.name)
-                        .unwrap_or("UNKNOWN");
+                    let fmt_name = format_info(c.format).map(|f| f.name).unwrap_or("UNKNOWN");
                     let mut png_rel = None;
                     if cfg.dump_pngs {
                         let fname = build_png_filename(
@@ -1157,9 +1150,9 @@ unsafe fn capture_presented_swapchain_image(
         .get(fam as usize)
         .copied()
         .unwrap_or(vk::QueueFlags::GRAPHICS);
-    if !qflags.intersects(
-        vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE | vk::QueueFlags::TRANSFER,
-    ) {
+    if !qflags
+        .intersects(vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE | vk::QueueFlags::TRANSFER)
+    {
         return None;
     }
 
@@ -1172,12 +1165,8 @@ unsafe fn capture_presented_swapchain_image(
                 .queue_family_index(fam)
                 .flags(vk::CommandPoolCreateFlags::TRANSIENT);
             let mut p = vk::CommandPool::null();
-            if (d.table.fp_v1_0().create_command_pool)(
-                ctx.device,
-                &pci,
-                std::ptr::null(),
-                &mut p,
-            ) != vk::Result::SUCCESS
+            if (d.table.fp_v1_0().create_command_pool)(ctx.device, &pci, std::ptr::null(), &mut p)
+                != vk::Result::SUCCESS
             {
                 return None;
             }
@@ -1197,8 +1186,8 @@ unsafe fn capture_presented_swapchain_image(
         return None;
     }
 
-    let bi = vk::CommandBufferBeginInfo::default()
-        .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+    let bi =
+        vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
     if (d.table.fp_v1_0().begin_command_buffer)(cmd, &bi) != vk::Result::SUCCESS {
         (d.table.fp_v1_0().free_command_buffers)(ctx.device, pool, 1, &cmd);
         return None;
@@ -1298,9 +1287,7 @@ unsafe extern "system" fn fd_vkCreateImage(
     }
     let ctx = device_ctx(device);
     let mut modified = *info;
-    let mut supports_transfer_src = modified
-        .usage
-        .contains(vk::ImageUsageFlags::TRANSFER_SRC);
+    let mut supports_transfer_src = modified.usage.contains(vk::ImageUsageFlags::TRANSFER_SRC);
     if !supports_transfer_src
         && modified.image_type == vk::ImageType::TYPE_2D
         && modified.samples == vk::SampleCountFlags::TYPE_1
@@ -1316,9 +1303,7 @@ unsafe extern "system" fn fd_vkCreateImage(
     let mut r = (d.table.fp_v1_0().create_image)(device, &modified, alloc, out);
     if r != vk::Result::SUCCESS && modified.usage != (*info).usage {
         // Fallback to original flags if driver rejected added TRANSFER_SRC (e.g. external/format list)
-        supports_transfer_src = (*info)
-            .usage
-            .contains(vk::ImageUsageFlags::TRANSFER_SRC);
+        supports_transfer_src = (*info).usage.contains(vk::ImageUsageFlags::TRANSFER_SRC);
         r = (d.table.fp_v1_0().create_image)(device, info, alloc, out);
     }
     if r == vk::Result::SUCCESS
@@ -1766,9 +1751,8 @@ unsafe extern "system" fn fd_vkCreateComputePipelines(
     let Some(d) = device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let r = (d.table.fp_v1_0().create_compute_pipelines)(
-        device, cache, count, infos, alloc, pipelines,
-    );
+    let r =
+        (d.table.fp_v1_0().create_compute_pipelines)(device, cache, count, infos, alloc, pipelines);
     if r == vk::Result::SUCCESS
         && !pipelines.is_null()
         && let Some(ctx) = device_ctx(device)
@@ -1915,7 +1899,9 @@ unsafe extern "system" fn fd_vkCmdBindShadersEXT(
     stages: *const vk::ShaderStageFlags,
     shaders: *const vk::ShaderEXT,
 ) {
-    let Some((_d, ctx)) = cmd_ctx(cmd) else { return };
+    let Some((_d, ctx)) = cmd_ctx(cmd) else {
+        return;
+    };
     if let Some(f) = ctx.fns.cmd_bind_shaders_ext {
         f(cmd, stage_count, stages, shaders);
     }
@@ -1946,7 +1932,9 @@ unsafe extern "system" fn fd_vkCmdBindPipeline(
     bind_point: vk::PipelineBindPoint,
     pipeline: vk::Pipeline,
 ) {
-    let Some(d) = command_dispatch(cmd) else { return };
+    let Some(d) = command_dispatch(cmd) else {
+        return;
+    };
     (d.table.fp_v1_0().cmd_bind_pipeline)(cmd, bind_point, pipeline);
     if !is_armed() {
         return;
@@ -1970,7 +1958,9 @@ unsafe extern "system" fn fd_vkCmdSetViewport(
     count: u32,
     viewports: *const vk::Viewport,
 ) {
-    let Some(d) = command_dispatch(cmd) else { return };
+    let Some(d) = command_dispatch(cmd) else {
+        return;
+    };
     (d.table.fp_v1_0().cmd_set_viewport)(cmd, first, count, viewports);
     if !is_armed() || first != 0 || count == 0 || viewports.is_null() {
         return;
@@ -1987,7 +1977,9 @@ unsafe extern "system" fn fd_vkCmdSetViewportWithCount(
     count: u32,
     viewports: *const vk::Viewport,
 ) {
-    let Some((_d, ctx)) = cmd_ctx(cmd) else { return };
+    let Some((_d, ctx)) = cmd_ctx(cmd) else {
+        return;
+    };
     if let Some(f) = ctx.fns.cmd_set_viewport_with_count {
         f(cmd, count, viewports);
     }
@@ -2005,7 +1997,9 @@ unsafe extern "system" fn fd_vkCmdSetScissor(
     count: u32,
     scissors: *const vk::Rect2D,
 ) {
-    let Some(d) = command_dispatch(cmd) else { return };
+    let Some(d) = command_dispatch(cmd) else {
+        return;
+    };
     (d.table.fp_v1_0().cmd_set_scissor)(cmd, first, count, scissors);
     if !is_armed() || first != 0 || count == 0 || scissors.is_null() {
         return;
@@ -2027,7 +2021,9 @@ unsafe extern "system" fn fd_vkCmdSetScissorWithCount(
     count: u32,
     scissors: *const vk::Rect2D,
 ) {
-    let Some((_d, ctx)) = cmd_ctx(cmd) else { return };
+    let Some((_d, ctx)) = cmd_ctx(cmd) else {
+        return;
+    };
     if let Some(f) = ctx.fns.cmd_set_scissor_with_count {
         f(cmd, count, scissors);
     }
@@ -2087,7 +2083,9 @@ unsafe extern "system" fn fd_vkCmdBeginRendering(
     cmd: vk::CommandBuffer,
     info: *const vk::RenderingInfo,
 ) {
-    let Some((_d, ctx)) = cmd_ctx(cmd) else { return };
+    let Some((_d, ctx)) = cmd_ctx(cmd) else {
+        return;
+    };
     if let Some(f) = ctx.fns.cmd_begin_rendering {
         f(cmd, info);
     }
@@ -2284,7 +2282,9 @@ unsafe extern "system" fn fd_vkCmdBeginRenderPass(
     info: *const vk::RenderPassBeginInfo,
     contents: vk::SubpassContents,
 ) {
-    let Some(d) = command_dispatch(cmd) else { return };
+    let Some(d) = command_dispatch(cmd) else {
+        return;
+    };
     (d.table.fp_v1_0().cmd_begin_render_pass)(cmd, info, contents);
     if !is_armed() || info.is_null() {
         return;
@@ -2308,7 +2308,9 @@ unsafe extern "system" fn fd_vkCmdBeginRenderPass2(
     info: *const vk::RenderPassBeginInfo,
     subpass: *const vk::SubpassBeginInfo,
 ) {
-    let Some((_d, ctx)) = cmd_ctx(cmd) else { return };
+    let Some((_d, ctx)) = cmd_ctx(cmd) else {
+        return;
+    };
     if let Some(f) = ctx.fns.cmd_begin_render_pass2 {
         f(cmd, info, subpass);
     }
@@ -2362,14 +2364,10 @@ fn note_draw(ctx: &DeviceFrameCtx, cmd: vk::CommandBuffer) {
     }
 }
 
-unsafe extern "system" fn fd_vkCmdDraw(
-    cmd: vk::CommandBuffer,
-    vc: u32,
-    ic: u32,
-    fv: u32,
-    fi: u32,
-) {
-    let Some(d) = command_dispatch(cmd) else { return };
+unsafe extern "system" fn fd_vkCmdDraw(cmd: vk::CommandBuffer, vc: u32, ic: u32, fv: u32, fi: u32) {
+    let Some(d) = command_dispatch(cmd) else {
+        return;
+    };
     (d.table.fp_v1_0().cmd_draw)(cmd, vc, ic, fv, fi);
     if !is_armed() {
         return;
@@ -2387,7 +2385,9 @@ unsafe extern "system" fn fd_vkCmdDrawIndexed(
     vo: i32,
     finst: u32,
 ) {
-    let Some(d) = command_dispatch(cmd) else { return };
+    let Some(d) = command_dispatch(cmd) else {
+        return;
+    };
     (d.table.fp_v1_0().cmd_draw_indexed)(cmd, ic, inst, fi, vo, finst);
     if !is_armed() {
         return;
@@ -2404,7 +2404,9 @@ unsafe extern "system" fn fd_vkCmdDrawIndirect(
     dc: u32,
     stride: u32,
 ) {
-    let Some(d) = command_dispatch(cmd) else { return };
+    let Some(d) = command_dispatch(cmd) else {
+        return;
+    };
     (d.table.fp_v1_0().cmd_draw_indirect)(cmd, buf, off, dc, stride);
     if !is_armed() {
         return;
@@ -2421,7 +2423,9 @@ unsafe extern "system" fn fd_vkCmdDrawIndexedIndirect(
     dc: u32,
     stride: u32,
 ) {
-    let Some(d) = command_dispatch(cmd) else { return };
+    let Some(d) = command_dispatch(cmd) else {
+        return;
+    };
     (d.table.fp_v1_0().cmd_draw_indexed_indirect)(cmd, buf, off, dc, stride);
     if !is_armed() {
         return;
@@ -2440,7 +2444,9 @@ unsafe extern "system" fn fd_vkCmdDrawIndirectCount(
     max_dc: u32,
     stride: u32,
 ) {
-    let Some((_d, ctx)) = cmd_ctx(cmd) else { return };
+    let Some((_d, ctx)) = cmd_ctx(cmd) else {
+        return;
+    };
     if let Some(f) = ctx.fns.cmd_draw_indirect_count {
         f(cmd, buf, off, cbuf, coff, max_dc, stride);
     }
@@ -2458,7 +2464,9 @@ unsafe extern "system" fn fd_vkCmdDrawIndexedIndirectCount(
     max_dc: u32,
     stride: u32,
 ) {
-    let Some((_d, ctx)) = cmd_ctx(cmd) else { return };
+    let Some((_d, ctx)) = cmd_ctx(cmd) else {
+        return;
+    };
     if let Some(f) = ctx.fns.cmd_draw_indexed_indirect_count {
         f(cmd, buf, off, cbuf, coff, max_dc, stride);
     }
@@ -2473,7 +2481,9 @@ unsafe extern "system" fn fd_vkCmdDrawMeshTasksEXT(
     gy: u32,
     gz: u32,
 ) {
-    let Some((_d, ctx)) = cmd_ctx(cmd) else { return };
+    let Some((_d, ctx)) = cmd_ctx(cmd) else {
+        return;
+    };
     if let Some(f) = ctx.fns.cmd_draw_mesh_tasks_ext {
         f(cmd, gx, gy, gz);
     }
@@ -2489,7 +2499,9 @@ unsafe extern "system" fn fd_vkCmdDrawMeshTasksIndirectEXT(
     dc: u32,
     stride: u32,
 ) {
-    let Some((_d, ctx)) = cmd_ctx(cmd) else { return };
+    let Some((_d, ctx)) = cmd_ctx(cmd) else {
+        return;
+    };
     if let Some(f) = ctx.fns.cmd_draw_mesh_tasks_indirect_ext {
         f(cmd, buf, off, dc, stride);
     }
@@ -2507,7 +2519,9 @@ unsafe extern "system" fn fd_vkCmdDrawMeshTasksIndirectCountEXT(
     max_dc: u32,
     stride: u32,
 ) {
-    let Some((_d, ctx)) = cmd_ctx(cmd) else { return };
+    let Some((_d, ctx)) = cmd_ctx(cmd) else {
+        return;
+    };
     if let Some(f) = ctx.fns.cmd_draw_mesh_tasks_indirect_count_ext {
         f(cmd, buf, off, cbuf, coff, max_dc, stride);
     }
@@ -2536,13 +2550,10 @@ fn note_compute_dispatch(
     state.snapshotted_since_dispatch.clear();
 }
 
-unsafe extern "system" fn fd_vkCmdDispatch(
-    cmd: vk::CommandBuffer,
-    gx: u32,
-    gy: u32,
-    gz: u32,
-) {
-    let Some(d) = command_dispatch(cmd) else { return };
+unsafe extern "system" fn fd_vkCmdDispatch(cmd: vk::CommandBuffer, gx: u32, gy: u32, gz: u32) {
+    let Some(d) = command_dispatch(cmd) else {
+        return;
+    };
     (d.table.fp_v1_0().cmd_dispatch)(cmd, gx, gy, gz);
     if !is_armed() {
         return;
@@ -2557,7 +2568,9 @@ unsafe extern "system" fn fd_vkCmdDispatchIndirect(
     buffer: vk::Buffer,
     offset: vk::DeviceSize,
 ) {
-    let Some(d) = command_dispatch(cmd) else { return };
+    let Some(d) = command_dispatch(cmd) else {
+        return;
+    };
     (d.table.fp_v1_0().cmd_dispatch_indirect)(cmd, buffer, offset);
     if !is_armed() {
         return;
@@ -2576,7 +2589,9 @@ unsafe extern "system" fn fd_vkCmdDispatchBase(
     gy: u32,
     gz: u32,
 ) {
-    let Some((_d, ctx)) = cmd_ctx(cmd) else { return };
+    let Some((_d, ctx)) = cmd_ctx(cmd) else {
+        return;
+    };
     if let Some(f) = ctx.fns.cmd_dispatch_base {
         f(cmd, bx, by, bz, gx, gy, gz);
     }
@@ -2717,9 +2732,9 @@ fn is_compute_or_storage_write_barrier2(
     ) {
         return false;
     }
-    let shader_write_access = b.src_access_mask.intersects(
-        vk::AccessFlags2::SHADER_WRITE | vk::AccessFlags2::SHADER_STORAGE_WRITE,
-    );
+    let shader_write_access = b
+        .src_access_mask
+        .intersects(vk::AccessFlags2::SHADER_WRITE | vk::AccessFlags2::SHADER_STORAGE_WRITE);
     if shader_write_access {
         return true;
     }
@@ -2740,8 +2755,7 @@ fn is_compute_or_storage_write_barrier2(
     }
     if had_compute_dispatch
         && b.old_layout == vk::ImageLayout::GENERAL
-        && b.src_access_mask
-            .intersects(vk::AccessFlags2::MEMORY_WRITE)
+        && b.src_access_mask.intersects(vk::AccessFlags2::MEMORY_WRITE)
     {
         return true;
     }
@@ -2804,7 +2818,9 @@ unsafe extern "system" fn fd_vkCmdPipelineBarrier(
     img_count: u32,
     img_barriers: *const vk::ImageMemoryBarrier,
 ) {
-    let Some(d) = command_dispatch(cmd) else { return };
+    let Some(d) = command_dispatch(cmd) else {
+        return;
+    };
     (d.table.fp_v1_0().cmd_pipeline_barrier)(
         cmd,
         src_stage,
@@ -2924,7 +2940,9 @@ unsafe extern "system" fn fd_vkCmdClearColorImage(
     range_count: u32,
     ranges: *const vk::ImageSubresourceRange,
 ) {
-    let Some(d) = command_dispatch(cmd) else { return };
+    let Some(d) = command_dispatch(cmd) else {
+        return;
+    };
     (d.table.fp_v1_0().cmd_clear_color_image)(cmd, image, layout, color, range_count, ranges);
     if !is_armed() {
         return;
@@ -2959,7 +2977,9 @@ unsafe extern "system" fn fd_vkCmdClearDepthStencilImage(
     range_count: u32,
     ranges: *const vk::ImageSubresourceRange,
 ) {
-    let Some(d) = command_dispatch(cmd) else { return };
+    let Some(d) = command_dispatch(cmd) else {
+        return;
+    };
     (d.table.fp_v1_0().cmd_clear_depth_stencil_image)(cmd, image, layout, ds, range_count, ranges);
     if !is_armed() {
         return;
@@ -2995,7 +3015,9 @@ unsafe extern "system" fn fd_vkCmdCopyImage(
     region_count: u32,
     regions: *const vk::ImageCopy,
 ) {
-    let Some(d) = command_dispatch(cmd) else { return };
+    let Some(d) = command_dispatch(cmd) else {
+        return;
+    };
     (d.table.fp_v1_0().cmd_copy_image)(
         cmd,
         src,
@@ -3082,7 +3104,9 @@ unsafe extern "system" fn fd_vkCmdBlitImage(
     regions: *const vk::ImageBlit,
     filter: vk::Filter,
 ) {
-    let Some(d) = command_dispatch(cmd) else { return };
+    let Some(d) = command_dispatch(cmd) else {
+        return;
+    };
     (d.table.fp_v1_0().cmd_blit_image)(
         cmd,
         src,
@@ -3161,7 +3185,9 @@ unsafe extern "system" fn fd_vkCmdResolveImage(
     region_count: u32,
     regions: *const vk::ImageResolve,
 ) {
-    let Some(d) = command_dispatch(cmd) else { return };
+    let Some(d) = command_dispatch(cmd) else {
+        return;
+    };
     (d.table.fp_v1_0().cmd_resolve_image)(
         cmd,
         src,
@@ -3284,8 +3310,7 @@ unsafe fn collect_submitted_cmds(
             .last_swapchain_extent
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let done =
-            finalize_pending_passes(d, ctx, to_flush, current_frame_1based(), sw_ext);
+        let done = finalize_pending_passes(d, ctx, to_flush, current_frame_1based(), sw_ext);
         ctx.flushed_passes
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -3303,20 +3328,24 @@ unsafe extern "system" fn fd_vkQueueSubmit(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let r = (d.table.fp_v1_0().queue_submit)(queue, submit_count, submits, fence);
-    if r == vk::Result::SUCCESS && is_armed() && submit_count > 0 && !submits.is_null()
-        && let Some(ctx) = device_ctx(d.table.handle()) {
-            let mut cmds = Vec::new();
-            let slice = std::slice::from_raw_parts(submits, submit_count as usize);
-            for s in slice {
-                if s.command_buffer_count > 0 && !s.p_command_buffers.is_null() {
-                    cmds.extend_from_slice(std::slice::from_raw_parts(
-                        s.p_command_buffers,
-                        s.command_buffer_count as usize,
-                    ));
-                }
+    if r == vk::Result::SUCCESS
+        && is_armed()
+        && submit_count > 0
+        && !submits.is_null()
+        && let Some(ctx) = device_ctx(d.table.handle())
+    {
+        let mut cmds = Vec::new();
+        let slice = std::slice::from_raw_parts(submits, submit_count as usize);
+        for s in slice {
+            if s.command_buffer_count > 0 && !s.p_command_buffers.is_null() {
+                cmds.extend_from_slice(std::slice::from_raw_parts(
+                    s.p_command_buffers,
+                    s.command_buffer_count as usize,
+                ));
             }
-            collect_submitted_cmds(&d, &ctx, queue, &cmds);
         }
+        collect_submitted_cmds(&d, &ctx, queue, &cmds);
+    }
     r
 }
 
@@ -3379,9 +3408,7 @@ unsafe extern "system" fn fd_vkQueuePresentKHR(
         let mut present_pass = None;
         if !present_info.is_null() {
             let pi = &*present_info;
-            if pi.swapchain_count > 0
-                && !pi.p_swapchains.is_null()
-                && !pi.p_image_indices.is_null()
+            if pi.swapchain_count > 0 && !pi.p_swapchains.is_null() && !pi.p_image_indices.is_null()
             {
                 let sc_handle = (*pi.p_swapchains).as_raw();
                 let img_idx = *pi.p_image_indices as usize;
@@ -3398,11 +3425,7 @@ unsafe extern "system" fn fd_vkQueuePresentKHR(
                         .unwrap_or_else(|e| e.into_inner()) = swapchain_extent;
                     if let Some(&img_handle) = sc.images.get(img_idx) {
                         present_pass = capture_presented_swapchain_image(
-                            &d,
-                            &ctx,
-                            queue,
-                            img_handle,
-                            sc.format,
+                            &d, &ctx, queue, img_handle, sc.format,
                         );
                     }
                 }
@@ -3420,12 +3443,8 @@ unsafe extern "system" fn fd_vkQueuePresentKHR(
             pending.push(pp);
         }
 
-        let mut passes = std::mem::take(
-            &mut *ctx
-                .flushed_passes
-                .lock()
-                .unwrap_or_else(|e| e.into_inner()),
-        );
+        let mut passes =
+            std::mem::take(&mut *ctx.flushed_passes.lock().unwrap_or_else(|e| e.into_inner()));
         passes.extend(finalize_pending_passes(
             &d,
             &ctx,
@@ -3525,10 +3544,16 @@ pub unsafe fn resolve(name: &CStr) -> vk::PFN_vkVoidFunction {
         b"vkCreateShadersEXT" => erased!(fd_vkCreateShadersEXT, vk::PFN_vkCreateShadersEXT),
         b"vkDestroyShaderEXT" => erased!(fd_vkDestroyShaderEXT, vk::PFN_vkDestroyShaderEXT),
         b"vkCreateGraphicsPipelines" => {
-            erased!(fd_vkCreateGraphicsPipelines, vk::PFN_vkCreateGraphicsPipelines)
+            erased!(
+                fd_vkCreateGraphicsPipelines,
+                vk::PFN_vkCreateGraphicsPipelines
+            )
         }
         b"vkCreateComputePipelines" => {
-            erased!(fd_vkCreateComputePipelines, vk::PFN_vkCreateComputePipelines)
+            erased!(
+                fd_vkCreateComputePipelines,
+                vk::PFN_vkCreateComputePipelines
+            )
         }
         b"vkDestroyPipeline" => erased!(fd_vkDestroyPipeline, vk::PFN_vkDestroyPipeline),
         b"vkSetDebugUtilsObjectNameEXT" => erased!(
@@ -3543,11 +3568,17 @@ pub unsafe fn resolve(name: &CStr) -> vk::PFN_vkVoidFunction {
         b"vkCmdBindPipeline" => erased!(fd_vkCmdBindPipeline, vk::PFN_vkCmdBindPipeline),
         b"vkCmdSetViewport" => erased!(fd_vkCmdSetViewport, vk::PFN_vkCmdSetViewport),
         b"vkCmdSetViewportWithCount" | b"vkCmdSetViewportWithCountEXT" => {
-            erased!(fd_vkCmdSetViewportWithCount, vk::PFN_vkCmdSetViewportWithCount)
+            erased!(
+                fd_vkCmdSetViewportWithCount,
+                vk::PFN_vkCmdSetViewportWithCount
+            )
         }
         b"vkCmdSetScissor" => erased!(fd_vkCmdSetScissor, vk::PFN_vkCmdSetScissor),
         b"vkCmdSetScissorWithCount" | b"vkCmdSetScissorWithCountEXT" => {
-            erased!(fd_vkCmdSetScissorWithCount, vk::PFN_vkCmdSetScissorWithCount)
+            erased!(
+                fd_vkCmdSetScissorWithCount,
+                vk::PFN_vkCmdSetScissorWithCount
+            )
         }
         b"vkCmdBeginRendering" | b"vkCmdBeginRenderingKHR" => {
             erased!(fd_vkCmdBeginRendering, vk::PFN_vkCmdBeginRendering)
@@ -3567,7 +3598,10 @@ pub unsafe fn resolve(name: &CStr) -> vk::PFN_vkVoidFunction {
         b"vkCmdDrawIndexed" => erased!(fd_vkCmdDrawIndexed, vk::PFN_vkCmdDrawIndexed),
         b"vkCmdDrawIndirect" => erased!(fd_vkCmdDrawIndirect, vk::PFN_vkCmdDrawIndirect),
         b"vkCmdDrawIndexedIndirect" => {
-            erased!(fd_vkCmdDrawIndexedIndirect, vk::PFN_vkCmdDrawIndexedIndirect)
+            erased!(
+                fd_vkCmdDrawIndexedIndirect,
+                vk::PFN_vkCmdDrawIndexedIndirect
+            )
         }
         b"vkCmdDrawIndirectCount" | b"vkCmdDrawIndirectCountKHR" => {
             erased!(fd_vkCmdDrawIndirectCount, vk::PFN_vkCmdDrawIndirectCount)

@@ -63,7 +63,13 @@ impl Dims {
             return Some(layout::buffer(self.width));
         }
         if self.samples > 1 {
-            return layout::multisampled(self.format, self.width, self.height, self.array, self.samples);
+            return layout::multisampled(
+                self.format,
+                self.width,
+                self.height,
+                self.array,
+                self.samples,
+            );
         }
         layout::texture(
             self.format,
@@ -251,7 +257,8 @@ unsafe extern "system" fn destroyed(data: *mut c_void) {
 pub fn id_on(object: &ID3D11DeviceChild) -> Option<(u64, u64)> {
     let mut data = [0u64; 2];
     let mut size = 16u32;
-    let ok = unsafe { object.GetPrivateData(&ID_KEY, &mut size, Some(data.as_mut_ptr().cast())) }.is_ok();
+    let ok = unsafe { object.GetPrivateData(&ID_KEY, &mut size, Some(data.as_mut_ptr().cast())) }
+        .is_ok();
     (ok && size == 16).then_some((data[0], data[1]))
 }
 
@@ -283,7 +290,11 @@ unsafe fn register(
     set_id(&child, id, 0);
     let mut entry = Entry {
         created_frame: created.then(crate::dxgi::frame),
-        created_stack: if created { stacks::capture() } else { Vec::new() },
+        created_stack: if created {
+            stacks::capture()
+        } else {
+            Vec::new()
+        },
         ..Default::default()
     };
     if let Some(subs) = dims.subs() {
@@ -307,7 +318,9 @@ unsafe fn register(
         }
         Err(e) => {
             static ONCE: std::sync::Once = std::sync::Once::new();
-            ONCE.call_once(|| log!("resources have no ID3DDestructionNotifier ({e}): dead ones stay listed"));
+            ONCE.call_once(|| {
+                log!("resources have no ID3DDestructionNotifier ({e}): dead ones stay listed")
+            });
         }
     }
     REGISTERED.add(started, hashed);
@@ -375,7 +388,12 @@ pub fn id_of(resource: &ID3D11Resource) -> u64 {
 
 /// Extra source offset of legacy UpdateSubresource on an emulated deferred context.
 /// See https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11devicecontext-updatesubresource
-pub(super) fn source_offset(dims: &Dims, region: &D3D11_BOX, row: u32, depth: u32) -> Option<usize> {
+pub(super) fn source_offset(
+    dims: &Dims,
+    region: &D3D11_BOX,
+    row: u32,
+    depth: u32,
+) -> Option<usize> {
     if dims.kind == "buffer" {
         return Some(region.left as usize);
     }
@@ -403,7 +421,8 @@ pub unsafe fn updated(
     keep: bool,
 ) -> Option<(Vec<u8>, String)> {
     let started = std::time::Instant::now();
-    let (out, hashed) = unsafe { update_entry(resource, sub, region, data, row_pitch, depth_pitch, keep) };
+    let (out, hashed) =
+        unsafe { update_entry(resource, sub, region, data, row_pitch, depth_pitch, keep) };
     UPDATES.add(started, hashed);
     out
 }
@@ -442,11 +461,12 @@ unsafe fn update_entry(
         };
         (e.dims.kind, e.dims.format, whole, per_frame)
     };
-    let f = occam_d3d_capture::format::layout(format).unwrap_or(occam_d3d_capture::format::Layout {
-        block_width: 1,
-        block_height: 1,
-        block_bytes: 1,
-    });
+    let f =
+        occam_d3d_capture::format::layout(format).unwrap_or(occam_d3d_capture::format::Layout {
+            block_width: 1,
+            block_height: 1,
+            block_bytes: 1,
+        });
     // The region as a subresource of its own.
     let part = match region {
         None => whole,
@@ -549,7 +569,10 @@ mod source_offset_tests {
             source_offset(&dims("texture3d", 28), &region, 64, 1024),
             Some(2576)
         );
-        assert_eq!(source_offset(&dims("texture3d", 71), &region, 32, 256), Some(584));
+        assert_eq!(
+            source_offset(&dims("texture3d", 71), &region, 32, 256),
+            Some(584)
+        );
         assert_eq!(
             source_offset(&dims("texture3d", 77), &region, 64, 512),
             Some(1168)

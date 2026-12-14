@@ -12,7 +12,7 @@
 
 #![allow(unsafe_op_in_unsafe_fn)]
 
-use ash::{vk, Entry};
+use ash::{Entry, vk};
 use std::{ffi::CStr, time::Instant};
 
 const FULLSCREEN_VS_SPV: &[u32] = &[
@@ -281,9 +281,9 @@ unsafe fn run_proof() {
     let dev_ext_props = instance
         .enumerate_device_extension_properties(physical)
         .expect("enumerate_device_extension_properties");
-    let has_uil = dev_ext_props.iter().any(|e| {
-        CStr::from_ptr(e.extension_name.as_ptr()) == c"VK_KHR_unified_image_layouts"
-    });
+    let has_uil = dev_ext_props
+        .iter()
+        .any(|e| CStr::from_ptr(e.extension_name.as_ptr()) == c"VK_KHR_unified_image_layouts");
     eprintln!("frame_dump_proof: VK_KHR_unified_image_layouts exposed = {has_uil}");
 
     let qfams = instance.get_physical_device_queue_family_properties(physical);
@@ -505,17 +505,13 @@ unsafe fn run_proof() {
         std::mem::transmute(gdpa(c"vkCmdSetSampleMaskEXT").expect("vkCmdSetSampleMaskEXT"));
     let cmd_set_alpha_to_coverage_enable_ext: vk::PFN_vkCmdSetAlphaToCoverageEnableEXT =
         std::mem::transmute(
-            gdpa(c"vkCmdSetAlphaToCoverageEnableEXT")
-                .expect("vkCmdSetAlphaToCoverageEnableEXT"),
+            gdpa(c"vkCmdSetAlphaToCoverageEnableEXT").expect("vkCmdSetAlphaToCoverageEnableEXT"),
         );
-    let cmd_set_color_blend_enable_ext: vk::PFN_vkCmdSetColorBlendEnableEXT =
-        std::mem::transmute(
-            gdpa(c"vkCmdSetColorBlendEnableEXT").expect("vkCmdSetColorBlendEnableEXT"),
-        );
+    let cmd_set_color_blend_enable_ext: vk::PFN_vkCmdSetColorBlendEnableEXT = std::mem::transmute(
+        gdpa(c"vkCmdSetColorBlendEnableEXT").expect("vkCmdSetColorBlendEnableEXT"),
+    );
     let cmd_set_color_write_mask_ext: vk::PFN_vkCmdSetColorWriteMaskEXT =
-        std::mem::transmute(
-            gdpa(c"vkCmdSetColorWriteMaskEXT").expect("vkCmdSetColorWriteMaskEXT"),
-        );
+        std::mem::transmute(gdpa(c"vkCmdSetColorWriteMaskEXT").expect("vkCmdSetColorWriteMaskEXT"));
 
     let as_bytes = |w: &[u32]| std::slice::from_raw_parts(w.as_ptr() as *const u8, w.len() * 4);
     let gfx_infos = [
@@ -545,8 +541,16 @@ unsafe fn run_proof() {
         vk::Result::SUCCESS
     );
     let (vs_shader, fs_shader) = (gfx_shaders[0], gfx_shaders[1]);
-    set_name(vk::ObjectType::SHADER_EXT, vs_shader.as_raw(), c"1111aaaa_vs_sky");
-    set_name(vk::ObjectType::SHADER_EXT, fs_shader.as_raw(), c"9e475f13_fs_sky");
+    set_name(
+        vk::ObjectType::SHADER_EXT,
+        vs_shader.as_raw(),
+        c"1111aaaa_vs_sky",
+    );
+    set_name(
+        vk::ObjectType::SHADER_EXT,
+        fs_shader.as_raw(),
+        c"9e475f13_fs_sky",
+    );
 
     let cs_set_layouts = [dsl];
     let cs_info = vk::ShaderCreateInfoEXT::default()
@@ -709,7 +713,12 @@ unsafe fn run_proof() {
             vk::ShaderEXT::null(),
             vk::ShaderEXT::null(),
         ];
-        cmd_bind_shaders_ext(cmd, gfx_stages.len() as u32, gfx_stages.as_ptr(), gfx_binds.as_ptr());
+        cmd_bind_shaders_ext(
+            cmd,
+            gfx_stages.len() as u32,
+            gfx_stages.as_ptr(),
+            gfx_binds.as_ptr(),
+        );
         device.cmd_draw(cmd, 3, 1, 0, 0);
         device.cmd_end_rendering(cmd);
 
@@ -746,7 +755,12 @@ unsafe fn run_proof() {
             0,
             &frame_idx.to_le_bytes(),
         );
-        device.cmd_dispatch(cmd, sc_extent.width.div_ceil(8), sc_extent.height.div_ceil(8), 1);
+        device.cmd_dispatch(
+            cmd,
+            sc_extent.width.div_ceil(8),
+            sc_extent.height.div_ceil(8),
+            1,
+        );
 
         // Emit vkCmdPipelineBarrier2 with SHADER_STORAGE_WRITE (this is what occam detects!)
         let after_cs = [
@@ -842,7 +856,9 @@ unsafe fn run_proof() {
             .command_buffer_infos(&cmd_info)
             .signal_semaphore_infos(&sig_sem)];
         device.reset_fences(&[fence]).expect("reset fence");
-        device.queue_submit2(queue, &sub, fence).expect("queue_submit2");
+        device
+            .queue_submit2(queue, &sub, fence)
+            .expect("queue_submit2");
 
         let scs = [swapchain];
         let idxs = [sc_idx];

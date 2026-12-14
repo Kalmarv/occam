@@ -86,8 +86,8 @@ impl RecorderConfig {
             .and_then(|v| v.parse::<usize>().ok())
             .map(|mb| mb.saturating_mul(1024 * 1024))
             .unwrap_or(DEFAULT_SPIRV_CACHE_BYTES);
-        let spirv_disk_cache_dir = std::env::var_os("OCCAM_FAULT_SPIRV_CACHE_DIR")
-            .map(PathBuf::from);
+        let spirv_disk_cache_dir =
+            std::env::var_os("OCCAM_FAULT_SPIRV_CACHE_DIR").map(PathBuf::from);
         let write_sqlite = std::env::var_os("OCCAM_FAULT_SQLITE")
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
         let timeline_events_path = std::env::var_os("OCCAM_TIMELINE_EVENTS").map(PathBuf::from);
@@ -1227,7 +1227,8 @@ impl FlightRecorder {
 
         let memory_types = self.address.memory_type_breakdown(device, &mem_type_heaps);
         let largest_live_allocations =
-            self.address.largest_live_memories(device, &mem_type_heaps, 16);
+            self.address
+                .largest_live_memories(device, &mem_type_heaps, 16);
         let total_live_allocs: u64 = memory_types.iter().map(|m| m.live_count).sum();
         let total_live_bytes: u64 = memory_types.iter().map(|m| m.live_bytes).sum();
 
@@ -1688,7 +1689,11 @@ impl FlightRecorder {
         let Some(rec) = self.get_op(op_id) else {
             return Some(format!("op#{op_id}({phase})"));
         };
-        let mut s = format!("op#{op_id}({phase}) {} {}", rec.kind.name(), rec.kind.args_json());
+        let mut s = format!(
+            "op#{op_id}({phase}) {} {}",
+            rec.kind.name(),
+            rec.kind.args_json()
+        );
         let mut sh_labels = Vec::new();
         for &(stage, handle) in &rec.bound.shader_objects[..rec.bound.shader_object_count as usize]
         {
@@ -1712,7 +1717,8 @@ impl FlightRecorder {
         } else {
             0
         };
-        if sh_labels.is_empty() && bound_pipe != 0
+        if sh_labels.is_empty()
+            && bound_pipe != 0
             && let Some(pipe) = self.pipelines.get(&bound_pipe)
         {
             for st in &pipe.stages {
@@ -1722,7 +1728,11 @@ impl FlightRecorder {
                     .get(&st.shader_handle)
                     .map(|n| format!("'{n}'"))
                     .unwrap_or_else(|| st.blake3[..st.blake3.len().min(10)].to_string());
-                sh_labels.push(format!("{}:{dn}({})", shader_stage_name(st.stage), st.entry));
+                sh_labels.push(format!(
+                    "{}:{dn}({})",
+                    shader_stage_name(st.stage),
+                    st.entry
+                ));
             }
         }
         if !sh_labels.is_empty() {
@@ -1790,14 +1800,15 @@ impl FlightRecorder {
                     continue;
                 }
                 if let Some(bytes) = self.spirv_cache.get(&sh.blake3)
-                    && fs::create_dir_all(&shader_dir).is_ok() {
-                        let spv_path = shader_dir.join(format!("{}.spv", sh.blake3));
-                        if fs::write(&spv_path, &bytes).is_ok() {
-                            let s = spv_path.display().to_string();
-                            dumped_paths.insert(sh.blake3.clone(), s.clone());
-                            sh.dumped_spirv_path = Some(s);
-                        }
+                    && fs::create_dir_all(&shader_dir).is_ok()
+                {
+                    let spv_path = shader_dir.join(format!("{}.spv", sh.blake3));
+                    if fs::write(&spv_path, &bytes).is_ok() {
+                        let s = spv_path.display().to_string();
+                        dumped_paths.insert(sh.blake3.clone(), s.clone());
+                        sh.dumped_spirv_path = Some(s);
                     }
+                }
             }
         }
 
@@ -1938,17 +1949,18 @@ impl FlightRecorder {
                 .filter(|id| !completed_leave_set.contains(id))
                 .collect();
             if let Some(id) = bottom_enter
-                && !completed_leave_set.contains(&id) && !q_in_flight.contains(&id) {
-                    q_in_flight.push(id);
-                }
+                && !completed_leave_set.contains(&id)
+                && !q_in_flight.contains(&id)
+            {
+                q_in_flight.push(id);
+            }
             q_in_flight.sort_unstable();
 
             // Determine last_completed_op_id:
             // - If BOTTOM_OF_PIPE reached `op#L(leave)`, `L` completed.
             // - Else if BOTTOM_OF_PIPE reached `op#K(enter)`, the previous op on this queue completed.
-            let last_completed = bottom_leave.or_else(|| {
-                bottom_enter.and_then(|k| self.prev_op_before_on_queue(rq.queue, k))
-            });
+            let last_completed = bottom_leave
+                .or_else(|| bottom_enter.and_then(|k| self.prev_op_before_on_queue(rq.queue, k)));
 
             let furthest_started = match (max_top_op, max_enter_any) {
                 (Some(a), Some(b)) => Some(a.max(b)),
@@ -1978,9 +1990,10 @@ impl FlightRecorder {
             }
             if q_in_flight.is_empty()
                 && let Some(last_done) = last_completed
-                    && let Some(next_op) = self.next_op_after_on_queue(rq.queue, last_done) {
-                        q_in_flight.push(next_op);
-                    }
+                && let Some(next_op) = self.next_op_after_on_queue(rq.queue, last_done)
+            {
+                q_in_flight.push(next_op);
+            }
 
             for &id in &q_in_flight {
                 if !in_flight_ids.contains(&id) {
@@ -1988,9 +2001,10 @@ impl FlightRecorder {
                 }
             }
             if let Some(done) = last_completed
-                && !completed_ids.contains(&done) {
-                    completed_ids.push(done);
-                }
+                && !completed_ids.contains(&done)
+            {
+                completed_ids.push(done);
+            }
 
             queue_reports.push(QueueCheckpointReport {
                 queue: rq.queue,
@@ -2330,22 +2344,23 @@ impl FlightRecorder {
         if bound_pipe != 0 {
             pipeline_handle = Some(bound_pipe);
             if shaders.is_empty()
-                && let Some(pipe) = self.pipelines.get(&bound_pipe) {
-                    for st in &pipe.stages {
-                        shaders.push(ShaderRef {
-                            stage: shader_stage_name(st.stage),
-                            stage_raw: st.stage,
-                            handle: st.shader_handle,
-                            handle_hex: format!("0x{:x}", st.shader_handle),
-                            kind: "pipeline_shader".to_string(),
-                            blake3: st.blake3.clone(),
-                            code_size: st.code_size,
-                            entry: st.entry.clone(),
-                            debug_name: self.address.debug_names.get(&st.shader_handle).cloned(),
-                            dumped_spirv_path: None,
-                        });
-                    }
+                && let Some(pipe) = self.pipelines.get(&bound_pipe)
+            {
+                for st in &pipe.stages {
+                    shaders.push(ShaderRef {
+                        stage: shader_stage_name(st.stage),
+                        stage_raw: st.stage,
+                        handle: st.shader_handle,
+                        handle_hex: format!("0x{:x}", st.shader_handle),
+                        kind: "pipeline_shader".to_string(),
+                        blake3: st.blake3.clone(),
+                        code_size: st.code_size,
+                        entry: st.entry.clone(),
+                        debug_name: self.address.debug_names.get(&st.shader_handle).cloned(),
+                        dumped_spirv_path: None,
+                    });
                 }
+            }
         }
 
         let push_len = rec.bound.push_len as usize;
@@ -2353,11 +2368,15 @@ impl FlightRecorder {
             let slice = &rec.bound.push_bytes[..push_len];
             let hex: String = slice.iter().map(|b| format!("{:02x}", b)).collect();
             let u32s: Vec<u32> = slice
-                .as_chunks::<4>().0.iter()
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|c| u32::from_le_bytes(*c))
                 .collect();
             let u64s: Vec<String> = slice
-                .as_chunks::<8>().0.iter()
+                .as_chunks::<8>()
+                .0
+                .iter()
                 .map(|c| format!("0x{:016x}", u64::from_le_bytes(*c)))
                 .collect();
             (Some(hex), u32s, u64s)
@@ -2584,16 +2603,27 @@ mod tests {
         rec.config.out_dir = dir.clone();
         rec.config.write_sqlite = true;
         let (report, json_path) = rec
-            .build_and_write_fault_report(1, "vkQueueWaitIdle", Some(0x900), &raw_fault, &raw_queues)
+            .build_and_write_fault_report(
+                1,
+                "vkQueueWaitIdle",
+                Some(0x900),
+                &raw_fault,
+                &raw_queues,
+            )
             .unwrap();
         assert_eq!(report.in_flight_ops.len(), 1);
         assert_eq!(report.in_flight_ops[0].op_id, op2);
         assert_eq!(report.in_flight_ops[0].shaders.len(), 1);
-        assert!(report.in_flight_ops[0].shaders[0]
-            .dumped_spirv_path
-            .as_deref()
-            .is_some_and(|p| Path::new(p).is_file()));
-        assert_eq!(report.device_fault.addresses[0].address_type, "WRITE_INVALID");
+        assert!(
+            report.in_flight_ops[0].shaders[0]
+                .dumped_spirv_path
+                .as_deref()
+                .is_some_and(|p| Path::new(p).is_file())
+        );
+        assert_eq!(
+            report.device_fault.addresses[0].address_type,
+            "WRITE_INVALID"
+        );
         assert_eq!(
             report.device_fault.addresses[0].push_constant_hints.len(),
             1
@@ -2636,8 +2666,13 @@ mod tests {
                 },
             ],
         }];
-        let report =
-            rec.build_fault_report(1, "vkQueueWaitIdle", Some(0x900), &RawDeviceFault::default(), &raw_queues);
+        let report = rec.build_fault_report(
+            1,
+            "vkQueueWaitIdle",
+            Some(0x900),
+            &RawDeviceFault::default(),
+            &raw_queues,
+        );
         assert_eq!(report.in_flight_ops.len(), 1);
         assert_eq!(report.in_flight_ops[0].op_id, op2);
         assert_eq!(report.last_completed_ops.len(), 1);
@@ -2767,7 +2802,7 @@ mod tests {
             allocate_flags: Some(0x2),
             dedicated_buffer: None,
             dedicated_image: None,
-            win32_last_error: Some(1455), // ERROR_COMMITMENT_LIMIT
+            win32_last_error: Some(1455),      // ERROR_COMMITMENT_LIMIT
             nt_last_status: Some(0xC000_0017), // STATUS_NO_MEMORY
             heap_budgets: vec![
                 RawHeapBudget {
@@ -2811,7 +2846,10 @@ mod tests {
         assert_eq!(mt1.live_count, 3);
         assert_eq!(mt1.total_allocs, 4);
         assert_eq!(mt1.total_frees, 1);
-        assert_eq!(mt1.live_bytes, 64 * 1024 + 2 * 1024 * 1024 + 8 * 1024 * 1024);
+        assert_eq!(
+            mt1.live_bytes,
+            64 * 1024 + 2 * 1024 * 1024 + 8 * 1024 * 1024
+        );
         assert_eq!(mt1.size_histogram.len(), 3);
         let summary = format::format_oom_summary(&loaded);
         assert!(summary.contains("VK_ERROR_OUT_OF_DEVICE_MEMORY"));

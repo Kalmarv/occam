@@ -22,7 +22,9 @@ pub fn layout(resource: &ID3D11Resource) -> Result<Layout, String> {
     let device: ID3D11Device2 = unsafe { resource.GetDevice() }
         .and_then(|d| d.cast())
         .map_err(|e| e.to_string())?;
-    let mut count = mips.checked_mul(array).ok_or("subresource count overflow")?;
+    let mut count = mips
+        .checked_mul(array)
+        .ok_or("subresource count overflow")?;
     let mut subs = vec![D3D11_SUBRESOURCE_TILING::default(); count as usize];
     let mut total = 0;
     let mut packed = D3D11_PACKED_MIP_DESC::default();
@@ -52,7 +54,11 @@ pub fn layout(resource: &ID3D11Resource) -> Result<Layout, String> {
             packed.NumTilesForPackedMips,
             packed.StartTileIndexInOverallResource,
         ],
-        shape: [shape.WidthInTexels, shape.HeightInTexels, shape.DepthInTexels],
+        shape: [
+            shape.WidthInTexels,
+            shape.HeightInTexels,
+            shape.DepthInTexels,
+        ],
         subs: subs
             .iter()
             .map(|s| {

@@ -143,7 +143,12 @@ pub fn state_object(id: u64, description: &Value) {
 pub fn root(id: u64, decoded: &Value) {
     let n = |v: &Value, key: &str| v[key].as_u64().unwrap_or(0) as u32;
     let mut places = Vec::new();
-    for (i, p) in decoded["parameters"].as_array().into_iter().flatten().enumerate() {
+    for (i, p) in decoded["parameters"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
         let visibility = n(p, "visibility");
         match p["type"].as_u64() {
             // D3D12_ROOT_PARAMETER_TYPE_UAV
@@ -345,7 +350,10 @@ impl Bound {
                         };
                         for &(space, first, last) in registers.iter() {
                             if first == u32::MAX {
-                                gaps.push("a UAV bound to no register: what it writes is not named".into());
+                                gaps.push(
+                                    "a UAV bound to no register: what it writes is not named"
+                                        .into(),
+                                );
                                 continue;
                             }
                             if last == u32::MAX || last - first >= MOST_REGISTERS {
@@ -356,7 +364,14 @@ impl Bound {
                                 continue;
                             }
                             for register in first..=last {
-                                match self.resolve(&places, k, stage, space, register, &from_records) {
+                                match self.resolve(
+                                    &places,
+                                    k,
+                                    stage,
+                                    space,
+                                    register,
+                                    &from_records,
+                                ) {
                                     Ok(Some(w)) => out.extend(w),
                                     Ok(None) => {}
                                     Err(why) => gaps.push(why),
@@ -501,7 +516,9 @@ fn described(v: &Value) -> Result<Option<Description>, String> {
     }
     let n = |key: &str| v["payload"][key].as_u64().unwrap_or(0) as u32;
     let mut d = D3D12_UNORDERED_ACCESS_VIEW_DESC {
-        Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(v["format"].as_i64().unwrap_or(0) as i32),
+        Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(
+            v["format"].as_i64().unwrap_or(0) as i32,
+        ),
         ViewDimension: D3D12_UAV_DIMENSION(v["dimension"].as_i64().unwrap_or(0) as i32),
         ..Default::default()
     };
@@ -555,7 +572,10 @@ fn described(v: &Value) -> Result<Option<Description>, String> {
 
 /// The subresources of `resource` a UAV view covers: of a buffer, the bytes its view covers; a texture's mip in each
 /// array slice of the view (a volume's whole mip).
-fn covered(resource: u64, view: Result<Option<Description>, String>) -> Result<Vec<Written>, String> {
+fn covered(
+    resource: u64,
+    view: Result<Option<Description>, String>,
+) -> Result<Vec<Written>, String> {
     if resource == 0 {
         return Ok(Vec::new());
     }
@@ -565,7 +585,11 @@ fn covered(resource: u64, view: Result<Option<Description>, String>) -> Result<V
     if desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER {
         let range = match &view {
             Some(Description::Uav(d)) if d.ViewDimension == D3D12_UAV_DIMENSION_BUFFER => {
-                view_bytes(unsafe { &d.Anonymous.Buffer }, d.Format.0 as u32, desc.Width)
+                view_bytes(
+                    unsafe { &d.Anonymous.Buffer },
+                    d.Format.0 as u32,
+                    desc.Width,
+                )
             }
             _ => None,
         };
@@ -606,7 +630,11 @@ fn covered(resource: u64, view: Result<Option<Description>, String>) -> Result<V
                 ),
                 D3D12_UAV_DIMENSION_TEXTURE2DARRAY => {
                     let a = d.Anonymous.Texture2DArray;
-                    (a.MipSlice, span(a.FirstArraySlice, a.ArraySize), a.PlaneSlice)
+                    (
+                        a.MipSlice,
+                        span(a.FirstArraySlice, a.ArraySize),
+                        a.PlaneSlice,
+                    )
                 }
                 D3D12_UAV_DIMENSION_TEXTURE3D => (d.Anonymous.Texture3D.MipSlice, 0..1, 0),
                 // A buffer view of a texture is not one D3D12 makes.
@@ -672,10 +700,17 @@ mod tests {
             range,
         };
         assert_eq!(
-            merged(vec![w(4, Some((512, 256))), w(5, None), w(4, Some((64, 64)))]),
+            merged(vec![
+                w(4, Some((512, 256))),
+                w(5, None),
+                w(4, Some((64, 64)))
+            ]),
             [w(4, Some((64, 704))), w(5, None)]
         );
-        assert_eq!(merged(vec![w(4, Some((512, 256))), w(4, None)]), [w(4, None)]);
+        assert_eq!(
+            merged(vec![w(4, Some((512, 256))), w(4, None)]),
+            [w(4, None)]
+        );
     }
 
     /// A DispatchRays writes what its state object's libraries' UAV registers name where the global root signature
@@ -687,7 +722,8 @@ mod tests {
             "outputs-test-library",
             include_bytes!("../testdata/dxil-library.cso"),
         );
-        let library = |key: &str| json!({"type": 5, "value": {"library": {"blob": key}, "exports": []}});
+        let library =
+            |key: &str| json!({"type": 5, "value": {"library": {"blob": key}, "exports": []}});
         // A collection of the library, a pipeline taking it, and one grown from that with a library of its own
         // that no program reading has seen.
         state_object(
@@ -786,6 +822,9 @@ mod tests {
                 range: None
             }]
         );
-        assert_eq!(gaps, ["a UAV bound to no register: what it writes is not named"]);
+        assert_eq!(
+            gaps,
+            ["a UAV bound to no register: what it writes is not named"]
+        );
     }
 }

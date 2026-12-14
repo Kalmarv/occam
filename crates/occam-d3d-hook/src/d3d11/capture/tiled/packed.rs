@@ -10,7 +10,10 @@ pub(super) fn generation() -> u64 {
     GENERATION.load(Ordering::Relaxed)
 }
 pub(super) fn destroyed(id: u64) {
-    PACKED_TILES.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+    PACKED_TILES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&id);
 }
 pub(super) fn mapped(entry: &Entry) {
     if entry.layout.packed[1] == 0 {
@@ -52,7 +55,10 @@ pub(super) fn check_call(kind: &str, args: &Value) {
         })
     };
     if packed {
-        gap("CopyTiles/UpdateTiles accesses packed mip tiles; their raw layout is not replayable".into());
+        gap(
+            "CopyTiles/UpdateTiles accesses packed mip tiles; their raw layout is not replayable"
+                .into(),
+        );
     }
 }
 
@@ -66,7 +72,10 @@ pub(super) fn check_aliases(id: u64, pool: u64, layout: &Layout, mapped: &[(u32,
         let history = PACKED_TILES.lock().unwrap_or_else(|e| e.into_inner());
         history.get(&pool).is_some_and(|tiles| {
             mapped.iter().any(|&(v, p)| {
-                tiles.contains(&p) && layout.coordinate(v).is_ok_and(|at| !layout.is_packed(at[3]))
+                tiles.contains(&p)
+                    && layout
+                        .coordinate(v)
+                        .is_ok_and(|at| !layout.is_packed(at[3]))
             })
         })
     };
@@ -155,7 +164,8 @@ pub(super) fn seed(
         if tiles.is_empty() {
             continue;
         }
-        if tiles.len() != range.len() || tiles.iter().collect::<BTreeSet<_>>().len() != tiles.len() {
+        if tiles.len() != range.len() || tiles.iter().collect::<BTreeSet<_>>().len() != tiles.len()
+        {
             gap("packed mip group is partially mapped or aliases itself".into());
             continue;
         }

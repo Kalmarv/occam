@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE};
 use windows::Win32::System::Diagnostics::Etw::{
     CloseTrace, EVENT_RECORD, EVENT_TRACE_LOGFILEW, OpenTraceW, PROCESS_TRACE_MODE_EVENT_RECORD,
-    PROCESS_TRACE_MODE_RAW_TIMESTAMP, PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE, ProcessTrace,
+    PROCESS_TRACE_MODE_RAW_TIMESTAMP, PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE,
+    ProcessTrace,
 };
 use windows::Win32::System::Threading::{
     GetExitCodeProcess, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -336,7 +337,11 @@ where
     F: FnMut(usize, TimelineReport) -> Result<(), String>,
 {
     let freq = qpc_frequency();
-    let name = format!("occam_flight_{}_{}", std::process::id(), qpc_now() & 0xFFFF_FFFF);
+    let name = format!(
+        "occam_flight_{}_{}",
+        std::process::id(),
+        qpc_now() & 0xFFFF_FFFF
+    );
     let mut warnings = Vec::new();
 
     let root_pid = opts.pid;
@@ -375,11 +380,13 @@ where
     // Pre-snapshot modules while target is live so we can still symbolize if target crashes/exits!
     let mut symbolizer = Symbolizer::for_process(active_pid);
 
-    let (sess_handle, _) = start_timeline_session(&name, None, 0, opts.enable_stacks, true, &mut warnings)?;
+    let (sess_handle, _) =
+        start_timeline_session(&name, None, 0, opts.enable_stacks, true, &mut warnings)?;
 
     let shared = Arc::new(SharedRing {
         builder: Mutex::new(
-            TimelineBuilder::new(Some(active_pid), freq).with_ring(opts.ring_secs, opts.max_ring_events),
+            TimelineBuilder::new(Some(active_pid), freq)
+                .with_ring(opts.ring_secs, opts.max_ring_events),
         ),
     });
 
@@ -387,11 +394,15 @@ where
     let consumer_shared = shared.clone();
     let consumer_name = name.clone();
     let consumer = std::thread::spawn(move || -> Result<(), String> {
-        let mut wide_name: Vec<u16> = consumer_name.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut wide_name: Vec<u16> = consumer_name
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
         let mut logfile: EVENT_TRACE_LOGFILEW = unsafe { std::mem::zeroed() };
         logfile.LoggerName = PWSTR(wide_name.as_mut_ptr());
-        logfile.Anonymous1.ProcessTraceMode =
-            PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD | PROCESS_TRACE_MODE_RAW_TIMESTAMP;
+        logfile.Anonymous1.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME
+            | PROCESS_TRACE_MODE_EVENT_RECORD
+            | PROCESS_TRACE_MODE_RAW_TIMESTAMP;
         logfile.Anonymous2.EventRecordCallback = Some(flight_event_cb);
         logfile.Context = (Arc::as_ptr(&consumer_shared) as *mut SharedRing).cast::<c_void>();
 
@@ -434,28 +445,30 @@ where
     );
     let final_trigger: Option<FinalTrigger>;
 
-    let make_trigger_info = |b: &TimelineBuilder,
-                             trigger_qpc: i64,
-                             reason: String,
-                             stalled_packet: Option<StalledPacketInfo>,
-                             sibling_stalled_packets: Vec<StalledPacketInfo>,
-                             oldest_wait_packet: Option<StalledPacketInfo>| {
-        let retained_secs = b.retained_ring_secs();
-        let capped = b.raw_events.len() >= opts.max_ring_events && retained_secs + 0.25 < opts.ring_secs;
-        FlightTriggerInfo {
-            reason,
-            trigger_qpc,
-            ring_secs: opts.ring_secs,
-            retained_secs,
-            max_ring_events: opts.max_ring_events,
-            capped_by_event_limit: capped,
-            total_observed_events: b.total_raw_events,
-            evicted_ring_events: b.evicted_events,
-            stalled_packet,
-            sibling_stalled_packets,
-            oldest_wait_packet,
-        }
-    };
+    let make_trigger_info =
+        |b: &TimelineBuilder,
+         trigger_qpc: i64,
+         reason: String,
+         stalled_packet: Option<StalledPacketInfo>,
+         sibling_stalled_packets: Vec<StalledPacketInfo>,
+         oldest_wait_packet: Option<StalledPacketInfo>| {
+            let retained_secs = b.retained_ring_secs();
+            let capped =
+                b.raw_events.len() >= opts.max_ring_events && retained_secs + 0.25 < opts.ring_secs;
+            FlightTriggerInfo {
+                reason,
+                trigger_qpc,
+                ring_secs: opts.ring_secs,
+                retained_secs,
+                max_ring_events: opts.max_ring_events,
+                capped_by_event_limit: capped,
+                total_observed_events: b.total_raw_events,
+                evicted_ring_events: b.evicted_events,
+                stalled_packet,
+                sibling_stalled_packets,
+                oldest_wait_packet,
+            }
+        };
 
     loop {
         std::thread::sleep(Duration::from_millis(50));
@@ -641,7 +654,8 @@ where
                             "submit_stall: no GPU submission on pid={} for {silence:.2}s (>= {:.1}s threshold after {} submits)",
                             active_pid, opts.stall_secs, b.total_target_submits
                         );
-                        if should_continue_after_trigger(&opts, TriggerKind::Stall, dump_count + 1) {
+                        if should_continue_after_trigger(&opts, TriggerKind::Stall, dump_count + 1)
+                        {
                             Some(TriggerEvent::Continue(
                                 now_qpc,
                                 reason,
@@ -701,7 +715,8 @@ where
                     }
                     let mut rep = {
                         let b = shared.builder.lock().unwrap_or_else(|e| e.into_inner());
-                        let trig = make_trigger_info(&b, qpc, reason, stalled, siblings, oldest_wait);
+                        let trig =
+                            make_trigger_info(&b, qpc, reason, stalled, siblings, oldest_wait);
                         b.snapshot_report(
                             format!("flight_ring(pid={}, {:.0}s)", active_pid, opts.ring_secs),
                             &mut symbolizer,
@@ -765,14 +780,8 @@ where
                     }
                     let mut rep = {
                         let b = shared.builder.lock().unwrap_or_else(|e| e.into_inner());
-                        let trig = make_trigger_info(
-                            &b,
-                            now_qpc,
-                            reason,
-                            stalled,
-                            siblings,
-                            oldest_wait,
-                        );
+                        let trig =
+                            make_trigger_info(&b, now_qpc, reason, stalled, siblings, oldest_wait);
                         b.snapshot_report(
                             format!("flight_ring(pid={}, {:.0}s)", active_pid, opts.ring_secs),
                             &mut symbolizer,
@@ -829,8 +838,7 @@ where
                         };
                         if opts.max_dumps.is_some_and(|m| dump_count + 1 >= m) {
                             target_exit_code = exit_code;
-                            final_trigger =
-                                Some((now_qpc, reason, stalled, siblings, oldest_wait));
+                            final_trigger = Some((now_qpc, reason, stalled, siblings, oldest_wait));
                             break;
                         }
                         let mut rep = {
@@ -999,9 +1007,8 @@ where
             Some(trig),
         );
         rep.followed_from_pid = followed_from_pid;
-        rep.target_exit_code = target_exit_code.or_else(|| {
-            final_memory.as_ref().and_then(|fm| fm.exit_code)
-        });
+        rep.target_exit_code =
+            target_exit_code.or_else(|| final_memory.as_ref().and_then(|fm| fm.exit_code));
         rep.final_memory = final_memory;
         for ev in &event_log_errors {
             if ev.record_id > baseline_event_record_id && ev.level <= 3 {
@@ -1022,7 +1029,10 @@ mod tests {
 
     #[test]
     fn parses_flight_triggers() {
-        assert_eq!(FlightTriggers::parse("all").unwrap(), FlightTriggers::default());
+        assert_eq!(
+            FlightTriggers::parse("all").unwrap(),
+            FlightTriggers::default()
+        );
         assert_eq!(
             FlightTriggers::parse(DEFAULT_LAUNCH_ON).unwrap(),
             FlightTriggers::launch_default()
@@ -1105,41 +1115,97 @@ mod tests {
     fn should_continue_after_trigger_policy() {
         // Attach default: stop after 1 dump on both stall and fatal fault.
         let attach = FlightRecorderOptions::for_pid(1);
-        assert!(!should_continue_after_trigger(&attach, TriggerKind::Stall, 1));
-        assert!(!should_continue_after_trigger(&attach, TriggerKind::FatalGpuFault, 1));
+        assert!(!should_continue_after_trigger(
+            &attach,
+            TriggerKind::Stall,
+            1
+        ));
+        assert!(!should_continue_after_trigger(
+            &attach,
+            TriggerKind::FatalGpuFault,
+            1
+        ));
 
         // Attach --rearm: continue on stall, stop on fatal fault.
         let mut attach_rearm = FlightRecorderOptions::for_pid(1);
         attach_rearm.rearm = true;
-        assert!(should_continue_after_trigger(&attach_rearm, TriggerKind::Stall, 1));
-        assert!(!should_continue_after_trigger(&attach_rearm, TriggerKind::FatalGpuFault, 1));
+        assert!(should_continue_after_trigger(
+            &attach_rearm,
+            TriggerKind::Stall,
+            1
+        ));
+        assert!(!should_continue_after_trigger(
+            &attach_rearm,
+            TriggerKind::FatalGpuFault,
+            1
+        ));
 
         // Attach --rearm --max-dumps 2: continue after dump #1, stop at dump #2.
         attach_rearm.max_dumps = Some(2);
-        assert!(should_continue_after_trigger(&attach_rearm, TriggerKind::Stall, 1));
-        assert!(!should_continue_after_trigger(&attach_rearm, TriggerKind::Stall, 2));
+        assert!(should_continue_after_trigger(
+            &attach_rearm,
+            TriggerKind::Stall,
+            1
+        ));
+        assert!(!should_continue_after_trigger(
+            &attach_rearm,
+            TriggerKind::Stall,
+            2
+        ));
 
         // Launch default (-- <cmd>): never stop early on transient stall or GPU alert; wait for exit.
         let mut launch = FlightRecorderOptions::for_pid(1);
         launch.rearm = true;
         launch.keep_running_until_exit = true;
         launch.max_dumps = None;
-        assert!(should_continue_after_trigger(&launch, TriggerKind::Stall, 1));
-        assert!(should_continue_after_trigger(&launch, TriggerKind::Stall, 5));
-        assert!(should_continue_after_trigger(&launch, TriggerKind::FatalGpuFault, 1));
+        assert!(should_continue_after_trigger(
+            &launch,
+            TriggerKind::Stall,
+            1
+        ));
+        assert!(should_continue_after_trigger(
+            &launch,
+            TriggerKind::Stall,
+            5
+        ));
+        assert!(should_continue_after_trigger(
+            &launch,
+            TriggerKind::FatalGpuFault,
+            1
+        ));
 
         // Launch with --max-dumps 2: keep running on dump #1, stop at dump #2.
         launch.max_dumps = Some(2);
-        assert!(should_continue_after_trigger(&launch, TriggerKind::Stall, 1));
-        assert!(!should_continue_after_trigger(&launch, TriggerKind::Stall, 2));
-        assert!(!should_continue_after_trigger(&launch, TriggerKind::FatalGpuFault, 2));
+        assert!(should_continue_after_trigger(
+            &launch,
+            TriggerKind::Stall,
+            1
+        ));
+        assert!(!should_continue_after_trigger(
+            &launch,
+            TriggerKind::Stall,
+            2
+        ));
+        assert!(!should_continue_after_trigger(
+            &launch,
+            TriggerKind::FatalGpuFault,
+            2
+        ));
 
         // Launch with --stop-on-trigger: stop immediately on dump #1.
         let mut stop_early = FlightRecorderOptions::for_pid(1);
         stop_early.rearm = false;
         stop_early.keep_running_until_exit = false;
         stop_early.max_dumps = Some(1);
-        assert!(!should_continue_after_trigger(&stop_early, TriggerKind::Stall, 1));
-        assert!(!should_continue_after_trigger(&stop_early, TriggerKind::FatalGpuFault, 1));
+        assert!(!should_continue_after_trigger(
+            &stop_early,
+            TriggerKind::Stall,
+            1
+        ));
+        assert!(!should_continue_after_trigger(
+            &stop_early,
+            TriggerKind::FatalGpuFault,
+            1
+        ));
     }
 }

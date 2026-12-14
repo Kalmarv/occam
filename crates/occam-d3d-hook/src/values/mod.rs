@@ -227,7 +227,10 @@ impl<'a> Run<'a> {
                 args.len()
             ));
         }
-        let values = args.iter().map(|a| self.eval(a)).collect::<Result<Vec<_>, _>>()?;
+        let values = args
+            .iter()
+            .map(|a| self.eval(a))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut inner = Run {
             loaded: self.loaded,
             params: HashMap::new(),
@@ -238,7 +241,9 @@ impl<'a> Run<'a> {
         for step in &action.steps {
             match step {
                 Step::Buffer { name, size } => {
-                    inner.buffers.insert(name.clone(), vec![0u128; size.div_ceil(16)]);
+                    inner
+                        .buffers
+                        .insert(name.clone(), vec![0u128; size.div_ceil(16)]);
                 }
                 Step::Set { ty, address, value } => {
                     let a = address.eval(&inner)?.int()?;
@@ -271,16 +276,23 @@ impl<'a> Run<'a> {
                 ));
             }
             "set" => {
-                let (name, value) = rest.split_once(char::is_whitespace).ok_or("set NAME VALUE")?;
+                let (name, value) = rest
+                    .split_once(char::is_whitespace)
+                    .ok_or("set NAME VALUE")?;
                 let (ty, address) = self.table_value(name)?;
                 let before = memory::read(ty, address)?;
                 let after = memory::write(ty, address, self.eval(value)?)?;
                 out.push_str(&format!("  {name} = {after} (was {before})\n"));
             }
             "read" => {
-                let (ty, address) = rest.split_once(char::is_whitespace).ok_or("read TYPE ADDRESS")?;
+                let (ty, address) = rest
+                    .split_once(char::is_whitespace)
+                    .ok_or("read TYPE ADDRESS")?;
                 let a = self.eval(address)?.int()?;
-                out.push_str(&format!("  {} at {a:#x}\n", memory::read(Type::parse(ty)?, a)?));
+                out.push_str(&format!(
+                    "  {} at {a:#x}\n",
+                    memory::read(Type::parse(ty)?, a)?
+                ));
             }
             "write" => {
                 let (ty, rest) = rest
@@ -293,7 +305,9 @@ impl<'a> Run<'a> {
             }
             "call" => {
                 let mut words = rest.split_whitespace();
-                let f = self.eval(words.next().ok_or("call ADDRESS [ARG ...]")?)?.int()?;
+                let f = self
+                    .eval(words.next().ok_or("call ADDRESS [ARG ...]")?)?
+                    .int()?;
                 let args = words
                     .map(|w| self.eval(w).and_then(Num::int))
                     .collect::<Result<Vec<_>, _>>()?;
@@ -304,7 +318,8 @@ impl<'a> Run<'a> {
             }
             "wait" => std::thread::sleep(Duration::from_millis(self.eval(rest)?.int()?)),
             "check" => {
-                let (a, op, b) = check_parts(rest).ok_or("check A OP B, OP one of == != < <= > >=")?;
+                let (a, op, b) =
+                    check_parts(rest).ok_or("check A OP B, OP one of == != < <= > >=")?;
                 let (x, y) = (self.eval(a)?, self.eval(b)?);
                 if !compare(x, op, y) {
                     return Err(format!("{a} is {x}: not {op} {y}"));
@@ -384,7 +399,9 @@ fn run(text: &str, loaded: &Result<Loaded, String>) -> String {
         }
         out.push_str(&format!("> {line}\n"));
         if let Err(e) = r.line(line, &mut out) {
-            out.push_str(&format!("  error: {e}\n  (the rest of the request is not run)\n"));
+            out.push_str(&format!(
+                "  error: {e}\n  (the rest of the request is not run)\n"
+            ));
             break;
         }
     }
@@ -450,7 +467,10 @@ mod tests {
             out.contains("error: 0xffffffff is 4294967295 (0xffffffff): not != 4294967295"),
             "{out}"
         );
-        let out = run("check -1 < 0\ncheck 2.5 >= 2\ncheck 3 == 1+2\ncheck 1 <> 2\n", &l);
+        let out = run(
+            "check -1 < 0\ncheck 2.5 >= 2\ncheck 3 == 1+2\ncheck 1 <> 2\n",
+            &l,
+        );
         assert!(out.contains("-1 is -1 (0xffffffffffffffff): < 0"), "{out}");
         assert!(out.contains("2.5 is 2.5: >= 2"), "{out}");
         assert!(out.contains("3 is 3 (0x3): == 3"), "{out}");

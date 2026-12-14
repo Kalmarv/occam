@@ -41,7 +41,8 @@ fn copyable(f: u32) -> u32 {
 
 /// A resource's subresources in the canonical layout, from its description.
 pub fn subs(resource: &ID3D11Resource) -> Result<Vec<Sub>, String> {
-    let no_layout = |f: DXGI_FORMAT| format!("format {} has no readable layout", format::name(f.0 as u32));
+    let no_layout =
+        |f: DXGI_FORMAT| format!("format {} has no readable layout", format::name(f.0 as u32));
     unsafe {
         if let Ok(b) = resource.cast::<ID3D11Buffer>() {
             let mut d = D3D11_BUFFER_DESC::default();
@@ -61,14 +62,28 @@ pub fn subs(resource: &ID3D11Resource) -> Result<Vec<Sub>, String> {
                 )
                 .ok_or_else(|| no_layout(d.Format));
             }
-            return layout::texture(d.Format.0 as u32, d.Width, d.Height, 1, d.MipLevels, d.ArraySize)
-                .ok_or_else(|| no_layout(d.Format));
+            return layout::texture(
+                d.Format.0 as u32,
+                d.Width,
+                d.Height,
+                1,
+                d.MipLevels,
+                d.ArraySize,
+            )
+            .ok_or_else(|| no_layout(d.Format));
         }
         if let Ok(t) = resource.cast::<ID3D11Texture3D>() {
             let mut d = D3D11_TEXTURE3D_DESC::default();
             t.GetDesc(&mut d);
-            return layout::texture(d.Format.0 as u32, d.Width, d.Height, d.Depth, d.MipLevels, 1)
-                .ok_or_else(|| no_layout(d.Format));
+            return layout::texture(
+                d.Format.0 as u32,
+                d.Width,
+                d.Height,
+                d.Depth,
+                d.MipLevels,
+                1,
+            )
+            .ok_or_else(|| no_layout(d.Format));
         }
         if let Ok(t) = resource.cast::<ID3D11Texture1D>() {
             let mut d = D3D11_TEXTURE1D_DESC::default();
@@ -89,7 +104,10 @@ pub fn bytes(resource: &ID3D11Resource) -> Result<u64, String> {
 ///
 /// # Safety
 /// `c` must be a context of the device that made `resource`.
-pub unsafe fn issue(c: &ID3D11DeviceContext, resource: &ID3D11Resource) -> Result<Readback, String> {
+pub unsafe fn issue(
+    c: &ID3D11DeviceContext,
+    resource: &ID3D11Resource,
+) -> Result<Readback, String> {
     unsafe { crate::predication::unpredicated(c, || issue_now(c, resource)) }
 }
 
@@ -128,7 +146,8 @@ pub unsafe fn issue_subresource(
             ..Default::default()
         };
         let mut staging = None;
-        unsafe { device.CreateTexture2D(&desc, None, Some(&mut staging)) }.map_err(|e| e.to_string())?;
+        unsafe { device.CreateTexture2D(&desc, None, Some(&mut staging)) }
+            .map_err(|e| e.to_string())?;
         staging
             .ok_or("no staging mip")?
             .cast()
@@ -148,7 +167,8 @@ pub unsafe fn issue_subresource(
             ..Default::default()
         };
         let mut staging = None;
-        unsafe { device.CreateTexture3D(&desc, None, Some(&mut staging)) }.map_err(|e| e.to_string())?;
+        unsafe { device.CreateTexture3D(&desc, None, Some(&mut staging)) }
+            .map_err(|e| e.to_string())?;
         staging
             .ok_or("no staging mip")?
             .cast()
@@ -229,7 +249,10 @@ pub unsafe fn issue_tiles(
     })
 }
 
-unsafe fn issue_now(c: &ID3D11DeviceContext, resource: &ID3D11Resource) -> Result<Readback, String> {
+unsafe fn issue_now(
+    c: &ID3D11DeviceContext,
+    resource: &ID3D11Resource,
+) -> Result<Readback, String> {
     let device = unsafe { c.GetDevice() }.map_err(|e| format!("no device: {e}"))?;
     let subs = subs(resource)?;
     if let Ok(b) = resource.cast::<ID3D11Buffer>() {
@@ -312,7 +335,8 @@ unsafe fn issue_now(c: &ID3D11DeviceContext, resource: &ID3D11Resource) -> Resul
             ..d
         };
         let mut s = None;
-        unsafe { device.CreateTexture1D(&sd, None, Some(&mut s)) }.map_err(|e| format!("staging 1D: {e}"))?;
+        unsafe { device.CreateTexture1D(&sd, None, Some(&mut s)) }
+            .map_err(|e| format!("staging 1D: {e}"))?;
         let s = s.ok_or("no staging 1D texture")?;
         unsafe { c.CopyResource(&s, resource) };
         s.cast().expect("a texture is a resource")
@@ -336,8 +360,16 @@ impl Readback {
         let mut bytes = Vec::with_capacity(layout::total(&self.subs) as usize);
         for sub in &self.staged {
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            unsafe { immediate.Map(&self.staging, sub.index, D3D11_MAP_READ, 0, Some(&mut mapped)) }
-                .map_err(|e| format!("map of subresource {}: {e}", sub.index))?;
+            unsafe {
+                immediate.Map(
+                    &self.staging,
+                    sub.index,
+                    D3D11_MAP_READ,
+                    0,
+                    Some(&mut mapped),
+                )
+            }
+            .map_err(|e| format!("map of subresource {}: {e}", sub.index))?;
             let (row, slice) = if self.buffer {
                 (sub.row_bytes as usize, sub.slice_bytes() as usize)
             } else {

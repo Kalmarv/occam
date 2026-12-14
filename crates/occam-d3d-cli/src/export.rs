@@ -116,7 +116,10 @@ impl Picture {
                     height: image.height,
                     channels: 1,
                     float: false,
-                    texels: stencil.iter().map(|&s| [f32::from(s), 0.0, 0.0, 1.0]).collect(),
+                    texels: stencil
+                        .iter()
+                        .map(|&s| [f32::from(s), 0.0, 0.0, 1.0])
+                        .collect(),
                     stencil: None,
                 }
             }
@@ -135,7 +138,11 @@ impl Picture {
         };
         let rect = match (self.rect, self.crop) {
             (Some(r), _) => Some(r),
-            (None, true) => Some(image.content().ok_or("every texel is zero: nothing to crop to")?),
+            (None, true) => Some(
+                image
+                    .content()
+                    .ok_or("every texel is zero: nothing to crop to")?,
+            ),
             (None, false) => None,
         };
         if let Some(r) = rect {
@@ -184,7 +191,13 @@ pub struct Which {
     pub bytes: Option<(i64, i64)>,
 }
 
-pub fn export(c: &Capture, id: i64, out_path: &Path, which: &Which, picture: &Picture) -> Result<(), String> {
+pub fn export(
+    c: &Capture,
+    id: i64,
+    out_path: &Path,
+    which: &Which,
+    picture: &Picture,
+) -> Result<(), String> {
     let s = shape(c, id).ok_or_else(|| format!("no resource #{id}"))?;
     let kind = kind_of(out_path);
     if s.kind == "buffer" && kind != Kind::Raw {
@@ -199,7 +212,9 @@ pub fn export(c: &Capture, id: i64, out_path: &Path, which: &Which, picture: &Pi
         let from = a.max(0) as u64;
         let to = (b.max(0) as u64).min(total);
         if from >= to {
-            return Err(format!("--bytes {from}..{to}: nothing of #{id}'s {total} bytes"));
+            return Err(format!(
+                "--bytes {from}..{to}: nothing of #{id}'s {total} bytes"
+            ));
         }
         let len = to - from;
         if let Some(event) = which.at {
@@ -330,8 +345,9 @@ pub fn export(c: &Capture, id: i64, out_path: &Path, which: &Which, picture: &Pi
             for w in &warnings {
                 told!(out_path, "warning: {w}");
             }
-            let source =
-                format!("as event {event} saw it: replayed from the frame's start with {events} events");
+            let source = format!(
+                "as event {event} saw it: replayed from the frame's start with {events} events"
+            );
             told!(out_path, "#{id} {source}");
             // The write it holds last: a discarding map that wrote little or nothing leaves occam's pattern.
             let last: Option<(i64, String, Option<String>)> = c.row(
@@ -368,7 +384,10 @@ pub fn export(c: &Capture, id: i64, out_path: &Path, which: &Which, picture: &Pi
     };
     let subs = s.subs();
     if subs.is_empty() {
-        return Err(format!("{} has no layout occam knows", format::name(s.format)));
+        return Err(format!(
+            "{} has no layout occam knows",
+            format::name(s.format)
+        ));
     }
     let total = occam_d3d_capture::layout::total(&subs);
     if bytes.len() as u64 != total {
@@ -385,7 +404,8 @@ pub fn export(c: &Capture, id: i64, out_path: &Path, which: &Which, picture: &Pi
     // A multisampled texture's subresource is its samples' images stacked top to bottom, as its targets are read.
     let pick = || -> Result<occam_d3d_capture::layout::Sub, String> {
         let index = which.sub.unwrap_or(which.mip + which.slice * s.mips.max(1));
-        occam_d3d_capture::layout::stacked(&subs, index).ok_or_else(|| format!("{s} has no subresource {index}"))
+        occam_d3d_capture::layout::stacked(&subs, index)
+            .ok_or_else(|| format!("{s} has no subresource {index}"))
     };
     let samples = s.samples.max(1);
     let stacked = if samples > 1 {
@@ -398,7 +418,10 @@ pub fn export(c: &Capture, id: i64, out_path: &Path, which: &Which, picture: &Pi
         Kind::Raw => {
             let (from, len) = if let Some((a, b)) = which.bytes {
                 if s.kind != "buffer" {
-                    return Err("--bytes is for buffers; a texture's parts are --sub, --mip, --slice".into());
+                    return Err(
+                        "--bytes is for buffers; a texture's parts are --sub, --mip, --slice"
+                            .into(),
+                    );
                 }
                 let (a, b) = (a.max(0) as usize, (b.max(0) as usize).min(bytes.len()));
                 if a >= b {
@@ -416,7 +439,11 @@ pub fn export(c: &Capture, id: i64, out_path: &Path, which: &Which, picture: &Pi
             };
             write(out_path, &bytes[from..from + len])?;
             if s.kind == "buffer" {
-                told!(out_path, "{}: {len} bytes of #{id} ({key})", out_path.display());
+                told!(
+                    out_path,
+                    "{}: {len} bytes of #{id} ({key})",
+                    out_path.display()
+                );
             } else {
                 // What the bytes are: subresources in order, each mip's rows tightly packed.
                 let texel = format::texel(s.format)
@@ -537,7 +564,13 @@ pub fn export(c: &Capture, id: i64, out_path: &Path, which: &Which, picture: &Pi
     Ok(())
 }
 
-pub fn target(c: &Capture, draw: i64, name: &str, out_path: &Path, picture: &Picture) -> Result<(), String> {
+pub fn target(
+    c: &Capture,
+    draw: i64,
+    name: &str,
+    out_path: &Path,
+    picture: &Picture,
+) -> Result<(), String> {
     let (key, w, h, f): (Option<String>, i64, i64, i64) = c
         .row(
             "SELECT blob, width, height, format FROM targets WHERE draw = ?1 AND target = ?2",
@@ -622,7 +655,9 @@ fn full_key(c: &Capture, start: &str) -> Result<String, String> {
     );
     match keys.as_slice() {
         [one] => Ok(one.clone()),
-        [] => Err(format!("the capture names no blob whose key starts {start}")),
+        [] => Err(format!(
+            "the capture names no blob whose key starts {start}"
+        )),
         _ => Err(format!(
             "more than one blob's key starts {start}: give more digits"
         )),

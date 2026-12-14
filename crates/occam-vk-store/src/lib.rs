@@ -73,8 +73,8 @@ pub struct Dispatch {
     pub complete_accesses: bool,
     pub gaps: Vec<String>,
 }
-use anyhow::{ensure, Context};
-use rusqlite::{params, OpenFlags, OptionalExtension, Row};
+use anyhow::{Context, ensure};
+use rusqlite::{OpenFlags, OptionalExtension, Row, params};
 use std::{fs::OpenOptions, time::Duration};
 
 const APPLICATION_ID: i64 = 1397182037;
@@ -411,10 +411,24 @@ impl Store {
         let shader = self.get_blob(&shader)?;
         ensure!(shader.len() % 4 == 0, "truncated SPIR-V");
         let spirv = shader
-            .as_chunks::<4>().0.iter()
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|w| u32::from_le_bytes(*w))
             .collect();
-        let allocations=rows(&self.db,"SELECT id,size,memory_type,property_flags FROM allocations WHERE dispatch=? ORDER BY id",id,|r|Ok(Allocation{id:r.get::<_,i64>(0)? as u64,size:r.get::<_,i64>(1)? as u64,memory_type:r.get(2)?,property_flags:r.get(3)?}))?;
+        let allocations = rows(
+            &self.db,
+            "SELECT id,size,memory_type,property_flags FROM allocations WHERE dispatch=? ORDER BY id",
+            id,
+            |r| {
+                Ok(Allocation {
+                    id: r.get::<_, i64>(0)? as u64,
+                    size: r.get::<_, i64>(1)? as u64,
+                    memory_type: r.get(2)?,
+                    property_flags: r.get(3)?,
+                })
+            },
+        )?;
         let mut buffers = rows(
             &self.db,
             "SELECT id,address,size,sparse FROM buffers WHERE dispatch=? ORDER BY id",
@@ -443,12 +457,42 @@ impl Store {
                 .collect::<rusqlite::Result<_>>()?;
         }
         let mut accesses = Vec::new();
-        for (mut a,before,after) in rows(&self.db,"SELECT buffer,offset,size,read,write,before_hash,after_hash FROM accesses WHERE dispatch=? ORDER BY ordinal",id,|r|Ok((Access{buffer:r.get::<_,i64>(0)? as u64,offset:r.get::<_,i64>(1)? as u64,size:r.get::<_,i64>(2)? as u64,read:r.get(3)?,write:r.get(4)?,before:None,after:None},r.get::<_,Option<String>>(5)?,r.get::<_,Option<String>>(6)?)))?{
-            a.before=before.map(|k|self.get_blob(&k)).transpose()?;
-            a.after=after.map(|k|self.get_blob(&k)).transpose()?;
+        for (mut a, before, after) in rows(
+            &self.db,
+            "SELECT buffer,offset,size,read,write,before_hash,after_hash FROM accesses WHERE dispatch=? ORDER BY ordinal",
+            id,
+            |r| {
+                Ok((
+                    Access {
+                        buffer: r.get::<_, i64>(0)? as u64,
+                        offset: r.get::<_, i64>(1)? as u64,
+                        size: r.get::<_, i64>(2)? as u64,
+                        read: r.get(3)?,
+                        write: r.get(4)?,
+                        before: None,
+                        after: None,
+                    },
+                    r.get::<_, Option<String>>(5)?,
+                    r.get::<_, Option<String>>(6)?,
+                ))
+            },
+        )? {
+            a.before = before.map(|k| self.get_blob(&k)).transpose()?;
+            a.after = after.map(|k| self.get_blob(&k)).transpose()?;
             accesses.push(a);
         }
-        let relocations=rows(&self.db,"SELECT push_offset,buffer,offset FROM relocations WHERE dispatch=? ORDER BY push_offset",id,|r|Ok(Relocation{push_offset:r.get(0)?,buffer:r.get::<_,i64>(1)? as u64,offset:r.get::<_,i64>(2)? as u64}))?;
+        let relocations = rows(
+            &self.db,
+            "SELECT push_offset,buffer,offset FROM relocations WHERE dispatch=? ORDER BY push_offset",
+            id,
+            |r| {
+                Ok(Relocation {
+                    push_offset: r.get(0)?,
+                    buffer: r.get::<_, i64>(1)? as u64,
+                    offset: r.get::<_, i64>(2)? as u64,
+                })
+            },
+        )?;
         let gaps = rows(
             &self.db,
             "SELECT reason FROM gaps WHERE dispatch=?",
@@ -491,9 +535,14 @@ mod tests {
             .expect("insert event");
         let ts_qpc: i64 = store
             .db
-            .query_row("SELECT ts_qpc FROM events WHERE id = ?1", [id], |r| r.get(0))
+            .query_row("SELECT ts_qpc FROM events WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
             .expect("select ts_qpc");
-        assert!(ts_qpc > 0, "expected positive raw QPC timestamp, got {ts_qpc}");
+        assert!(
+            ts_qpc > 0,
+            "expected positive raw QPC timestamp, got {ts_qpc}"
+        );
         drop(store);
         let _reopened = Store::read(&path).expect("reopen v2 store");
         let _ = std::fs::remove_dir_all(&dir);

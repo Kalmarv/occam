@@ -198,7 +198,10 @@ unsafe fn buffer(device: &ID3D12Device, bytes: u64) -> Result<ID3D12Resource, St
                 Height: 1,
                 DepthOrArraySize: 1,
                 MipLevels: 1,
-                SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
                 Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
                 Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                 ..Default::default()
@@ -347,7 +350,8 @@ pub fn analyse(
     let mut open: HashSet<u64> = HashSet::new();
     // The enhanced barrier after which the list may write anything it reaches.
     let mut ordered = false;
-    let sync_waits = D3D12_BARRIER_SYNC_ALL.0 | D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE.0;
+    let sync_waits =
+        D3D12_BARRIER_SYNC_ALL.0 | D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE.0;
     for c in &commands[at + 1..] {
         match c.call {
             "ResourceBarrier" => {
@@ -405,7 +409,10 @@ pub fn analyse(
                             Some((r, (first, bytes))) => out.writes.push((
                                 first,
                                 first + bytes,
-                                format!("its list writes buffer #{r} by {} after the build", c.call),
+                                format!(
+                                    "its list writes buffer #{r} by {} after the build",
+                                    c.call
+                                ),
                             )),
                             None => {
                                 out.unknown = Some(format!(
@@ -472,7 +479,9 @@ pub fn verdict(all: &[u8], count: u32, analysis: &Analysis) -> Result<(), String
             .writes
             .iter()
             // In 128 bits: an instance in the last 64 bytes of the address space ends past its last address.
-            .find(|(first, end, _)| p < *end && u128::from(p) + u128::from(INSTANCE) > u128::from(*first))
+            .find(|(first, end, _)| {
+                p < *end && u128::from(p) + u128::from(INSTANCE) > u128::from(*first)
+            })
         {
             return Err(format!(
                 "instance {i} of {n}: {why}, so it may have changed after the build read it"
@@ -501,14 +510,21 @@ fn transition(r: &ID3D12Resource, before: i32, after: i32) -> D3D12_RESOURCE_BAR
 /// The state a buffer the list left in `s` is read in: `s` with NON_PIXEL_SHADER_RESOURCE, where `s` is a read
 /// state (or COMMON), else that alone.
 fn wrapped(s: i32) -> i32 {
-    if writable(s) && s != 0 { NPSR } else { s | NPSR }
+    if writable(s) && s != 0 {
+        NPSR
+    } else {
+        s | NPSR
+    }
 }
 
 /// The buffers a gather list moves to read them, those `analyses` (all of one application list) say it left without
 /// NON_PIXEL_SHADER_RESOURCE: each once, with the state it was left in and the state it is read in. Its root SRVs read
 /// them there; the list moves each back after the gathers.
 fn wraps(analyses: &[&Analysis]) -> Vec<(u64, i32, i32)> {
-    let mut wraps: Vec<(u64, i32)> = analyses.iter().flat_map(|a| a.wraps.iter().copied()).collect();
+    let mut wraps: Vec<(u64, i32)> = analyses
+        .iter()
+        .flat_map(|a| a.wraps.iter().copied())
+        .collect();
     wraps.sort();
     wraps.dedup_by_key(|(r, _)| *r);
     wraps.into_iter().map(|(r, s)| (r, s, wrapped(s))).collect()
@@ -520,12 +536,17 @@ fn wraps(analyses: &[&Analysis]) -> Vec<(u64, i32, i32)> {
 /// # Safety
 /// `list` is a real list of occam's, open for recording, on the device the gathers were made on; the application's
 /// buffers the analyses name are live.
-pub unsafe fn record(list: &ID3D12GraphicsCommandList, gathers: &[(&Gather, &Analysis, &ID3D12Resource)]) {
+pub unsafe fn record(
+    list: &ID3D12GraphicsCommandList,
+    gathers: &[(&Gather, &Analysis, &ID3D12Resource)],
+) {
     let analyses: Vec<&Analysis> = gathers.iter().map(|(_, a, _)| *a).collect();
     // Held while the barriers borrow them.
     let held: Vec<(super::Real<ID3D12Resource>, i32, i32)> = wraps(&analyses)
         .into_iter()
-        .filter_map(|(r, left, read)| super::real::<ID3D12Resource>(r).map(|real| (real, left, read)))
+        .filter_map(|(r, left, read)| {
+            super::real::<ID3D12Resource>(r).map(|real| (real, left, read))
+        })
         .collect();
     let around = |back: bool| -> Vec<D3D12_RESOURCE_BARRIER> {
         held.iter()
@@ -573,7 +594,10 @@ pub unsafe fn record(list: &ID3D12GraphicsCommandList, gathers: &[(&Gather, &Ana
             list.SetComputeRootUnorderedAccessView(UAV + 2, out + pointers_at(n));
             list.SetComputeRootUnorderedAccessView(UAV + 3, out + stamps_at(n));
             list.Dispatch(g.count.div_ceil(GROUP), 1, 1);
-            list.ResourceBarrier(&[transition(&g.records, UAV_STATE, ARGUMENTS), uav_barrier(&g.out)]);
+            list.ResourceBarrier(&[
+                transition(&g.records, UAV_STATE, ARGUMENTS),
+                uav_barrier(&g.out),
+            ]);
             list.SetPipelineState(&g.pipelines.copy);
             list.SetComputeRootUnorderedAccessView(UAV, out);
             list.ExecuteIndirect(&g.pipelines.signature, g.count, &g.records, 0, None, 0);
@@ -625,7 +649,10 @@ mod tests {
         let copy_source = D3D12_RESOURCE_STATE_COPY_SOURCE.0;
         let copy_dest = D3D12_RESOURCE_STATE_COPY_DEST.0;
         let commands = [
-            command("ResourceBarrier", json!([[transition_of(4, NPSR, copy_dest, 0)]])),
+            command(
+                "ResourceBarrier",
+                json!([[transition_of(4, NPSR, copy_dest, 0)]]),
+            ),
             build(),
             command(
                 "ResourceBarrier",
@@ -680,7 +707,11 @@ mod tests {
     fn what_no_gather_can_read_is_an_error() {
         let alias = json!({"type": 1, "flags": 0, "payload": {"before": 1, "after": 2}});
         let aliased = [build(), command("ResourceBarrier", json!([[alias]]))];
-        assert!(analyse(&aliased, 0, &range).unwrap_err().contains("aliases"));
+        assert!(
+            analyse(&aliased, 0, &range)
+                .unwrap_err()
+                .contains("aliases")
+        );
         let split = [
             build(),
             command(
@@ -944,7 +975,12 @@ mod tests {
             Written(usize, usize),
         }
 
-        fn expected(pointers: &[u64], stamps: &[u32], writes: &[(u64, u64)], unknown: bool) -> Expected {
+        fn expected(
+            pointers: &[u64],
+            stamps: &[u32],
+            writes: &[(u64, u64)],
+            unknown: bool,
+        ) -> Expected {
             if let Some(i) = pointers.iter().position(|&p| p == 0) {
                 return Expected::Null(i);
             }
@@ -974,14 +1010,17 @@ mod tests {
         }
 
         /// Records of pointers, each stamped or not (with any other value then).
-        fn records(pointer: impl Strategy<Value = u64>) -> impl Strategy<Value = Vec<(u64, bool, u32)>> {
+        fn records(
+            pointer: impl Strategy<Value = u64>,
+        ) -> impl Strategy<Value = Vec<(u64, bool, u32)>> {
             prop::collection::vec((pointer, prop::bool::weighted(0.95), any::<u32>()), 1..8)
         }
 
         /// Writes, each from its first address for some bytes, to the end of the address space at most.
         fn writes(first: impl Strategy<Value = u64>) -> impl Strategy<Value = Vec<(u64, u64)>> {
             prop::collection::vec(
-                (first, 1u64..0x200).prop_map(|(first, bytes)| (first, first.saturating_add(bytes))),
+                (first, 1u64..0x200)
+                    .prop_map(|(first, bytes)| (first, first.saturating_add(bytes))),
                 0..6,
             )
         }
@@ -1122,12 +1161,17 @@ mod tests {
             for (op, join) in ops {
                 let item = match op {
                     Op::Move { r, after, split } => Some(transition_of(*r, NPSR, *after, *split)),
-                    Op::Alias => Some(json!({"type": 1, "flags": 0, "payload": {"before": 1, "after": 2}})),
+                    Op::Alias => {
+                        Some(json!({"type": 1, "flags": 0, "payload": {"before": 1, "after": 2}}))
+                    }
                     _ => None,
                 };
                 if let Some(item) = item {
                     if *join && last_was_barrier {
-                        out.last_mut().unwrap().args[0].as_array_mut().unwrap().push(item);
+                        out.last_mut().unwrap().args[0]
+                            .as_array_mut()
+                            .unwrap()
+                            .push(item);
                     } else {
                         out.push(command("ResourceBarrier", json!([[item]])));
                     }
@@ -1145,7 +1189,9 @@ mod tests {
                         "WriteBufferImmediate",
                         json!([
                             rs.iter()
-                                .map(|r| json!({"address": {"resource": r, "offset": 0}, "value": 0}))
+                                .map(
+                                    |r| json!({"address": {"resource": r, "offset": 0}, "value": 0})
+                                )
                                 .collect::<Vec<_>>(),
                             []
                         ]),
@@ -1175,7 +1221,9 @@ mod tests {
                 match op {
                     Op::Move { r, after, split } => {
                         // A texture holds no instances.
-                        let Some((first, bytes)) = range(*r) else { continue };
+                        let Some((first, bytes)) = range(*r) else {
+                            continue;
+                        };
                         if *split == BEGIN_ONLY {
                             open.insert(*r);
                             continue;

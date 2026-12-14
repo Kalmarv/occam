@@ -94,7 +94,9 @@ pub unsafe fn stream(p: *const D3D12_PIPELINE_STATE_STREAM_DESC) -> Value {
     let mut at = 0usize;
     let data = unsafe { slice(d.pPipelineStateSubobjectStream.cast::<u8>(), d.SizeInBytes) };
     while at + 4 <= data.len() {
-        let t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE(i32::from_le_bytes(data[at..at + 4].try_into().unwrap()));
+        let t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE(i32::from_le_bytes(
+            data[at..at + 4].try_into().unwrap(),
+        ));
         let Some((size, alignment)) = super::inputs::payload(t) else {
             records.push(json!({"type":t.0,"diagnostic":"unknown PSO stream subobject"}));
             break;
@@ -149,12 +151,24 @@ pub unsafe fn stream(p: *const D3D12_PIPELINE_STATE_STREAM_DESC) -> Value {
                 unsafe { input_layout(&d) }
             }
             D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_BLEND => read!(D3D12_BLEND_DESC).portable(),
-            D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER => read!(D3D12_RASTERIZER_DESC).portable(),
-            D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER1 => read!(D3D12_RASTERIZER_DESC1).portable(),
-            D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER2 => read!(D3D12_RASTERIZER_DESC2).portable(),
-            D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL => read!(D3D12_DEPTH_STENCIL_DESC).portable(),
-            D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL1 => read!(D3D12_DEPTH_STENCIL_DESC1).portable(),
-            D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL2 => read!(D3D12_DEPTH_STENCIL_DESC2).portable(),
+            D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER => {
+                read!(D3D12_RASTERIZER_DESC).portable()
+            }
+            D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER1 => {
+                read!(D3D12_RASTERIZER_DESC1).portable()
+            }
+            D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER2 => {
+                read!(D3D12_RASTERIZER_DESC2).portable()
+            }
+            D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL => {
+                read!(D3D12_DEPTH_STENCIL_DESC).portable()
+            }
+            D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL1 => {
+                read!(D3D12_DEPTH_STENCIL_DESC1).portable()
+            }
+            D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL2 => {
+                read!(D3D12_DEPTH_STENCIL_DESC2).portable()
+            }
             D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS => {
                 read!(D3D12_RT_FORMAT_ARRAY).portable()
             }
@@ -369,7 +383,8 @@ pub unsafe fn root_signature(
     );
 }
 unsafe fn decode_root(pointer: *const c_void, len: usize) -> Result<Value, String> {
-    type F = unsafe extern "system" fn(*const c_void, usize, *const GUID, *mut *mut c_void) -> HRESULT;
+    type F =
+        unsafe extern "system" fn(*const c_void, usize, *const GUID, *mut *mut c_void) -> HRESULT;
     let f = unsafe {
         crate::system::export::<F>(
             crate::system::system_d3d12(),
@@ -430,11 +445,15 @@ unsafe fn decode_root(pointer: *const c_void, len: usize) -> Result<Value, Strin
                             .collect(),
                     )
                 }
-                D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS => unsafe { p.Anonymous.Constants }.portable(),
+                D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS => {
+                    unsafe { p.Anonymous.Constants }.portable()
+                }
                 _ => unsafe { p.Anonymous.Descriptor }.portable(),
             };
             json!({"type":p.ParameterType.0,"visibility":p.ShaderVisibility.0,"value":value})
         })
         .collect();
-    Ok(json!({"version":original.Version.0,"flags":flags,"parameters":parameters,"samplers":samplers}))
+    Ok(
+        json!({"version":original.Version.0,"flags":flags,"parameters":parameters,"samplers":samplers}),
+    )
 }

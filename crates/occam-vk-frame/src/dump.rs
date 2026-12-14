@@ -466,11 +466,7 @@ pub fn decode_ufloat11(bits: u32) -> f32 {
             (mant as f32) * (1.0 / 1_048_576.0)
         }
     } else if exp == 0x1f {
-        if mant == 0 {
-            f32::INFINITY
-        } else {
-            f32::NAN
-        }
+        if mant == 0 { f32::INFINITY } else { f32::NAN }
     } else {
         let f_exp = (exp + (127 - 15)) << 23;
         f32::from_bits(f_exp | (mant << 17))
@@ -490,11 +486,7 @@ pub fn decode_ufloat10(bits: u32) -> f32 {
             (mant as f32) * (1.0 / 524_288.0)
         }
     } else if exp == 0x1f {
-        if mant == 0 {
-            f32::INFINITY
-        } else {
-            f32::NAN
-        }
+        if mant == 0 { f32::INFINITY } else { f32::NAN }
     } else {
         let f_exp = (exp + (127 - 15)) << 23;
         f32::from_bits(f_exp | (mant << 18))
@@ -859,8 +851,8 @@ pub fn write_png(
     bytes: &[u8],
     nan_overlay: bool,
 ) -> Result<()> {
-    let info = format_info(fmt)
-        .with_context(|| format!("unsupported format for PNG export: {fmt:?}"))?;
+    let info =
+        format_info(fmt).with_context(|| format!("unsupported format for PNG export: {fmt:?}"))?;
     let bpp = info.bytes_per_pixel;
     let total_pixels = (width as usize) * (height as usize);
     if bytes.len() < total_pixels * bpp {
@@ -1389,10 +1381,7 @@ mod tests {
         assert_eq!(px, PixelCoord { x: 1200, y: 400 });
         assert_eq!(
             parse_pixels_env("1200,400;80,500"),
-            vec![
-                PixelCoord { x: 1200, y: 400 },
-                PixelCoord { x: 80, y: 500 }
-            ]
+            vec![PixelCoord { x: 1200, y: 400 }, PixelCoord { x: 80, y: 500 }]
         );
     }
 
@@ -1537,10 +1526,8 @@ mod tests {
         assert!((d24_px[0] - (0x80_0000 as f32 / 16_777_215.0)).abs() < 1e-6);
 
         // Verify PNG write roundtrip with NaN magenta overlay
-        let tmp = std::env::temp_dir().join(format!(
-            "occam-vk-frame-test-{}.png",
-            std::process::id()
-        ));
+        let tmp =
+            std::env::temp_dir().join(format!("occam-vk-frame-test-{}.png", std::process::id()));
         write_png(&tmp, vk::Format::R16G16B16A16_SFLOAT, 2, 2, &bytes, true).unwrap();
         let decoder = png::Decoder::new(std::io::BufReader::new(fs::File::open(&tmp).unwrap()));
         let mut reader = decoder.read_info().unwrap();

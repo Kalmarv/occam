@@ -7,13 +7,14 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use windows::Win32::Foundation::{CloseHandle, EXCEPTION_ACCESS_VIOLATION, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Diagnostics::Debug::{
-    AddVectoredExceptionHandler, EXCEPTION_CONTINUE_SEARCH, EXCEPTION_POINTERS, SetUnhandledExceptionFilter,
+    AddVectoredExceptionHandler, EXCEPTION_CONTINUE_SEARCH, EXCEPTION_POINTERS,
+    SetUnhandledExceptionFilter,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::ProcessStatus::{GetModuleInformation, MODULEINFO};
 use windows::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CreateEventW, GetCurrentProcess, GetCurrentThreadId, SetEvent, WaitForMultipleObjects,
-    WaitForSingleObject,
+    CREATE_NO_WINDOW, CreateEventW, GetCurrentProcess, GetCurrentThreadId, SetEvent,
+    WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows::core::HSTRING;
 
@@ -82,7 +83,8 @@ fn prepare(rvas: &[usize]) -> Result<(), String> {
             if rva >= info.SizeOfImage as usize {
                 return Err(format!("crash RVA {rva:#x} outside executable"));
             }
-            base.checked_add(rva).ok_or_else(|| "crash RVA overflow".into())
+            base.checked_add(rva)
+                .ok_or_else(|| "crash RVA overflow".into())
         })
         .collect::<Result<Vec<_>, String>>()?;
     let request = unsafe { CreateEventW(None, true, false, &HSTRING::from(&request_name)) }
@@ -94,14 +96,15 @@ fn prepare(rvas: &[usize]) -> Result<(), String> {
             return Err(e.to_string());
         }
     };
-    let listening = match unsafe { CreateEventW(None, true, false, &HSTRING::from(&listening_name)) } {
-        Ok(event) => event,
-        Err(e) => {
-            let _ = unsafe { CloseHandle(request) };
-            let _ = unsafe { CloseHandle(ready) };
-            return Err(e.to_string());
-        }
-    };
+    let listening =
+        match unsafe { CreateEventW(None, true, false, &HSTRING::from(&listening_name)) } {
+            Ok(event) => event,
+            Err(e) => {
+                let _ = unsafe { CloseHandle(request) };
+                let _ = unsafe { CloseHandle(ready) };
+                return Err(e.to_string());
+            }
+        };
     // Keep diagnostics outside the fault path. All files and the helper are prepared now.
     let started = (|| {
         let log = std::fs::File::create(dir.join(format!("{name}-helper.log")))?;
@@ -141,8 +144,9 @@ fn prepare(rvas: &[usize]) -> Result<(), String> {
             return Err(e.to_string());
         }
     };
-    let waited =
-        unsafe { WaitForMultipleObjects(&[listening, HANDLE(child.as_raw_handle())], false, 30_000) };
+    let waited = unsafe {
+        WaitForMultipleObjects(&[listening, HANDLE(child.as_raw_handle())], false, 30_000)
+    };
     let _ = unsafe { CloseHandle(listening) };
     if waited != WAIT_OBJECT_0 {
         let _ = child.kill();
@@ -204,7 +208,9 @@ mod tests {
     }
     unsafe extern "system" fn handled(info: *mut EXCEPTION_POINTERS) -> i32 {
         let info = unsafe { &*info };
-        if unsafe { (*info.ExceptionRecord).ExceptionAddress } as usize == fault as *const () as usize + 3 {
+        if unsafe { (*info.ExceptionRecord).ExceptionAddress } as usize
+            == fault as *const () as usize + 3
+        {
             unsafe { (*info.ContextRecord).Rip += 3 };
             EXCEPTION_CONTINUE_EXECUTION
         } else {
@@ -273,7 +279,10 @@ unsafe fn observe(info: *const EXCEPTION_POINTERS, fatal: bool) {
         && let Some(info_ref) = unsafe { info.as_ref() }
         && let Some(record) = unsafe { info_ref.ExceptionRecord.as_ref() }
         && record.ExceptionCode == EXCEPTION_ACCESS_VIOLATION
-        && (fatal || armed.addresses.contains(&(record.ExceptionAddress as usize)))
+        && (fatal
+            || armed
+                .addresses
+                .contains(&(record.ExceptionAddress as usize)))
         && !FIRED.swap(true, Ordering::AcqRel)
     {
         EXCEPTION[0].store(unsafe { GetCurrentThreadId() } as usize, Ordering::Relaxed);

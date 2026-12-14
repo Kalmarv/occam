@@ -312,10 +312,13 @@ pub fn parse_signature(
     let mut name = None;
     let mut ret_tokens = head_tokens.clone();
     if let Some(last) = head_tokens.last()
-        && !last.ends_with('*') && head_tokens.len() > 1 && !is_type_word(last) {
-            name = Some(last.to_string());
-            ret_tokens.pop();
-        }
+        && !last.ends_with('*')
+        && head_tokens.len() > 1
+        && !is_type_word(last)
+    {
+        name = Some(last.to_string());
+        ret_tokens.pop();
+    }
     ret_tokens.retain(|t| !is_callconv(t));
     let ret = parse_type(&ret_tokens.join(" "), resolve)?;
     let mut params = Vec::new();

@@ -28,7 +28,10 @@ pub fn dump(name: &str, dir: &Path) -> Result<Dumped, String> {
         .dumper
         .clone()
         .ok_or("no dumper set (settings.txt: dumper PATH-TO-occam.exe)")?;
-    let dir = settings().dumps.clone().unwrap_or_else(|| dir.to_path_buf());
+    let dir = settings()
+        .dumps
+        .clone()
+        .unwrap_or_else(|| dir.to_path_buf());
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let path = dir.join(format!("{name}.dmp"));
     let pid = std::process::id();

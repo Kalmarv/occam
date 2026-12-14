@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use minidump::{
-    Minidump, MinidumpContext, MinidumpContextValidity, MinidumpException, MinidumpHandleDataStream,
-    MinidumpMemoryList, MinidumpModuleList, MinidumpRawContext, MinidumpSystemInfo,
-    MinidumpThreadList, Module,
+    Minidump, MinidumpContext, MinidumpContextValidity, MinidumpException,
+    MinidumpHandleDataStream, MinidumpMemoryList, MinidumpModuleList, MinidumpRawContext,
+    MinidumpSystemInfo, MinidumpThreadList, Module,
 };
 use occam_bin::{PeBinary, SymbolIndex};
 use serde::{Deserialize, Serialize};
@@ -169,13 +169,15 @@ impl ModuleSymbolCache {
 
         if let Some(pe_p) = pe_path
             && let Ok(pe) = PeBinary::load(&pe_p)
-                && let Ok(idx) = SymbolIndex::load(&pe, pdb_path.as_deref()) {
-                    return Some(idx);
-                }
+            && let Ok(idx) = SymbolIndex::load(&pe, pdb_path.as_deref())
+        {
+            return Some(idx);
+        }
         if let Some(pdb_p) = pdb_path
-            && let Ok(idx) = SymbolIndex::load_pdb_only(&pdb_p) {
-                return Some(idx);
-            }
+            && let Ok(idx) = SymbolIndex::load_pdb_only(&pdb_p)
+        {
+            return Some(idx);
+        }
         None
     }
 
@@ -197,8 +199,8 @@ impl ModuleSymbolCache {
 /// Structurally validate a diagnostic minidump before promoting `.part` -> `.dmp`.
 pub fn validate_diagnostic_mdmp(path: impl AsRef<Path>) -> Result<serde_json::Value> {
     let path = path.as_ref();
-    let meta = std::fs::metadata(path)
-        .with_context(|| format!("failed to stat {}", path.display()))?;
+    let meta =
+        std::fs::metadata(path).with_context(|| format!("failed to stat {}", path.display()))?;
     let dump = Minidump::read_path(path)
         .with_context(|| format!("invalid minidump {}", path.display()))?;
 
@@ -267,7 +269,11 @@ pub fn inspect_minidump(path: impl AsRef<Path>, opts: &InspectOptions) -> Result
     }
 
     let mut sym_cache = ModuleSymbolCache::new(opts.sym_paths.clone());
-    let max_frames = if opts.max_frames == 0 { 64 } else { opts.max_frames };
+    let max_frames = if opts.max_frames == 0 {
+        64
+    } else {
+        opts.max_frames
+    };
 
     let memory_list = dump.get_memory();
     let memory_range_count = memory_list
@@ -340,7 +346,12 @@ pub fn inspect_minidump(path: impl AsRef<Path>, opts: &InspectOptions) -> Result
             let mut frames = Vec::new();
             if let Some(ref r) = regs {
                 if r.rip != 0 {
-                    frames.push(symbolize_addr(r.rip, &modules, &mut sym_cache, opts.with_lines));
+                    frames.push(symbolize_addr(
+                        r.rip,
+                        &modules,
+                        &mut sym_cache,
+                        opts.with_lines,
+                    ));
                 }
                 if let Some(sm) = stack_mem.as_ref() {
                     let bytes = sm.bytes();

@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
-use rusqlite::params;
-use serde_json::{json, Value};
 use occam_vk_store::Store;
+use rusqlite::params;
+use serde_json::{Value, json};
 use std::path::Path;
 
 fn changed(before: &[u8], after: &[u8], unit: usize) -> usize {

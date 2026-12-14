@@ -69,7 +69,11 @@ static ARMED: AtomicBool = AtomicBool::new(false);
 static EPOCH: AtomicU64 = AtomicU64::new(0);
 
 fn epoch() -> u64 {
-    if armed() { EPOCH.load(Ordering::Relaxed) } else { 0 }
+    if armed() {
+        EPOCH.load(Ordering::Relaxed)
+    } else {
+        0
+    }
 }
 
 pub fn armed() -> bool {
@@ -567,11 +571,15 @@ fn first_touch(immediate: &ID3D11DeviceContext4, event: &Event) {
             if let Some(t) = s.resources.get_mut(id)
                 && (!t.touched
                     || t.dims.misc
-                        & (D3D11_RESOURCE_MISC_TILED.0 as u32 | D3D11_RESOURCE_MISC_TILE_POOL.0 as u32)
+                        & (D3D11_RESOURCE_MISC_TILED.0 as u32
+                            | D3D11_RESOURCE_MISC_TILE_POOL.0 as u32)
                         != 0)
             {
                 t.touched = true;
-                let bytes = t.dims.subs().map_or(0, |s| occam_d3d_capture::layout::total(&s));
+                let bytes = t
+                    .dims
+                    .subs()
+                    .map_or(0, |s| occam_d3d_capture::layout::total(&s));
                 todo.push((*id, t.resource.clone(), bytes));
             }
         }
@@ -645,7 +653,11 @@ pub(super) fn record(c: &ID3D11DeviceContext4, mut event: Event) {
         return;
     }
     if event.deferred {
-        state().pending.entry(event.context).or_default().push(event);
+        state()
+            .pending
+            .entry(event.context)
+            .or_default()
+            .push(event);
     } else {
         tiled::dependencies(&mut event);
         first_touch(c, &event);
@@ -665,7 +677,13 @@ pub(super) fn touch_only(c: &ID3D11DeviceContext4, event: &Event) {
     }
 }
 
-fn new_event(kind: &'static str, call: &'static str, context: u32, deferred: bool, args: Value) -> Event {
+fn new_event(
+    kind: &'static str,
+    call: &'static str,
+    context: u32,
+    deferred: bool,
+    args: Value,
+) -> Event {
     let mut counters: Vec<_> = args["view"].as_u64().into_iter().collect();
     counters.extend(
         args["set"]
@@ -900,7 +918,9 @@ pub unsafe fn targets_changing(
             return;
         };
         match pending[index].draw.as_deref() {
-            Some(last) if !last.closed && !last.bound.is_empty() && !targets::same(&last.bound, &next) => {
+            Some(last)
+                if !last.closed && !last.bound.is_empty() && !targets::same(&last.bound, &next) =>
+            {
                 (index, last.bound.clone())
             }
             _ => return,
@@ -937,7 +957,10 @@ fn close_timeline_pass(immediate: &ID3D11DeviceContext4, next: Option<&[targets:
         let Some((index, last)) = last_timeline_draw(&mut s) else {
             return;
         };
-        if last.closed || last.bound.is_empty() || next.is_some_and(|n| targets::same(&last.bound, n)) {
+        if last.closed
+            || last.bound.is_empty()
+            || next.is_some_and(|n| targets::same(&last.bound, n))
+        {
             return;
         }
         (index, last.bound.clone())

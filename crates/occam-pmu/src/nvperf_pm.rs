@@ -526,9 +526,10 @@ pub fn discover_nvperf_pairs() -> Vec<(PathBuf, PathBuf)> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut push_dir = |p: PathBuf| {
         if p.is_dir()
-            && !dirs
-                .iter()
-                .any(|d| d.to_string_lossy().eq_ignore_ascii_case(&p.to_string_lossy()))
+            && !dirs.iter().any(|d| {
+                d.to_string_lossy()
+                    .eq_ignore_ascii_case(&p.to_string_lossy())
+            })
         {
             dirs.push(p);
         }
@@ -646,16 +647,18 @@ struct NvperfApi {
     device_get_names: unsafe extern "system" fn(*mut NvpwDeviceGetNamesParams) -> c_int,
     ps_is_gpu_supported:
         unsafe extern "system" fn(*mut NvpwGpuPeriodicSamplerIsGpuSupportedParams) -> c_int,
-    ps_get_counter_availability:
-        Option<unsafe extern "system" fn(*mut NvpwGpuPeriodicSamplerGetCounterAvailabilityParams) -> c_int>,
+    ps_get_counter_availability: Option<
+        unsafe extern "system" fn(*mut NvpwGpuPeriodicSamplerGetCounterAvailabilityParams) -> c_int,
+    >,
     ps_begin_session_v2:
         unsafe extern "system" fn(*mut NvpwGpuPeriodicSamplerBeginSessionV2Params) -> c_int,
     ps_end_session: unsafe extern "system" fn(*mut NvpwGpuPeriodicSamplerDeviceParams) -> c_int,
     ps_set_config: unsafe extern "system" fn(*mut NvpwGpuPeriodicSamplerSetConfigParams) -> c_int,
     ps_start_sampling: unsafe extern "system" fn(*mut NvpwGpuPeriodicSamplerDeviceParams) -> c_int,
     ps_stop_sampling: unsafe extern "system" fn(*mut NvpwGpuPeriodicSamplerDeviceParams) -> c_int,
-    ps_get_gpu_timestamp:
-        Option<unsafe extern "system" fn(*mut NvpwGpuPeriodicSamplerGetGpuTimestampParams) -> c_int>,
+    ps_get_gpu_timestamp: Option<
+        unsafe extern "system" fn(*mut NvpwGpuPeriodicSamplerGetGpuTimestampParams) -> c_int,
+    >,
     ps_cd_calc_size: unsafe extern "system" fn(
         *mut NvpwGpuPeriodicSamplerCounterDataImageCalculateSizeParams,
     ) -> c_int,
@@ -667,8 +670,9 @@ struct NvperfApi {
     ) -> c_int,
     ps_decode_counters_v3:
         unsafe extern "system" fn(*mut NvpwGpuPeriodicSamplerDecodeCountersV3Params) -> c_int,
-    ps_ack_record_buf:
-        unsafe extern "system" fn(*mut NvpwGpuPeriodicSamplerAcknowledgeRecordBufferParams) -> c_int,
+    ps_ack_record_buf: unsafe extern "system" fn(
+        *mut NvpwGpuPeriodicSamplerAcknowledgeRecordBufferParams,
+    ) -> c_int,
     cd_get_info:
         unsafe extern "system" fn(*mut NvpwPeriodicSamplerCounterDataGetInfoParams) -> c_int,
     cd_get_sample_time:
@@ -692,8 +696,9 @@ struct NvperfApi {
 
     cfg_create: unsafe extern "system" fn(*mut NvpwDeviceRawMetricsConfigCreateParams) -> c_int,
     cfg_destroy: unsafe extern "system" fn(*mut NvpwRawMetricsConfigDestroyParams) -> c_int,
-    cfg_set_avail:
-        Option<unsafe extern "system" fn(*mut NvpwRawMetricsConfigSetCounterAvailabilityParams) -> c_int>,
+    cfg_set_avail: Option<
+        unsafe extern "system" fn(*mut NvpwRawMetricsConfigSetCounterAvailabilityParams) -> c_int,
+    >,
     cfg_begin_pass_group:
         unsafe extern "system" fn(*mut NvpwRawMetricsConfigBeginPassGroupParams) -> c_int,
     cfg_end_pass_group:
@@ -746,15 +751,16 @@ impl NvperfApi {
             };
 
             unsafe {
-                let Some(init_target): Option<unsafe extern "system" fn(*mut NvpwInitParams) -> c_int> =
-                    get_fn(target_lib.0, windows::core::s!("NVPW_InitializeTarget"))
-                else {
-                    last_err = format!("NVPW_InitializeTarget missing in {}", target_path.display());
+                let Some(init_target): Option<
+                    unsafe extern "system" fn(*mut NvpwInitParams) -> c_int,
+                > = get_fn(target_lib.0, windows::core::s!("NVPW_InitializeTarget")) else {
+                    last_err =
+                        format!("NVPW_InitializeTarget missing in {}", target_path.display());
                     continue;
                 };
-                let Some(init_host): Option<unsafe extern "system" fn(*mut NvpwInitParams) -> c_int> =
-                    get_fn(host_lib.0, windows::core::s!("NVPW_InitializeHost"))
-                else {
+                let Some(init_host): Option<
+                    unsafe extern "system" fn(*mut NvpwInitParams) -> c_int,
+                > = get_fn(host_lib.0, windows::core::s!("NVPW_InitializeHost")) else {
                     last_err = format!("NVPW_InitializeHost missing in {}", host_path.display());
                     continue;
                 };
@@ -785,9 +791,18 @@ impl NvperfApi {
                 // Load NVIDIA graphics driver interface WITHOUT touching CUDA (`nvcuda.dll` / `cuInit`).
                 let mut driver_loader_used = None;
                 for (sym_name, label) in [
-                    (windows::core::s!("NVPW_D3D12_LoadDriver"), "NVPW_D3D12_LoadDriver"),
-                    (windows::core::s!("NVPW_D3D11_LoadDriver"), "NVPW_D3D11_LoadDriver"),
-                    (windows::core::s!("NVPW_OpenGL_LoadDriver"), "NVPW_OpenGL_LoadDriver"),
+                    (
+                        windows::core::s!("NVPW_D3D12_LoadDriver"),
+                        "NVPW_D3D12_LoadDriver",
+                    ),
+                    (
+                        windows::core::s!("NVPW_D3D11_LoadDriver"),
+                        "NVPW_D3D11_LoadDriver",
+                    ),
+                    (
+                        windows::core::s!("NVPW_OpenGL_LoadDriver"),
+                        "NVPW_OpenGL_LoadDriver",
+                    ),
                 ] {
                     let loader: Option<unsafe extern "system" fn(*mut NvpwInitParams) -> c_int> =
                         get_fn(target_lib.0, sym_name);
@@ -848,7 +863,9 @@ impl NvperfApi {
                         target_lib.0,
                         windows::core::s!("NVPW_GPU_PeriodicSampler_GetGpuTimestamp"),
                     ),
-                    ps_cd_calc_size: req_tgt!("NVPW_GPU_PeriodicSampler_CounterDataImage_CalculateSize"),
+                    ps_cd_calc_size: req_tgt!(
+                        "NVPW_GPU_PeriodicSampler_CounterDataImage_CalculateSize"
+                    ),
                     ps_cd_init: req_tgt!("NVPW_GPU_PeriodicSampler_CounterDataImage_Initialize"),
                     ps_get_record_buf_status_v2: req_tgt!(
                         "NVPW_GPU_PeriodicSampler_GetRecordBufferStatus_V2"
@@ -905,7 +922,10 @@ impl NvperfApi {
         format!(
             "{} + {} ({})",
             self.target_path.display(),
-            self.host_path.file_name().and_then(|n| n.to_str()).unwrap_or("nvperf_host"),
+            self.host_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("nvperf_host"),
             self.driver_loader_used
         )
     }
@@ -945,7 +965,11 @@ impl NvperfApi {
         let dev_name = if p.p_device_name.is_null() {
             "NVIDIA GPU".to_string()
         } else {
-            unsafe { CStr::from_ptr(p.p_device_name).to_string_lossy().into_owned() }
+            unsafe {
+                CStr::from_ptr(p.p_device_name)
+                    .to_string_lossy()
+                    .into_owned()
+            }
         };
         let chip_name = unsafe { CStr::from_ptr(p.p_chip_name).to_string_lossy().into_owned() };
         Ok((dev_name, chip_name))
@@ -1037,11 +1061,7 @@ impl NvperfApi {
         }
     }
 
-    fn create_evaluator(
-        &self,
-        chip: &str,
-        _avail: Option<&[u8]>,
-    ) -> Result<HostEvaluator> {
+    fn create_evaluator(&self, chip: &str, _avail: Option<&[u8]>) -> Result<HostEvaluator> {
         let chip_c = CString::new(chip)?;
         let mut cs = NvpwDeviceMetricsEvaluatorCalcScratchParams {
             struct_size: 0x20,
@@ -1216,11 +1236,15 @@ impl NvperfApi {
                 }
             }
         }
-        let _cfg_guard = CfgGuard { api: self, ptr: cfg_obj };
+        let _cfg_guard = CfgGuard {
+            api: self,
+            ptr: cfg_obj,
+        };
 
         if let (Some(av), Some(set_av)) = (avail, self.cfg_set_avail) {
             let mut sp = NvpwRawMetricsConfigSetCounterAvailabilityParams {
-                struct_size: std::mem::size_of::<NvpwRawMetricsConfigSetCounterAvailabilityParams>(),
+                struct_size: std::mem::size_of::<NvpwRawMetricsConfigSetCounterAvailabilityParams>(
+                ),
                 p_priv: std::ptr::null_mut(),
                 p_raw_metrics_config: cfg_obj,
                 p_counter_availability_image: av.as_ptr(),
@@ -1372,7 +1396,10 @@ impl NvperfApi {
                 }
             }
         }
-        let _cdb_guard = CdbGuard { api: self, ptr: cdb_obj };
+        let _cdb_guard = CdbGuard {
+            api: self,
+            ptr: cdb_obj,
+        };
 
         let mut cdb_add = NvpwCounterDataBuilderAddMetricsParams {
             struct_size: std::mem::size_of::<NvpwCounterDataBuilderAddMetricsParams>(),
@@ -1596,7 +1623,13 @@ impl NvperfSession {
         let avail = match api.get_counter_availability(opts.device_index) {
             Ok(v) => v,
             Err((status, detail)) => {
-                return Err(Box::new(error_report(status, detail, Some(lib_str), Some(chip), opts)));
+                return Err(Box::new(error_report(
+                    status,
+                    detail,
+                    Some(lib_str),
+                    Some(chip),
+                    opts,
+                )));
             }
         };
 
@@ -1671,7 +1704,13 @@ impl NvperfSession {
         if rc != NVPA_STATUS_SUCCESS {
             let (status, detail) =
                 classify_nvpa_error("NVPW_GPU_PeriodicSampler_BeginSession_V2", rc);
-            return Err(Box::new(error_report(status, detail, Some(lib_str), Some(chip), opts)));
+            return Err(Box::new(error_report(
+                status,
+                detail,
+                Some(lib_str),
+                Some(chip),
+                opts,
+            )));
         }
 
         let session = Self {
@@ -1690,13 +1729,22 @@ impl NvperfSession {
             let lib = session.api.library_summary();
             let chip_name = session.chip_name.clone();
             drop(session);
-            return Err(Box::new(error_report(status, detail, Some(lib), Some(chip_name), opts)));
+            return Err(Box::new(error_report(
+                status,
+                detail,
+                Some(lib),
+                Some(chip_name),
+                opts,
+            )));
         }
 
         Ok(session)
     }
 
-    fn apply_pass_config(&self, pass_idx: usize) -> std::result::Result<(), (PmuStatusKind, String)> {
+    fn apply_pass_config(
+        &self,
+        pass_idx: usize,
+    ) -> std::result::Result<(), (PmuStatusKind, String)> {
         let cfg = &self.passes[pass_idx].config_image;
         let mut sc = NvpwGpuPeriodicSamplerSetConfigParams {
             struct_size: std::mem::size_of::<NvpwGpuPeriodicSamplerSetConfigParams>(),
@@ -1708,16 +1756,16 @@ impl NvperfSession {
         };
         let rc = unsafe { (self.api.ps_set_config)(&mut sc) };
         if rc != NVPA_STATUS_SUCCESS {
-            return Err(classify_nvpa_error("NVPW_GPU_PeriodicSampler_SetConfig", rc));
+            return Err(classify_nvpa_error(
+                "NVPW_GPU_PeriodicSampler_SetConfig",
+                rc,
+            ));
         }
         Ok(())
     }
 
     /// Phase 2: Wait `delay_ms`, then sample across all prepared passes and decode hardware counters.
-    pub fn capture(
-        self,
-        stop_flag: Option<Arc<AtomicBool>>,
-    ) -> CuptiPmReport {
+    pub fn capture(self, stop_flag: Option<Arc<AtomicBool>>) -> CuptiPmReport {
         self.capture_around_streaming(stop_flag, None, |_pass_idx, pass_ms, ext_stop| {
             let dl = Instant::now() + Duration::from_millis(pass_ms);
             while Instant::now() < dl {
@@ -1795,7 +1843,13 @@ impl NvperfSession {
             if pass_idx > 0
                 && let Err((status, detail)) = self.apply_pass_config(pass_idx)
             {
-                return Ok(error_report(status, detail, Some(lib_str), Some(chip), &opts));
+                return Ok(error_report(
+                    status,
+                    detail,
+                    Some(lib_str),
+                    Some(chip),
+                    &opts,
+                ));
             }
 
             let pass = &self.passes[pass_idx];
@@ -1836,7 +1890,13 @@ impl NvperfSession {
                 }
                 Err(PassErr::Workload(we)) => return Err(we),
                 Err(PassErr::Nvperf(status, detail)) => {
-                    return Ok(error_report(status, detail, Some(lib_str), Some(chip), &opts));
+                    return Ok(error_report(
+                        status,
+                        detail,
+                        Some(lib_str),
+                        Some(chip),
+                        &opts,
+                    ));
                 }
             }
         }
@@ -1929,7 +1989,8 @@ where
         append_mode: NVPW_COUNTER_DATA_APPEND_LINEAR,
     };
     let mut calc = NvpwGpuPeriodicSamplerCounterDataImageCalculateSizeParams {
-        struct_size: std::mem::size_of::<NvpwGpuPeriodicSamplerCounterDataImageCalculateSizeParams>(),
+        struct_size: std::mem::size_of::<NvpwGpuPeriodicSamplerCounterDataImageCalculateSizeParams>(
+        ),
         p_priv: std::ptr::null_mut(),
         device_index: device_index as usize,
         p_options: &cd_opts,
@@ -1954,10 +2015,8 @@ where
     };
     let rc = unsafe { (api.ps_cd_init)(&mut cd_init) };
     if rc != NVPA_STATUS_SUCCESS {
-        let (s, d) = classify_nvpa_error(
-            "NVPW_GPU_PeriodicSampler_CounterDataImage_Initialize",
-            rc,
-        );
+        let (s, d) =
+            classify_nvpa_error("NVPW_GPU_PeriodicSampler_CounterDataImage_Initialize", rc);
         return Err(PassErr::Nvperf(s, d));
     }
 
@@ -1988,8 +2047,7 @@ where
         return Err(PassErr::Nvperf(s, d));
     }
 
-    let start_pair =
-        occam_timeline::sample_clock_pair(|| api.get_gpu_timestamp(device_index), 5);
+    let start_pair = occam_timeline::sample_clock_pair(|| api.get_gpu_timestamp(device_index), 5);
     let live_cal = start_pair.map(|p| occam_timeline::NsToQpcCalibration::from_pair(p, qpc_freq));
     let capture_rows = include_samples || on_rows.is_some();
 
@@ -2024,7 +2082,8 @@ where
 
         let mut drain_once = |cd_buf: &mut [u8]| -> std::result::Result<usize, String> {
             let mut st = NvpwGpuPeriodicSamplerGetRecordBufferStatusV2Params {
-                struct_size: std::mem::size_of::<NvpwGpuPeriodicSamplerGetRecordBufferStatusV2Params>(),
+                struct_size: std::mem::size_of::<NvpwGpuPeriodicSamplerGetRecordBufferStatusV2Params>(
+                ),
                 p_priv: std::ptr::null_mut(),
                 device_index: device_index as usize,
                 query_overflow: 1,
@@ -2130,7 +2189,8 @@ where
                 let _ = unsafe { (api_bg.cd_get_sample_time)(&mut tm) };
 
                 let mut evp = NvpwMetricsEvaluatorEvaluateToGpuValuesParams {
-                    struct_size: std::mem::size_of::<NvpwMetricsEvaluatorEvaluateToGpuValuesParams>(),
+                    struct_size: std::mem::size_of::<NvpwMetricsEvaluatorEvaluateToGpuValuesParams>(
+                    ),
                     p_priv: std::ptr::null_mut(),
                     p_metrics_evaluator: eval_bg.ptr,
                     p_metric_eval_requests: eval_reqs_bg.as_ptr(),
@@ -2212,9 +2272,8 @@ where
 
             if completed > 0 {
                 let reset_opts = NvpwGpuPeriodicSamplerCounterDataImageOptions {
-                    struct_size: std::mem::size_of::<
-                        NvpwGpuPeriodicSamplerCounterDataImageOptions,
-                    >(),
+                    struct_size: std::mem::size_of::<NvpwGpuPeriodicSamplerCounterDataImageOptions>(
+                    ),
                     p_counter_data_prefix: prefix_bg.as_ptr(),
                     counter_data_prefix_size: prefix_bg.len(),
                     max_samples,
@@ -2559,10 +2618,7 @@ mod tests {
             std::mem::size_of::<NvpwGpuPeriodicSamplerCounterDataImageInitializeParams>(),
             0x30
         );
-        assert_eq!(
-            nvpa_struct_size!(NvpwMetricEvalRequest, submetric, u16),
-            12
-        );
+        assert_eq!(nvpa_struct_size!(NvpwMetricEvalRequest, submetric, u16), 12);
         assert_eq!(
             nvpa_struct_size!(NvpaRawMetricRequest, keep_instances, u8),
             26

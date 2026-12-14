@@ -184,7 +184,11 @@ pub fn read(bytes: &[u8]) -> Result<(Texture, &[u8]), String> {
     const VOLUME: u32 = 0x20_0000;
     let flags = word(8)?;
     let (height, width) = (word(12)?, word(16)?);
-    let depth = if flags & DEPTH != 0 { word(24)?.max(1) } else { 1 };
+    let depth = if flags & DEPTH != 0 {
+        word(24)?.max(1)
+    } else {
+        1
+    };
     let mips = word(28)?.max(1);
     let (pf_flags, fourcc, bits) = (word(80)?, word(84)?, word(88)?);
     let masks = [word(92)?, word(96)?, word(100)?, word(104)?];
@@ -340,7 +344,8 @@ mod tests {
     fn an_older_header_names_its_format() {
         let mut h = vec![0u8; 128];
         h[..4].copy_from_slice(b"DDS ");
-        let put = |h: &mut Vec<u8>, at: usize, v: u32| h[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        let put =
+            |h: &mut Vec<u8>, at: usize, v: u32| h[at..at + 4].copy_from_slice(&v.to_le_bytes());
         put(&mut h, 4, 124);
         put(&mut h, 8, 0x1007);
         put(&mut h, 12, 4);

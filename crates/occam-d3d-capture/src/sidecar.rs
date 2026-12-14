@@ -150,7 +150,11 @@ pub fn write(tx: &Transaction<'_>, c: &Captured) -> rusqlite::Result<()> {
     }
     let mut s = tx.prepare("INSERT INTO sidecar_visible VALUES(?1,?2,?3)")?;
     for v in &c.sidecar.visible {
-        s.execute(params![integer(v.address)?, integer(v.bytes)?, integer(v.gpu)?])?;
+        s.execute(params![
+            integer(v.address)?,
+            integer(v.bytes)?,
+            integer(v.gpu)?
+        ])?;
     }
     let mut s = tx.prepare("INSERT INTO sidecar_descriptors VALUES(?1,?2,?3,?4,?5)")?;
     for d in &c.sidecar.descriptors {
@@ -203,7 +207,12 @@ pub type Read<'a> = dyn FnMut(&str, u64, u64) -> Option<Vec<u8>> + 'a;
 
 /// Checks descriptor `d` against the `visible` ranges and the frame's `buffers`, reading `len` bytes of contents `key`
 /// at an offset through `read`.
-pub fn check(d: &Descriptor, visible: &[Visible], buffers: &[Buffer], read: &mut Read<'_>) -> Checked {
+pub fn check(
+    d: &Descriptor,
+    visible: &[Visible],
+    buffers: &[Buffer],
+    read: &mut Read<'_>,
+) -> Checked {
     let holds = |v: &Visible, at: u64, n: u64| {
         at >= v.address && at.saturating_add(n) <= v.address.saturating_add(v.bytes)
     };
@@ -370,7 +379,10 @@ mod tests {
             &buffers,
             &mut read,
         );
-        assert_eq!((c.gpu, c.found, c.flag), (None, "not-visible", Some("empty")));
+        assert_eq!(
+            (c.gpu, c.found, c.flag),
+            (None, "not-visible", Some("empty"))
+        );
         let c = check(
             &d(0x1_0000_0ffe, vec![0; 4], 0x1_0000_0000, 16),
             &visible,

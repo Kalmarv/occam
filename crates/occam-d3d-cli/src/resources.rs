@@ -88,9 +88,12 @@ pub fn resources(c: &Capture, f: &Filter) -> Result<(), String> {
     });
     if f.counts {
         // kind, format name -> count, bytes, used
-        let mut by: std::collections::BTreeMap<(String, &str), (usize, u64, usize)> = Default::default();
+        let mut by: std::collections::BTreeMap<(String, &str), (usize, u64, usize)> =
+            Default::default();
         for (s, used, ..) in &rows {
-            let e = by.entry((s.kind.clone(), format::name(s.format))).or_default();
+            let e = by
+                .entry((s.kind.clone(), format::name(s.format)))
+                .or_default();
             e.0 += 1;
             e.1 += s.bytes;
             e.2 += usize::from(*used);
@@ -116,12 +119,20 @@ pub fn resources(c: &Capture, f: &Filter) -> Result<(), String> {
         };
         let upload = upload
             .as_ref()
-            .map(|u| format!("upload {}{}", short(u), if *stored { "" } else { " (hash)" }))
+            .map(|u| {
+                format!(
+                    "upload {}{}",
+                    short(u),
+                    if *stored { "" } else { " (hash)" }
+                )
+            })
             .unwrap_or_default();
         out!(
             "{flags} {:<60} {contents:<32} {upload}{}",
             s.to_string(),
-            note.as_ref().map(|n| format!("  [{n}]")).unwrap_or_default()
+            note.as_ref()
+                .map(|n| format!("  [{n}]"))
+                .unwrap_or_default()
         );
     }
     out!(
@@ -305,8 +316,12 @@ pub fn resource(c: &Capture, id: i64) -> Result<(), String> {
                         "  {phase:<14} {where_at:<26} {off:#x}..{end:#x} ({len} bytes) {}",
                         short(k)
                     ),
-                    (None, Some(d)) => out!("  {phase:<14} {where_at:<26} {off:#x}..{end:#x} [{d}]"),
-                    (None, None) => out!("  {phase:<14} {where_at:<26} {off:#x}..{end:#x} [no blob]"),
+                    (None, Some(d)) => {
+                        out!("  {phase:<14} {where_at:<26} {off:#x}..{end:#x} [{d}]")
+                    }
+                    (None, None) => {
+                        out!("  {phase:<14} {where_at:<26} {off:#x}..{end:#x} [no blob]")
+                    }
                 }
             }
             if snaps.len() > 24 {
@@ -396,7 +411,10 @@ pub fn resource(c: &Capture, id: i64) -> Result<(), String> {
             out!("  event {seq}: {kind} {call} ({access})");
         }
         if events.len() > 40 {
-            out!("  ... ({} more; `events --resource {id}`)", events.len() - 40);
+            out!(
+                "  ... ({} more; `events --resource {id}`)",
+                events.len() - 40
+            );
         }
     }
     if c.has_table("d12_bindless_usage") {
@@ -420,12 +438,19 @@ pub fn resource(c: &Capture, id: i64) -> Result<(), String> {
         if !hits.is_empty() {
             let mut draws: Vec<i64> = hits.iter().map(|h| h.0).collect();
             draws.dedup();
-            out!("{} bindless references in {} draws:", hits.len(), draws.len());
+            out!(
+                "{} bindless references in {} draws:",
+                hits.len(),
+                draws.len()
+            );
             for (d, ev, heap, slot, kind, access, src) in hits.iter().take(24) {
                 out!("  draw {d} (event {ev}): heap #{heap}[{slot}] {kind} ({access}, {src})");
             }
             if hits.len() > 24 {
-                out!("  ... ({} more; `bindless --resource {id}`)", hits.len() - 24);
+                out!(
+                    "  ... ({} more; `bindless --resource {id}`)",
+                    hits.len() - 24
+                );
             }
         }
     }
@@ -436,7 +461,12 @@ fn print_stack(c: &Capture, label: &str, id: i64, depth: usize) {
     let frames = describe::stack(c, id);
     out!(
         "{label} stack {id}: {}",
-        frames.iter().take(depth).cloned().collect::<Vec<_>>().join(" < ")
+        frames
+            .iter()
+            .take(depth)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" < ")
     );
 }
 
@@ -532,11 +562,15 @@ pub fn events(c: &Capture, f: &EventFilter) -> Result<(), String> {
             writes
                 .map(|w| format!("  writes #{}", w.replace(',', " #")))
                 .unwrap_or_default(),
-            data.map(|d| format!("  data {}", short(&d))).unwrap_or_default()
+            data.map(|d| format!("  data {}", short(&d)))
+                .unwrap_or_default()
         );
     }
     if more && let Some(next) = next {
-        out!("(stopped at --limit {}; --from {next} lists the next)", f.limit);
+        out!(
+            "(stopped at --limit {}; --from {next} lists the next)",
+            f.limit
+        );
     }
     Ok(())
 }
@@ -559,9 +593,12 @@ pub fn discarded(c: &Capture, call: &str, args: Option<&str>) -> Option<String> 
         .sum();
     let size = crate::describe::shape(c, args["resource"].as_i64()?).map(|s| s.bytes)?;
     Some(match wrote {
-        0 => "wrote no bytes: what it holds is the pattern a discarding map starts as, not data".into(),
+        0 => "wrote no bytes: what it holds is the pattern a discarding map starts as, not data"
+            .into(),
         w if w < size => {
-            format!("wrote {w} of its {size} bytes: the rest is the pattern a discarding map starts as")
+            format!(
+                "wrote {w} of its {size} bytes: the rest is the pattern a discarding map starts as"
+            )
         }
         _ => return None,
     })
@@ -583,7 +620,8 @@ fn reserved_tiles(c: &Capture, id: i64) -> Vec<String> {
     let Some((layout, pages, diagnostic)) = row else {
         return Vec::new();
     };
-    let parse = |s: Option<String>| s.and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+    let parse =
+        |s: Option<String>| s.and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
     let (Some(layout), Some(pages)) = (
         parse(layout).as_ref().and_then(Layout::from_json),
         parse(pages).as_ref().and_then(Pages::from_runs),
@@ -615,7 +653,12 @@ fn reserved_tiles(c: &Capture, id: i64) -> Vec<String> {
             )
         }
     )];
-    let mapped = |tiles: std::ops::Range<u32>| tiles.clone().filter(|t| pages.tiles.contains_key(t)).count();
+    let mapped = |tiles: std::ops::Range<u32>| {
+        tiles
+            .clone()
+            .filter(|t| pages.tiles.contains_key(t))
+            .count()
+    };
     for slice in 0..layout.array {
         for mip in 0..layout.mips {
             let sub = slice * layout.mips + mip;
@@ -666,7 +709,10 @@ fn reserved_tiles(c: &Capture, id: i64) -> Vec<String> {
                 "  the frame's {call} (cpu order {at}): {} tiles mapped after it",
                 p.tiles.len()
             ),
-            (None, d) => format!("  the frame's {call} (cpu order {at}): {}", d.unwrap_or_default()),
+            (None, d) => format!(
+                "  the frame's {call} (cpu order {at}): {}",
+                d.unwrap_or_default()
+            ),
         });
     }
     out

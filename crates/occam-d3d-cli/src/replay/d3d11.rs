@@ -174,31 +174,40 @@ impl D3d11 {
         Ok(self.views[&id].as_ref())
     }
 
-    fn make_view(&self, kind: &str, r: &ID3D11Resource, desc: &[u8]) -> windows::core::Result<View> {
+    fn make_view(
+        &self,
+        kind: &str,
+        r: &ID3D11Resource,
+        desc: &[u8],
+    ) -> windows::core::Result<View> {
         unsafe {
             match kind {
                 "srv" => {
                     let d: D3D11_SHADER_RESOURCE_VIEW_DESC = from_bytes(desc);
                     let mut v = None;
-                    self.device.CreateShaderResourceView(r, Some(&d), Some(&mut v))?;
+                    self.device
+                        .CreateShaderResourceView(r, Some(&d), Some(&mut v))?;
                     Ok(View::Srv(v.unwrap()))
                 }
                 "rtv" => {
                     let d: D3D11_RENDER_TARGET_VIEW_DESC = from_bytes(desc);
                     let mut v = None;
-                    self.device.CreateRenderTargetView(r, Some(&d), Some(&mut v))?;
+                    self.device
+                        .CreateRenderTargetView(r, Some(&d), Some(&mut v))?;
                     Ok(View::Rtv(v.unwrap()))
                 }
                 "dsv" => {
                     let d: D3D11_DEPTH_STENCIL_VIEW_DESC = from_bytes(desc);
                     let mut v = None;
-                    self.device.CreateDepthStencilView(r, Some(&d), Some(&mut v))?;
+                    self.device
+                        .CreateDepthStencilView(r, Some(&d), Some(&mut v))?;
                     Ok(View::Dsv(v.unwrap()))
                 }
                 _ => {
                     let d: D3D11_UNORDERED_ACCESS_VIEW_DESC = from_bytes(desc);
                     let mut v = None;
-                    self.device.CreateUnorderedAccessView(r, Some(&d), Some(&mut v))?;
+                    self.device
+                        .CreateUnorderedAccessView(r, Some(&d), Some(&mut v))?;
                     Ok(View::Uav(v.unwrap()))
                 }
             }
@@ -216,9 +225,11 @@ impl D3d11 {
         {
             return;
         }
-        let count: Option<u32> = c.row("SELECT count FROM uav_counters WHERE view = ?1", [id], |r| {
-            r.get(0)
-        });
+        let count: Option<u32> = c.row(
+            "SELECT count FROM uav_counters WHERE view = ?1",
+            [id],
+            |r| r.get(0),
+        );
         let Some(count) = count else {
             self.warn(format!("view #{id}: initial UAV counter was not captured"));
             return;
@@ -237,7 +248,11 @@ impl D3d11 {
         }
     }
 
-    fn srv(&mut self, c: &Capture, id: Option<i64>) -> Result<Option<ID3D11ShaderResourceView>, String> {
+    fn srv(
+        &mut self,
+        c: &Capture,
+        id: Option<i64>,
+    ) -> Result<Option<ID3D11ShaderResourceView>, String> {
         Ok(match id {
             Some(id) => match self.view(c, id)? {
                 Some(View::Srv(v)) => Some(v.clone()),
@@ -349,7 +364,9 @@ impl D3d11 {
                     let code = c.blob(signature.ok_or("no signature recorded")?)?;
                     let names: Vec<CString> = elements
                         .iter()
-                        .map(|e| CString::new(e["semantic"].as_str().unwrap_or("")).unwrap_or_default())
+                        .map(|e| {
+                            CString::new(e["semantic"].as_str().unwrap_or("")).unwrap_or_default()
+                        })
                         .collect();
                     let descs: Vec<D3D11_INPUT_ELEMENT_DESC> = elements
                         .iter()
@@ -425,13 +442,18 @@ impl D3d11 {
         let k = (hash.to_string(), stage);
         if !self.shaders.contains_key(&k) {
             let key: Option<String> = c
-                .row("SELECT blob FROM shaders WHERE hash = ?1", [hash], |r| r.get(0))
+                .row("SELECT blob FROM shaders WHERE hash = ?1", [hash], |r| {
+                    r.get(0)
+                })
                 .flatten();
             let made = match key.map(|k| c.blob(&k)) {
                 Some(Ok(code)) => match self.make_shader(stage, &code) {
                     Ok(s) => Some(s),
                     Err(e) => {
-                        self.warn(format!("{} {hash} could not be made: {e}", rules::STAGES[stage]));
+                        self.warn(format!(
+                            "{} {hash} could not be made: {e}",
+                            rules::STAGES[stage]
+                        ));
                         None
                     }
                 },
@@ -452,7 +474,9 @@ impl D3d11 {
     fn replacement(&mut self, rule: &Rule) -> Option<ID3D11DeviceChild> {
         if !self.replaced.contains_key(&rule.text) {
             let code = match &rule.action {
-                Action::Solid(colour) => crate::shaders::compile(&rules::solid_source(colour), c"ps_5_0"),
+                Action::Solid(colour) => {
+                    crate::shaders::compile(&rules::solid_source(colour), c"ps_5_0")
+                }
                 Action::Shader(code) => Ok(code.clone()),
                 _ => Err("not a shader rule".into()),
             };
@@ -660,7 +684,9 @@ impl D3d11 {
                 ("cb", Some(st)) if (slot as usize) < 14 => {
                     let mut bytes: Vec<u8> = match (content, resource) {
                         (Some(key), _) => c
-                            .row("SELECT bytes FROM cb_data WHERE hash = ?1", [&key], |r| r.get(0))
+                            .row("SELECT bytes FROM cb_data WHERE hash = ?1", [&key], |r| {
+                                r.get(0)
+                            })
                             .ok_or("constant buffer contents missing")?,
                         // Not captured (a command list executed more than once kept only its last execution's):
                         // the replayed buffer holds them, its contents being the game's at this point.
@@ -696,17 +722,25 @@ impl D3d11 {
                         continue;
                     }
                     for r in &applying {
-                        if let Action::Constant { slot: s, index, bits } = r.action
+                        if let Action::Constant {
+                            slot: s,
+                            index,
+                            bits,
+                        } = r.action
                             && r.stage == st
                             && s == slot
                         {
                             let at = index as usize * 16;
                             if at + 16 <= bytes.len() {
                                 for (k, b) in bits.iter().enumerate() {
-                                    bytes[at + k * 4..at + k * 4 + 4].copy_from_slice(&b.to_le_bytes());
+                                    bytes[at + k * 4..at + k * 4 + 4]
+                                        .copy_from_slice(&b.to_le_bytes());
                                 }
                             } else {
-                                self.warn(format!("rule {:?}: c{index} is past the bound range", r.text));
+                                self.warn(format!(
+                                    "rule {:?}: c{index} is past the bound range",
+                                    r.text
+                                ));
                             }
                         }
                     }
@@ -723,8 +757,12 @@ impl D3d11 {
                 ("sampler", Some(st)) if (slot as usize) < 16 => {
                     samplers[st][slot as usize] = self.state(c, state).and_then(|s| s.cast().ok());
                 }
-                ("uav", Some(5)) => cs_uavs.push((slot, view.map(|v| self.uav(c, v)).transpose()?.flatten())),
-                ("uav", _) => om_uavs.push((slot, view.map(|v| self.uav(c, v)).transpose()?.flatten())),
+                ("uav", Some(5)) => {
+                    cs_uavs.push((slot, view.map(|v| self.uav(c, v)).transpose()?.flatten()))
+                }
+                ("uav", _) => {
+                    om_uavs.push((slot, view.map(|v| self.uav(c, v)).transpose()?.flatten()))
+                }
                 ("rtv", _) if slot < 8 => {
                     if let Some(v) = view {
                         rtvs[slot as usize] = self.rtv(c, v)?;
@@ -772,7 +810,13 @@ impl D3d11 {
                 ctx.IASetInputLayout(&l.cast::<ID3D11InputLayout>().map_err(|e| e.to_string())?);
             }
             for (slot, b, stride, offset) in &vbs {
-                ctx.IASetVertexBuffers(*slot, 1, Some(&Some(b.clone())), Some(stride), Some(offset));
+                ctx.IASetVertexBuffers(
+                    *slot,
+                    1,
+                    Some(&Some(b.clone())),
+                    Some(stride),
+                    Some(offset),
+                );
             }
             if let Some((b, f, offset)) = &ib {
                 ctx.IASetIndexBuffer(b, DXGI_FORMAT(*f as i32), *offset);
@@ -803,7 +847,10 @@ impl D3d11 {
             }
             // Rasterizer.
             if let Some(s) = self.state(c, raster) {
-                ctx.RSSetState(&s.cast::<ID3D11RasterizerState>().map_err(|e| e.to_string())?);
+                ctx.RSSetState(
+                    &s.cast::<ID3D11RasterizerState>()
+                        .map_err(|e| e.to_string())?,
+                );
             }
             let viewports: Vec<D3D11_VIEWPORT> = c.rows(
                 "SELECT x, y, width, height, min_depth, max_depth FROM viewports WHERE draw = ?1 ORDER BY i",
@@ -856,7 +903,8 @@ impl D3d11 {
                 } else {
                     let start = om_uavs.iter().map(|u| u.0).min().unwrap_or(0);
                     let end = om_uavs.iter().map(|u| u.0 + 1).max().unwrap_or(0);
-                    let mut uavs: Vec<Option<ID3D11UnorderedAccessView>> = vec![None; (end - start) as usize];
+                    let mut uavs: Vec<Option<ID3D11UnorderedAccessView>> =
+                        vec![None; (end - start) as usize];
                     for (slot, u) in &om_uavs {
                         uavs[(slot - start) as usize] = u.clone();
                     }
@@ -875,12 +923,20 @@ impl D3d11 {
             match call {
                 "Draw" => ctx.Draw(a(0) as u32, a(1) as u32),
                 "DrawIndexed" => ctx.DrawIndexed(a(0) as u32, a(1) as u32, a(2) as i32),
-                "DrawInstanced" => ctx.DrawInstanced(a(0) as u32, a(1) as u32, a(2) as u32, a(3) as u32),
-                "DrawIndexedInstanced" => {
-                    ctx.DrawIndexedInstanced(a(0) as u32, a(1) as u32, a(2) as u32, a(3) as i32, a(4) as u32)
+                "DrawInstanced" => {
+                    ctx.DrawInstanced(a(0) as u32, a(1) as u32, a(2) as u32, a(3) as u32)
                 }
+                "DrawIndexedInstanced" => ctx.DrawIndexedInstanced(
+                    a(0) as u32,
+                    a(1) as u32,
+                    a(2) as u32,
+                    a(3) as i32,
+                    a(4) as u32,
+                ),
                 "DrawAuto" => ctx.DrawAuto(),
-                "DrawInstancedIndirect" => ctx.DrawInstancedIndirect(&self.buffer(a(0))?, a(1) as u32),
+                "DrawInstancedIndirect" => {
+                    ctx.DrawInstancedIndirect(&self.buffer(a(0))?, a(1) as u32)
+                }
                 "DrawIndexedInstancedIndirect" => {
                     ctx.DrawIndexedInstancedIndirect(&self.buffer(a(0))?, a(1) as u32)
                 }
@@ -903,7 +959,10 @@ unsafe fn set_stage(
     samplers: &[Option<ID3D11SamplerState>; 16],
 ) {
     let cb_count = cbs.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
-    let sampler_count = samplers.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
+    let sampler_count = samplers
+        .iter()
+        .rposition(Option::is_some)
+        .map_or(0, |i| i + 1);
     let cbs = (cb_count > 0).then(|| &cbs[..cb_count]);
     let srvs = (!srvs.is_empty()).then_some(srvs);
     let samplers = (sampler_count > 0).then(|| &samplers[..sampler_count]);
@@ -978,7 +1037,8 @@ impl Backend for D3d11 {
         let misc: u32 = c
             .row("SELECT misc FROM resources WHERE id=?1", [id], |r| r.get(0))
             .unwrap_or(0);
-        if misc & (D3D11_RESOURCE_MISC_TILED.0 as u32 | D3D11_RESOURCE_MISC_TILE_POOL.0 as u32) != 0 {
+        if misc & (D3D11_RESOURCE_MISC_TILED.0 as u32 | D3D11_RESOURCE_MISC_TILE_POOL.0 as u32) != 0
+        {
             let native: bool = c
                 .row(
                     "SELECT content_source = 'tile-events' FROM resources WHERE id=?1",
@@ -1020,61 +1080,63 @@ impl Backend for D3d11 {
                 [id],
                 |r| r.get(0),
             );
-            if viewed.iter().any(|&f| f != s.format) && occam_d3d_capture::format::typeless(s.format) != s.format
+            if viewed.iter().any(|&f| f != s.format)
+                && occam_d3d_capture::format::typeless(s.format) != s.format
             {
                 format = occam_d3d_capture::format::typeless(s.format);
                 self.typed.insert(id, s.format);
             }
         }
         let device = self.device.clone();
-        let make = |with: Option<*const D3D11_SUBRESOURCE_DATA>| -> windows::core::Result<ID3D11Resource> {
-            unsafe {
-                match s.kind.as_str() {
-                    "buffer" => {
-                        let mut d: D3D11_BUFFER_DESC = from_bytes(&desc);
-                        d.Usage = D3D11_USAGE_DEFAULT;
-                        d.CPUAccessFlags = 0;
-                        d.MiscFlags &= KEPT_MISC;
-                        let mut b = None;
-                        device.CreateBuffer(&d, with, Some(&mut b))?;
-                        b.unwrap().cast()
-                    }
-                    "texture1d" => {
-                        let mut d: D3D11_TEXTURE1D_DESC = from_bytes(&desc);
-                        d.Format = DXGI_FORMAT(format as i32);
-                        d.MipLevels = s.mips;
-                        d.Usage = D3D11_USAGE_DEFAULT;
-                        d.CPUAccessFlags = 0;
-                        d.MiscFlags &= KEPT_MISC;
-                        let mut t = None;
-                        device.CreateTexture1D(&d, with, Some(&mut t))?;
-                        t.unwrap().cast()
-                    }
-                    "texture3d" => {
-                        let mut d: D3D11_TEXTURE3D_DESC = from_bytes(&desc);
-                        d.Format = DXGI_FORMAT(format as i32);
-                        d.MipLevels = s.mips;
-                        d.Usage = D3D11_USAGE_DEFAULT;
-                        d.CPUAccessFlags = 0;
-                        d.MiscFlags &= KEPT_MISC;
-                        let mut t = None;
-                        device.CreateTexture3D(&d, with, Some(&mut t))?;
-                        t.unwrap().cast()
-                    }
-                    _ => {
-                        let mut d: D3D11_TEXTURE2D_DESC = from_bytes(&desc);
-                        d.Format = DXGI_FORMAT(format as i32);
-                        d.MipLevels = s.mips;
-                        d.Usage = D3D11_USAGE_DEFAULT;
-                        d.CPUAccessFlags = 0;
-                        d.MiscFlags &= KEPT_MISC;
-                        let mut t = None;
-                        device.CreateTexture2D(&d, with, Some(&mut t))?;
-                        t.unwrap().cast()
+        let make =
+            |with: Option<*const D3D11_SUBRESOURCE_DATA>| -> windows::core::Result<ID3D11Resource> {
+                unsafe {
+                    match s.kind.as_str() {
+                        "buffer" => {
+                            let mut d: D3D11_BUFFER_DESC = from_bytes(&desc);
+                            d.Usage = D3D11_USAGE_DEFAULT;
+                            d.CPUAccessFlags = 0;
+                            d.MiscFlags &= KEPT_MISC;
+                            let mut b = None;
+                            device.CreateBuffer(&d, with, Some(&mut b))?;
+                            b.unwrap().cast()
+                        }
+                        "texture1d" => {
+                            let mut d: D3D11_TEXTURE1D_DESC = from_bytes(&desc);
+                            d.Format = DXGI_FORMAT(format as i32);
+                            d.MipLevels = s.mips;
+                            d.Usage = D3D11_USAGE_DEFAULT;
+                            d.CPUAccessFlags = 0;
+                            d.MiscFlags &= KEPT_MISC;
+                            let mut t = None;
+                            device.CreateTexture1D(&d, with, Some(&mut t))?;
+                            t.unwrap().cast()
+                        }
+                        "texture3d" => {
+                            let mut d: D3D11_TEXTURE3D_DESC = from_bytes(&desc);
+                            d.Format = DXGI_FORMAT(format as i32);
+                            d.MipLevels = s.mips;
+                            d.Usage = D3D11_USAGE_DEFAULT;
+                            d.CPUAccessFlags = 0;
+                            d.MiscFlags &= KEPT_MISC;
+                            let mut t = None;
+                            device.CreateTexture3D(&d, with, Some(&mut t))?;
+                            t.unwrap().cast()
+                        }
+                        _ => {
+                            let mut d: D3D11_TEXTURE2D_DESC = from_bytes(&desc);
+                            d.Format = DXGI_FORMAT(format as i32);
+                            d.MipLevels = s.mips;
+                            d.Usage = D3D11_USAGE_DEFAULT;
+                            d.CPUAccessFlags = 0;
+                            d.MiscFlags &= KEPT_MISC;
+                            let mut t = None;
+                            device.CreateTexture2D(&d, with, Some(&mut t))?;
+                            t.unwrap().cast()
+                        }
                     }
                 }
-            }
-        };
+            };
         let made = match make(init_ptr) {
             Ok(r) => r,
             Err(e) if init_ptr.is_some() => {
@@ -1135,7 +1197,8 @@ impl Backend for D3d11 {
                 let (row, depth) = match (&region, s.kind.as_str()) {
                     (_, "buffer") => (0, 0),
                     (Some(b), _) => {
-                        let l = occam_d3d_capture::format::layout(s.format).ok_or("format without layout")?;
+                        let l = occam_d3d_capture::format::layout(s.format)
+                            .ok_or("format without layout")?;
                         let row = l.row_bytes(b.right - b.left);
                         (row, row * l.rows(b.bottom - b.top))
                     }
@@ -1273,8 +1336,8 @@ impl Backend for D3d11 {
                     "ClearUnorderedAccessViewUint" => {
                         if let Some(v) = self.uav(c, view)? {
                             let vals = &a["values"];
-                            let u =
-                                [0, 1, 2, 3].map(|i| vals.get(i).and_then(Value::as_u64).unwrap_or(0) as u32);
+                            let u = [0, 1, 2, 3]
+                                .map(|i| vals.get(i).and_then(Value::as_u64).unwrap_or(0) as u32);
                             unsafe { ctx.ClearUnorderedAccessViewUint(&v, &u) };
                         }
                     }
@@ -1289,7 +1352,8 @@ impl Backend for D3d11 {
                             .into_iter()
                             .flatten()
                             .map(|r| {
-                                let n = |i: usize| r.get(i).and_then(Value::as_i64).unwrap_or(0) as i32;
+                                let n =
+                                    |i: usize| r.get(i).and_then(Value::as_i64).unwrap_or(0) as i32;
                                 RECT {
                                     left: n(0),
                                     top: n(1),
@@ -1427,7 +1491,8 @@ impl Backend for D3d11 {
         if let Some(queue) = &self.debug {
             unsafe {
                 if queue.GetNumMessagesDiscardedByMessageCountLimit() != 0 {
-                    warnings.insert("D3D11 validation messages were lost to the queue limit".into());
+                    warnings
+                        .insert("D3D11 validation messages were lost to the queue limit".into());
                 }
                 for i in 0..queue.GetNumStoredMessagesAllowedByRetrievalFilter() {
                     let mut size = 0;
@@ -1447,8 +1512,10 @@ impl Backend for D3d11 {
                         message.Severity,
                         D3D11_MESSAGE_SEVERITY_ERROR | D3D11_MESSAGE_SEVERITY_CORRUPTION
                     ) {
-                        let text =
-                            std::slice::from_raw_parts(message.pDescription, message.DescriptionByteLength);
+                        let text = std::slice::from_raw_parts(
+                            message.pDescription,
+                            message.DescriptionByteLength,
+                        );
                         warnings.insert(format!(
                             "D3D11 validation: {}",
                             String::from_utf8_lossy(text).trim_end_matches('\0')

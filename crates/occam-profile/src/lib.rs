@@ -137,10 +137,7 @@ pub fn aggregate_samples(
     raw_stacks: &[Vec<ResolvedFrame>],
 ) -> ProfileReport {
     let total_samples = raw_stacks.len() as u64;
-    let charge_lower = opts
-        .charge_module
-        .as_ref()
-        .map(|s| s.to_ascii_lowercase());
+    let charge_lower = opts.charge_module.as_ref().map(|s| s.to_ascii_lowercase());
 
     let mut self_counts: HashMap<String, u64> = HashMap::new();
     let mut incl_counts: HashMap<String, u64> = HashMap::new();
@@ -223,9 +220,10 @@ pub fn aggregate_samples(
 
 pub fn write_folded(path: &Path, folded: &[(String, u64)]) -> anyhow::Result<()> {
     if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
-        }
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
     let mut out = String::new();
     for (stack, count) in folded {
         use std::fmt::Write;
@@ -254,11 +252,19 @@ pub fn format_summary(report: &ProfileReport) -> String {
     }
     let _ = writeln!(&mut s, "\nTOP SELF:");
     for row in &report.top_self {
-        let _ = writeln!(&mut s, "  {:6.2}%  {:6}  {}", row.pct, row.samples, row.symbol);
+        let _ = writeln!(
+            &mut s,
+            "  {:6.2}%  {:6}  {}",
+            row.pct, row.samples, row.symbol
+        );
     }
     let _ = writeln!(&mut s, "\nTOP INCLUSIVE:");
     for row in &report.top_inclusive {
-        let _ = writeln!(&mut s, "  {:6.2}%  {:6}  {}", row.pct, row.samples, row.symbol);
+        let _ = writeln!(
+            &mut s,
+            "  {:6.2}%  {:6}  {}",
+            row.pct, row.samples, row.symbol
+        );
     }
     s
 }
@@ -339,7 +345,11 @@ mod tests {
             w.commit().unwrap();
         }
         let page = store
-            .query_bounded("SELECT producer, category, name, pid, tid, ts_qpc FROM instants", 10, 0)
+            .query_bounded(
+                "SELECT producer, category, name, pid, tid, ts_qpc FROM instants",
+                10,
+                0,
+            )
             .unwrap();
         assert_eq!(page.returned, 1);
         assert_eq!(page.rows[0][0], serde_json::json!("cpu_profile"));

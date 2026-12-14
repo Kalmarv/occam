@@ -57,7 +57,9 @@ pub fn named(
             |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
         )
         .into_iter()
-        .filter(|(_, d)| serde_json::from_str::<Value>(d).is_ok_and(|d| d["type"].as_u64() == Some(0)))
+        .filter(|(_, d)| {
+            serde_json::from_str::<Value>(d).is_ok_and(|d| d["type"].as_u64() == Some(0))
+        })
         .map(|(id, _)| id)
         .collect();
     if heaps.is_empty() {
@@ -71,9 +73,11 @@ pub fn named(
             return cached;
         }
         let uses = c
-            .row("SELECT blob FROM shaders WHERE hash = ?1 LIMIT 1", [hash], |r| {
-                r.get::<_, Option<String>>(0)
-            })
+            .row(
+                "SELECT blob FROM shaders WHERE hash = ?1 LIMIT 1",
+                [hash],
+                |r| r.get::<_, Option<String>>(0),
+            )
             .flatten()
             .and_then(|key| c.blob(&key).ok())
             .and_then(|code| occam_d3d_capture::rdef::uses_resource_descriptor_heap(&code))
@@ -85,7 +89,16 @@ pub fn named(
 
     // The heaps each submission's planned draws and dispatches index directly (only when a shader actually uses RDH).
     let mut wanted: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
-    type DrawRow = (i64, String, String, i64, i64, String, i64, [Option<String>; 6]);
+    type DrawRow = (
+        i64,
+        String,
+        String,
+        i64,
+        i64,
+        String,
+        i64,
+        [Option<String>; 6],
+    );
     let draw_rows: Vec<DrawRow> = if events.len() <= 32 {
         // Fast point lookup for single-draw / tiny slices.
         let mut rows = Vec::new();
@@ -217,10 +230,15 @@ pub fn named(
     }
 
     // Each submission's descriptors are the changes it brought: the heaps' slots as each wanted one found them.
-    let order: Vec<i64> = c.rows("SELECT id FROM d12_submissions ORDER BY cpu_seq, id", [], |r| {
-        r.get(0)
-    });
-    let last = order.iter().rposition(|s| wanted.contains_key(s)).unwrap_or(0);
+    let order: Vec<i64> = c.rows(
+        "SELECT id FROM d12_submissions ORDER BY cpu_seq, id",
+        [],
+        |r| r.get(0),
+    );
+    let last = order
+        .iter()
+        .rposition(|s| wanted.contains_key(s))
+        .unwrap_or(0);
     let wanted_heaps: HashSet<i64> = wanted.values().flatten().copied().collect();
     let mut slots: HashMap<(i64, i64), [i64; 2]> = HashMap::new();
     let mut skipped: HashSet<i64> = HashSet::new();
@@ -252,7 +270,9 @@ pub fn named(
             for (&(heap, _), named) in &slots {
                 if indexed.contains(&heap) {
                     for &r in named.iter().filter(|&&r| r > 0) {
-                        if existing.contains(&r) || written_in_plan.contains(&r) || with_content.contains(&r)
+                        if existing.contains(&r)
+                            || written_in_plan.contains(&r)
+                            || with_content.contains(&r)
                         {
                             result.resources.insert(r);
                         } else {

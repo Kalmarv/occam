@@ -10,7 +10,9 @@ use windows::Win32::System::ProcessStatus::GetMappedFileNameW;
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ};
 
 use crate::THREAD_SUSPENDS;
-use crate::win32::{InspectOptions, MemoryType, ProcessMemorySnapshot, inspect_process, read_process_bytes};
+use crate::win32::{
+    InspectOptions, MemoryType, ProcessMemorySnapshot, inspect_process, read_process_bytes,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MappedRegionRow {
@@ -103,9 +105,10 @@ pub fn build_memory_map(pid: u32, opts: &MapOptions) -> Result<MemoryMapReport, 
                 return false;
             }
             if let Some(ref tf) = type_filter
-                && r.mem_type.as_str() != tf {
-                    return false;
-                }
+                && r.mem_type.as_str() != tf
+            {
+                return false;
+            }
             true
         })
         .map(|r| MappedRegionRow {
@@ -277,13 +280,17 @@ fn decode_bytes(bytes: &[u8], fmt: &str) -> serde_json::Value {
     match fmt {
         "u32" => serde_json::json!(
             bytes
-                .as_chunks::<4>().0.iter()
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|c| u32::from_le_bytes(*c))
                 .collect::<Vec<_>>()
         ),
         "u64" | "ptr" => serde_json::json!(
             bytes
-                .as_chunks::<8>().0.iter()
+                .as_chunks::<8>()
+                .0
+                .iter()
                 .map(|c| {
                     let v = u64::from_le_bytes(*c);
                     if fmt == "ptr" {
@@ -296,13 +303,17 @@ fn decode_bytes(bytes: &[u8], fmt: &str) -> serde_json::Value {
         ),
         "f32" => serde_json::json!(
             bytes
-                .as_chunks::<4>().0.iter()
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|c| f32::from_le_bytes(*c))
                 .collect::<Vec<_>>()
         ),
         "f64" => serde_json::json!(
             bytes
-                .as_chunks::<8>().0.iter()
+                .as_chunks::<8>()
+                .0
+                .iter()
                 .map(|c| f64::from_le_bytes(*c))
                 .collect::<Vec<_>>()
         ),
@@ -365,7 +376,8 @@ fn query_mapped_file_names(pid: u32, bases: &[u64]) -> HashMap<u64, String> {
     if bases.is_empty() {
         return out;
     }
-    let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid) })
+    let Ok(handle) =
+        (unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid) })
     else {
         return out;
     };

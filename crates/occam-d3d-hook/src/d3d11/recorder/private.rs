@@ -1,5 +1,6 @@
 use super::*;
-const LIST_KEY: windows::core::GUID = windows::core::GUID::from_u128(0x6c6f6375_6d00_4a5e_9d1b_7a2f8c3e0020);
+const LIST_KEY: windows::core::GUID =
+    windows::core::GUID::from_u128(0x6c6f6375_6d00_4a5e_9d1b_7a2f8c3e0020);
 #[repr(C)]
 struct ListData {
     vtable: *const windows::core::IUnknown_Vtbl,

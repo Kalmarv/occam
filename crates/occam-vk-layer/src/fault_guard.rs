@@ -8,9 +8,12 @@
 
 #![allow(non_snake_case)]
 
-use crate::{command_dispatch, device_dispatch, next_device_proc, next_instance_proc, queue_dispatch};
+use crate::{
+    command_dispatch, device_dispatch, next_device_proc, next_instance_proc, queue_dispatch,
+};
 use ash::vk::{self, Handle};
 use occam_fault::{
+    DeviceMeta, FlightRecorder, OpKind, QueueMeta, RecorderConfig, ShaderKind,
     aftermath::{self, AftermathCaptureConfig},
     encode_checkpoint_marker,
     format::{format_oom_summary, format_summary},
@@ -19,14 +22,13 @@ use occam_fault::{
         RawFaultVendorInfo, RawHeapBudget, RawOomInfo, RawQueueCheckpoint, RawQueueCheckpoints,
         SparseBindEntrySample, SparseSemaphoreOp, shader_stage_name, vk_memory_property_names,
     },
-    DeviceMeta, FlightRecorder, OpKind, QueueMeta, RecorderConfig, ShaderKind,
 };
 use std::{
     collections::HashMap,
-    ffi::{c_char, c_void, CStr},
+    ffi::{CStr, c_char, c_void},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, Mutex, OnceLock, RwLock,
+        atomic::{AtomicBool, Ordering},
     },
 };
 
@@ -113,7 +115,8 @@ fn ensure_aftermath_enabled() -> bool {
         let dll_path = std::env::var_os("OCCAM_FAULT_AFTERMATH_DLL")
             .filter(|v| !v.is_empty())
             .map(std::path::PathBuf::from);
-        if mode == AftermathMode::Auto && aftermath::find_aftermath_dll(dll_path.as_deref()).is_none()
+        if mode == AftermathMode::Auto
+            && aftermath::find_aftermath_dll(dll_path.as_deref()).is_none()
         {
             return false;
         }
@@ -218,7 +221,9 @@ fn init_and_get_rtl_last_nt_status() -> Option<PfnRtlGetLastNtStatus> {
         if sym.is_null() {
             None
         } else {
-            Some(std::mem::transmute::<*const c_void, PfnRtlGetLastNtStatus>(sym))
+            Some(std::mem::transmute::<*const c_void, PfnRtlGetLastNtStatus>(
+                sym,
+            ))
         }
     })
 }
@@ -287,8 +292,8 @@ fn capture_caller_stack(skip_frames: u32) -> Vec<CallerStackFrame> {
                 && !hmod.is_null()
             {
                 let base = hmod as usize as u64;
-                let len = GetModuleFileNameW(hmod, name_buf.as_mut_ptr(), name_buf.len() as u32)
-                    as usize;
+                let len =
+                    GetModuleFileNameW(hmod, name_buf.as_mut_ptr(), name_buf.len() as u32) as usize;
                 let full = if len > 0 {
                     String::from_utf16_lossy(&name_buf[..len.min(name_buf.len())])
                 } else {
@@ -362,17 +367,16 @@ pub unsafe fn prepare_device_create(
     info: &vk::DeviceCreateInfo<'_>,
     can_query_features2: bool,
 ) -> PreparedDeviceCreate {
-    let mut extensions: Vec<*const c_char> = if info.enabled_extension_count > 0
-        && !info.pp_enabled_extension_names.is_null()
-    {
-        std::slice::from_raw_parts(
-            info.pp_enabled_extension_names,
-            info.enabled_extension_count as usize,
-        )
-        .to_vec()
-    } else {
-        Vec::new()
-    };
+    let mut extensions: Vec<*const c_char> =
+        if info.enabled_extension_count > 0 && !info.pp_enabled_extension_names.is_null() {
+            std::slice::from_raw_parts(
+                info.pp_enabled_extension_names,
+                info.enabled_extension_count as usize,
+            )
+            .to_vec()
+        } else {
+            Vec::new()
+        };
 
     let available = instance
         .enumerate_device_extension_properties(physical)
@@ -396,7 +400,8 @@ pub unsafe fn prepare_device_create(
 
     // Query queue family checkpoint masks if supported.
     let mut queue_family_checkpoint_masks = Vec::new();
-    if checkpoints_enabled && can_query_features2
+    if checkpoints_enabled
+        && can_query_features2
         && let Some(fp) = next_instance_proc(
             instance.handle(),
             c"vkGetPhysicalDeviceQueueFamilyProperties2",
@@ -406,83 +411,84 @@ pub unsafe fn prepare_device_create(
                 instance.handle(),
                 c"vkGetPhysicalDeviceQueueFamilyProperties2KHR",
             )
-        }) {
-            let get_qf2: vk::PFN_vkGetPhysicalDeviceQueueFamilyProperties2 =
-                std::mem::transmute(fp);
-            let mut count = 0u32;
-            get_qf2(physical, &mut count, std::ptr::null_mut());
-            if count > 0 {
-                let mut cp_props =
-                    vec![vk::QueueFamilyCheckpointProperties2NV::default(); count as usize];
-                let mut qf_props: Vec<vk::QueueFamilyProperties2<'_>> = cp_props
-                    .iter_mut()
-                    .map(|cp| vk::QueueFamilyProperties2::default().push_next(cp))
-                    .collect();
-                get_qf2(physical, &mut count, qf_props.as_mut_ptr());
-                queue_family_checkpoint_masks = cp_props
-                    .iter()
-                    .map(|cp| cp.checkpoint_execution_stage_mask.as_raw())
-                    .collect();
-            }
+        })
+    {
+        let get_qf2: vk::PFN_vkGetPhysicalDeviceQueueFamilyProperties2 = std::mem::transmute(fp);
+        let mut count = 0u32;
+        get_qf2(physical, &mut count, std::ptr::null_mut());
+        if count > 0 {
+            let mut cp_props =
+                vec![vk::QueueFamilyCheckpointProperties2NV::default(); count as usize];
+            let mut qf_props: Vec<vk::QueueFamilyProperties2<'_>> = cp_props
+                .iter_mut()
+                .map(|cp| vk::QueueFamilyProperties2::default().push_next(cp))
+                .collect();
+            get_qf2(physical, &mut count, qf_props.as_mut_ptr());
+            queue_family_checkpoint_masks = cp_props
+                .iter()
+                .map(|cp| cp.checkpoint_execution_stage_mask.as_raw())
+                .collect();
         }
+    }
 
     // Auto-enable VK_EXT_device_fault if supported on physical device.
     let fault_ext = c"VK_EXT_device_fault";
     let mut device_fault_enabled = false;
     let mut fault_features: Option<vk::PhysicalDeviceFaultFeaturesEXT<'static>> = None;
 
-    if has_avail(fault_ext) && can_query_features2
+    if has_avail(fault_ext)
+        && can_query_features2
         && let Some(fp) = next_instance_proc(instance.handle(), c"vkGetPhysicalDeviceFeatures2")
             .or_else(|| next_instance_proc(instance.handle(), c"vkGetPhysicalDeviceFeatures2KHR"))
-        {
-            let get_f2: vk::PFN_vkGetPhysicalDeviceFeatures2 = std::mem::transmute(fp);
-            let mut supported_fault = vk::PhysicalDeviceFaultFeaturesEXT::default();
-            let mut f2 = vk::PhysicalDeviceFeatures2::default().push_next(&mut supported_fault);
-            get_f2(physical, &mut f2);
+    {
+        let get_f2: vk::PFN_vkGetPhysicalDeviceFeatures2 = std::mem::transmute(fp);
+        let mut supported_fault = vk::PhysicalDeviceFaultFeaturesEXT::default();
+        let mut f2 = vk::PhysicalDeviceFeatures2::default().push_next(&mut supported_fault);
+        get_f2(physical, &mut f2);
 
-            if supported_fault.device_fault != 0 {
-                // Check if caller already chained VkPhysicalDeviceFaultFeaturesEXT.
-                let mut existing_fault_struct: Option<bool> = None;
-                let mut p = info.p_next;
-                let mut hops = 0usize;
-                while !p.is_null() && hops < 128 {
-                    let base = &*p.cast::<vk::BaseInStructure<'_>>();
-                    if base.s_type == vk::StructureType::PHYSICAL_DEVICE_FAULT_FEATURES_EXT {
-                        let existing = &*p.cast::<vk::PhysicalDeviceFaultFeaturesEXT<'_>>();
-                        existing_fault_struct = Some(existing.device_fault != 0);
-                        break;
-                    }
-                    p = base.p_next.cast();
-                    hops += 1;
+        if supported_fault.device_fault != 0 {
+            // Check if caller already chained VkPhysicalDeviceFaultFeaturesEXT.
+            let mut existing_fault_struct: Option<bool> = None;
+            let mut p = info.p_next;
+            let mut hops = 0usize;
+            while !p.is_null() && hops < 128 {
+                let base = &*p.cast::<vk::BaseInStructure<'_>>();
+                if base.s_type == vk::StructureType::PHYSICAL_DEVICE_FAULT_FEATURES_EXT {
+                    let existing = &*p.cast::<vk::PhysicalDeviceFaultFeaturesEXT<'_>>();
+                    existing_fault_struct = Some(existing.device_fault != 0);
+                    break;
                 }
+                p = base.p_next.cast();
+                hops += 1;
+            }
 
-                match existing_fault_struct {
-                    Some(true) => {
-                        if !already_requested(&extensions, fault_ext) {
-                            extensions.push(fault_ext.as_ptr());
-                        }
-                        device_fault_enabled = true;
+            match existing_fault_struct {
+                Some(true) => {
+                    if !already_requested(&extensions, fault_ext) {
+                        extensions.push(fault_ext.as_ptr());
                     }
-                    Some(false) => {
-                        // Caller explicitly passed PhysicalDeviceFaultFeaturesEXT with device_fault=false;
-                        // do not duplicate the struct in pNext.
+                    device_fault_enabled = true;
+                }
+                Some(false) => {
+                    // Caller explicitly passed PhysicalDeviceFaultFeaturesEXT with device_fault=false;
+                    // do not duplicate the struct in pNext.
+                }
+                None => {
+                    if !already_requested(&extensions, fault_ext) {
+                        extensions.push(fault_ext.as_ptr());
                     }
-                    None => {
-                        if !already_requested(&extensions, fault_ext) {
-                            extensions.push(fault_ext.as_ptr());
-                        }
-                        fault_features = Some(
-                            vk::PhysicalDeviceFaultFeaturesEXT::default()
-                                .device_fault(true)
-                                .device_fault_vendor_binary(
-                                    supported_fault.device_fault_vendor_binary != 0,
-                                ),
-                        );
-                        device_fault_enabled = true;
-                    }
+                    fault_features = Some(
+                        vk::PhysicalDeviceFaultFeaturesEXT::default()
+                            .device_fault(true)
+                            .device_fault_vendor_binary(
+                                supported_fault.device_fault_vendor_binary != 0,
+                            ),
+                    );
+                    device_fault_enabled = true;
                 }
             }
         }
+    }
 
     // Auto-enable VK_EXT_memory_budget if supported so OOM reports always include live heap usage/budget.
     let budget_ext = c"VK_EXT_memory_budget";
@@ -498,63 +504,61 @@ pub unsafe fn prepare_device_create(
     if ensure_aftermath_enabled() {
         aftermath_enabled = true;
         let diag_ext = c"VK_NV_device_diagnostics_config";
-        if has_avail(diag_ext) && can_query_features2
-            && let Some(fp) =
-                next_instance_proc(instance.handle(), c"vkGetPhysicalDeviceFeatures2").or_else(
-                    || next_instance_proc(instance.handle(), c"vkGetPhysicalDeviceFeatures2KHR"),
-                )
-            {
-                let get_f2: vk::PFN_vkGetPhysicalDeviceFeatures2 = std::mem::transmute(fp);
-                let mut supported_diag =
-                    vk::PhysicalDeviceDiagnosticsConfigFeaturesNV::default();
-                let mut f2 = vk::PhysicalDeviceFeatures2::default().push_next(&mut supported_diag);
-                get_f2(physical, &mut f2);
+        if has_avail(diag_ext)
+            && can_query_features2
+            && let Some(fp) = next_instance_proc(instance.handle(), c"vkGetPhysicalDeviceFeatures2")
+                .or_else(|| {
+                    next_instance_proc(instance.handle(), c"vkGetPhysicalDeviceFeatures2KHR")
+                })
+        {
+            let get_f2: vk::PFN_vkGetPhysicalDeviceFeatures2 = std::mem::transmute(fp);
+            let mut supported_diag = vk::PhysicalDeviceDiagnosticsConfigFeaturesNV::default();
+            let mut f2 = vk::PhysicalDeviceFeatures2::default().push_next(&mut supported_diag);
+            get_f2(physical, &mut f2);
 
-                if supported_diag.diagnostics_config != 0 {
-                    let mut has_diag_feat = false;
-                    let mut has_diag_info = false;
-                    let mut p = info.p_next;
-                    let mut hops = 0usize;
-                    while !p.is_null() && hops < 128 {
-                        let base = &*p.cast::<vk::BaseInStructure<'_>>();
-                        if base.s_type
-                            == vk::StructureType::PHYSICAL_DEVICE_DIAGNOSTICS_CONFIG_FEATURES_NV
-                        {
-                            has_diag_feat = true;
-                        } else if base.s_type
-                            == vk::StructureType::DEVICE_DIAGNOSTICS_CONFIG_CREATE_INFO_NV
-                        {
-                            has_diag_info = true;
-                        }
-                        p = base.p_next.cast();
-                        hops += 1;
+            if supported_diag.diagnostics_config != 0 {
+                let mut has_diag_feat = false;
+                let mut has_diag_info = false;
+                let mut p = info.p_next;
+                let mut hops = 0usize;
+                while !p.is_null() && hops < 128 {
+                    let base = &*p.cast::<vk::BaseInStructure<'_>>();
+                    if base.s_type
+                        == vk::StructureType::PHYSICAL_DEVICE_DIAGNOSTICS_CONFIG_FEATURES_NV
+                    {
+                        has_diag_feat = true;
+                    } else if base.s_type
+                        == vk::StructureType::DEVICE_DIAGNOSTICS_CONFIG_CREATE_INFO_NV
+                    {
+                        has_diag_info = true;
                     }
+                    p = base.p_next.cast();
+                    hops += 1;
+                }
 
-                    if !already_requested(&extensions, diag_ext) {
-                        extensions.push(diag_ext.as_ptr());
+                if !already_requested(&extensions, diag_ext) {
+                    extensions.push(diag_ext.as_ptr());
+                }
+                if !has_diag_feat {
+                    diag_features = Some(
+                        vk::PhysicalDeviceDiagnosticsConfigFeaturesNV::default()
+                            .diagnostics_config(true),
+                    );
+                }
+                if !has_diag_info {
+                    let mut flags = vk::DeviceDiagnosticsConfigFlagsNV::ENABLE_SHADER_DEBUG_INFO
+                        | vk::DeviceDiagnosticsConfigFlagsNV::ENABLE_RESOURCE_TRACKING
+                        | vk::DeviceDiagnosticsConfigFlagsNV::ENABLE_SHADER_ERROR_REPORTING;
+                    if std::env::var_os("OCCAM_FAULT_AFTERMATH_AUTO_CHECKPOINTS")
+                        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                    {
+                        flags |= vk::DeviceDiagnosticsConfigFlagsNV::ENABLE_AUTOMATIC_CHECKPOINTS;
                     }
-                    if !has_diag_feat {
-                        diag_features = Some(
-                            vk::PhysicalDeviceDiagnosticsConfigFeaturesNV::default()
-                                .diagnostics_config(true),
-                        );
-                    }
-                    if !has_diag_info {
-                        let mut flags =
-                            vk::DeviceDiagnosticsConfigFlagsNV::ENABLE_SHADER_DEBUG_INFO
-                                | vk::DeviceDiagnosticsConfigFlagsNV::ENABLE_RESOURCE_TRACKING
-                                | vk::DeviceDiagnosticsConfigFlagsNV::ENABLE_SHADER_ERROR_REPORTING;
-                        if std::env::var_os("OCCAM_FAULT_AFTERMATH_AUTO_CHECKPOINTS")
-                            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-                        {
-                            flags |=
-                                vk::DeviceDiagnosticsConfigFlagsNV::ENABLE_AUTOMATIC_CHECKPOINTS;
-                        }
-                        diag_create_info =
-                            Some(vk::DeviceDiagnosticsConfigCreateInfoNV::default().flags(flags));
-                    }
+                    diag_create_info =
+                        Some(vk::DeviceDiagnosticsConfigCreateInfoNV::default().flags(flags));
                 }
             }
+        }
     }
 
     PreparedDeviceCreate {
@@ -591,22 +595,24 @@ pub unsafe fn on_device_created(
         && let Some(fp) = next_instance_proc(
             dispatch.instance.handle(),
             c"vkGetPhysicalDeviceProperties2",
-        ) {
-            let get_p2: vk::PFN_vkGetPhysicalDeviceProperties2 = std::mem::transmute(fp);
-            let mut drv = vk::PhysicalDeviceDriverProperties::default();
-            let mut p2 = vk::PhysicalDeviceProperties2::default().push_next(&mut drv);
-            get_p2(dispatch.physical_device, &mut p2);
-            driver_info = CStr::from_ptr(drv.driver_info.as_ptr())
-                .to_string_lossy()
-                .into_owned();
-        }
+        )
+    {
+        let get_p2: vk::PFN_vkGetPhysicalDeviceProperties2 = std::mem::transmute(fp);
+        let mut drv = vk::PhysicalDeviceDriverProperties::default();
+        let mut p2 = vk::PhysicalDeviceProperties2::default().push_next(&mut drv);
+        get_p2(dispatch.physical_device, &mut p2);
+        driver_info = CStr::from_ptr(drv.driver_info.as_ptr())
+            .to_string_lossy()
+            .into_owned();
+    }
 
     let load = |n: &CStr| gdpa(device, n.as_ptr());
-    let cmd_set_checkpoint_nv: Option<vk::PFN_vkCmdSetCheckpointNV> = if prepared.checkpoints_enabled {
-        load(c"vkCmdSetCheckpointNV").map(|f| std::mem::transmute(f))
-    } else {
-        None
-    };
+    let cmd_set_checkpoint_nv: Option<vk::PFN_vkCmdSetCheckpointNV> =
+        if prepared.checkpoints_enabled {
+            load(c"vkCmdSetCheckpointNV").map(|f| std::mem::transmute(f))
+        } else {
+            None
+        };
     let get_queue_checkpoint_data2_nv: Option<vk::PFN_vkGetQueueCheckpointData2NV> =
         if prepared.checkpoints_enabled {
             load(c"vkGetQueueCheckpointData2NV").map(|f| std::mem::transmute(f))
@@ -666,11 +672,8 @@ pub unsafe fn on_device_created(
         .map(|f| std::mem::transmute(f)),
         cmd_blit_image2: load_either(c"vkCmdBlitImage2", c"vkCmdBlitImage2KHR")
             .map(|f| std::mem::transmute(f)),
-        cmd_pipeline_barrier2: load_either(
-            c"vkCmdPipelineBarrier2",
-            c"vkCmdPipelineBarrier2KHR",
-        )
-        .map(|f| std::mem::transmute(f)),
+        cmd_pipeline_barrier2: load_either(c"vkCmdPipelineBarrier2", c"vkCmdPipelineBarrier2KHR")
+            .map(|f| std::mem::transmute(f)),
         queue_submit2: load_either(c"vkQueueSubmit2", c"vkQueueSubmit2KHR")
             .map(|f| std::mem::transmute(f)),
         queue_present_khr: load(c"vkQueuePresentKHR").map(|f| std::mem::transmute(f)),
@@ -766,7 +769,11 @@ pub fn on_device_destroyed(device: vk::Device) {
 
 pub fn on_queue_retrieved(device: vk::Device, queue: vk::Queue, family: u32, index: u32) {
     let mask = get_device_ctx(device)
-        .and_then(|c| c.queue_family_checkpoint_masks.get(family as usize).copied())
+        .and_then(|c| {
+            c.queue_family_checkpoint_masks
+                .get(family as usize)
+                .copied()
+        })
         .unwrap_or(0);
     recorder().register_queue(QueueMeta {
         handle: queue.as_raw(),
@@ -846,7 +853,11 @@ pub fn on_command_pool_destroyed(device: vk::Device, pool: vk::CommandPool) {
 ///
 /// # Safety
 /// `device` is a live device this layer dispatches.
-pub unsafe fn on_device_lost(device: vk::Device, trigger_api: &str, trigger_queue: Option<vk::Queue>) {
+pub unsafe fn on_device_lost(
+    device: vk::Device,
+    trigger_api: &str,
+    trigger_queue: Option<vk::Queue>,
+) {
     let Some(ctx) = get_device_ctx(device) else {
         return;
     };
@@ -908,15 +919,16 @@ pub unsafe fn on_device_lost(device: vk::Device, trigger_api: &str, trigger_queu
     // 2. Query VK_NV_device_diagnostic_checkpoints on EVERY queue of this device.
     let mut queues = recorder().device_queues(device.as_raw());
     if let Some(tq) = trigger_queue
-        && !queues.iter().any(|q| q.handle == tq.as_raw()) {
-            queues.push(QueueMeta {
-                handle: tq.as_raw(),
-                device: device.as_raw(),
-                family: 0,
-                index: 0,
-                checkpoint_stage_mask: u64::MAX,
-            });
-        }
+        && !queues.iter().any(|q| q.handle == tq.as_raw())
+    {
+        queues.push(QueueMeta {
+            handle: tq.as_raw(),
+            device: device.as_raw(),
+            family: 0,
+            index: 0,
+            checkpoint_stage_mask: u64::MAX,
+        });
+    }
 
     let mut raw_queues = Vec::with_capacity(queues.len());
     for qm in &queues {
@@ -941,22 +953,23 @@ pub unsafe fn on_device_lost(device: vk::Device, trigger_api: &str, trigger_queu
             }
         }
         if checkpoints.is_empty()
-            && let Some(get_cp) = ctx.get_queue_checkpoint_data_nv {
-                queried = true;
-                let mut count = 0u32;
-                get_cp(q, &mut count, std::ptr::null_mut());
-                if count > 0 {
-                    let mut data = vec![vk::CheckpointDataNV::default(); count as usize];
-                    get_cp(q, &mut count, data.as_mut_ptr());
-                    data.truncate(count as usize);
-                    for d in data {
-                        checkpoints.push(RawQueueCheckpoint {
-                            stage_mask: d.stage.as_raw() as u64,
-                            marker_raw: d.p_checkpoint_marker as usize as u64,
-                        });
-                    }
+            && let Some(get_cp) = ctx.get_queue_checkpoint_data_nv
+        {
+            queried = true;
+            let mut count = 0u32;
+            get_cp(q, &mut count, std::ptr::null_mut());
+            if count > 0 {
+                let mut data = vec![vk::CheckpointDataNV::default(); count as usize];
+                get_cp(q, &mut count, data.as_mut_ptr());
+                data.truncate(count as usize);
+                for d in data {
+                    checkpoints.push(RawQueueCheckpoint {
+                        stage_mask: d.stage.as_raw() as u64,
+                        marker_raw: d.p_checkpoint_marker as usize as u64,
+                    });
                 }
             }
+        }
 
         raw_queues.push(RawQueueCheckpoints {
             queue: qm.handle,
@@ -992,7 +1005,10 @@ pub unsafe fn on_device_lost(device: vk::Device, trigger_api: &str, trigger_queu
     match result {
         Ok((report, path)) => {
             let summary = format_summary(&report);
-            eprintln!("[occam-fault] captured VK_ERROR_DEVICE_LOST -> {}", path.display());
+            eprintln!(
+                "[occam-fault] captured VK_ERROR_DEVICE_LOST -> {}",
+                path.display()
+            );
             eprint!("{summary}");
         }
         Err(e) => {
@@ -1026,7 +1042,10 @@ unsafe fn next_fn<T: Copy>(device: vk::Device, name: &CStr) -> Option<T> {
 }
 
 #[inline]
-fn checkpoint_fn_for_cmd(device: vk::Device, cmd: vk::CommandBuffer) -> Option<vk::PFN_vkCmdSetCheckpointNV> {
+fn checkpoint_fn_for_cmd(
+    device: vk::Device,
+    cmd: vk::CommandBuffer,
+) -> Option<vk::PFN_vkCmdSetCheckpointNV> {
     if !per_op_checkpoints() {
         return None;
     }
@@ -1043,7 +1062,12 @@ fn checkpoint_fn_for_cmd(device: vk::Device, cmd: vk::CommandBuffer) -> Option<v
 }
 
 #[inline]
-unsafe fn stamp_and_run<F: FnOnce()>(device: vk::Device, cmd: vk::CommandBuffer, kind: OpKind, run: F) {
+unsafe fn stamp_and_run<F: FnOnce()>(
+    device: vk::Device,
+    cmd: vk::CommandBuffer,
+    kind: OpKind,
+    run: F,
+) {
     if !recording_active() {
         run();
         return;
@@ -1051,11 +1075,17 @@ unsafe fn stamp_and_run<F: FnOnce()>(device: vk::Device, cmd: vk::CommandBuffer,
     let op_id = recorder().record_op(device.as_raw(), cmd.as_raw(), kind);
     let set_cp = checkpoint_fn_for_cmd(device, cmd);
     if let Some(f) = set_cp {
-        f(cmd, encode_checkpoint_marker(op_id, false) as usize as *const c_void);
+        f(
+            cmd,
+            encode_checkpoint_marker(op_id, false) as usize as *const c_void,
+        );
     }
     run();
     if let Some(f) = set_cp {
-        f(cmd, encode_checkpoint_marker(op_id, true) as usize as *const c_void);
+        f(
+            cmd,
+            encode_checkpoint_marker(op_id, true) as usize as *const c_void,
+        );
     }
 }
 
@@ -1073,13 +1103,16 @@ unsafe extern "system" fn fg_vkCreateCommandPool(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let r = f(device, info, alloc, out);
-    if r == vk::Result::SUCCESS && !info.is_null() && !out.is_null()
-        && let Some(ctx) = get_device_ctx(device) {
-            ctx.pool_families
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert((*out).as_raw(), (*info).queue_family_index);
-        }
+    if r == vk::Result::SUCCESS
+        && !info.is_null()
+        && !out.is_null()
+        && let Some(ctx) = get_device_ctx(device)
+    {
+        ctx.pool_families
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert((*out).as_raw(), (*info).queue_family_index);
+    }
     r
 }
 
@@ -1116,7 +1149,13 @@ unsafe fn on_allocate_memory_oom(
                 p = base.p_next.cast();
                 hops += 1;
             }
-            (i.allocation_size, i.memory_type_index, alloc_flags, ded_buf, ded_img)
+            (
+                i.allocation_size,
+                i.memory_type_index,
+                alloc_flags,
+                ded_buf,
+                ded_img,
+            )
         } else {
             (0, 0, None, None, None)
         };
@@ -1128,9 +1167,9 @@ unsafe fn on_allocate_memory_oom(
             let mut budget_props = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
             let mut mp2 = vk::PhysicalDeviceMemoryProperties2::default();
             if ctx.memory_budget_supported {
-                mp2.p_next =
-                    (&mut budget_props as *mut vk::PhysicalDeviceMemoryBudgetPropertiesEXT<'_>)
-                        .cast();
+                mp2.p_next = (&mut budget_props
+                    as *mut vk::PhysicalDeviceMemoryBudgetPropertiesEXT<'_>)
+                    .cast();
             }
             get_mp2(ctx.physical_device, &mut mp2);
             let count = mp2.memory_properties.memory_heap_count as usize;
@@ -1458,15 +1497,13 @@ unsafe extern "system" fn fg_vkSetDebugUtilsObjectNameEXT(
 ) -> vk::Result {
     // VK_EXT_debug_utils is an instance extension, so some loaders/ICDs only resolve
     // vkSetDebugUtilsObjectNameEXT via vkGetInstanceProcAddr rather than vkGetDeviceProcAddr.
-    let next_pfn = next_fn::<vk::PFN_vkSetDebugUtilsObjectNameEXT>(
-        device,
-        c"vkSetDebugUtilsObjectNameEXT",
-    )
-    .or_else(|| {
-        let d = device_dispatch(device)?;
-        let p = next_instance_proc(d.instance.handle(), c"vkSetDebugUtilsObjectNameEXT")?;
-        Some(std::mem::transmute_copy(&p))
-    });
+    let next_pfn =
+        next_fn::<vk::PFN_vkSetDebugUtilsObjectNameEXT>(device, c"vkSetDebugUtilsObjectNameEXT")
+            .or_else(|| {
+                let d = device_dispatch(device)?;
+                let p = next_instance_proc(d.instance.handle(), c"vkSetDebugUtilsObjectNameEXT")?;
+                Some(std::mem::transmute_copy(&p))
+            });
     let r = match next_pfn {
         Some(f) => f(device, info),
         None => vk::Result::SUCCESS,
@@ -1474,7 +1511,9 @@ unsafe extern "system" fn fg_vkSetDebugUtilsObjectNameEXT(
     if r == vk::Result::SUCCESS && recording_active() && !info.is_null() {
         let i = &*info;
         if !i.p_object_name.is_null() && i.object_handle != 0 {
-            let name = CStr::from_ptr(i.p_object_name).to_string_lossy().into_owned();
+            let name = CStr::from_ptr(i.p_object_name)
+                .to_string_lossy()
+                .into_owned();
             if aftermath::is_active() {
                 aftermath::update_shader_debug_name(i.object_handle, &name);
             }
@@ -1615,7 +1654,9 @@ unsafe extern "system" fn fg_vkCreateComputePipelines(
             let entry = if i.stage.p_name.is_null() {
                 String::new()
             } else {
-                CStr::from_ptr(i.stage.p_name).to_string_lossy().into_owned()
+                CStr::from_ptr(i.stage.p_name)
+                    .to_string_lossy()
+                    .into_owned()
             };
             if aftermath::is_active() {
                 let stage_s = shader_stage_name(i.stage.stage.as_raw());
@@ -1773,8 +1814,7 @@ unsafe extern "system" fn fg_vkCmdBindShadersEXT(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_bind_shaders_ext)
-    else {
+    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_bind_shaders_ext) else {
         return;
     };
     if recording_active() {
@@ -1821,7 +1861,10 @@ unsafe fn push_constants2_impl(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_push_constants2).or_else(|| next_fn::<vk::PFN_vkCmdPushConstants2KHR>(d.table.handle(), name)) else {
+    let Some(f) = get_device_ctx(d.table.handle())
+        .and_then(|c| c.fns.cmd_push_constants2)
+        .or_else(|| next_fn::<vk::PFN_vkCmdPushConstants2KHR>(d.table.handle(), name))
+    else {
         return;
     };
     if recording_active() && !info.is_null() {
@@ -1856,7 +1899,9 @@ unsafe extern "system" fn fg_vkCmdBindDescriptorBuffersEXT(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_bind_descriptor_buffers_ext) else {
+    let Some(f) =
+        get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_bind_descriptor_buffers_ext)
+    else {
         return;
     };
     if recording_active() {
@@ -1887,9 +1932,14 @@ unsafe extern "system" fn fg_vkCmdDispatch(cmd: vk::CommandBuffer, x: u32, y: u3
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    stamp_and_run(d.table.handle(), cmd, OpKind::Dispatch { groups: [x, y, z] }, || {
-        (d.table.fp_v1_0().cmd_dispatch)(cmd, x, y, z);
-    });
+    stamp_and_run(
+        d.table.handle(),
+        cmd,
+        OpKind::Dispatch { groups: [x, y, z] },
+        || {
+            (d.table.fp_v1_0().cmd_dispatch)(cmd, x, y, z);
+        },
+    );
 }
 
 unsafe extern "system" fn fg_vkCmdDispatchIndirect(
@@ -2119,7 +2169,15 @@ unsafe fn draw_indirect_count_impl(cmd: vk::CommandBuffer, args: IndirectCount, 
         }
     };
     stamp_and_run(d.table.handle(), cmd, kind, || {
-        f(cmd, buffer, offset, count_buffer, count_offset, max_count, stride);
+        f(
+            cmd,
+            buffer,
+            offset,
+            count_buffer,
+            count_offset,
+            max_count,
+            stride,
+        );
     });
 }
 
@@ -2215,17 +2273,11 @@ unsafe extern "system" fn fg_vkCmdDrawIndexedIndirectCountKHR(
     );
 }
 
-unsafe extern "system" fn fg_vkCmdDrawMeshTasksEXT(
-    cmd: vk::CommandBuffer,
-    x: u32,
-    y: u32,
-    z: u32,
-) {
+unsafe extern "system" fn fg_vkCmdDrawMeshTasksEXT(cmd: vk::CommandBuffer, x: u32, y: u32, z: u32) {
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) =
-        get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_draw_mesh_tasks_ext)
+    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_draw_mesh_tasks_ext)
     else {
         return;
     };
@@ -2247,7 +2299,9 @@ unsafe extern "system" fn fg_vkCmdDrawMeshTasksIndirectEXT(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_draw_mesh_tasks_indirect_ext) else {
+    let Some(f) =
+        get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_draw_mesh_tasks_indirect_ext)
+    else {
         return;
     };
     stamp_and_run(
@@ -2275,7 +2329,9 @@ unsafe extern "system" fn fg_vkCmdDrawMeshTasksIndirectCountEXT(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_draw_mesh_tasks_indirect_count_ext) else {
+    let Some(f) =
+        get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_draw_mesh_tasks_indirect_count_ext)
+    else {
         return;
     };
     stamp_and_run(
@@ -2289,7 +2345,17 @@ unsafe extern "system" fn fg_vkCmdDrawMeshTasksIndirectCountEXT(
             max_count,
             stride,
         },
-        || f(cmd, buffer, offset, count_buffer, count_offset, max_count, stride),
+        || {
+            f(
+                cmd,
+                buffer,
+                offset,
+                count_buffer,
+                count_offset,
+                max_count,
+                stride,
+            )
+        },
     );
 }
 
@@ -2381,7 +2447,11 @@ unsafe extern "system" fn fg_vkCmdCopyImage(
             dst: dst.as_raw(),
             regions: count,
         },
-        || (d.table.fp_v1_0().cmd_copy_image)(cmd, src, src_layout, dst, dst_layout, count, regions),
+        || {
+            (d.table.fp_v1_0().cmd_copy_image)(
+                cmd, src, src_layout, dst, dst_layout, count, regions,
+            )
+        },
     );
 }
 
@@ -2456,7 +2526,8 @@ unsafe fn copy_buf_to_img2_impl(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_copy_buffer_to_image2) else {
+    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_copy_buffer_to_image2)
+    else {
         return;
     };
     let i = &*info;
@@ -2519,7 +2590,8 @@ unsafe fn copy_img_to_buf2_impl(
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_copy_image_to_buffer2) else {
+    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_copy_image_to_buffer2)
+    else {
         return;
     };
     let i = &*info;
@@ -2700,7 +2772,9 @@ unsafe extern "system" fn fg_vkCmdClearDepthStencilImage(
             image: image.as_raw(),
         },
         || {
-            (d.table.fp_v1_0().cmd_clear_depth_stencil_image)(cmd, image, layout, ds, count, ranges);
+            (d.table.fp_v1_0().cmd_clear_depth_stencil_image)(
+                cmd, image, layout, ds, count, ranges,
+            );
         },
     );
 }
@@ -2933,7 +3007,14 @@ unsafe extern "system" fn fg_vkQueueSubmit2(
     infos: *const vk::SubmitInfo2<'_>,
     fence: vk::Fence,
 ) -> vk::Result {
-    queue_submit2_impl(queue, count, infos, fence, c"vkQueueSubmit2", "vkQueueSubmit2")
+    queue_submit2_impl(
+        queue,
+        count,
+        infos,
+        fence,
+        c"vkQueueSubmit2",
+        "vkQueueSubmit2",
+    )
 }
 
 unsafe extern "system" fn fg_vkQueueSubmit2KHR(
@@ -3214,8 +3295,7 @@ unsafe extern "system" fn fg_vkQueuePresentKHR(
     let Some(d) = queue_dispatch(queue) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.queue_present_khr)
-    else {
+    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.queue_present_khr) else {
         return vk::Result::ERROR_EXTENSION_NOT_PRESENT;
     };
     if !recording_active() {
@@ -3233,7 +3313,13 @@ unsafe extern "system" fn fg_vkQueuePresentKHR(
     let enter_qpc = occam_fault::qpc_now();
     let r = f(queue, info);
     let exit_qpc = occam_fault::qpc_now();
-    recorder().on_queue_present_timed(queue.as_raw(), swapchain_count, r.as_raw(), enter_qpc, exit_qpc);
+    recorder().on_queue_present_timed(
+        queue.as_raw(),
+        swapchain_count,
+        r.as_raw(),
+        enter_qpc,
+        exit_qpc,
+    );
     if r == vk::Result::ERROR_DEVICE_LOST {
         on_device_lost(d.table.handle(), "vkQueuePresentKHR", Some(queue));
     }
@@ -3312,7 +3398,13 @@ unsafe extern "system" fn fg_vkWaitSemaphores(
     info: *const vk::SemaphoreWaitInfo<'_>,
     timeout: u64,
 ) -> vk::Result {
-    wait_semaphores_impl(device, info, timeout, c"vkWaitSemaphores", "vkWaitSemaphores")
+    wait_semaphores_impl(
+        device,
+        info,
+        timeout,
+        c"vkWaitSemaphores",
+        "vkWaitSemaphores",
+    )
 }
 
 unsafe extern "system" fn fg_vkWaitSemaphoresKHR(
@@ -3352,8 +3444,7 @@ unsafe extern "system" fn fg_vkAcquireNextImage2KHR(
     info: *const vk::AcquireNextImageInfoKHR<'_>,
     index: *mut u32,
 ) -> vk::Result {
-    let Some(f) = get_device_ctx(device).and_then(|c| c.fns.acquire_next_image2_khr)
-    else {
+    let Some(f) = get_device_ctx(device).and_then(|c| c.fns.acquire_next_image2_khr) else {
         return vk::Result::ERROR_EXTENSION_NOT_PRESENT;
     };
     let r = f(device, info, index);

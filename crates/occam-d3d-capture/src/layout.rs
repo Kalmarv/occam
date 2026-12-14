@@ -33,7 +33,14 @@ impl Sub {
 }
 
 /// A texture's subresources, or None for a format without a one-plane block layout.
-pub fn texture(format: u32, width: u32, height: u32, depth: u32, mips: u32, array: u32) -> Option<Vec<Sub>> {
+pub fn texture(
+    format: u32,
+    width: u32,
+    height: u32,
+    depth: u32,
+    mips: u32,
+    array: u32,
+) -> Option<Vec<Sub>> {
     let f = format::layout(format)?;
     let mips = mips.max(1);
     let mut out = Vec::with_capacity((mips * array.max(1)) as usize);
@@ -68,7 +75,13 @@ pub fn texture(format: u32, width: u32, height: u32, depth: u32, mips: u32, arra
 
 /// A multisampled 2D texture's subresources (it has one mip): each array slice's `samples` images in sample order,
 /// or None for a format without a one-plane block layout. With one sample, as [`texture`].
-pub fn multisampled(format: u32, width: u32, height: u32, array: u32, samples: u32) -> Option<Vec<Sub>> {
+pub fn multisampled(
+    format: u32,
+    width: u32,
+    height: u32,
+    array: u32,
+    samples: u32,
+) -> Option<Vec<Sub>> {
     let images = texture(format, width, height, 1, 1, array.max(1) * samples.max(1))?;
     Some(
         images
@@ -151,11 +164,19 @@ pub fn total(subs: &[Sub]) -> u64 {
 ///
 /// # Safety
 /// `src` must point to the whole subresource in that pitched layout.
-pub unsafe fn pack(sub: &Sub, src: *const u8, row_pitch: usize, depth_pitch: usize, out: &mut Vec<u8>) {
+pub unsafe fn pack(
+    sub: &Sub,
+    src: *const u8,
+    row_pitch: usize,
+    depth_pitch: usize,
+    out: &mut Vec<u8>,
+) {
     let row = sub.row_bytes as usize;
     for z in 0..sub.depth as usize {
         for y in 0..sub.rows as usize {
-            let line = unsafe { core::slice::from_raw_parts(src.add(z * depth_pitch + y * row_pitch), row) };
+            let line = unsafe {
+                core::slice::from_raw_parts(src.add(z * depth_pitch + y * row_pitch), row)
+            };
             out.extend_from_slice(line);
         }
     }
@@ -172,7 +193,11 @@ pub unsafe fn unpack(sub: &Sub, src: &[u8], dst: *mut u8, row_pitch: usize, dept
         for y in 0..rows {
             let from = &src[(z * rows + y) * row..][..row];
             unsafe {
-                core::ptr::copy_nonoverlapping(from.as_ptr(), dst.add(z * depth_pitch + y * row_pitch), row)
+                core::ptr::copy_nonoverlapping(
+                    from.as_ptr(),
+                    dst.add(z * depth_pitch + y * row_pitch),
+                    row,
+                )
             };
         }
     }
@@ -197,7 +222,12 @@ pub fn join_depth_stencil(texel_bytes: u32, depth: &[u8], stencil: &[u8], out: &
 /// Splits canonical texels of the D24S8 family (4 bytes) or the D32S8X24 family (8 bytes) into the depth plane (4
 /// bytes a texel) and stencil plane (1 byte) Direct3D 12 copies them as: the inverse of [`join_depth_stencil`]. The
 /// D24S8 depth plane's top byte is zero.
-pub fn split_depth_stencil(texel_bytes: u32, texels: &[u8], depth: &mut Vec<u8>, stencil: &mut Vec<u8>) {
+pub fn split_depth_stencil(
+    texel_bytes: u32,
+    texels: &[u8],
+    depth: &mut Vec<u8>,
+    stencil: &mut Vec<u8>,
+) {
     for t in texels.chunks_exact(texel_bytes as usize) {
         if texel_bytes == 8 {
             depth.extend_from_slice(&t[..4]);
@@ -318,7 +348,9 @@ pub fn into_footprints(
         for (k, line) in plane.chunks_exact(row.max(1)).enumerate() {
             let at = f.at(k / f.rows as usize, k % f.rows as usize);
             out.get_mut(at..at + row)
-                .ok_or(format!("subresource {index} lies past the {size}-byte buffer"))?
+                .ok_or(format!(
+                    "subresource {index} lies past the {size}-byte buffer"
+                ))?
                 .copy_from_slice(line);
         }
         Ok(())
@@ -390,7 +422,10 @@ mod tests {
         assert_eq!(multisampled(28, 2, 1, 2, 1), texture(28, 2, 1, 1, 1, 2));
         // Slice 1's samples as one image four rows high, from the second half.
         let s = stacked(&subs, 1).unwrap();
-        assert_eq!((s.offset, s.size, s.height, s.rows, s.slice), (32, 32, 4, 4, 1));
+        assert_eq!(
+            (s.offset, s.size, s.height, s.rows, s.slice),
+            (32, 32, 4, 4, 1)
+        );
         assert_eq!(
             stacked(&texture(28, 2, 1, 1, 1, 2).unwrap(), 1),
             texture(28, 2, 1, 1, 1, 2).unwrap().get(1).copied()

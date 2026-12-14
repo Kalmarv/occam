@@ -20,7 +20,8 @@ fn section_of(sections: &[Section], rva: u64) -> String {
 }
 
 pub fn table(exe: &Path, table_path: &Path) -> Result<(), String> {
-    let text = std::fs::read_to_string(table_path).map_err(|e| format!("{}: {e}", table_path.display()))?;
+    let text = std::fs::read_to_string(table_path)
+        .map_err(|e| format!("{}: {e}", table_path.display()))?;
     let t = table::parse(&text)?;
     let file = std::fs::read(exe).map_err(|e| format!("{}: {e}", exe.display()))?;
     let mut problems = 0;

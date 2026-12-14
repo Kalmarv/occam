@@ -161,9 +161,16 @@ mod platform {
             let mut exit = FILETIME::default();
             let mut kernel = FILETIME::default();
             let mut user = FILETIME::default();
-            let times_ok =
-                unsafe { GetProcessTimes(self.handle, &mut creation, &mut exit, &mut kernel, &mut user) }
-                    .is_ok();
+            let times_ok = unsafe {
+                GetProcessTimes(
+                    self.handle,
+                    &mut creation,
+                    &mut exit,
+                    &mut kernel,
+                    &mut user,
+                )
+            }
+            .is_ok();
 
             let mut pmc_ex = PROCESS_MEMORY_COUNTERS_EX {
                 cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
@@ -172,7 +179,8 @@ mod platform {
             let mem_ok = unsafe {
                 GetProcessMemoryInfo(
                     self.handle,
-                    (&mut pmc_ex as *mut PROCESS_MEMORY_COUNTERS_EX).cast::<PROCESS_MEMORY_COUNTERS>(),
+                    (&mut pmc_ex as *mut PROCESS_MEMORY_COUNTERS_EX)
+                        .cast::<PROCESS_MEMORY_COUNTERS>(),
                     pmc_ex.cb,
                 )
             }
@@ -233,9 +241,12 @@ mod platform {
                         self.total_page_faults = self.total_page_faults.saturating_add(d_pf);
                         row.page_faults_per_sec = Some(d_pf as f64 / dt_s);
                     }
-                    if let (Some(ck), Some(pk), Some(cu), Some(pu)) =
-                        (cur.kernel_100ns, prev.kernel_100ns, cur.user_100ns, prev.user_100ns)
-                    {
+                    if let (Some(ck), Some(pk), Some(cu), Some(pu)) = (
+                        cur.kernel_100ns,
+                        prev.kernel_100ns,
+                        cur.user_100ns,
+                        prev.user_100ns,
+                    ) {
                         let dk_s = ck.saturating_sub(pk) as f64 * 1e-7;
                         let du_s = cu.saturating_sub(pu) as f64 * 1e-7;
                         let k_pct = (dk_s / dt_s) * 100.0;
@@ -535,13 +546,14 @@ pub fn pick_best_descendant_candidate<'a>(
     // When following a launched/wrapper process and no GPU VRAM is allocated yet,
     // follow a non-helper descendant if root has no GPU usage and the descendant is heavier
     // (or is a child spawned by a small launcher wrapper).
-    if prefer_child && root_gpu == 0
+    if prefer_child
+        && root_gpu == 0
         && (best_desc.private_commit_bytes > root.private_commit_bytes
             || best_desc.working_set_bytes > root.working_set_bytes
             || root.working_set_bytes < 128 * 1024 * 1024)
-        {
-            return best_desc;
-        }
+    {
+        return best_desc;
+    }
 
     root
 }

@@ -3,14 +3,14 @@
 use super::{blob, emit, pnext_gap, slice};
 use crate::{command_dispatch, device_dispatch};
 use ash::vk::{self, Handle};
-use serde_json::{json, Value};
 use occam_vk_graphics::readback::{ImageSlice, Readback};
+use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     ffi::CStr,
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc, Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
     },
 };
 
@@ -638,10 +638,12 @@ unsafe fn pipeline(object: u64, i: &vk::GraphicsPipelineCreateInfo) -> Value {
         "attachments":slice(v.p_attachments,v.attachment_count).iter().map(|a|json!({"enable":a.blend_enable,"src_color":a.src_color_blend_factor.as_raw(),"dst_color":a.dst_color_blend_factor.as_raw(),"color_op":a.color_blend_op.as_raw(),"src_alpha":a.src_alpha_blend_factor.as_raw(),"dst_alpha":a.dst_alpha_blend_factor.as_raw(),"alpha_op":a.alpha_blend_op.as_raw(),"mask":a.color_write_mask.as_raw()})).collect::<Vec<_>>()})});
     let dynamic = i.p_dynamic_state.as_ref().map(|v| {
         pnext_gap(object, v.p_next);
-        json!(slice(v.p_dynamic_states, v.dynamic_state_count)
-            .iter()
-            .map(|s| s.as_raw())
-            .collect::<Vec<_>>())
+        json!(
+            slice(v.p_dynamic_states, v.dynamic_state_count)
+                .iter()
+                .map(|s| s.as_raw())
+                .collect::<Vec<_>>()
+        )
     });
     json!({"flags":i.flags.as_raw(),"stages":stages,"vertex":vertex,"assembly":assembly,"tessellation":tessellation,"viewports":viewports,"raster":raster,"multisample":multisample,"depth":depth,"blend":blend,"dynamic":dynamic,
         "layout":i.layout.as_raw(),"render_pass":i.render_pass.as_raw(),"subpass":i.subpass,"base_pipeline":i.base_pipeline_handle.as_raw(),"base_index":i.base_pipeline_index,"rendering":rendering})

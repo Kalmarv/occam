@@ -51,7 +51,10 @@ mod tests {
         assert_eq!(c.entry_points.len(), 1);
         assert_eq!(c.entry_points[0].stage, "compute");
         assert_eq!(c.entry_points[0].name, "main");
-        assert!(c.capabilities.contains(&"PhysicalStorageBufferAddresses".to_string()));
+        assert!(
+            c.capabilities
+                .contains(&"PhysicalStorageBufferAddresses".to_string())
+        );
         assert!(c.indicators.bda_ops >= 3);
         assert_eq!(c.indicators.push_constant_vars, 1);
         assert!(c.opcodes.iter().any(|o| o.name == "OpConvertUToPtr"));
