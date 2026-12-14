@@ -1,12 +1,13 @@
 //! Index facts for control and data flow on this test binary's hand-assembled fixtures: switch
 //! tables, stripped vtables with their installs, indirect call sites by slot, typed constants
-//! in `disasm` (and float constants that are no strings) and the `deps` footprint.
+//! in `disasm` (and float constants that are no strings), the `deps` footprint, and paths
+//! through vtable installs and taken function addresses.
 
 use std::hint::black_box;
 use std::path::PathBuf;
 use std::sync::Once;
 
-use occam_bin::{BinDb, DepsOptions, OpenOptions};
+use occam_bin::{BinDb, DepsOptions, EdgeOptions, OpenOptions};
 
 std::arch::global_asm!(
     // A table-relative switch (clang's shape) with a bounds check: 3 cases.
@@ -115,7 +116,31 @@ std::arch::global_asm!(
     "occam_flow_deps_root:",
     "sub rsp, 0x28",
     "call occam_flow_deps_leaf",
+    "call qword ptr [rip + __imp_GetTickCount]",
     "add rsp, 0x28",
+    "ret",
+    // Paths: a root that registers a callback (takes its address) and builds an object
+    // (installs the vtable of vf0/vf1), never calling either directly.
+    ".globl occam_flow_cb",
+    ".p2align 4",
+    "occam_flow_cb:",
+    "mov eax, 3",
+    "ret",
+    ".globl occam_flow_register",
+    ".p2align 4",
+    "occam_flow_register:",
+    "lea rax, [rip + occam_flow_cb]",
+    "mov qword ptr [rcx], rax",
+    "ret",
+    ".globl occam_flow_reach",
+    ".p2align 4",
+    "occam_flow_reach:",
+    "push rbx",
+    "mov rbx, rcx",
+    "call occam_flow_register",
+    "mov rcx, rbx",
+    "call occam_flow_ctor",
+    "pop rbx",
     "ret",
     ".section .rdata,\"dr\"",
     ".p2align 3",
@@ -146,6 +171,13 @@ unsafe extern "C" {
     fn occam_flow_vcall(p: *mut usize) -> u32;
     fn occam_flow_float() -> f32;
     fn occam_flow_deps_root(a: usize, f: usize);
+    fn occam_flow_reach(p: *mut usize);
+}
+
+// Links kernel32's import library for the `__imp_GetTickCount` slot the fixture calls through.
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetTickCount() -> u32;
 }
 
 fn tmp() -> PathBuf {
@@ -161,6 +193,8 @@ fn db() -> BinDb {
     black_box(occam_flow_vcall as unsafe extern "C" fn(*mut usize) -> u32);
     black_box(occam_flow_float as unsafe extern "C" fn() -> f32);
     black_box(occam_flow_deps_root as unsafe extern "C" fn(usize, usize));
+    black_box(occam_flow_reach as unsafe extern "C" fn(*mut usize));
+    black_box(GetTickCount as unsafe extern "system" fn() -> u32);
     let opts = OpenOptions {
         db: Some(tmp()),
         ..Default::default()
@@ -352,6 +386,11 @@ fn deps_report_tls_globals_and_indirect_calls_with_their_path() {
             .ends_with("occam_flow_deps_leaf")
     );
     assert_eq!(r.indirect.len(), 1);
+    assert_eq!(r.imports.len(), 1, "{:?}", r.imports);
+    assert_eq!(
+        (r.imports[0].dll.as_deref(), r.imports[0].name.as_deref()),
+        (Some("KERNEL32.dll"), Some("GetTickCount"))
+    );
     let g = db.resolve("OCCAM_FLOW_STATE").unwrap();
     assert!(r.globals.iter().any(|x| x.rva == g && x.writes == 1));
     let leaf = db.resolve("occam_flow_deps_leaf").unwrap();
@@ -365,4 +404,91 @@ fn deps_report_tls_globals_and_indirect_calls_with_their_path() {
         )
         .unwrap();
     assert_eq!((r.functions.len(), r.stopped.len()), (1, 1));
+}
+
+#[test]
+fn deps_filters_imports_by_dll() {
+    let db = db();
+    let root = db.resolve("occam_flow_deps_root").unwrap();
+    let r = db.deps(root, &DepsOptions::default()).unwrap();
+    let kept = |dll: &[&str], exclude: &[&str]| {
+        let mut r = r.clone();
+        let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        r.filter_dlls(&v(dll), &v(exclude));
+        assert!(
+            !r.self_contained,
+            "filters leave the closure's verdict alone"
+        );
+        r.imports.len()
+    };
+    assert_eq!(kept(&[], &[]), 1);
+    assert_eq!(kept(&["kernel"], &[]), 1);
+    assert_eq!(kept(&["user32", "xmem"], &[]), 0);
+    assert_eq!(kept(&[], &["KERNEL32"]), 0);
+}
+
+#[test]
+fn paths_cross_vtable_installs_and_taken_addresses_when_asked() {
+    let db = db();
+    let reach = db.resolve("occam_flow_reach").unwrap();
+    let vf1 = db.resolve("occam_flow_vf1").unwrap();
+    let cb = db.resolve("occam_flow_cb").unwrap();
+    let ctor = db.resolve("occam_flow_ctor").unwrap();
+    let calls = EdgeOptions::default();
+    assert!(db.path(reach, vf1, 8, 10_000, &calls).unwrap().is_none());
+    assert!(db.path(reach, cb, 8, 10_000, &calls).unwrap().is_none());
+
+    let vt = EdgeOptions {
+        vtables: true,
+        ..Default::default()
+    };
+    let p = db
+        .path(reach, vf1, 8, 10_000, &vt)
+        .unwrap()
+        .expect("through the install");
+    let hops: Vec<(u32, Option<&str>)> = p.iter().map(|n| (n.rva, n.via.as_deref())).collect();
+    assert_eq!(hops[..2], [(reach, None), (ctor, Some("call"))]);
+    assert_eq!(hops[2].0, vf1);
+    assert!(
+        hops[2].1.unwrap().starts_with("vtable occam_flow_vtbl+0x8"),
+        "{hops:?}"
+    );
+    assert!(db.path(reach, cb, 8, 10_000, &vt).unwrap().is_none());
+
+    let refs = EdgeOptions {
+        data_refs: true,
+        ..Default::default()
+    };
+    let p = db
+        .path(reach, cb, 8, 10_000, &refs)
+        .unwrap()
+        .expect("through the lea");
+    assert_eq!(p.last().unwrap().via.as_deref(), Some("lea"));
+
+    // A stopped function is never expanded.
+    let stopped = EdgeOptions {
+        vtables: true,
+        stop: [ctor].into(),
+        ..Default::default()
+    };
+    assert!(db.path(reach, vf1, 8, 10_000, &stopped).unwrap().is_none());
+
+    // The same edges in the graph, both ways.
+    let g = db
+        .graph(reach, 2, occam_bin::Direction::Callees, true, 100, &vt)
+        .unwrap();
+    assert!(
+        g.edges
+            .iter()
+            .any(|e| e.from == ctor && e.to == vf1 && e.kind == "vtable")
+    );
+    let up = db
+        .graph(cb, 1, occam_bin::Direction::Callers, true, 100, &refs)
+        .unwrap();
+    let reg = db.resolve("occam_flow_register").unwrap();
+    assert!(
+        up.edges
+            .iter()
+            .any(|e| e.from == reg && e.to == cb && e.kind == "lea")
+    );
 }

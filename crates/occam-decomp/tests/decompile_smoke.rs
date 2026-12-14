@@ -1,5 +1,6 @@
 //! Live end-to-end decompilation through Ghidra's native `decompile.exe`, fed from an occam-bin
-//! index of this test binary, with user names, signatures, comments and structs in the output.
+//! index of this test binary, with user names, signatures, comments and structs in the output,
+//! imports called straight through their IAT slot, and string literals beside their address.
 
 use std::hint::black_box;
 use std::path::PathBuf;
@@ -32,6 +33,40 @@ pub extern "C" fn occam_decomp_test_round(p: *mut Player) -> u64 {
     occam_decomp_test_hit(p, black_box(5.0)) + 1
 }
 
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn occam_decomp_test_sink(p: *const u8) -> u32 {
+    black_box(p) as u32
+}
+
+// `call [__imp_GetTickCount]` (no thunk) and a string passed by address (a local label, so it
+// has no symbol and prints as a constant).
+std::arch::global_asm!(
+    ".globl occam_decomp_test_iat",
+    ".p2align 4",
+    "occam_decomp_test_iat:",
+    "sub rsp, 0x28",
+    "lea rcx, [rip + .Ldecomp_str]",
+    "call occam_decomp_test_sink",
+    "call qword ptr [rip + __imp_GetTickCount]",
+    "add rsp, 0x28",
+    "ret",
+    ".section .rdata,\"dr\"",
+    ".Ldecomp_str:",
+    ".asciz \"occam-decomp-preview-string\"",
+    ".text",
+);
+
+unsafe extern "C" {
+    fn occam_decomp_test_iat() -> u32;
+}
+
+// Links kernel32's import library for the `__imp_GetTickCount` slot.
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetTickCount() -> u32;
+}
+
 #[test]
 fn decompiles_with_user_symbols_and_structs() {
     let Ok(g) = GhidraInstall::discover(None) else {
@@ -39,6 +74,8 @@ fn decompiles_with_user_symbols_and_structs() {
         return;
     };
     black_box(occam_decomp_test_round as extern "C" fn(*mut Player) -> u64);
+    black_box(occam_decomp_test_iat as unsafe extern "C" fn() -> u32);
+    black_box(GetTickCount as unsafe extern "system" fn() -> u32);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("occam-decomp-tests");
     let _ = std::fs::remove_dir_all(&dir);
     let db = BinDb::open(
@@ -108,6 +145,19 @@ fn decompiles_with_user_symbols_and_structs() {
             callee.c
         );
     }
+
+    // A direct IAT call is named after the import, and a string argument is shown beside its
+    // address.
+    let iat = db.resolve("occam_decomp_test_iat").unwrap();
+    let set = decompile_set(&mut d, &db, &[iat], 0, None).unwrap();
+    let c = &set.functions[0].c;
+    eprintln!("--- iat\n{c}");
+    assert!(c.contains("GetTickCount()"), "import call unnamed:\n{c}");
+    assert!(!c.contains("func_0x"), "{c}");
+    assert!(
+        c.contains("/* \"occam-decomp-preview-string\" */"),
+        "no string preview:\n{c}"
+    );
 
     // Budgeting: a tiny budget keeps the root, truncated, and lists the rest as skipped.
     let small = decompile_set(&mut d, &db, &[round], 1, Some(40)).unwrap();

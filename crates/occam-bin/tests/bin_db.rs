@@ -55,6 +55,10 @@ pub static mut OCCAM_TEST_CMOVG: *mut Marked = std::ptr::null_mut();
 #[unsafe(no_mangle)]
 pub static mut OCCAM_TEST_SLOT: usize = 0;
 
+/// Large enough that its end lies in `.data`'s uninitialized (`.bss`) tail.
+#[unsafe(no_mangle)]
+pub static mut OCCAM_TEST_BSS: [u8; 0x10000] = [0; 0x10000];
+
 // Exact code (no debug-build checks): readers and a writer of the global pointers, thunks
 // (one into a function, one through a data slot like an import thunk) and a tail call
 // through the object (`jmp [rcx+0x10]`).
@@ -497,6 +501,7 @@ fn self_db() -> BinDb {
     black_box(occam_test_rbp_frame as unsafe extern "C" fn(*mut Marked));
     black_box(occam_test_switch_fall as unsafe extern "C" fn(*mut Marked));
     black_box(occam_test_global_cmov as unsafe extern "C" fn(*mut Marked));
+    black_box(&raw const OCCAM_TEST_BSS);
     BinDb::open(std::env::current_exe().unwrap(), &opts("self")).unwrap()
 }
 
@@ -576,12 +581,17 @@ fn graph_and_path() {
     let top = db.resolve("occam_test_top").unwrap();
     let caller = db.resolve("occam_test_caller").unwrap();
     let callee = db.resolve("occam_test_callee").unwrap();
-    let g = db.graph(top, 2, Direction::Callees, true, 100).unwrap();
+    let eo = occam_bin::EdgeOptions::default();
+    let g = db
+        .graph(top, 2, Direction::Callees, true, 100, &eo)
+        .unwrap();
     assert!(g.nodes.iter().any(|n| n.rva == callee && n.depth == 2));
     assert!(g.edges.iter().any(|e| e.from == caller && e.to == callee));
-    let up = db.graph(callee, 1, Direction::Callers, true, 100).unwrap();
+    let up = db
+        .graph(callee, 1, Direction::Callers, true, 100, &eo)
+        .unwrap();
     assert!(up.nodes.iter().any(|n| n.rva == caller));
-    let p = db.path(top, callee, 5, 10_000).unwrap().expect("path");
+    let p = db.path(top, callee, 5, 10_000, &eo).unwrap().expect("path");
     let rvas: Vec<u32> = p.iter().map(|n| n.rva).collect();
     assert_eq!(rvas, vec![top, caller, callee]);
 }
@@ -1218,6 +1228,42 @@ fn sql_is_read_only_and_bounded() {
     assert_eq!(page.returned, 5);
     assert!(page.has_more);
     assert!(occam_timeline::query_bounded(&conn, "DELETE FROM functions", 5, 0).is_err());
+}
+
+#[test]
+fn schema_listing_matches_the_index() {
+    let db = self_db();
+    let tables = occam_bin::schema_tables();
+    for t in &tables {
+        let cols: Vec<String> = db
+            .conn
+            .prepare(&format!("PRAGMA table_info({})", t.name))
+            .unwrap()
+            .query_map([], |r| r.get(1))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let listed: Vec<&str> = t.columns.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(cols, listed, "{}", t.name);
+    }
+    let xrefs = tables.iter().find(|t| t.name == "xrefs").unwrap();
+    assert!(xrefs.notes.iter().any(|n| n.contains("icall/ijmp")));
+}
+
+#[test]
+fn data_reads_refuse_zero_initialized_memory() {
+    let db = self_db();
+    let slot = db.resolve("OCCAM_TEST_BSS").unwrap() + 0xf000;
+    let sch = db.parse_schema("v:ptr").unwrap();
+    let why = db
+        .pe
+        .unbacked_reason(slot)
+        .expect("a zero static lives in the section's uninitialized tail");
+    assert!(why.contains("zero-initialized"), "{why}");
+    let err = db.read_data(slot, &sch, 1, None).unwrap_err().to_string();
+    assert!(err.contains("zero-initialized"), "{err}");
+    let f = db.resolve("occam_test_top").unwrap();
+    assert!(db.pe.unbacked_reason(f).is_none());
 }
 
 #[test]

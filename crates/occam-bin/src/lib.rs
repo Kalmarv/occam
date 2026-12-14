@@ -28,7 +28,7 @@ pub mod sym;
 pub mod vtables;
 
 pub use data::{DataField, DataRecord, Schema};
-pub use db::{BinDb, BinaryMeta, IndexInfo, OpenOptions};
+pub use db::{BinDb, BinaryMeta, IndexInfo, OpenOptions, TableDoc, schema_tables};
 pub use deps::{DepsOptions, DepsReport};
 pub use disasm::{DisasmInstruction, DisasmOptions, DisasmResult, disassemble, disassemble_around};
 pub use index::IndexStats;
@@ -39,7 +39,8 @@ pub use pe::{
     SectionInfo,
 };
 pub use query::{
-    Direction, FuncRow, Graph, GraphEdge, GraphNode, RttiClass, StringHit, UserSymbol, XrefHit,
+    Direction, EdgeOptions, FuncRow, Graph, GraphEdge, GraphNode, RttiClass, StringHit, UserSymbol,
+    XrefHit,
 };
 pub use scan::{AobPattern, ScanHit, scan_aob};
 pub use struct_access::{Escape, StructAccess, StructAccessOptions};

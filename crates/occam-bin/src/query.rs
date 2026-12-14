@@ -118,14 +118,39 @@ pub struct GraphNode {
     /// function | thunk | import
     pub kind: String,
     pub depth: u32,
+    /// On a path: how the previous node reaches this one (an edge `kind`, plus the vtable
+    /// slot for `vtable` edges).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GraphEdge {
     pub from: u32,
     pub to: u32,
+    /// call | jmp | icall | ijmp (direct calls), vtable (`--include-vtables`), lea | imm
+    /// (`--include-data-refs`).
     pub kind: String,
+    /// For `vtable` edges: the installed vtable and slot (`vftable_x+0x88`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
+
+/// Which edges `graph` and `path` follow besides direct calls, and where they stop.
+#[derive(Clone, Debug, Default)]
+pub struct EdgeOptions {
+    /// A function that installs a vtable (`vtable_installs`) reaches every method in its slots.
+    pub vtables: bool,
+    /// A function that takes a function's address (`lea`, absolute immediate) reaches it, as
+    /// when it registers a callback or fills a function table.
+    pub data_refs: bool,
+    /// Functions never expanded: they can be reached, but nothing is followed out of them.
+    pub stop: HashSet<u32>,
+}
+
+/// One edge out of (or into) a function: the function at the other end, the edge kind, and
+/// the vtable slot for `vtable` edges.
+type Edge = (u32, String, Option<String>);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Graph {
@@ -785,6 +810,92 @@ impl BinDb {
         Ok(out)
     }
 
+    /// Edges out of `func`: its direct callees, plus the methods of vtables it installs and the
+    /// functions whose address it takes when `eo` asks for them.
+    pub fn edges_out(
+        &self,
+        func: u32,
+        collapse_thunks: bool,
+        eo: &EdgeOptions,
+    ) -> Result<Vec<Edge>> {
+        let mut out: Vec<Edge> = self
+            .callees(func, collapse_thunks)?
+            .into_iter()
+            .map(|(t, k)| (t, k, None))
+            .collect();
+        let fold = |t: u32| {
+            if collapse_thunks {
+                self.thunk_final(t)
+            } else {
+                t
+            }
+        };
+        if eo.vtables {
+            let mut st = self.conn.prepare_cached(
+                "SELECT DISTINCT s.func_rva, s.vtable_rva, s.slot FROM vtable_installs i JOIN vtable_slots s ON s.vtable_rva=i.vtable_rva WHERE i.func_rva=?1 ORDER BY s.vtable_rva, s.slot",
+            )?;
+            let rows: Vec<(u32, u32, u32)> = st
+                .query_map([func], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            for (f, vt, slot) in rows {
+                let detail = format!("{}+0x{:x}", self.label(vt), slot * 8);
+                out.push((fold(f), "vtable".into(), Some(detail)));
+            }
+        }
+        if eo.data_refs {
+            let mut st = self.conn.prepare_cached(
+                "SELECT DISTINCT x.to_rva, x.kind FROM xrefs x JOIN functions f ON f.rva=x.to_rva WHERE x.from_func=?1 AND x.kind IN ('lea','imm') AND x.to_rva<>?1",
+            )?;
+            let rows: Vec<(u32, String)> = st
+                .query_map([func], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            for (t, k) in rows {
+                out.push((fold(t), k, None));
+            }
+        }
+        Ok(dedup_edges(out))
+    }
+
+    /// Edges into `rva`: its callers, plus the installers of vtables holding it and the
+    /// functions taking its address when `eo` asks for them.
+    pub fn edges_in(&self, rva: u32, collapse_thunks: bool, eo: &EdgeOptions) -> Result<Vec<Edge>> {
+        let mut out: Vec<Edge> = self
+            .callers(rva, collapse_thunks)?
+            .into_iter()
+            .map(|(f, k)| (f, k, None))
+            .collect();
+        let mut targets = vec![rva];
+        if collapse_thunks {
+            targets.extend(self.thunks_to(rva));
+        }
+        for &t in &targets {
+            if eo.vtables {
+                let mut st = self.conn.prepare_cached(
+                    "SELECT DISTINCT i.func_rva, s.vtable_rva, s.slot FROM vtable_slots s JOIN vtable_installs i ON i.vtable_rva=s.vtable_rva WHERE s.func_rva=?1 ORDER BY i.func_rva",
+                )?;
+                let rows: Vec<(u32, u32, u32)> = st
+                    .query_map([t], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                    .collect::<rusqlite::Result<_>>()?;
+                for (f, vt, slot) in rows {
+                    let detail = format!("{}+0x{:x}", self.label(vt), slot * 8);
+                    out.push((f, "vtable".into(), Some(detail)));
+                }
+            }
+            if eo.data_refs {
+                let mut st = self.conn.prepare_cached(
+                    "SELECT DISTINCT from_func, kind FROM xrefs WHERE to_rva=?1 AND kind IN ('lea','imm') AND from_func IS NOT NULL AND from_func<>?1",
+                )?;
+                let rows: Vec<(u32, String)> = st
+                    .query_map([t], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect::<rusqlite::Result<_>>()?;
+                for (f, k) in rows {
+                    out.push((f, k, None));
+                }
+            }
+        }
+        Ok(dedup_edges(out))
+    }
+
     /// Breadth-first call graph around `root` up to `depth`, capped at `max_nodes`.
     pub fn graph(
         &self,
@@ -793,6 +904,7 @@ impl BinDb {
         dir: Direction,
         collapse_thunks: bool,
         max_nodes: usize,
+        eo: &EdgeOptions,
     ) -> Result<Graph> {
         let root = if collapse_thunks {
             self.thunk_final(root)
@@ -807,21 +919,24 @@ impl BinDb {
         q.push_back((root, 0u32));
         let mut truncated = false;
         while let Some((n, d)) = q.pop_front() {
-            if d >= depth || self.pe.iat_by_rva.contains_key(&n) {
+            if d >= depth
+                || self.pe.iat_by_rva.contains_key(&n)
+                || (n != root && eo.stop.contains(&n))
+            {
                 continue;
             }
-            let mut next: Vec<(u32, u32, u32, String)> = Vec::new();
+            let mut next: Vec<(u32, u32, u32, String, Option<String>)> = Vec::new();
             if matches!(dir, Direction::Callees | Direction::Both) {
-                for (t, k) in self.callees(n, collapse_thunks)? {
-                    next.push((t, n, t, k));
+                for (t, k, det) in self.edges_out(n, collapse_thunks, eo)? {
+                    next.push((t, n, t, k, det));
                 }
             }
             if matches!(dir, Direction::Callers | Direction::Both) {
-                for (f, k) in self.callers(n, collapse_thunks)? {
-                    next.push((f, f, n, k));
+                for (f, k, det) in self.edges_in(n, collapse_thunks, eo)? {
+                    next.push((f, f, n, k, det));
                 }
             }
-            for (other, from, to, kind) in next {
+            for (other, from, to, kind, detail) in next {
                 if !nodes.contains_key(&other) {
                     if nodes.len() >= max_nodes {
                         truncated = true;
@@ -831,7 +946,12 @@ impl BinDb {
                     q.push_back((other, d + 1));
                 }
                 if edge_set.insert((from, to)) {
-                    edges.push(GraphEdge { from, to, kind });
+                    edges.push(GraphEdge {
+                        from,
+                        to,
+                        kind,
+                        detail,
+                    });
                 }
             }
         }
@@ -850,29 +970,33 @@ impl BinDb {
             name: self.func_label(rva),
             kind: self.node_kind(rva).to_string(),
             depth,
+            via: None,
         }
     }
 
-    /// Shortest call path `from -> ... -> to` over callees (thunks collapsed), up to `max_depth`.
+    /// Shortest path `from -> ... -> to` over callees (thunks collapsed) and the edges `eo`
+    /// adds, up to `max_depth` hops, never leaving an `eo.stop` function.
     pub fn path(
         &self,
         from: u32,
         to: u32,
         max_depth: u32,
         max_visit: usize,
+        eo: &EdgeOptions,
     ) -> Result<Option<Vec<GraphNode>>> {
         let from = self.thunk_final(from);
         let to = self.thunk_final(to);
-        let mut prev: HashMap<u32, u32> = HashMap::new();
+        // Each reached node: the node it was reached from and how.
+        let mut prev: HashMap<u32, (u32, String)> = HashMap::new();
         let mut q = VecDeque::new();
         q.push_back((from, 0u32));
-        prev.insert(from, from);
+        prev.insert(from, (from, String::new()));
         while let Some((n, d)) = q.pop_front() {
             if n == to {
                 let mut chain = vec![n];
                 let mut cur = n;
                 while cur != from {
-                    cur = prev[&cur];
+                    cur = prev[&cur].0;
                     chain.push(cur);
                 }
                 chain.reverse();
@@ -880,22 +1004,38 @@ impl BinDb {
                     chain
                         .iter()
                         .enumerate()
-                        .map(|(i, &r)| self.graph_node(r, i as u32))
+                        .map(|(i, &r)| {
+                            let mut node = self.graph_node(r, i as u32);
+                            if i > 0 {
+                                node.via = Some(prev[&r].1.clone());
+                            }
+                            node
+                        })
                         .collect(),
                 ));
             }
-            if d >= max_depth || prev.len() > max_visit {
+            if d >= max_depth || prev.len() > max_visit || (n != from && eo.stop.contains(&n)) {
                 continue;
             }
-            for (c, _) in self.callees(n, true)? {
+            for (c, kind, detail) in self.edges_out(n, true, eo)? {
                 if let std::collections::hash_map::Entry::Vacant(e) = prev.entry(c) {
-                    e.insert(n);
+                    let via = match detail {
+                        Some(d) => format!("{kind} {d}"),
+                        None => kind,
+                    };
+                    e.insert((n, via));
                     q.push_back((c, d + 1));
                 }
             }
         }
         Ok(None)
     }
+}
+
+/// Keep the first edge to each function.
+fn dedup_edges(edges: Vec<Edge>) -> Vec<Edge> {
+    let mut seen = HashSet::new();
+    edges.into_iter().filter(|e| seen.insert(e.0)).collect()
 }
 
 fn user_symbol_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<UserSymbol> {

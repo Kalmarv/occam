@@ -324,6 +324,10 @@ impl Program for BinProgram<'_> {
     fn type_named(&self, name: &str) -> Option<CType> {
         self.user_type(name)
     }
+
+    fn string_preview(&self, va: u64) -> Option<String> {
+        self.db.indexed_string_at(self.rva(va)?, 80)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

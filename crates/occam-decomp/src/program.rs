@@ -66,4 +66,10 @@ pub trait Program {
         let _ = va;
         None
     }
+    /// The string literal starting at `va`, quoted as C, to show beside a constant that
+    /// points at it.
+    fn string_preview(&self, va: u64) -> Option<String> {
+        let _ = va;
+        None
+    }
 }

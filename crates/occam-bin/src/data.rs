@@ -205,6 +205,8 @@ impl BinDb {
     }
 
     /// Read `count` records of `schema` starting at `rva` (`stride` defaults to the schema size).
+    /// Fails when `rva` has no file bytes (`.bss`, outside the image); stops at the first later
+    /// record without any.
     pub fn read_data(
         &self,
         rva: u32,
@@ -212,6 +214,9 @@ impl BinDb {
         count: u32,
         stride: Option<u32>,
     ) -> Result<Vec<DataRecord>> {
+        if let Some(why) = self.pe.unbacked_reason(rva) {
+            bail!("{why}");
+        }
         let ptr = if self.pe.is_64 { 8 } else { 4 };
         let stride = stride.unwrap_or(schema.size).max(1);
         let mut out = Vec::new();
@@ -339,28 +344,29 @@ impl BinDb {
 
     /// A quoted string literal at `rva` from the index, or read directly.
     pub fn string_at(&self, rva: u32) -> Option<String> {
-        let row: Option<(String, String)> = self
+        self.indexed_string_at(rva, 120)
+            .or_else(|| self.pe.read_string_at_rva(rva, 120))
+    }
+
+    /// The indexed string starting exactly at `rva`, quoted as a C literal (`L"..."` for
+    /// UTF-16) and cut to `max_chars`.
+    pub fn indexed_string_at(&self, rva: u32, max_chars: usize) -> Option<String> {
+        let (enc, text): (String, String) = self
             .conn
             .prepare_cached("SELECT enc, text FROM strings WHERE rva=?1")
             .ok()?
             .query_row([rva], |r| Ok((r.get(0)?, r.get(1)?)))
-            .ok();
-        match row {
-            Some((enc, text)) => {
-                let t: String = text.chars().take(120).collect();
-                let t = t
-                    .replace('\\', "\\\\")
-                    .replace('"', "\\\"")
-                    .replace('\n', "\\n")
-                    .replace('\r', "\\r");
-                Some(if enc == "utf16" {
-                    format!("L\"{t}\"")
-                } else {
-                    format!("\"{t}\"")
-                })
-            }
-            None => self.pe.read_string_at_rva(rva, 120),
-        }
+            .ok()?;
+        let mut t: String = text.chars().take(max_chars).collect();
+        let cut = t.len() < text.len();
+        t = t
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+            .replace('\t', "\\t");
+        let prefix = if enc == "utf16" { "L" } else { "" };
+        Some(format!("{prefix}\"{t}\"{}", if cut { "..." } else { "" }))
     }
 }
 

@@ -433,6 +433,26 @@ impl PeBinary {
         })
     }
 
+    /// Why `rva` has no bytes in this image (`None` when it has): outside every section, or in
+    /// a section's zero-initialized tail (`.bss`-like) that only exists once loaded.
+    pub fn unbacked_reason(&self, rva: u32) -> Option<String> {
+        if self.slice_at_rva(rva, 1).is_some() {
+            return None;
+        }
+        Some(match self.section_for_rva(rva) {
+            Some(s) => format!(
+                "0x{rva:x} is zero-initialized memory in {} (file bytes cover 0x{:x}..0x{:x} of 0x{:x}..0x{:x}): \
+                 it has no bytes in the file and its values exist only at runtime; read a memory dump instead",
+                s.name,
+                s.virtual_address,
+                s.virtual_address + s.raw_size,
+                s.virtual_address,
+                s.virtual_address + s.virtual_size.max(s.raw_size)
+            ),
+            None => format!("0x{rva:x} is outside every section of the image"),
+        })
+    }
+
     pub fn slice_at_rva(&self, rva: u32, max_len: usize) -> Option<&[u8]> {
         let off = self.rva_to_offset(rva)?;
         let sec = self.section_for_rva(rva)?;

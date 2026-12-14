@@ -219,7 +219,7 @@ impl Decompiler {
         if !resp.body.is_empty() {
             let doc = packed::decode(&resp.body)?;
             if let Some(d) = doc.first() {
-                c = render_c(d);
+                c = render_c(d, &|va| program.string_preview(va));
             }
         }
         Ok(Decompiled {
@@ -586,23 +586,18 @@ impl Decompiler {
                     .ok_or_else(|| anyhow::anyhow!("getExternalRef without address"))?;
                 let mut e = Encoder::new();
                 if let Mapped::Import { name, noreturn, .. } = program.mapped(va) {
+                    // A full <function> (like Ghidra's own reply): a <functionshell> decodes
+                    // without a display name, so the call would print as `func_0x<slot>`.
                     e.open(ELEM_DOC).uint(ATTRIB_ID, 0);
                     e.open(ELEM_MAPSYM);
-                    if noreturn {
-                        let f = FuncInfo {
-                            entry: va,
-                            size: 1,
-                            name,
-                            prototype: None,
-                            noreturn,
-                        };
-                        self.encode_function(&mut e, &f, program);
-                    } else {
-                        e.open(ELEM_FUNCTIONSHELL)
-                            .str(ATTRIB_NAME, &name)
-                            .uint(ATTRIB_ID, symbol_id(va))
-                            .close(ELEM_FUNCTIONSHELL);
-                    }
+                    let f = FuncInfo {
+                        entry: va,
+                        size: 1,
+                        name,
+                        prototype: None,
+                        noreturn,
+                    };
+                    self.encode_function(&mut e, &f, program);
                     self.encode_entry(&mut e, va, 1);
                     e.close(ELEM_MAPSYM);
                     e.close(ELEM_DOC);

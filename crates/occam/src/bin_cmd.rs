@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use anyhow::{Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use occam_bin::{
-    Annotation, AobPattern, BinDb, Direction, DisasmOptions, Layout, LayoutOptions, LayoutRoot,
-    LoadOptions, OpenOptions, PeBinary, StructAccessOptions, SymbolIndex, disassemble,
+    Annotation, AobPattern, BinDb, Direction, DisasmOptions, EdgeOptions, Layout, LayoutOptions,
+    LayoutRoot, LoadOptions, OpenOptions, PeBinary, StructAccessOptions, SymbolIndex, disassemble,
     disassemble_around, parse_field_spec, parse_hex_or_dec_u64, scan_aob,
 };
 use occam_decomp::trace::{Start, TraceOptions};
@@ -78,11 +78,72 @@ impl DbArgs {
     }
 }
 
+/// Edges `graph` and `path` follow besides direct calls, and functions they do not expand.
+#[derive(Args, Clone)]
+pub struct EdgeArgs {
+    /// Also follow vtable installs: a function storing a vtable into an object reaches every
+    /// method in its slots.
+    #[arg(long)]
+    include_vtables: bool,
+    /// Also follow taken function addresses (`lea`, absolute immediates): callback
+    /// registrations and function tables filled in code.
+    #[arg(long)]
+    include_data_refs: bool,
+    /// Do not expand these functions (comma-separated or repeated): noise hubs such as
+    /// allocators or error handlers.
+    #[arg(long, value_delimiter = ',')]
+    stop: Vec<String>,
+}
+
+impl EdgeArgs {
+    fn options(&self, db: &BinDb) -> Result<EdgeOptions> {
+        Ok(EdgeOptions {
+            vtables: self.include_vtables,
+            data_refs: self.include_data_refs,
+            stop: self
+                .stop
+                .iter()
+                .map(|s| Ok(db.thunk_final(db.resolve(s)?)))
+                .collect::<Result<_>>()?,
+        })
+    }
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 pub enum DirArg {
     Callers,
     Callees,
     Both,
+}
+
+/// A `bin deps` finding category.
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+pub enum DepsCategory {
+    /// The `functions[]` closure (JSON only).
+    Functions,
+    Tls,
+    Imports,
+    Indirect,
+    Globals,
+    Syscalls,
+    Allocators,
+    Stopped,
+}
+
+impl DepsCategory {
+    /// The report field holding the category.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Functions => "functions",
+            Self::Tls => "tls",
+            Self::Imports => "imports",
+            Self::Indirect => "indirect",
+            Self::Globals => "globals",
+            Self::Syscalls => "syscalls",
+            Self::Allocators => "allocators",
+            Self::Stopped => "stopped",
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -155,9 +216,8 @@ pub enum BinCommand {
     Strings {
         #[command(flatten)]
         db: DbArgs,
-        /// Case-insensitive substring (or a regex with `--regex`).
-        #[arg(long)]
-        filter: Option<String>,
+        /// Case-insensitive substring (or a regex with `--regex`); omit to list every string.
+        pattern: Option<String>,
         #[arg(long)]
         regex: bool,
         /// Include up to N references per string.
@@ -210,10 +270,13 @@ pub enum BinCommand {
         collapse_thunks: bool,
         #[arg(long, default_value_t = 200)]
         max_nodes: usize,
+        #[command(flatten)]
+        edges: EdgeArgs,
         #[arg(long)]
         json: bool,
     },
-    /// Shortest call path between two functions.
+    /// Shortest call path between two functions (with `--include-vtables` /
+    /// `--include-data-refs`, also through vtable installs and taken function addresses).
     Path {
         #[command(flatten)]
         db: DbArgs,
@@ -221,6 +284,8 @@ pub enum BinCommand {
         to: String,
         #[arg(long, default_value_t = 10)]
         max_depth: u32,
+        #[command(flatten)]
+        edges: EdgeArgs,
         #[arg(long)]
         json: bool,
     },
@@ -302,11 +367,13 @@ pub enum BinCommand {
         /// Context instructions on each side for `--around`.
         #[arg(long, default_value_t = 8)]
         insns: usize,
-        /// Override max bytes to disassemble instead of using function bounds.
+        /// Bytes to disassemble from each target, ignoring function bounds.
         #[arg(long, value_parser = parse_u64)]
         len: Option<u64>,
-        #[arg(long, default_value_t = 256)]
-        max_insns: usize,
+        /// Instructions to show from each target, ignoring function bounds (default: to the
+        /// end of the function, at most 256).
+        #[arg(long)]
+        count: Option<usize>,
         /// One target without `--around` prints one object; otherwise an array.
         #[arg(long)]
         json: bool,
@@ -442,6 +509,13 @@ pub enum BinCommand {
     },
     /// What a function's direct call closure depends on: TLS (`gs:`/`fs:`), imports, indirect
     /// calls, writable globals, system calls and allocators, each with the call chain to it.
+    ///
+    /// `--json` (`occam.bin.deps`): `root`, `root_rva`, `depth`, `functions[] {rva, va, name,
+    /// depth, caller?}`, `tls[]`, `imports[]`, `indirect[]`, `syscalls[]`, `allocators[]` and
+    /// `stopped[]` of findings `{rva, va, func_rva, at, insn, detail, path[], dll?, name?}`
+    /// (`path` is the call chain from the root; `dll`/`name` are set on imports),
+    /// `globals[] {rva, va, name, reads, writes, sites[]}`, `truncated`, `self_contained`, and
+    /// `filters` when `--only`/`--dll`/`--exclude-dll` dropped findings.
     Deps {
         #[command(flatten)]
         db: DbArgs,
@@ -458,6 +532,16 @@ pub enum BinCommand {
         /// Do not walk into this function (repeatable).
         #[arg(long = "stop")]
         stops: Vec<String>,
+        /// Report only these categories (`imports,indirect`); `functions` keeps the JSON closure list.
+        #[arg(long, value_enum, value_delimiter = ',')]
+        only: Vec<DepsCategory>,
+        /// Keep only imports from DLLs whose name contains one of these (`xmem,d3d12_xs`,
+        /// case-insensitive).
+        #[arg(long, value_delimiter = ',')]
+        dll: Vec<String>,
+        /// Drop imports from DLLs whose name contains one of these (`api-ms-win-crt,VCRUNTIME140`).
+        #[arg(long, value_delimiter = ',')]
+        exclude_dll: Vec<String>,
         /// Findings listed per category.
         #[arg(long, default_value_t = 20)]
         limit: usize,
@@ -506,11 +590,17 @@ pub enum BinCommand {
         #[arg(long, global = true)]
         json: bool,
     },
-    /// Read-only SQL over the binary's index (tables: functions, ranges, symbols, imports, exports, xrefs, strings, consts, rtti_*, vtables, vtable_slots, user_*).
+    /// Read-only SQL over the binary's index; `--schema` lists each table's columns and what
+    /// their values mean.
+    #[command(long_about = sql_long_about())]
     Sql {
         #[command(flatten)]
         db: DbArgs,
-        query: String,
+        #[arg(required_unless_present = "schema")]
+        query: Option<String>,
+        /// List the index tables, their columns and what the values mean instead of querying.
+        #[arg(long, conflicts_with = "query")]
+        schema: bool,
         #[arg(long, default_value_t = occam_timeline::DEFAULT_SQL_LIMIT)]
         limit: usize,
         #[arg(long, default_value_t = 0)]
@@ -683,6 +773,19 @@ fn print_icall(out: &mut impl Write, ev: &occam_decomp::trace::IcallEvidence) ->
         }
     }
     Ok(())
+}
+
+/// `bin sql --help`: the tables and their columns, from the index schema.
+fn sql_long_about() -> String {
+    let mut s = String::from(
+        "Read-only SQL over the binary's index (bounded by --limit). `--schema` adds column types \
+         and what the values mean.\n\nTables:",
+    );
+    for t in occam_bin::schema_tables() {
+        let cols: Vec<&str> = t.columns.iter().map(|(n, _)| n.as_str()).collect();
+        s.push_str(&format!("\n  {}({})", t.name, cols.join(", ")));
+    }
+    s
 }
 
 /// A versioned report (`docs/json-schemas.md`): `schema`, `schema_version` and `binary` lead,
@@ -895,7 +998,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
         }
         BinCommand::Strings {
             db,
-            filter,
+            pattern,
             regex,
             with_xrefs,
             limit,
@@ -904,7 +1007,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
         } => {
             let db = db.open(false)?;
             let (hits, total) = db.strings(
-                filter.as_deref(),
+                pattern.as_deref(),
                 regex,
                 with_xrefs.unwrap_or(0),
                 limit,
@@ -1011,9 +1114,11 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             dir,
             collapse_thunks,
             max_nodes,
+            edges,
             json,
         } => {
             let db = db.open(false)?;
+            let eo = edges.options(&db)?;
             let root = db.resolve(&target)?;
             let root = db.function_containing(root).map(|f| f.rva).unwrap_or(root);
             let dir = match dir {
@@ -1021,7 +1126,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 DirArg::Callees => Direction::Callees,
                 DirArg::Both => Direction::Both,
             };
-            let g = db.graph(root, depth, dir, collapse_thunks, max_nodes)?;
+            let g = db.graph(root, depth, dir, collapse_thunks, max_nodes, &eo)?;
             if json {
                 return json_out(out, &g);
             }
@@ -1049,7 +1154,11 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     .edges
                     .iter()
                     .filter(|e| e.from == n.rva)
-                    .map(|e| name(e.to))
+                    .map(|e| match (e.kind.as_str(), &e.detail) {
+                        ("call" | "jmp" | "icall" | "ijmp", _) => name(e.to),
+                        (k, Some(d)) => format!("{} [{k} {d}]", name(e.to)),
+                        (k, None) => format!("{} [{k}]", name(e.to)),
+                    })
                     .collect();
                 if outs.is_empty() {
                     continue;
@@ -1062,25 +1171,30 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             from,
             to,
             max_depth,
+            edges,
             json,
         } => {
             let db = db.open(false)?;
+            let eo = edges.options(&db)?;
             let (a, b) = (db.resolve(&from)?, db.resolve(&to)?);
-            let p = db.path(a, b, max_depth, 200_000)?;
+            let p = db.path(a, b, max_depth, 200_000, &eo)?;
             if json {
                 return json_out(out, &json!({ "from": a, "to": b, "path": p }));
             }
             match p {
                 Some(nodes) => {
-                    let names: Vec<String> = nodes.iter().map(|n| n.name.clone()).collect();
-                    writeln!(
-                        out,
-                        "PATH ({} hops) {}",
-                        nodes.len() - 1,
-                        names.join(" -> ")
-                    )?;
+                    let mut text = nodes[0].name.clone();
+                    for n in &nodes[1..] {
+                        match n.via.as_deref() {
+                            Some("call" | "jmp" | "icall" | "ijmp") | None => {
+                                text.push_str(&format!(" -> {}", n.name))
+                            }
+                            Some(via) => text.push_str(&format!(" =[{via}]=> {}", n.name)),
+                        }
+                    }
+                    writeln!(out, "PATH ({} hops) {text}", nodes.len() - 1)?;
                 }
-                None => writeln!(out, "PATH none within {max_depth} calls")?,
+                None => writeln!(out, "PATH none within {max_depth} hops")?,
             }
         }
         BinCommand::StructAccess {
@@ -1394,6 +1508,9 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             max_functions,
             allocators,
             stops,
+            only,
+            dll,
+            exclude_dll,
             limit,
             json,
         } => {
@@ -1408,9 +1525,26 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     .collect::<Result<_>>()?,
                 stop: stops.iter().map(|a| db.resolve(a)).collect::<Result<_>>()?,
             };
-            let r = db.deps(rva, &opts)?;
+            let mut r = db.deps(rva, &opts)?;
+            r.filter_dlls(&dll, &exclude_dll);
+            let shown = |c: DepsCategory| only.is_empty() || only.contains(&c);
             if json {
-                return json_out(out, &report(&db, "deps", 1, json!(r)));
+                let mut v = report(&db, "deps", 1, json!(r));
+                if let serde_json::Value::Object(m) = &mut v {
+                    for c in DepsCategory::value_variants() {
+                        if !shown(*c) {
+                            m.remove(c.key());
+                        }
+                    }
+                    if !only.is_empty() || !dll.is_empty() || !exclude_dll.is_empty() {
+                        let only: Vec<&str> = only.iter().map(|c| c.key()).collect();
+                        m.insert(
+                            "filters".into(),
+                            json!({ "only": only, "dll": dll, "exclude_dll": exclude_dll }),
+                        );
+                    }
+                }
+                return json_out(out, &v);
             }
             writeln!(
                 out,
@@ -1425,15 +1559,18 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     "has external dependencies"
                 }
             )?;
-            let cats: [(&str, &Vec<occam_bin::deps::Finding>); 6] = [
-                ("TLS", &r.tls),
-                ("IMPORTS", &r.imports),
-                ("INDIRECT", &r.indirect),
-                ("SYSCALLS", &r.syscalls),
-                ("ALLOCATORS", &r.allocators),
-                ("NOT WALKED", &r.stopped),
+            let cats: [(DepsCategory, &str, &Vec<occam_bin::deps::Finding>); 6] = [
+                (DepsCategory::Tls, "TLS", &r.tls),
+                (DepsCategory::Imports, "IMPORTS", &r.imports),
+                (DepsCategory::Indirect, "INDIRECT", &r.indirect),
+                (DepsCategory::Syscalls, "SYSCALLS", &r.syscalls),
+                (DepsCategory::Allocators, "ALLOCATORS", &r.allocators),
+                (DepsCategory::Stopped, "NOT WALKED", &r.stopped),
             ];
-            for (name, list) in cats {
+            for (cat, name, list) in cats {
+                if !shown(cat) {
+                    continue;
+                }
                 writeln!(out, "{name}: {}", list.len())?;
                 for f in list.iter().take(limit) {
                     writeln!(
@@ -1447,20 +1584,22 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 }
                 more(out, list.len().min(limit), list.len())?;
             }
-            let writes = r.globals.iter().filter(|g| g.writes > 0).count();
-            writeln!(out, "GLOBALS: {} ({} written)", r.globals.len(), writes)?;
-            for g in r.globals.iter().take(limit) {
-                writeln!(
-                    out,
-                    "  0x{:08x} {:<28} {} read(s), {} write(s)  {}",
-                    g.rva,
-                    g.name,
-                    g.reads,
-                    g.writes,
-                    g.sites.first().cloned().unwrap_or_default()
-                )?;
+            if shown(DepsCategory::Globals) {
+                let writes = r.globals.iter().filter(|g| g.writes > 0).count();
+                writeln!(out, "GLOBALS: {} ({} written)", r.globals.len(), writes)?;
+                for g in r.globals.iter().take(limit) {
+                    writeln!(
+                        out,
+                        "  0x{:08x} {:<28} {} read(s), {} write(s)  {}",
+                        g.rva,
+                        g.name,
+                        g.reads,
+                        g.writes,
+                        g.sites.first().cloned().unwrap_or_default()
+                    )?;
+                }
+                more(out, r.globals.len().min(limit), r.globals.len())?;
             }
-            more(out, r.globals.len().min(limit), r.globals.len())?;
         }
         BinCommand::StructLayout {
             db,
@@ -1563,11 +1702,20 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             let db = db.open(false)?;
             let rva = db.resolve(&target)?;
             let sch = db.parse_schema(&schema)?;
-            let recs = db.read_data(rva, &sch, count.min(10_000), stride.map(|s| s as u32))?;
+            let count = count.min(10_000);
+            let stride = stride.map(|s| s as u32);
+            let recs = db.read_data(rva, &sch, count, stride)?;
+            // Why the read stopped short of `count` records.
+            let stopped = (recs.len() < count as usize)
+                .then(|| {
+                    let next = rva + recs.len() as u32 * stride.unwrap_or(sch.size).max(1);
+                    db.pe.unbacked_reason(next)
+                })
+                .flatten();
             if json {
                 return json_out(
                     out,
-                    &json!({ "rva": rva, "record_size": sch.size, "records": recs }),
+                    &json!({ "rva": rva, "record_size": sch.size, "requested": count, "records": recs, "stopped": stopped }),
                 );
             }
             writeln!(
@@ -1594,6 +1742,9 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     .collect();
                 writeln!(out, "  [{}] 0x{:08x} {}", r.index, r.rva, fields.join(", "))?;
             }
+            if let Some(why) = &stopped {
+                writeln!(out, "  stopped after {} of {count}: {why}", recs.len())?;
+            }
         }
         BinCommand::Disasm {
             db,
@@ -1601,21 +1752,19 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             around,
             insns,
             len,
-            max_insns,
+            count,
             json,
         } => {
             let db = db.open(false)?;
+            let opts = DisasmOptions {
+                // x86 instructions are at most 15 bytes.
+                max_bytes: len.map(|l| l as usize).or(count.map(|n| n * 15)),
+                max_instructions: count.unwrap_or(256),
+            };
             let mut results = Vec::new();
             for t in &targets {
                 let rva = db.resolve(t)?;
-                results.push(disassemble(
-                    &db,
-                    rva,
-                    &DisasmOptions {
-                        max_bytes: len.map(|l| l as usize),
-                        max_instructions: max_insns,
-                    },
-                )?);
+                results.push(disassemble(&db, rva, &opts)?);
             }
             for t in &around {
                 let rva = db.resolve(t)?;
@@ -1842,11 +1991,30 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
         BinCommand::Sql {
             db,
             query,
+            schema,
             limit,
             offset,
             json,
             jsonl,
         } => {
+            let Some(query) = query.filter(|_| !schema) else {
+                let tables = occam_bin::schema_tables();
+                if json || jsonl {
+                    return json_out(out, &json!({ "tables": tables }));
+                }
+                for t in &tables {
+                    let cols: Vec<String> = t
+                        .columns
+                        .iter()
+                        .map(|(n, ty)| format!("{n} {ty}"))
+                        .collect();
+                    writeln!(out, "{}({})", t.name, cols.join(", "))?;
+                    for n in &t.notes {
+                        writeln!(out, "  -- {n}")?;
+                    }
+                }
+                return Ok(());
+            };
             let opened = db.open(false)?;
             let store = opened.path.clone();
             if json {

@@ -59,6 +59,20 @@ pub struct Finding {
     pub detail: String,
     /// Call chain from the root to the function holding the site.
     pub path: Vec<String>,
+    /// For an import: the DLL and the imported name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dll: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl Finding {
+    fn import(mut self, imp: &str) -> Self {
+        let (dll, name) = imp.split_once('!').unwrap_or(("", imp));
+        self.dll = Some(dll.to_string());
+        self.name = Some(name.to_string());
+        self
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -227,6 +241,8 @@ impl BinDb {
                                 insn: text.clone(),
                                 detail,
                                 path: path.clone(),
+                                dll: None,
+                                name: None,
                             }
                         };
                     // Thread and process environment through a segment register.
@@ -267,18 +283,12 @@ impl BinDb {
                                     _ => "pointer load",
                                 };
                                 let name = imp.to_string();
+                                let x = finding(format!("{how} {name}"), &mut text, &mut fmt)
+                                    .import(imp);
                                 if is_allocator_name(name.rsplit('!').next().unwrap_or(&name)) {
-                                    rep.allocators.push(finding(
-                                        format!("{how} {name}"),
-                                        &mut text,
-                                        &mut fmt,
-                                    ));
+                                    rep.allocators.push(x);
                                 } else {
-                                    rep.imports.push(finding(
-                                        format!("{how} {name}"),
-                                        &mut text,
-                                        &mut fmt,
-                                    ));
+                                    rep.imports.push(x);
                                 }
                             } else if writable(pe, t) {
                                 if matches!(
@@ -360,10 +370,11 @@ impl BinDb {
                             if let Some(imp) = pe.iat_by_rva.get(&target) {
                                 let name = imp.to_string();
                                 let d = format!("call {name} (through a thunk)");
+                                let x = finding(d, &mut text, &mut fmt).import(imp);
                                 if is_allocator_name(name.rsplit('!').next().unwrap_or(&name)) {
-                                    rep.allocators.push(finding(d, &mut text, &mut fmt));
+                                    rep.allocators.push(x);
                                 } else {
-                                    rep.imports.push(finding(d, &mut text, &mut fmt));
+                                    rep.imports.push(x);
                                 }
                                 continue;
                             }
@@ -426,5 +437,24 @@ impl BinDb {
             && !rep.truncated;
         rep.functions = funcs;
         Ok(rep)
+    }
+}
+
+impl DepsReport {
+    /// Keep only import findings (in `imports` and `allocators`) whose DLL contains one of
+    /// `dll` (all when empty) and none of `exclude_dll`, case-insensitively. `self_contained`
+    /// still describes the whole closure.
+    pub fn filter_dlls(&mut self, dll: &[String], exclude_dll: &[String]) {
+        let lower =
+            |v: &[String]| -> Vec<String> { v.iter().map(|d| d.to_ascii_lowercase()).collect() };
+        let (inc, exc) = (lower(dll), lower(exclude_dll));
+        let keep = |f: &Finding| {
+            let Some(d) = &f.dll else { return true };
+            let d = d.to_ascii_lowercase();
+            (inc.is_empty() || inc.iter().any(|i| d.contains(i.as_str())))
+                && !exc.iter().any(|e| d.contains(e.as_str()))
+        };
+        self.imports.retain(keep);
+        self.allocators.retain(keep);
     }
 }

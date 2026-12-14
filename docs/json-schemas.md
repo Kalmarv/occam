@@ -593,9 +593,10 @@ Forward node kinds: `flows`, `stored_to`, `read_by`, `arg`, `returned`, `branch`
 | `syscalls[]`, `allocators[]` | `syscall`/`int`/`sysenter` instructions, and calls to allocators (`--allocator`, or names such as `malloc`, `operator new` and `HeapAlloc`). |
 | `stopped[]` | Calls not walked: `--stop` functions, or calls past `--depth` or `--max-functions`. |
 | `truncated` | |
-| `self_contained` | Every category except `globals` reads is empty. |
+| `self_contained` | Every category except `globals` reads is empty. Computed before any filter. |
+| `filters {only[], dll[], exclude_dll[]}` | Present when `--only`, `--dll` or `--exclude-dll` was given. Categories left out by `--only` (including `functions`) are absent from the report, and `--dll`/`--exclude-dll` drop import findings from `imports[]` and `allocators[]`. |
 
-Each finding is `{rva, va, func_rva, at, insn, detail, path[]}`, where `path` is the call chain from the root.
+Each finding is `{rva, va, func_rva, at, insn, detail, path[], dll?, name?}`, where `path` is the call chain from the root and `dll`/`name` identify an import.
 
 ## `occam.spv.census`
 

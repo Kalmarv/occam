@@ -11,11 +11,12 @@ Standalone driver for Ghidra's native decompiler (`decompile.exe`). It needs no 
 | Query | Answered from |
 |---|---|
 | Functions | `.pdata`, leaf and thunk bounds, named by priority: user > PDB > RTTI > exports/imports. |
-| Imports | IAT slots appear as external functions. Known noreturn functions (CRT exit/abort/fastfail, `_CxxThrowException`, Rust panic and unwrap-failure helpers, and thunks to them) end control flow. |
+| Imports | IAT slots appear as external functions, so both `call [iat_slot]` and thunks print the import's name. Known noreturn functions (CRT exit/abort/fastfail, `_CxxThrowException`, Rust panic and unwrap-failure helpers, and thunks to them) end control flow. |
 | Signatures | A user `--sig` becomes a locked prototype (Win64 `__fastcall` storage). `noreturn` in the signature is honored. A signature without parentheses on a data address becomes the global's type. |
 | Types | `user_structs` become decompiler structs, so field names appear as `p->field`. Unknown names used behind a pointer become opaque structs. |
 | Comments | User comments inside the function. A comment at the entry point becomes the header comment. |
 | Memory | Read-only sections are marked constant, so string and constant loads fold. |
+| Strings | A constant or `DAT_` address where an indexed string starts is followed by the literal: `FUN_x(0x146780da7 /* "xg:/xbs_splash.png" */)`. |
 
 ## Use
 

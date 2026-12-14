@@ -49,11 +49,12 @@ occam bin index game.exe                                   # build or report (co
 occam bin xrefs game.exe 0x140123450                       # refs to an address/symbol (incl. via thunks)
 occam bin xrefs game.exe Player::Tick --from               # what a function references
 occam bin xrefs game.exe "failed to load"                  # string literal -> referencing code
-occam bin strings game.exe --filter "shader" --with-xrefs  # substring (or --regex) search
+occam bin strings game.exe "shader" --with-xrefs           # substring (or --regex) search
 occam bin rtti game.exe --filter Weapon --vtables --slots  # classes, bases, vtables, slot methods
 occam bin const game.exe 0x9E3779B9                        # immediates (32-bit sign/zero extensions too)
 occam bin graph game.exe Player::Tick --depth 2 --dir both --collapse-thunks
 occam bin path game.exe WinMain Player::Tick               # shortest call path
+occam bin path game.exe 0x81b270 0x43ad8b0 --include-vtables --include-data-refs --stop 0x1662430 --max-depth 16
 occam bin struct-access game.exe Player::Tick --reg rcx --depth 2   # [base+off] layout recovery
 occam bin struct-layout game.exe --global g_Player --json  # merged over every reader of a global pointer
 occam bin struct-layout game.exe --rtti Player             # ... every vtable method of a class
@@ -61,6 +62,8 @@ occam bin struct-layout game.exe --root-fn Player::Tick:rcx  # ... one function 
 occam bin data game.exe 0x1402A0000 --schema "id:u32,name:ptr,fn:ptr" --count 16
 occam bin data game.exe g_Player --schema @Player          # read with a user struct
 occam bin disasm game.exe Player::Tick                     # annotated with names, strings, vtables, comments
+occam bin disasm game.exe 0x1662454 --count 12             # 12 instructions from an address
+occam bin deps game.exe 0x221edc0 --only imports,indirect --exclude-dll api-ms-win-crt,VCRUNTIME140
 occam bin ir game.exe Player::Tick --json                  # typed bit-vector/float SSA over the CFG (see occam-decomp)
 occam bin ir game.exe Player::Tick --inline-depth 2 --slice-store g_Player:8 --json
 occam bin annotate game.exe 0x140123450 --name Player::Tick --sig "void __fastcall Player::Tick(Player *this, float dt)" --comment "per-frame update" --provenance "xrefs+strings" --confidence 0.8
@@ -69,6 +72,7 @@ occam bin struct game.exe add Player --size 0x40 --field 0x10:float:health --fie
 occam bin struct game.exe update Player --field 0x20:u32:flags --remove-field 0x18
 occam bin struct game.exe show Player
 occam bin sql game.exe "SELECT kind, count(*) FROM xrefs GROUP BY kind"   # read-only, bounded
+occam bin sql game.exe --schema                            # tables, columns and what values mean
 ```
 
 ### Command notes
@@ -88,6 +92,9 @@ occam bin sql game.exe "SELECT kind, count(*) FROM xrefs GROUP BY kind"   # read
   - Also lists merged escapes, code that may reach the object unwalked (virtual dispatch, address-taken globals or functions), and global writers and direct callers. `complete` is true only with no escapes and nothing unresolved.
 - **`data` schemas.** A schema is `name:type` fields separated by commas, where `@0x10` pins a field's offset. Supported types are `u8`–`u64`, `i8`–`i64`, `f32`, `f64`, `ptr`, `rva`, `char[N]`, `bytes[N]` and `T *`.
 - **`data` pointers.** Pointers resolve to imports, functions, vtables, strings, objects whose first field is a vtable, or labels.
+- **`data` and `.bss`.** An address without file bytes (a section's zero-initialized tail, or outside the image) is an error that says so; read a memory dump for runtime values. A read that runs into such memory stops and reports why.
+- **`graph` and `path` edges.** Direct calls by default. `--include-vtables` adds an edge from each function that installs a vtable to every method in its slots (`vtable_installs` + `vtable_slots`). `--include-data-refs` adds an edge from each function that takes a function's address (`lea` or an absolute immediate), as callback registration does. `--stop` functions are reached but never expanded. Paths print non-call hops as `=[vtable vftable_x+0x88]=>` and `=[lea]=>`; JSON nodes carry `via`.
+- **`deps` filters.** `--only` picks categories (`tls`, `imports`, `indirect`, `globals`, `syscalls`, `allocators`, `stopped`, and `functions` for the JSON closure list). `--dll` and `--exclude-dll` keep or drop import findings by DLL substring. `self_contained` still describes the whole closure.
 
 ### Escape soundness test
 

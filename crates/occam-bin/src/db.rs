@@ -83,6 +83,66 @@ CREATE TABLE IF NOT EXISTS user_struct_fields(struct_name TEXT NOT NULL, offset 
 CREATE INDEX IF NOT EXISTS user_symbols_name ON user_symbols(name);
 "#;
 
+/// One table of the index as `bin sql` sees it, with the schema's notes on its columns.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TableDoc {
+    pub name: String,
+    /// `(name, type)` in declaration order.
+    pub columns: Vec<(String, String)>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
+/// Every index and overlay table, read from the schema itself (with the `--` notes above each).
+pub fn schema_tables() -> Vec<TableDoc> {
+    let mut out = Vec::new();
+    let mut notes = Vec::new();
+    for line in INDEX_SCHEMA.lines().chain(OVERLAY_SCHEMA.lines()) {
+        let line = line.trim();
+        if let Some(n) = line.strip_prefix("--") {
+            notes.push(n.trim().to_string());
+            continue;
+        }
+        let Some(rest) = line.strip_prefix("CREATE TABLE IF NOT EXISTS ") else {
+            notes.clear();
+            continue;
+        };
+        let (Some(open), Some(close)) = (rest.find('('), rest.rfind(')')) else {
+            continue;
+        };
+        let mut columns = Vec::new();
+        let mut depth = 0;
+        let mut start = open + 1;
+        let body = &rest[..close];
+        let mut push = |def: &str| {
+            let mut words = def.split_whitespace();
+            if let (Some(n), ty) = (words.next(), words.next())
+                && n != "PRIMARY"
+            {
+                columns.push((n.to_string(), ty.unwrap_or("").to_string()));
+            }
+        };
+        for (i, c) in body.char_indices().skip(open + 1) {
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                ',' if depth == 0 => {
+                    push(&body[start..i]);
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        push(&body[start..]);
+        out.push(TableDoc {
+            name: rest[..open].to_string(),
+            columns,
+            notes: std::mem::take(&mut notes),
+        });
+    }
+    out
+}
+
 /// How to find, load and (re)build the index for a binary.
 #[derive(Clone, Debug, Default)]
 pub struct OpenOptions {
