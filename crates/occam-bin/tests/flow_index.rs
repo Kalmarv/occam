@@ -353,14 +353,27 @@ std::arch::global_asm!(
     "call qword ptr [rip + OCCAM_FLOW_GCB2]",
     "add rsp, 0x28",
     "ret",
-    // field-scan: a word at +0xc masked with 0xfff, and a qword at +0x18 dereferenced.
+    // field-scan: a qword at +0x18 dereferenced, then across a branch (the base rewritten
+    // only on the path that leaves) a word at +0xc masked with 0xfff. The +0x18 after the
+    // join is on a base one path into it rewrote.
     ".globl occam_flow_fields",
     ".p2align 4",
     "occam_flow_fields:",
+    "mov rdx, qword ptr [rcx + 0x18]",
+    "mov r8, qword ptr [rdx]",
+    "test r8, r8",
+    "jne .Lff_word",
+    "mov rcx, r8",
+    "xor eax, eax",
+    "ret",
+    ".Lff_word:",
     "movzx eax, word ptr [rcx + 0xc]",
     "and eax, 0xfff",
-    "mov rdx, qword ptr [rcx + 0x18]",
-    "add eax, dword ptr [rdx]",
+    "test eax, eax",
+    "je .Lff_join",
+    "mov rcx, r8",
+    ".Lff_join:",
+    "add eax, dword ptr [rcx + 0x18]",
     "ret",
     // vcall-sources: calls on the object in a global, directly, on a field of it a getter
     // returns, and on a field of it passed to a callee.
@@ -1123,19 +1136,20 @@ fn reachable_follows_function_pointers_stored_in_globals() {
 fn field_scan_finds_one_base_with_every_displacement() {
     let db = db();
     let f = db.resolve("occam_flow_fields").unwrap();
-    let scan = |disps| {
+    let scan = |disps, limit| {
         db.field_scan(&FieldScanOptions {
             disps,
             base: None,
             funcs: vec![f],
-            limit: 10,
+            limit,
         })
         .unwrap()
     };
-    let r = scan(vec![(0xc, Some(2)), (0x18, Some(8))]);
-    assert_eq!(r.total, 1, "{r:?}");
+    let r = scan(vec![(0xc, Some(2)), (0x18, Some(8))], 10);
+    assert_eq!((r.total, r.truncated), (1, false), "{r:?}");
     let m = &r.matches[0];
     assert_eq!(m.base, "rcx");
+    assert_eq!(m.accesses.len(), 2, "{m:?}");
     let word = m.accesses.iter().find(|a| a.disp == 0xc).unwrap();
     assert_eq!((word.width, word.mask, word.deref), (2, Some(0xfff), false));
     let ptr = m.accesses.iter().find(|a| a.disp == 0x18).unwrap();
@@ -1144,7 +1158,10 @@ fn field_scan_finds_one_base_with_every_displacement() {
         (8, "read", true)
     );
     // A width that doesn't match finds nothing.
-    assert_eq!(scan(vec![(0xc, Some(4)), (0x18, None)]).total, 0);
+    assert_eq!(scan(vec![(0xc, Some(4)), (0x18, None)], 10).total, 0);
+    // A limit below the total says so.
+    let r = scan(vec![(0xc, Some(2)), (0x18, Some(8))], 0);
+    assert_eq!((r.total, r.truncated, r.matches.len()), (1, true, 0));
 }
 
 #[test]

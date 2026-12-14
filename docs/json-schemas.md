@@ -633,11 +633,11 @@ Not followed: pointers passed in stack arguments or through memory (a heap field
 
 ## `occam.bin.field-scan`
 
-`occam bin field-scan <bin> --disp D[:W] ...` finds functions that access `[reg+D]` for every `--disp` through the same base register value (not written in between), with an optional access width `W` in bytes.
+`occam bin field-scan <bin> --disp D[:W] ...` finds functions that access `[reg+D]` for every `--disp` through the same base register value (unwritten on every path between them, across branches), with an optional access width `W` in bytes.
 
 | Field | Meaning |
 |---|---|
-| `disps[]`, `functions_scanned`, `total` | The displacements asked for, functions scanned (`--in` limits them), matches found. |
+| `disps[]`, `functions_scanned`, `total`, `truncated` | The displacements asked for, functions scanned (`--in` limits them), matches found, and whether `--limit` cut `matches` short of them. |
 | `matches[] {func_rva, func, base, accesses[]}` | Up to `--limit`, by function. `base` is the shared register. |
 | `accesses[] {rva, va, disp, insn, width, access, mask?, deref}` | `access` is `read`, `write`, `read_write` or `address` (`lea`); `mask` the constant an `and` applies to a loaded value; `deref` when a loaded value is used as an address before it changes. |
 
@@ -647,7 +647,7 @@ Not followed: pointers passed in stack arguments or through memory (a heap field
 
 | Field | Meaning |
 |---|---|
-| `functions_followed`, `total` | Functions analysed (where the sources appear, and callers of functions returning them); calls found. |
+| `functions_followed`, `total`, `truncated` | Functions analysed (where the sources appear, and callers of functions returning them); calls found; whether `--limit` cut `calls` short of them. |
 | `calls[] {rva, va, func_rva, at, insn, object, vptr, slot, from?}` | Up to `--limit`. `object` is the object's path from its source: `FUN_x()` (a return value), `[DAT_x]` (the object stored in a global), `&DAT_x` (the global itself), `[tls+0x10]`, with field loads around it (`[[DAT_x]+0x40]`). `vptr` is the vtable pointer's offset in the object and `slot` the offset in the vtable. `from` is the function the source was followed from, when the call is in a callee. |
 
 Objects are followed through registers, copies, added constants and field loads, into callees through register arguments (`--depth` calls) and back through their returns. Not followed: stack slots, values stored to memory and loaded elsewhere, stack-passed arguments.

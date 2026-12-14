@@ -629,12 +629,13 @@ pub enum BinCommand {
         json: bool,
     },
     /// Functions that access `[reg+disp]` for every `--disp` through the same base register
-    /// value (the register not written in between), e.g. `--disp 0xc:2 --disp 0x18:8` for a
+    /// value (unwritten on every path between them, across branches), e.g. `--disp 0xc:2 --disp 0x18:8` for a
     /// word at +0xc and a qword at +0x18 of one object. One `--disp` lists every access to it.
     /// Each access shows its width, `read`/`write`/`read_write`/`address`, the mask an `and`
     /// applies to a loaded value, and `deref` when a loaded value is used as an address.
     ///
-    /// `--json` (`occam.bin.field-scan`): `disps[]`, `functions_scanned`, `total`, `matches[]
+    /// `--json` (`occam.bin.field-scan`): `disps[]`, `functions_scanned`, `total`, `truncated`
+    /// (`--limit` cut `matches` short), `matches[]
     /// {func_rva, func, base, accesses[] {rva, va, disp, insn, width, access, mask?, deref}}`.
     FieldScan {
         #[command(flatten)]
@@ -662,7 +663,8 @@ pub enum BinCommand {
     /// loads, into callees through register arguments (`--depth` calls deep) and back through
     /// returns; not through stack slots or values stored to memory and loaded elsewhere.
     ///
-    /// `--json` (`occam.bin.vcall-sources`): `functions_followed`, `total`, `calls[] {rva, va,
+    /// `--json` (`occam.bin.vcall-sources`): `functions_followed`, `total`, `truncated`, `calls[]
+    /// {rva, va,
     /// func_rva, at, insn, object, vptr, slot, from?}`.
     VcallSources {
         #[command(flatten)]

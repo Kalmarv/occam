@@ -106,6 +106,8 @@ pub struct SourceCall {
 pub struct SourceReport {
     pub functions_followed: usize,
     pub total: usize,
+    /// `--limit` cut `calls` short of `total`.
+    pub truncated: bool,
     pub calls: Vec<SourceCall>,
 }
 
@@ -246,6 +248,7 @@ impl BinDb {
             .collect();
         Ok(SourceReport {
             functions_followed: seen.len(),
+            truncated: total > opts.limit,
             total,
             calls,
         })

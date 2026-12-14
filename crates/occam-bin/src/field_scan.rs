@@ -12,6 +12,7 @@ use iced_x86::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::cfg::{Cfg, gpr};
 use crate::db::BinDb;
 use crate::pe::PeBinary;
 
@@ -58,6 +59,8 @@ pub struct FieldScanReport {
     pub disps: Vec<i64>,
     pub functions_scanned: usize,
     pub total: usize,
+    /// `--limit` cut `matches` short of `total`.
+    pub truncated: bool,
     pub matches: Vec<FieldMatch>,
 }
 
@@ -111,15 +114,11 @@ impl BinDb {
         Ok(FieldScanReport {
             disps: opts.disps.iter().map(|d| d.0).collect(),
             functions_scanned: funcs.len(),
+            truncated: total > opts.limit,
             total,
             matches,
         })
     }
-}
-
-fn gpr(r: Register) -> Option<usize> {
-    let f = r.full_register();
-    f.is_gpr64().then(|| f.number())
 }
 
 const VOLATILE: [usize; 7] = [0, 1, 2, 8, 9, 10, 11];
@@ -147,48 +146,92 @@ fn scan_part(
                 }
             }
         }
-        // Accesses by (base register, the base's generation: bumped whenever it is written).
-        let mut generation = [0u32; 16];
-        let mut groups: HashMap<(usize, u32), Vec<(usize, usize)>> = HashMap::new();
-        for (i, ins) in insns.iter().enumerate() {
-            if (0..ins.op_count()).any(|n| ins.op_kind(n) == OpKind::Memory)
-                && ins.memory_index() == Register::None
-                && let Some(b) = gpr(ins.memory_base())
-                && b != 4
-                && opts.base.is_none_or(|r| gpr(r) == Some(b))
-            {
-                let d = ins.memory_displacement64() as i64;
-                let width = ins.memory_size().size() as u32;
-                if let Some(k) = opts
-                    .disps
-                    .iter()
-                    .position(|&(w, wd)| w == d && wd.is_none_or(|wd| wd == width))
-                {
-                    groups.entry((b, generation[b])).or_default().push((k, i));
-                }
-            }
+        if insns.is_empty() {
+            continue;
+        }
+        // Each register's value as where it was set (an instruction, the entry, or a block
+        // where paths disagree), followed along the function's branches.
+        let cfg = Cfg::build(&insns, va(*f), &mut info);
+        let set = |st: &mut [u32; 16], k: usize, ins: &Instruction| {
+            let mut writes = cfg.regs[k].1;
             if matches!(
                 ins.flow_control(),
                 FlowControl::Call | FlowControl::IndirectCall
             ) {
-                for r in VOLATILE {
-                    generation[r] += 1;
+                writes |= VOLATILE.iter().fold(0u16, |m, &r| m | 1 << r);
+            }
+            for (r, v) in st.iter_mut().enumerate() {
+                if writes & (1 << r) != 0 {
+                    *v = k as u32;
                 }
             }
-            for u in info
-                .info_options(ins, InstructionInfoOptions::NO_MEMORY_USAGE)
-                .used_registers()
-            {
-                if matches!(
-                    u.access(),
-                    OpAccess::Write
-                        | OpAccess::CondWrite
-                        | OpAccess::ReadWrite
-                        | OpAccess::ReadCondWrite
-                ) && let Some(r) = gpr(u.register())
-                {
-                    generation[r] += 1;
+        };
+        // A block's registers on entry: what every predecessor agrees on, else a value the
+        // block defines (a phi). Recomputed from the predecessors' current outputs until
+        // nothing changes.
+        const ENTRY: u32 = u32::MAX - 16;
+        let n = cfg.blocks.len();
+        let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (b, s) in cfg.succ.iter().enumerate() {
+            for &t in s {
+                preds[t].push(b);
+            }
+        }
+        let entry: [u32; 16] = std::array::from_fn(|r| ENTRY + r as u32);
+        let mut outs: Vec<Option<[u32; 16]>> = vec![None; n];
+        let input = |blk: usize, outs: &[Option<[u32; 16]>]| -> [u32; 16] {
+            let mut sources: Vec<&[u32; 16]> = preds[blk]
+                .iter()
+                .filter_map(|&p| outs[p].as_ref())
+                .collect();
+            if blk == cfg.entry {
+                sources.push(&entry);
+            }
+            std::array::from_fn(|r| match sources.split_first() {
+                Some((first, rest)) if rest.iter().all(|s| s[r] == first[r]) => first[r],
+                _ => 0x8000_0000 | (blk * 16 + r) as u32,
+            })
+        };
+        for _ in 0..64 {
+            let mut changed = false;
+            for blk in 0..n {
+                let mut st = input(blk, &outs);
+                let (lo, hi) = cfg.blocks[blk];
+                for (k, ins) in insns.iter().enumerate().take(hi).skip(lo) {
+                    set(&mut st, k, ins);
                 }
+                if outs[blk] != Some(st) {
+                    outs[blk] = Some(st);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let states: Vec<[u32; 16]> = (0..n).map(|blk| input(blk, &outs)).collect();
+        // Accesses by (base register, its value).
+        let mut groups: HashMap<(usize, u32), Vec<(usize, usize)>> = HashMap::new();
+        for (blk, mut st) in states.into_iter().enumerate() {
+            let (lo, hi) = cfg.blocks[blk];
+            for (i, ins) in insns.iter().enumerate().take(hi).skip(lo) {
+                if (0..ins.op_count()).any(|n| ins.op_kind(n) == OpKind::Memory)
+                    && ins.memory_index() == Register::None
+                    && let Some(b) = gpr(ins.memory_base())
+                    && b != 4
+                    && opts.base.is_none_or(|r| gpr(r) == Some(b))
+                {
+                    let d = ins.memory_displacement64() as i64;
+                    let width = ins.memory_size().size() as u32;
+                    if let Some(k) = opts
+                        .disps
+                        .iter()
+                        .position(|&(w, wd)| w == d && wd.is_none_or(|wd| wd == width))
+                    {
+                        groups.entry((b, st[b])).or_default().push((k, i));
+                    }
+                }
+                set(&mut st, i, ins);
             }
         }
         let mut keys: Vec<(usize, u32)> = groups.keys().copied().collect();
