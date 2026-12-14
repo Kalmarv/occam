@@ -11,10 +11,13 @@
 //! - [`impact`]: the globals only a set of functions writes, and how the rest reads them.
 //! - [`switch`]: switch jump tables; [`vtables`]: vtable slots, installs and indirect call sites.
 
+mod cfg;
 pub mod data;
 pub mod db;
 pub mod deps;
 pub mod disasm;
+pub mod field_scan;
+pub mod globals;
 pub mod impact;
 pub mod index;
 pub mod layout;
@@ -25,6 +28,7 @@ mod pointers;
 pub mod query;
 pub mod rtti;
 pub mod scan;
+pub mod sources;
 pub mod struct_access;
 pub mod switch;
 pub mod sym;
@@ -34,6 +38,7 @@ pub use data::{DataField, DataRecord, Schema};
 pub use db::{BinDb, BinaryMeta, IndexInfo, OpenOptions, TableDoc, schema_tables};
 pub use deps::{DepsOptions, DepsReport};
 pub use disasm::{DisasmInstruction, DisasmOptions, DisasmResult, disassemble, disassemble_around};
+pub use field_scan::{FieldScanOptions, FieldScanReport};
 pub use impact::{ImpactOptions, ImpactReport};
 pub use index::IndexStats;
 pub use layout::{LayoutOptions, LayoutRoot, StructLayout};
@@ -47,6 +52,7 @@ pub use query::{
     UserSymbol, XrefHit,
 };
 pub use scan::{AobPattern, ScanHit, scan_aob};
+pub use sources::{SourceOptions, SourceReport};
 pub use struct_access::{Escape, StructAccess, StructAccessOptions};
 pub use sym::{ResolvedSymbol, SymbolEntry, SymbolIndex, SymbolSource, demangle_name};
 pub use vtables::{IcallSite, SlotTarget, VtableInstall};

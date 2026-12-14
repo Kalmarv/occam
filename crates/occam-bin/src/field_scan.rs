@@ -1,0 +1,332 @@
+//! Field-access patterns across the binary (`occam bin field-scan`): every function that
+//! accesses `[reg+disp]` for each of the given displacements through the same base register
+//! value, with each access's width and kind, the mask an `and` applies to a loaded value, and
+//! whether a loaded value is dereferenced. One displacement lists every access to it.
+
+use std::collections::HashMap;
+
+use anyhow::Result;
+use iced_x86::{
+    Decoder, DecoderOptions, FlowControl, Formatter, Instruction, InstructionInfoFactory,
+    InstructionInfoOptions, Mnemonic, OpAccess, OpKind, Register,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::db::BinDb;
+use crate::pe::PeBinary;
+
+#[derive(Clone, Debug)]
+pub struct FieldScanOptions {
+    /// `(displacement, width in bytes)`: every one must be accessed through the same base.
+    pub disps: Vec<(i64, Option<u32>)>,
+    /// Only this base register (`rcx`).
+    pub base: Option<Register>,
+    /// Only these functions; every function when empty.
+    pub funcs: Vec<u32>,
+    /// Matches to return (all are counted).
+    pub limit: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FieldAccess {
+    pub rva: u32,
+    pub va: u64,
+    pub disp: i64,
+    pub insn: String,
+    /// Bytes accessed.
+    pub width: u32,
+    /// `read`, `write`, `read_write`, or `address` (`lea`).
+    pub access: String,
+    /// The constant an `and` applies to the loaded value before anything else changes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mask: Option<u64>,
+    /// The loaded value is used as an address (dereferenced) before it changes.
+    pub deref: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FieldMatch {
+    pub func_rva: u32,
+    pub func: String,
+    /// The base register the accesses share.
+    pub base: String,
+    pub accesses: Vec<FieldAccess>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FieldScanReport {
+    pub disps: Vec<i64>,
+    pub functions_scanned: usize,
+    pub total: usize,
+    pub matches: Vec<FieldMatch>,
+}
+
+impl BinDb {
+    pub fn field_scan(&self, opts: &FieldScanOptions) -> Result<FieldScanReport> {
+        let _snapshot = self.read_snapshot()?;
+        // Every function's code ranges, from one query.
+        let mut by_func: HashMap<u32, Vec<(u32, u32)>> = HashMap::new();
+        {
+            let mut st = self
+                .conn
+                .prepare("SELECT rva, end_rva, func_rva FROM ranges ORDER BY rva")?;
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            for row in rows {
+                let (b, e, f): (u32, u32, u32) = row?;
+                if opts.funcs.is_empty() || opts.funcs.contains(&f) {
+                    by_func.entry(f).or_default().push((b, e));
+                }
+            }
+        }
+        let mut funcs: Vec<(u32, Vec<(u32, u32)>)> = by_func.into_iter().collect();
+        funcs.sort_by_key(|f| f.0);
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .min(funcs.len().max(1));
+        let chunk = funcs.len().div_ceil(threads).max(1);
+        let pe = &self.pe;
+        let mut found: Vec<(u32, Register, Vec<FieldAccess>)> = std::thread::scope(|s| {
+            let handles: Vec<_> = funcs
+                .chunks(chunk)
+                .map(|part| s.spawn(move || scan_part(pe, part, opts)))
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().expect("field scan thread"))
+                .collect()
+        });
+        found.sort_by_key(|m| (m.0, m.2.first().map(|a| a.rva)));
+        let total = found.len();
+        let matches = found
+            .into_iter()
+            .take(opts.limit)
+            .map(|(f, base, accesses)| FieldMatch {
+                func_rva: f,
+                func: self.func_label(f),
+                base: format!("{base:?}").to_ascii_lowercase(),
+                accesses,
+            })
+            .collect();
+        Ok(FieldScanReport {
+            disps: opts.disps.iter().map(|d| d.0).collect(),
+            functions_scanned: funcs.len(),
+            total,
+            matches,
+        })
+    }
+}
+
+fn gpr(r: Register) -> Option<usize> {
+    let f = r.full_register();
+    f.is_gpr64().then(|| f.number())
+}
+
+const VOLATILE: [usize; 7] = [0, 1, 2, 8, 9, 10, 11];
+
+fn scan_part(
+    pe: &PeBinary,
+    funcs: &[(u32, Vec<(u32, u32)>)],
+    opts: &FieldScanOptions,
+) -> Vec<(u32, Register, Vec<FieldAccess>)> {
+    let mut info = InstructionInfoFactory::new();
+    let mut fmt = crate::disasm::formatter();
+    let mut out = Vec::new();
+    let va = |rva: u32| pe.image_base + rva as u64;
+    for (f, ranges) in funcs {
+        let mut insns: Vec<Instruction> = Vec::new();
+        for &(b, e) in ranges {
+            let Some(bytes) = pe.slice_at_rva(b, (e - b) as usize) else {
+                continue;
+            };
+            let mut dec = Decoder::with_ip(64, bytes, va(b), DecoderOptions::NONE);
+            while dec.can_decode() {
+                let ins = dec.decode();
+                if !ins.is_invalid() {
+                    insns.push(ins);
+                }
+            }
+        }
+        // Accesses by (base register, the base's generation: bumped whenever it is written).
+        let mut generation = [0u32; 16];
+        let mut groups: HashMap<(usize, u32), Vec<(usize, usize)>> = HashMap::new();
+        for (i, ins) in insns.iter().enumerate() {
+            if (0..ins.op_count()).any(|n| ins.op_kind(n) == OpKind::Memory)
+                && ins.memory_index() == Register::None
+                && let Some(b) = gpr(ins.memory_base())
+                && b != 4
+                && opts.base.is_none_or(|r| gpr(r) == Some(b))
+            {
+                let d = ins.memory_displacement64() as i64;
+                let width = ins.memory_size().size() as u32;
+                if let Some(k) = opts
+                    .disps
+                    .iter()
+                    .position(|&(w, wd)| w == d && wd.is_none_or(|wd| wd == width))
+                {
+                    groups.entry((b, generation[b])).or_default().push((k, i));
+                }
+            }
+            if matches!(
+                ins.flow_control(),
+                FlowControl::Call | FlowControl::IndirectCall
+            ) {
+                for r in VOLATILE {
+                    generation[r] += 1;
+                }
+            }
+            for u in info
+                .info_options(ins, InstructionInfoOptions::NO_MEMORY_USAGE)
+                .used_registers()
+            {
+                if matches!(
+                    u.access(),
+                    OpAccess::Write
+                        | OpAccess::CondWrite
+                        | OpAccess::ReadWrite
+                        | OpAccess::ReadCondWrite
+                ) && let Some(r) = gpr(u.register())
+                {
+                    generation[r] += 1;
+                }
+            }
+        }
+        let mut keys: Vec<(usize, u32)> = groups.keys().copied().collect();
+        keys.sort_unstable();
+        for key in keys {
+            let hits = &groups[&key];
+            if !(0..opts.disps.len()).all(|k| hits.iter().any(|h| h.0 == k)) {
+                continue;
+            }
+            let accesses = hits
+                .iter()
+                .map(|&(k, i)| describe(&insns, i, opts.disps[k].0, &mut info, &mut fmt, pe))
+                .collect();
+            out.push((*f, gpr_register(key.0), accesses));
+        }
+    }
+    out
+}
+
+/// A 64-bit general register by name (`rcx`, `r12`).
+pub fn parse_gpr64(name: &str) -> Option<Register> {
+    (0..16)
+        .map(gpr_register)
+        .find(|r| format!("{r:?}").eq_ignore_ascii_case(name))
+}
+
+fn gpr_register(n: usize) -> Register {
+    const R: [Register; 16] = [
+        Register::RAX,
+        Register::RCX,
+        Register::RDX,
+        Register::RBX,
+        Register::RSP,
+        Register::RBP,
+        Register::RSI,
+        Register::RDI,
+        Register::R8,
+        Register::R9,
+        Register::R10,
+        Register::R11,
+        Register::R12,
+        Register::R13,
+        Register::R14,
+        Register::R15,
+    ];
+    R[n]
+}
+
+fn describe(
+    insns: &[Instruction],
+    i: usize,
+    disp: i64,
+    info: &mut InstructionInfoFactory,
+    fmt: &mut iced_x86::IntelFormatter,
+    pe: &PeBinary,
+) -> FieldAccess {
+    let ins = &insns[i];
+    let mut text = String::new();
+    fmt.format(ins, &mut text);
+    let n = (0..ins.op_count())
+        .find(|&n| ins.op_kind(n) == OpKind::Memory)
+        .unwrap_or(0);
+    let access = if ins.mnemonic() == Mnemonic::Lea {
+        "address"
+    } else {
+        let a = info
+            .info_options(
+                ins,
+                InstructionInfoOptions::NO_REGISTER_USAGE | InstructionInfoOptions::NO_MEMORY_USAGE,
+            )
+            .op_access(n);
+        match a {
+            OpAccess::Read | OpAccess::CondRead => "read",
+            OpAccess::Write | OpAccess::CondWrite => "write",
+            _ => "read_write",
+        }
+    };
+    // A load into a register: what happens to it next.
+    let (mut mask, mut deref) = (None, false);
+    let loads = access == "read"
+        && n == 1
+        && ins.op0_kind() == OpKind::Register
+        && matches!(
+            ins.mnemonic(),
+            Mnemonic::Mov | Mnemonic::Movzx | Mnemonic::Movsx | Mnemonic::Movsxd
+        );
+    if loads && let Some(r) = gpr(ins.op0_register()) {
+        for next in insns.iter().skip(i + 1).take(12) {
+            let mem = (0..next.op_count()).any(|k| next.op_kind(k) == OpKind::Memory);
+            if mem
+                && next.mnemonic() != Mnemonic::Lea
+                && (gpr(next.memory_base()) == Some(r) || gpr(next.memory_index()) == Some(r))
+            {
+                deref = true;
+                break;
+            }
+            if next.mnemonic() == Mnemonic::And
+                && next.op0_kind() == OpKind::Register
+                && gpr(next.op0_register()) == Some(r)
+                && mask.is_none()
+                && matches!(
+                    next.op1_kind(),
+                    OpKind::Immediate8
+                        | OpKind::Immediate16
+                        | OpKind::Immediate32
+                        | OpKind::Immediate8to16
+                        | OpKind::Immediate8to32
+                        | OpKind::Immediate8to64
+                        | OpKind::Immediate32to64
+                )
+            {
+                mask = Some(
+                    next.immediate(1) & ((1u128 << (next.op0_register().size() * 8)) - 1) as u64,
+                );
+                continue;
+            }
+            let written = info
+                .info_options(next, InstructionInfoOptions::NO_MEMORY_USAGE)
+                .used_registers()
+                .iter()
+                .any(|u| {
+                    gpr(u.register()) == Some(r)
+                        && matches!(u.access(), OpAccess::Write | OpAccess::CondWrite)
+                });
+            if written || next.flow_control() != FlowControl::Next {
+                break;
+            }
+        }
+    }
+    let rva = (ins.ip() - pe.image_base) as u32;
+    FieldAccess {
+        rva,
+        va: ins.ip(),
+        disp,
+        insn: text,
+        width: ins.memory_size().size() as u32,
+        access: access.into(),
+        mask,
+        deref,
+    }
+}

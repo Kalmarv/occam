@@ -131,11 +131,13 @@ impl Switches {
     }
 }
 
-fn formatter() -> IntelFormatter {
+/// The Intel syntax every `bin` listing uses: lowercase `0x` hex, `, ` between operands.
+pub fn formatter() -> IntelFormatter {
     let mut formatter = IntelFormatter::new();
     formatter.options_mut().set_hex_prefix("0x");
     formatter.options_mut().set_hex_suffix("");
     formatter.options_mut().set_uppercase_hex(false);
+    formatter.options_mut().set_branch_leading_zeros(false);
     formatter
         .options_mut()
         .set_space_after_operand_separator(true);

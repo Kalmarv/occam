@@ -80,6 +80,8 @@ pub(crate) const OVERLAY_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS user_symbols(rva INTEGER PRIMARY KEY, name TEXT, signature TEXT, comment TEXT, provenance TEXT, confidence REAL, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS user_structs(name TEXT PRIMARY KEY, size INTEGER, comment TEXT, provenance TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS user_struct_fields(struct_name TEXT NOT NULL, offset INTEGER NOT NULL, field_type TEXT NOT NULL, field_name TEXT NOT NULL, comment TEXT, PRIMARY KEY(struct_name, offset));
+-- role: what the user declares a function to be; `allocator` makes `deps` count calls to it.
+CREATE TABLE IF NOT EXISTS user_roles(rva INTEGER NOT NULL, role TEXT NOT NULL, updated_at TEXT, PRIMARY KEY(rva, role));
 CREATE INDEX IF NOT EXISTS user_symbols_name ON user_symbols(name);
 "#;
 
@@ -288,6 +290,15 @@ impl BinDb {
                 .with_context(|| format!("failed to open {}", path.display()))?;
             configure(&conn)?;
             if index_is_current(&conn, &pe)? {
+                // Overlay tables added since the index was built.
+                let roles: i64 = conn.query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE name='user_roles'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                if roles == 0 {
+                    conn.execute_batch(OVERLAY_SCHEMA)?;
+                }
                 return Ok(Self {
                     pe,
                     conn,
@@ -329,6 +340,7 @@ impl BinDb {
             "user_symbols",
             "user_structs",
             "user_struct_fields",
+            "user_roles",
         ] {
             let n: i64 = self
                 .conn
@@ -447,7 +459,12 @@ fn copy_overlay(conn: &Connection, old: &Path) -> Result<()> {
         st.query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?
     };
-    for t in ["user_symbols", "user_structs", "user_struct_fields"] {
+    for t in [
+        "user_symbols",
+        "user_structs",
+        "user_struct_fields",
+        "user_roles",
+    ] {
         if have.iter().any(|h| h == t) {
             conn.execute_batch(&format!(
                 "INSERT OR REPLACE INTO main.{t} SELECT * FROM old.{t};"

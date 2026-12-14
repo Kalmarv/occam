@@ -284,10 +284,7 @@ impl BinDb {
                 .unwrap_or(0)
         };
         let mut info = InstructionInfoFactory::new();
-        let mut fmt = IntelFormatter::new();
-        fmt.options_mut().set_hex_prefix("0x");
-        fmt.options_mut().set_hex_suffix("");
-        fmt.options_mut().set_space_after_operand_separator(true);
+        let mut fmt = crate::disasm::formatter();
         let mut rep = ImpactReport {
             cut: cut
                 .iter()
@@ -513,6 +510,7 @@ impl BinDb {
     ) -> Result<bool> {
         let eo = EdgeOptions {
             vtables: true,
+            globals: true,
             data_refs: true,
             ..Default::default()
         };

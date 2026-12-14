@@ -55,7 +55,11 @@ occam bin const game.exe 0x9E3779B9                        # immediates (32-bit 
 occam bin graph game.exe Player::Tick --depth 2 --dir both --collapse-thunks
 occam bin path game.exe WinMain Player::Tick               # shortest call path
 occam bin path game.exe 0x81b270 0x43ad8b0 --include-vtables --include-data-refs --stop 0x1662430 --max-depth 16
-occam bin reachable game.exe --from 0x81b270 --to 0x5a75e50,0x1adcc20,0x55de048   # direct, vtable or callback
+occam bin reachable game.exe --from 0x81b270 --to 0x5a75e50,0x1adcc20,0x55de048   # direct, vtable, global or callback
+occam bin field-scan game.exe --disp 0xc:2 --disp 0x18:8   # one base register reading a word at +0xc and a qword at +0x18
+occam bin field-scan game.exe --disp 0x1450                # every [reg+0x1450] access
+occam bin vcall-sources game.exe --globals 0xabcc310 --slot 0x60   # vtable calls on the object in a global
+occam bin vcall-sources game.exe --tls 0x12a8              # ... on objects reached from a TLS slot
 occam bin struct-access game.exe Player::Tick --reg rcx --depth 2   # [base+off] layout recovery
 occam bin struct-layout game.exe --global g_Player --json  # merged over every reader of a global pointer
 occam bin struct-layout game.exe --rtti Player             # ... every vtable method of a class
@@ -64,6 +68,7 @@ occam bin data game.exe 0x1402A0000 --schema "id:u32,name:ptr,fn:ptr" --count 16
 occam bin data game.exe g_Player --schema @Player          # read with a user struct
 occam bin disasm game.exe Player::Tick                     # annotated with names, strings, vtables, comments
 occam bin disasm game.exe 0x1662454 --count 12             # 12 instructions from an address
+occam bin disasm game.exe --around-file sites.txt --insns 4  # context around thousands of sites (`-` = stdin)
 occam bin deps game.exe 0x221edc0 --only imports,indirect --exclude-dll api-ms-win-crt,VCRUNTIME140
 occam bin deps game.exe --targets-file callbacks.txt --depth 5 --only strings   # one summary line per root
 occam bin impact game.exe 0x21b8f30 --reach 6             # what cutting a function leaves unset for the rest
@@ -71,6 +76,7 @@ occam bin ir game.exe Player::Tick --json                  # typed bit-vector/fl
 occam bin ir game.exe Player::Tick --inline-depth 2 --slice-store g_Player:8 --json
 occam bin annotate game.exe 0x140123450 --name Player::Tick --sig "void __fastcall Player::Tick(Player *this, float dt)" --comment "per-frame update" --provenance "xrefs+strings" --confidence 0.8
 occam bin rename game.exe FUN_140123450 Player::Tick
+occam bin annotate game.exe 0x4d9c140 --role allocator    # deps counts calls to it as allocations, every run
 occam bin struct game.exe add Player --size 0x40 --field 0x10:float:health --field "0x18:Weapon *:weapon"
 occam bin struct game.exe update Player --field 0x20:u32:flags --remove-field 0x18
 occam bin struct game.exe show Player
@@ -96,11 +102,14 @@ occam bin sql game.exe --schema                            # tables, columns and
 - **`data` schemas.** A schema is `name:type` fields separated by commas, where `@0x10` pins a field's offset. Supported types are `u8`–`u64`, `i8`–`i64`, `f32`, `f64`, `ptr`, `rva`, `char[N]`, `bytes[N]` and `T *`.
 - **`data` pointers.** Pointers resolve to imports, functions, vtables, strings, objects whose first field is a vtable, or labels.
 - **`data` and `.bss`.** An address without file bytes (a section's zero-initialized tail, or outside the image) is an error that says so; read a memory dump for runtime values. A read that runs into such memory stops and reports why.
-- **`graph` and `path` edges.** Direct calls by default. `--include-vtables` adds an edge from each function that installs a vtable to every method in its slots (`vtable_installs` + `vtable_slots`). `--include-data-refs` adds an edge from each function that takes a function's address (`lea` or an absolute immediate), as callback registration does. `--stop` functions are reached but never expanded. Paths print non-call hops as `=[vtable vftable_x+0x88]=>` and `=[lea]=>`; JSON nodes carry `via`.
+- **`graph` and `path` edges.** Direct calls by default. `--include-vtables` adds an edge from each function that installs a vtable to every method in its slots (`vtable_installs` + `vtable_slots`). `--include-data-refs` adds an edge from each function that takes a function's address (`lea` or an absolute immediate), as callback registration does. `--include-globals` adds an edge from each call through a function pointer in a global (`call [g]`, or `mov reg, [g]` then `call reg`) to the functions stored into it: its initial value in the file, functions whose address code loads and stores there, and what callers pass to a setter that stores its argument there. `--stop` functions are reached but never expanded. Paths print non-call hops as `=[vtable vftable_x+0x88]=>` and `=[lea]=>`; JSON nodes carry `via`.
 - **`deps` filters.** `--only` picks categories (`tls`, `imports`, `indirect`, `globals`, `syscalls`, `allocators`, `stopped`, `strings`, and `functions` for the JSON closure list). `--dll` and `--exclude-dll` keep or drop import findings by DLL substring. `self_contained` still describes the whole closure.
 - **`deps` strings.** The string literals the closure references, with the depth of the shallowest function using each. They often name an unlabeled subsystem.
-- **`deps` batches.** Several targets, or `--targets-file` (`-` for stdin, one per line, `#` comments), are walked in one process with one index open. Text output is one summary line per root with its category counts; with `--only`, each shown category's findings follow on one line, deduplicated and cut at `--limit`.
-- **`reachable`.** For each target: `direct` when calls alone reach it, else `vtable` when following the vtables code on the way installs does, else `callback` when following taken function addresses (registrations, function tables) does, else `none`. Each target gets the shortest path of its most direct kind, so a function called directly during init is not reported as reached only through a vtable.
+- **`deps` batches.** Several targets, or `--targets-file` (`-` for stdin, one per line or comma-separated, `#` comments), are walked in one process with one index open. Text output is one summary line per root with its category counts; with `--only`, each shown category's findings follow on one line, deduplicated and cut at `--limit`.
+- **`deps` allocators.** Calls to CRT and OS allocators by name, to `--allocator` functions, and to functions declared with `annotate --role allocator` (kept in the overlay, so every run counts them).
+- **`field-scan`.** Functions accessing `[reg+disp]` for every `--disp` through the same base register value, each access with its width, kind, the mask an `and` applies to the loaded value and whether the loaded value is dereferenced. A whole-binary scan over every function's code, on all cores.
+- **`vcall-sources`.** Calls through a vtable slot on objects from a function's return, a global or a TLS slot, following the object through field loads, register arguments into callees and returns back out (not through memory other than the loads).
+- **`reachable`.** For each target: `direct` when calls alone reach it, else `vtable` when following the vtables code on the way installs does, else `global` when following calls through function pointers stored in globals does, else `callback` when following taken function addresses (registrations, function tables) does, else `none`. A thunk target is shown with the function it jumps to. Each target gets the shortest path of its most direct kind, so a function called directly during init is not reported as reached only through a vtable.
 - **`impact`.** Before cutting functions, lists the globals the rest of the program reads that only the cut sets: written only by the cut, or set by it to a constant that an outside read compares with (`while (g != 1) Sleep(1)` when the rest only writes 0). Reads are ranked: a null pointer dereferenced, a wait loop for a value only the cut writes, a wait loop, a pointer, a loop. The cut grows by the functions only it calls; `--exact` keeps just the given ones, and `--reach N` takes everything reached in N steps (calls, vtable installs, taken function addresses), which catches writers behind callbacks. Writes and reads are byte ranges, made directly or through a pointer to the global (from a `lea`, a copy, an added offset, an argument passed on to a callee, a getter's return), so a field the cut sets through `&g` matches a read of `[g+8]`. A pointer that is tested against zero first (on the loaded register, a copy, or by `cmp [g], 0` before the load) isn't flagged as a null dereference.
 - **`icall` size.** Each target lists up to `--vtables` (default 2) of the vtables holding it, each with up to `--installs` (default 1) of its constructors or destructors, and says how many more there are.
 

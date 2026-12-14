@@ -21,6 +21,8 @@ These `--json` outputs are versioned for tools that pin them, such as fact extra
 | `occam bin deps --json` (several targets) | `occam.bin.deps-batch` | 1 |
 | `occam bin impact --json` | `occam.bin.impact` | 1 |
 | `occam bin reachable --json` | `occam.bin.reachable` | 1 |
+| `occam bin field-scan --json` | `occam.bin.field-scan` | 1 |
+| `occam bin vcall-sources --json` | `occam.bin.vcall-sources` | 1 |
 | `occam spv census --json` | `occam.spv.census` | 1 |
 
 ## The `binary` object (all `occam.bin.*` reports)
@@ -33,7 +35,7 @@ These `--json` outputs are versioned for tools that pin them, such as fact extra
 | `image_base` | int | Base for every `va` (header base, or the detected or given runtime base). |
 | `layout` | `"file"` \| `"virtual"` | On-disk PE, or a memory-dumped image. |
 
-Addresses are JSON integers: `rva` is `u32` and `va` is `u64` (below 2^53 in practice). Constants that may need 64 bits or more are hex strings.
+Addresses are JSON integers: `rva` is `u32` and `va` is `u64` (below 2^53 in practice). Constants that may need 64 bits or more are hex strings. Text output prints every address as lowercase, unpadded `0x...` (`0x1ba7eb2`, as `printf('0x%x', rva)` in `bin sql` gives), with columns padded by spaces.
 
 ## `occam.bin.xrefs`
 
@@ -627,11 +629,32 @@ Not followed: pointers passed in stack arguments or through memory (a heap field
 | Field | Meaning |
 |---|---|
 | `from`, `from_rva`, `max_depth` | |
-| `targets[] {to, va, name, how, path[]?}` | `how` is `direct` (calls and tail jumps only), `vtable` (needs a vtable that code on the way installs), `callback` (needs a function address taken on the way: a registration or function table) or `none`. `path` is the shortest path of that kind, as nodes `{rva, va, name, kind, depth, via?}` where `via` is the edge into the node (`call`, `jmp`, `vtable <vtable>+0x<slot>`, `lea`, `imm`). |
+| `targets[] {to, thunk_to?, va, name, how, path[]?}` | `to` is the target as given; `thunk_to` the function it jumps to when it is a thunk (`va` and `name` are that function's). `how` is `direct` (calls and tail jumps only), `vtable` (needs a vtable that code on the way installs), `global` (needs a call through a function pointer in a global, to a function stored into it: by the file's initial value, by code that loads the function's address and stores it, or by a setter storing what its callers pass), `callback` (needs a function address taken on the way: a registration or function table) or `none`. `path` is the shortest path of that kind, as nodes `{rva, va, name, kind, depth, via?}` where `via` is the edge into the node (`call`, `jmp`, `vtable <vtable>+0x<slot>`, `global <global>`, `lea`, `imm`). |
+
+## `occam.bin.field-scan`
+
+`occam bin field-scan <bin> --disp D[:W] ...` finds functions that access `[reg+D]` for every `--disp` through the same base register value (not written in between), with an optional access width `W` in bytes.
+
+| Field | Meaning |
+|---|---|
+| `disps[]`, `functions_scanned`, `total` | The displacements asked for, functions scanned (`--in` limits them), matches found. |
+| `matches[] {func_rva, func, base, accesses[]}` | Up to `--limit`, by function. `base` is the shared register. |
+| `accesses[] {rva, va, disp, insn, width, access, mask?, deref}` | `access` is `read`, `write`, `read_write` or `address` (`lea`); `mask` the constant an `and` applies to a loaded value; `deref` when a loaded value is used as an address before it changes. |
+
+## `occam.bin.vcall-sources`
+
+`occam bin vcall-sources <bin> --returns F,... --globals G,... --tls [OFF,...]` finds calls through a vtable slot on objects from those sources.
+
+| Field | Meaning |
+|---|---|
+| `functions_followed`, `total` | Functions analysed (where the sources appear, and callers of functions returning them); calls found. |
+| `calls[] {rva, va, func_rva, at, insn, object, vptr, slot, from?}` | Up to `--limit`. `object` is the object's path from its source: `FUN_x()` (a return value), `[DAT_x]` (the object stored in a global), `&DAT_x` (the global itself), `[tls+0x10]`, with field loads around it (`[[DAT_x]+0x40]`). `vptr` is the vtable pointer's offset in the object and `slot` the offset in the vtable. `from` is the function the source was followed from, when the call is in a callee. |
+
+Objects are followed through registers, copies, added constants and field loads, into callees through register arguments (`--depth` calls) and back through their returns. Not followed: stack slots, values stored to memory and loaded elsewhere, stack-passed arguments.
 
 ### `occam.bin.deps-batch`
 
-`occam bin deps <bin> <rva> <rva>...` or `--targets-file FILE` (`-` for stdin, one target per line) walks each root in one process. The report holds `depth`, `roots[]` (one `occam.bin.deps` body per root, without `schema` and `binary`, and with the same `--only` categories left out) and `filters` as above.
+`occam bin deps <bin> <rva> <rva>...` or `--targets-file FILE` (`-` for stdin, one target per line or comma-separated) walks each root in one process. The report holds `depth`, `roots[]` (one `occam.bin.deps` body per root, without `schema` and `binary`, and with the same `--only` categories left out) and `filters` as above.
 
 ## `occam.spv.census`
 

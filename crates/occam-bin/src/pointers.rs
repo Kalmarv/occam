@@ -9,7 +9,7 @@
 //! every path agrees. Callees are summarised the same way, with their arguments as symbolic
 //! bases, to a fixed depth.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use iced_x86::{
@@ -17,6 +17,7 @@ use iced_x86::{
     InstructionInfoOptions, Mnemonic, OpAccess, OpKind, Register,
 };
 
+use crate::cfg::{Cfg, gpr};
 use crate::db::BinDb;
 use crate::deps::writable;
 
@@ -127,11 +128,6 @@ pub(crate) struct Pointers<'a> {
     info: InstructionInfoFactory,
 }
 
-fn gpr(r: Register) -> Option<usize> {
-    let f = r.full_register();
-    f.is_gpr64().then(|| f.number())
-}
-
 const ARGS: [Register; 4] = [Register::RCX, Register::RDX, Register::R8, Register::R9];
 const VOLATILE: [Register; 7] = [
     Register::RAX,
@@ -210,92 +206,7 @@ impl<'a> Pointers<'a> {
         if insns.is_empty() {
             return a;
         }
-        let index = |ip: u64| {
-            let i = insns.partition_point(|x| x.ip() < ip);
-            (i < insns.len() && insns[i].ip() == ip).then_some(i)
-        };
-        // Blocks: start at the entry, branch targets, and after anything that isn't straight
-        // flow or a call.
-        let mut leaders: Vec<usize> = vec![0];
-        for (i, ins) in insns.iter().enumerate() {
-            if matches!(
-                ins.flow_control(),
-                FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch
-            ) && let Some(t) = index(ins.near_branch_target())
-            {
-                leaders.push(t);
-            }
-            let next = insns.get(i + 1);
-            if next.is_some_and(|n| n.ip() != ins.next_ip())
-                || !matches!(ins.flow_control(), FlowControl::Next | FlowControl::Call)
-            {
-                leaders.push(i + 1);
-            }
-        }
-        leaders.retain(|&l| l < insns.len());
-        leaders.sort_unstable();
-        leaders.dedup();
-        let block_of = |i: usize| leaders.partition_point(|&l| l <= i) - 1;
-        let n = leaders.len();
-        let ends: Vec<usize> = (0..n)
-            .map(|b| leaders.get(b + 1).copied().unwrap_or(insns.len()))
-            .collect();
-        let succ = |b: usize| -> Vec<usize> {
-            let last = &insns[ends[b] - 1];
-            let mut s = Vec::new();
-            let falls = ends[b] < insns.len() && insns[ends[b]].ip() == last.next_ip();
-            match last.flow_control() {
-                FlowControl::Next | FlowControl::Call | FlowControl::IndirectCall => {
-                    if falls {
-                        s.push(b + 1);
-                    }
-                }
-                FlowControl::ConditionalBranch => {
-                    if falls {
-                        s.push(b + 1);
-                    }
-                    if let Some(t) = index(last.near_branch_target()) {
-                        s.push(block_of(t));
-                    }
-                }
-                FlowControl::UnconditionalBranch => {
-                    if let Some(t) = index(last.near_branch_target()) {
-                        s.push(block_of(t));
-                    }
-                }
-                _ => {}
-            }
-            s
-        };
-        // A jump out of the function is a tail call.
-        let tail = |ins: &Instruction| {
-            ins.flow_control() == FlowControl::UnconditionalBranch
-                && matches!(ins.op0_kind(), OpKind::NearBranch64 | OpKind::NearBranch32)
-                && index(ins.near_branch_target()).is_none()
-        };
-        // Each instruction's general registers read and written, as bit masks.
-        let regs: Vec<(u16, u16)> = insns
-            .iter()
-            .map(|ins| {
-                self.info
-                    .info_options(ins, InstructionInfoOptions::NO_MEMORY_USAGE)
-                    .used_registers()
-                    .iter()
-                    .fold((0u16, 0u16), |(rd, wr), u| {
-                        let Some(r) = gpr(u.register()) else {
-                            return (rd, wr);
-                        };
-                        let bit = 1u16 << r;
-                        match u.access() {
-                            OpAccess::Read | OpAccess::CondRead => (rd | bit, wr),
-                            OpAccess::Write | OpAccess::CondWrite => (rd, wr | bit),
-                            OpAccess::ReadWrite | OpAccess::ReadCondWrite => (rd | bit, wr | bit),
-                            _ => (rd, wr),
-                        }
-                    })
-            })
-            .collect();
-        let entry = index(self.db.va(f)).map(block_of).unwrap_or(0);
+        let cfg = Cfg::build(insns, self.db.va(f), &mut self.info);
         let mut start: State = [None; 16];
         for (i, r) in ARGS
             .iter()
@@ -308,57 +219,36 @@ impl<'a> Pointers<'a> {
                 via: None,
             });
         }
-        let mut ins_state: Vec<Option<State>> = vec![None; n];
-        ins_state[entry] = Some(start);
-        let mut work: VecDeque<usize> = VecDeque::from([entry]);
         let mut ret = Ret::Unset;
-        loop {
-            while let Some(b) = work.pop_front() {
-                let mut st = ins_state[b].unwrap();
-                for k in leaders[b]..ends[b] {
-                    let ins = &insns[k];
-                    self.step(f, ins, regs[k], tail(ins), &mut st, None, &mut ret, depth);
-                }
-                for s in succ(b) {
-                    let merged = match ins_state[s] {
-                        None => st,
-                        Some(old) => {
-                            let mut m = old;
-                            for (r, v) in m.iter_mut().enumerate() {
-                                if *v != st[r] {
-                                    *v = None;
-                                }
-                            }
-                            m
-                        }
-                    };
-                    if ins_state[s] != Some(merged) {
-                        ins_state[s] = Some(merged);
-                        work.push_back(s);
+        let states = cfg.solve(
+            start,
+            [None; 16],
+            |old, new| {
+                let mut m = *old;
+                for (r, v) in m.iter_mut().enumerate() {
+                    if *v != new[r] {
+                        *v = None;
                     }
                 }
-            }
-            // Blocks no edge reaches (jump table cases): start them knowing nothing.
-            for (b, s) in ins_state.iter_mut().enumerate() {
-                if s.is_none() {
-                    *s = Some([None; 16]);
-                    work.push_back(b);
+                m
+            },
+            |b, st| {
+                let (lo, hi) = cfg.blocks[b];
+                for (k, ins) in insns.iter().enumerate().take(hi).skip(lo) {
+                    self.step(f, ins, cfg.regs[k], cfg.tail[k], st, None, &mut ret, depth);
                 }
-            }
-            if work.is_empty() {
-                break;
-            }
-        }
+            },
+        );
         ret = Ret::Unset;
-        for b in 0..n {
-            let mut st = ins_state[b].unwrap();
-            for k in leaders[b]..ends[b] {
-                let ins = &insns[k];
+        for (b, st) in states.into_iter().enumerate() {
+            let mut st = st;
+            let (lo, hi) = cfg.blocks[b];
+            for (k, ins) in insns.iter().enumerate().take(hi).skip(lo) {
                 self.step(
                     f,
                     ins,
-                    regs[k],
-                    tail(ins),
+                    cfg.regs[k],
+                    cfg.tail[k],
                     &mut st,
                     Some(&mut a),
                     &mut ret,

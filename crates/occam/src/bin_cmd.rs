@@ -4,14 +4,15 @@
 //! index-free `sym`, `pe` and `scan`.
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use occam_bin::{
-    Annotation, AobPattern, BinDb, Direction, DisasmOptions, EdgeOptions, Layout, LayoutOptions,
-    LayoutRoot, LoadOptions, OpenOptions, PeBinary, StructAccessOptions, SymbolIndex, disassemble,
-    disassemble_around, parse_field_spec, parse_hex_or_dec_u64, scan_aob,
+    Annotation, AobPattern, BinDb, Direction, DisasmOptions, EdgeOptions, FieldScanOptions, Layout,
+    LayoutOptions, LayoutRoot, LoadOptions, OpenOptions, PeBinary, SourceOptions,
+    StructAccessOptions, SymbolIndex, disassemble, disassemble_around, parse_field_spec,
+    parse_hex_or_dec_u64, scan_aob,
 };
 use occam_decomp::trace::{Start, TraceOptions};
 use occam_decomp::{
@@ -49,6 +50,29 @@ pub enum LayoutArg {
     Auto,
     File,
     Virtual,
+}
+
+/// `DISP[:WIDTH]`, hex or decimal, optionally negative.
+fn parse_disp(s: &str) -> Result<(i64, Option<u32>), String> {
+    let (d, w) = match s.split_once(':') {
+        Some((d, w)) => (d, Some(w.trim().parse::<u32>().map_err(|e| e.to_string())?)),
+        None => (s, None),
+    };
+    let d = d.trim();
+    let (neg, d) = match d.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, d),
+    };
+    let v = parse_hex_or_dec_u64(d).map_err(|e| e.to_string())? as i64;
+    Ok((if neg { -v } else { v }, w))
+}
+
+fn signed_hex(v: i64) -> String {
+    if v < 0 {
+        format!("-0x{:x}", -v)
+    } else {
+        format!("0x{v:x}")
+    }
 }
 
 fn parse_u64(s: &str) -> Result<u64, String> {
@@ -89,6 +113,10 @@ pub struct EdgeArgs {
     /// registrations and function tables filled in code.
     #[arg(long)]
     include_data_refs: bool,
+    /// Also follow calls through function pointers in globals (`call [g]`) to the functions
+    /// stored into them (edges out of a function only: `--dir in` doesn't use them).
+    #[arg(long)]
+    include_globals: bool,
     /// Do not expand these functions (comma-separated or repeated): noise hubs such as
     /// allocators or error handlers.
     #[arg(long, value_delimiter = ',')]
@@ -100,6 +128,7 @@ impl EdgeArgs {
         Ok(EdgeOptions {
             vtables: self.include_vtables,
             data_refs: self.include_data_refs,
+            globals: self.include_globals,
             stop: self
                 .stop
                 .iter()
@@ -385,13 +414,17 @@ pub enum BinCommand {
         #[command(flatten)]
         db: DbArgs,
         /// RVAs/VAs or symbols (comma-separated or repeated) to disassemble from.
-        #[arg(value_delimiter = ',', required_unless_present = "around")]
+        #[arg(value_delimiter = ',', required_unless_present_any = ["around", "around_file"])]
         targets: Vec<String>,
         /// Sites to show in context (`0x1234,0x5678`): `--insns` instructions before and after
         /// the instruction holding each site. With targets, a decimal count instead
         /// (`0x1234 --around 15`) shows that many instructions around each target.
         #[arg(long, value_delimiter = ',', value_name = "RVA,...")]
         around: Vec<String>,
+        /// More `--around` sites, one per line or comma-separated (`-` reads stdin; blank
+        /// lines and `#` comments skipped), for more than a command line holds.
+        #[arg(long, value_name = "PATH")]
+        around_file: Option<PathBuf>,
         /// Context instructions on each side for `--around`.
         #[arg(long, default_value_t = 8)]
         insns: usize,
@@ -562,7 +595,8 @@ pub enum BinCommand {
         /// Functions: RVA/VA or symbol.
         #[arg(required_unless_present = "targets_file")]
         targets: Vec<String>,
-        /// More targets, one per line (`-` reads stdin; blank lines and `#` comments skipped).
+        /// More targets, one per line or comma-separated (`-` reads stdin; blank lines and `#`
+        /// comments skipped).
         #[arg(long)]
         targets_file: Option<PathBuf>,
         /// Call levels below the function.
@@ -570,7 +604,8 @@ pub enum BinCommand {
         depth: u32,
         #[arg(long, default_value_t = 4096)]
         max_functions: usize,
-        /// Count calls to this function as allocator calls (repeatable).
+        /// Count calls to this function as allocator calls (repeatable), besides those declared
+        /// with `annotate --role allocator`.
         #[arg(long = "allocator")]
         allocators: Vec<String>,
         /// Do not walk into this function (repeatable).
@@ -593,6 +628,66 @@ pub enum BinCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Functions that access `[reg+disp]` for every `--disp` through the same base register
+    /// value (the register not written in between), e.g. `--disp 0xc:2 --disp 0x18:8` for a
+    /// word at +0xc and a qword at +0x18 of one object. One `--disp` lists every access to it.
+    /// Each access shows its width, `read`/`write`/`read_write`/`address`, the mask an `and`
+    /// applies to a loaded value, and `deref` when a loaded value is used as an address.
+    ///
+    /// `--json` (`occam.bin.field-scan`): `disps[]`, `functions_scanned`, `total`, `matches[]
+    /// {func_rva, func, base, accesses[] {rva, va, disp, insn, width, access, mask?, deref}}`.
+    FieldScan {
+        #[command(flatten)]
+        db: DbArgs,
+        /// A displacement, optionally with the access width in bytes (`0x18`, `0xc:2`, `-0x8`);
+        /// repeatable, all required.
+        #[arg(long = "disp", required = true, value_parser = parse_disp)]
+        disps: Vec<(i64, Option<u32>)>,
+        /// Only accesses through this base register (`rcx`).
+        #[arg(long)]
+        base: Option<String>,
+        /// Only these functions (comma-separated or repeated).
+        #[arg(long = "in", value_delimiter = ',')]
+        funcs: Vec<String>,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Virtual calls on objects from given sources: calls through a vtable slot (`call
+    /// [[obj+vptr]+slot]`, or the slot loaded then called) where `obj` came from a function's
+    /// return (`--returns`), a global (`--globals`: the object stored in it, or the global
+    /// itself), or the TLS block (`--tls [OFF,...]`), possibly through field loads
+    /// (`[[DAT_x]+0x40]`). Values are followed through registers, copies, offsets and field
+    /// loads, into callees through register arguments (`--depth` calls deep) and back through
+    /// returns; not through stack slots or values stored to memory and loaded elsewhere.
+    ///
+    /// `--json` (`occam.bin.vcall-sources`): `functions_followed`, `total`, `calls[] {rva, va,
+    /// func_rva, at, insn, object, vptr, slot, from?}`.
+    VcallSources {
+        #[command(flatten)]
+        db: DbArgs,
+        /// Objects returned by these functions (comma-separated or repeated).
+        #[arg(long, value_delimiter = ',')]
+        returns: Vec<String>,
+        /// Objects stored in (or located at) these globals.
+        #[arg(long, value_delimiter = ',')]
+        globals: Vec<String>,
+        /// Objects in the TLS block: at these offsets (`0x10,0x18`), or anywhere when given
+        /// without values.
+        #[arg(long, value_delimiter = ',', num_args = 0.., value_parser = parse_u64)]
+        tls: Option<Vec<u64>>,
+        /// Only calls through this vtable offset in bytes (`0x18`).
+        #[arg(long, value_parser = parse_u64)]
+        slot: Option<u64>,
+        /// Calls deep to follow objects passed as arguments.
+        #[arg(long, default_value_t = 3)]
+        depth: u32,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
     /// What cutting functions leaves unset: globals code outside the cut reads that only the
     /// cut writes (or takes the address of), or that only the cut sets to a constant an
     /// outside read compares with (`while (g != 1) Sleep(1)` when the rest only writes 0).
@@ -603,10 +698,14 @@ pub enum BinCommand {
     /// the given ones, and `--reach N` adds everything they reach in N steps (calls, vtables
     /// they install, function addresses they take), shared or not.
     ///
+    /// Writes and reads are byte ranges, direct or through a pointer to the global (a `lea`,
+    /// a copy, an added offset, an argument passed to a callee, a getter's return), so a field
+    /// set through `&g` matches a read of `[g+8]`.
+    ///
     /// `--json` (`occam.bin.impact`): `cut[] {rva, va, name, given}`, `mode`, `truncated`,
-    /// `globals[] {rva, va, name, initial, exclusive, writes[], only_cut_values[], reads[] {rva,
-    /// va, func_rva, at, insn, flags[], waits[], compared?}, total_reads}`, `total_globals`,
-    /// `shared` and `unread`.
+    /// `globals[] {rva, va, name, size, initial, exclusive, writes[], only_cut_values[], reads[]
+    /// {rva, va, func_rva, at, field?, via?, insn, flags[], waits[], compared?}, total_reads}`,
+    /// `total_globals`, `shared` and `unread`.
     Impact {
         #[command(flatten)]
         db: DbArgs,
@@ -646,6 +745,13 @@ pub enum BinCommand {
         provenance: Option<String>,
         #[arg(long)]
         confidence: Option<f64>,
+        /// Declare what the function is (repeatable); kept with the overlay. `allocator`: `deps`
+        /// counts calls to it as allocator calls, as with `--allocator`.
+        #[arg(long, value_enum)]
+        role: Vec<Role>,
+        /// Withdraw a declared role (repeatable).
+        #[arg(long, value_enum)]
+        remove_role: Vec<Role>,
         /// Delete the annotation at the target.
         #[arg(long, conflicts_with_all = ["name", "sig", "comment"])]
         remove: bool,
@@ -761,7 +867,7 @@ fn print_disasm(out: &mut impl Write, res: &occam_bin::DisasmResult) -> Result<(
     };
     writeln!(
         out,
-        "DISASM {} | 0x{:08x}..0x{:08x}{} | {}{site}",
+        "DISASM {} | 0x{:x}..0x{:x}{} | {}{site}",
         res.path,
         res.start_rva,
         res.end_rva,
@@ -787,12 +893,12 @@ fn print_disasm(out: &mut impl Write, res: &occam_bin::DisasmResult) -> Result<(
         match &ins.annotation {
             Some(note) => writeln!(
                 out,
-                " {mark}0x{:08x}  {:<26}  {:<36} ; {}",
+                " {mark}0x{:<8x}  {:<26}  {:<36} ; {}",
                 ins.rva, ins.bytes, ins.text, note
             )?,
             None => writeln!(
                 out,
-                " {mark}0x{:08x}  {:<26}  {}",
+                " {mark}0x{:<8x}  {:<26}  {}",
                 ins.rva, ins.bytes, ins.text
             )?,
         }
@@ -816,7 +922,7 @@ fn print_icall(out: &mut impl Write, ev: &occam_decomp::trace::IcallEvidence) ->
     writeln!(out, "  certainty: {} ({})", ev.certainty, ev.reason)?;
     writeln!(out, "  targets ({} total):", ev.total_targets)?;
     for t in &ev.targets {
-        writeln!(out, "    0x{:08x} {}", t.func_rva, t.func)?;
+        writeln!(out, "    0x{:<8x} {}", t.func_rva, t.func)?;
         for c in t.conditions.iter().take(4) {
             writeln!(out, "        when {c}")?;
         }
@@ -873,6 +979,38 @@ fn print_icall(out: &mut impl Write, ev: &occam_decomp::trace::IcallEvidence) ->
 }
 
 /// A path as `a -> b =[vtable vftable_x+0x88]=> c`: calls as arrows, other edges by kind.
+/// What a function is declared to be (`annotate --role`).
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum Role {
+    Allocator,
+}
+
+impl Role {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Allocator => "allocator",
+        }
+    }
+}
+
+/// Targets listed in a file (`-`: stdin), one per line or comma-separated; blank lines and `#`
+/// comments are skipped.
+fn read_targets_file(path: &Path) -> Result<Vec<String>> {
+    let text = if path.as_os_str() == "-" {
+        std::io::read_to_string(std::io::stdin())?
+    } else {
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?
+    };
+    Ok(text
+        .lines()
+        .map(|l| l.split('#').next().unwrap_or(""))
+        .flat_map(|l| l.split(','))
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(String::from)
+        .collect())
+}
+
 fn path_text(nodes: &[occam_bin::GraphNode]) -> String {
     let mut text = nodes[0].name.clone();
     for n in &nodes[1..] {
@@ -982,7 +1120,7 @@ fn print_deps_summary(
         .collect();
     writeln!(
         out,
-        "0x{:08x} {} | {} fn{} | {} | {}",
+        "0x{:<8x} {} | {} fn{} | {} | {}",
         r.root_rva,
         r.root,
         r.functions.len(),
@@ -1191,7 +1329,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                         let what = if from { &h.to } else { &h.from };
                         writeln!(
                             out,
-                            "  0x{:08x} {:<6} {}",
+                            "  0x{:<8x} {:<6} {}",
                             if from { h.to_rva } else { h.from_rva },
                             h.kind,
                             what
@@ -1216,9 +1354,9 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                         );
                     }
                     for s in &strs {
-                        writeln!(out, "STRING 0x{:08x} {:?}", s.rva, s.text)?;
+                        writeln!(out, "STRING 0x{:<8x} {:?}", s.rva, s.text)?;
                         for h in &s.xrefs {
-                            writeln!(out, "  0x{:08x} {:<6} {}", h.from_rva, h.kind, h.from)?;
+                            writeln!(out, "  0x{:<8x} {:<6} {}", h.from_rva, h.kind, h.from)?;
                         }
                         if s.xrefs.is_empty() {
                             writeln!(out, "  (no references)")?;
@@ -1256,7 +1394,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 let text: String = s.text.chars().take(160).collect();
                 writeln!(
                     out,
-                    "  0x{:08x} {} {:?}",
+                    "  0x{:<8x} {} {:?}",
                     s.rva,
                     if s.enc == "utf16" { "W" } else { " " },
                     text
@@ -1264,7 +1402,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 for h in &s.xrefs {
                     writeln!(
                         out,
-                        "      <- 0x{:08x} {:<5} {}",
+                        "      <- 0x{:<8x} {:<5} {}",
                         h.from_rva, h.kind, h.from
                     )?;
                 }
@@ -1311,11 +1449,11 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 for v in &c.vtables {
                     writeln!(
                         out,
-                        "    vtable 0x{:08x} off=0x{:x} slots={} {}",
+                        "    vtable 0x{:<8x} off=0x{:x} slots={} {}",
                         v.rva, v.offset, v.slot_count, v.name
                     )?;
                     for s in &v.slots {
-                        writeln!(out, "      [{:>3}] 0x{:08x} {}", s.slot, s.rva, s.name)?;
+                        writeln!(out, "      [{:>3}] 0x{:<8x} {}", s.slot, s.rva, s.name)?;
                     }
                 }
             }
@@ -1335,7 +1473,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             }
             writeln!(out, "CONST 0x{v:x}: {total}")?;
             for h in &hits {
-                writeln!(out, "  0x{:08x} w={} {}", h.rva, h.width, h.func)?;
+                writeln!(out, "  0x{:<8x} w={} {}", h.rva, h.width, h.func)?;
             }
             more(out, hits.len(), total)?;
         }
@@ -1461,17 +1599,20 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 db.func_label(a)
             )?;
             for t in &r {
+                let to = match t.thunk_to {
+                    Some(f) => format!("0x{:x} (thunk -> 0x{f:x})", t.to),
+                    None => format!("0x{:x}", t.to),
+                };
                 match &t.path {
                     Some(p) => writeln!(
                         out,
-                        "  0x{:08x} {:<28} {:<8} ({} hops) {}",
-                        t.to,
+                        "  {to:<10} {:<28} {:<8} ({} hops) {}",
                         t.name,
                         t.how,
                         p.len() - 1,
                         path_text(p)
                     )?,
-                    None => writeln!(out, "  0x{:08x} {:<28} none", t.to, t.name)?,
+                    None => writeln!(out, "  {to:<10} {:<28} none", t.name)?,
                 }
             }
         }
@@ -1531,7 +1672,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             for a in &sa.accesses {
                 writeln!(
                     out,
-                    "    0x{:08x} {:<18} {:<6} {}  ({})",
+                    "    0x{:<8x} {:<18} {:<6} {}  ({})",
                     a.rva, a.field, a.access, a.insn, a.func
                 )?;
             }
@@ -1544,7 +1685,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 for e in sa.escapes.iter().take(limit) {
                     writeln!(
                         out,
-                        "    0x{:08x} {:<18} {:<17} {} {}  ({})",
+                        "    0x{:<8x} {:<18} {:<17} {} {}  ({})",
                         e.rva, e.field, e.kind, e.reg, e.insn, e.func
                     )?;
                 }
@@ -1757,7 +1898,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             for s in &sites {
                 writeln!(
                     out,
-                    "  0x{:08x} {:<4} [{}+0x{:x}]  {}",
+                    "  0x{:<8x} {:<4} [{}+0x{:x}]  {}",
                     s.rva,
                     s.kind,
                     s.base,
@@ -1775,7 +1916,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     .collect();
                 writeln!(
                     out,
-                    "  0x{f:08x} {}  in {}{}",
+                    "  0x{f:<8x} {}  in {}{}",
                     db.func_label(*f),
                     names.join(", "),
                     if vts.len() > 4 {
@@ -1804,17 +1945,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             let db = db.open(false)?;
             let batch = targets_file.is_some() || targets.len() > 1;
             if let Some(path) = targets_file {
-                let text = if path.as_os_str() == "-" {
-                    std::io::read_to_string(std::io::stdin())?
-                } else {
-                    std::fs::read_to_string(&path)?
-                };
-                targets.extend(
-                    text.lines()
-                        .map(str::trim)
-                        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-                        .map(String::from),
-                );
+                targets.extend(read_targets_file(&path)?);
             }
             let mut roots = Vec::new();
             let mut bad = Vec::new();
@@ -1924,7 +2055,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 for f in list.iter().take(limit) {
                     writeln!(
                         out,
-                        "  0x{:08x} {:<36} {}  [{}]",
+                        "  0x{:<8x} {:<36} {}  [{}]",
                         f.rva, f.at, f.detail, f.insn
                     )?;
                     if f.path.len() > 1 {
@@ -1939,7 +2070,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 for g in r.globals.iter().take(limit) {
                     writeln!(
                         out,
-                        "  0x{:08x} {:<28} {} read(s), {} write(s)  {}",
+                        "  0x{:<8x} {:<28} {} read(s), {} write(s)  {}",
                         g.rva,
                         g.name,
                         g.reads,
@@ -1954,7 +2085,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 for s in r.strings.iter().take(limit) {
                     writeln!(
                         out,
-                        "  0x{:08x} depth {:<2} {}  at {}{}",
+                        "  0x{:<8x} depth {:<2} {}  at {}{}",
                         s.rva,
                         s.depth,
                         s.text,
@@ -1968,6 +2099,122 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 }
                 more(out, r.strings.len().min(limit), r.strings.len())?;
             }
+        }
+        BinCommand::VcallSources {
+            db,
+            returns,
+            globals,
+            tls,
+            slot,
+            depth,
+            limit,
+            json,
+        } => {
+            let db = db.open(false)?;
+            if returns.is_empty() && globals.is_empty() && tls.is_none() {
+                bail!("give a source: --returns, --globals and/or --tls");
+            }
+            let resolve =
+                |v: &[String]| v.iter().map(|t| db.resolve(t)).collect::<Result<Vec<_>>>();
+            let r = db.vcall_sources(&SourceOptions {
+                returns: resolve(&returns)?,
+                globals: resolve(&globals)?,
+                tls: tls.map(|t| t.into_iter().map(|o| o as i64).collect()),
+                slot: slot.map(|s| s as i64),
+                depth,
+                limit,
+            })?;
+            if json {
+                return json_out(
+                    out,
+                    &report(&db, "vcall-sources", 1, serde_json::to_value(&r)?),
+                );
+            }
+            writeln!(
+                out,
+                "VCALL-SOURCES | {} call(s) | {} function(s) followed",
+                r.total, r.functions_followed
+            )?;
+            for c in &r.calls {
+                let from = c
+                    .from
+                    .as_ref()
+                    .map(|f| format!("  (from {f})"))
+                    .unwrap_or_default();
+                writeln!(
+                    out,
+                    "  0x{:<8x} {:<28} {}  vtable +0x{:x} slot +0x{:x} ({})  [{}]{from}",
+                    c.rva,
+                    c.at,
+                    c.object,
+                    c.vptr,
+                    c.slot,
+                    c.slot / 8,
+                    c.insn
+                )?;
+            }
+            more(out, r.calls.len(), r.total)?;
+        }
+        BinCommand::FieldScan {
+            db,
+            disps,
+            base,
+            funcs,
+            limit,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let funcs = funcs
+                .iter()
+                .map(|f| {
+                    let r = db.resolve(f)?;
+                    Ok(db.function_containing(r).map(|x| x.rva).unwrap_or(r))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let base = base
+                .map(|b| {
+                    occam_bin::field_scan::parse_gpr64(&b)
+                        .ok_or_else(|| anyhow::anyhow!("'{b}' is not a 64-bit register"))
+                })
+                .transpose()?;
+            let r = db.field_scan(&FieldScanOptions {
+                disps,
+                base,
+                funcs,
+                limit,
+            })?;
+            if json {
+                return json_out(
+                    out,
+                    &report(&db, "field-scan", 1, serde_json::to_value(&r)?),
+                );
+            }
+            let disps: Vec<String> = r.disps.iter().map(|&d| signed_hex(d)).collect();
+            writeln!(
+                out,
+                "FIELD-SCAN [reg+{}] | {} match(es) in {} function(s)",
+                disps.join("], [reg+"),
+                r.total,
+                r.functions_scanned
+            )?;
+            for m in &r.matches {
+                writeln!(out, "  {} ({})", m.func, m.base)?;
+                for a in &m.accesses {
+                    let mut extra = String::new();
+                    if let Some(k) = a.mask {
+                        extra.push_str(&format!("  & 0x{k:x}"));
+                    }
+                    if a.deref {
+                        extra.push_str("  deref");
+                    }
+                    writeln!(
+                        out,
+                        "    0x{:<8x} {:<10} {:>2}  {}{extra}",
+                        a.rva, a.access, a.width, a.insn
+                    )?;
+                }
+            }
+            more(out, r.matches.len(), r.total)?;
         }
         BinCommand::Impact {
             db,
@@ -2056,7 +2303,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                         .collect();
                     format!("only the cut sets it to {}", v.join("/"))
                 };
-                writeln!(out, "  0x{:08x} {:<28} {init} | {why}", g.rva, g.name)?;
+                writeln!(out, "  0x{:<8x} {:<28} {init} | {why}", g.rva, g.name)?;
                 writeln!(out, "      by {}", g.writes.join(", "))?;
                 for rd in &g.reads {
                     let mut why = rd
@@ -2165,7 +2412,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             for e in &l.escapes {
                 writeln!(
                     out,
-                    "  ESCAPE 0x{:08x} {:<18} {:<17} {} {}  ({})",
+                    "  ESCAPE 0x{:<8x} {:<18} {:<17} {} {}  ({})",
                     e.rva, e.field, e.kind, e.reg, e.insn, e.func
                 )?;
             }
@@ -2222,7 +2469,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                         }
                     })
                     .collect();
-                writeln!(out, "  [{}] 0x{:08x} {}", r.index, r.rva, fields.join(", "))?;
+                writeln!(out, "  [{}] 0x{:<8x} {}", r.index, r.rva, fields.join(", "))?;
             }
             if let Some(why) = &stopped {
                 writeln!(out, "  stopped after {} of {count}: {why}", recs.len())?;
@@ -2231,7 +2478,8 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
         BinCommand::Disasm {
             db,
             targets,
-            around,
+            mut around,
+            around_file,
             insns,
             len,
             count,
@@ -2244,8 +2492,15 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 max_instructions: count.unwrap_or(256),
             };
             // `<site> --around N`: N instructions of context around each target.
+            let count_form = around_file.is_none();
+            if let Some(path) = around_file {
+                around.extend(read_targets_file(&path)?);
+            }
             let (targets, around, insns) = match around.as_slice() {
-                [n] if !targets.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+                [n] if count_form
+                    && !targets.is_empty()
+                    && n.bytes().all(|b| b.is_ascii_digit()) =>
+                {
                     (Vec::new(), targets, n.parse()?)
                 }
                 _ => (targets, around, insns),
@@ -2335,11 +2590,19 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             comment,
             provenance,
             confidence,
+            role,
+            remove_role,
             remove,
             json,
         } => {
             let db = db.open(false)?;
             let rva = db.resolve(&target)?;
+            for r in &role {
+                db.set_role(rva, r.as_str(), true)?;
+            }
+            for r in &remove_role {
+                db.set_role(rva, r.as_str(), false)?;
+            }
             if remove {
                 let removed = db.remove_annotation(rva)?;
                 if json {
@@ -2352,13 +2615,22 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 )?;
                 return Ok(());
             }
+            let roles_only = !role.is_empty() || !remove_role.is_empty();
             if name.is_none()
                 && sig.is_none()
                 && comment.is_none()
                 && provenance.is_none()
                 && confidence.is_none()
             {
-                bail!("nothing to annotate: pass --name, --sig and/or --comment");
+                if !roles_only {
+                    bail!("nothing to annotate: pass --name, --sig, --comment and/or --role");
+                }
+                let roles = db.roles_at(rva)?;
+                if json {
+                    return json_out(out, &json!({ "rva": rva, "roles": roles }));
+                }
+                writeln!(out, "roles of 0x{rva:x}: {}", roles.join(", "))?;
+                return Ok(());
             }
             if let Some(s) = &sig {
                 check_signature(&db, s)?;
@@ -2374,10 +2646,18 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 },
             )?;
             let u = db.user_symbol(rva);
+            let roles = db.roles_at(rva)?;
             if json {
-                return json_out(out, &u);
+                let mut v = serde_json::to_value(&u)?;
+                if let Some(o) = v.as_object_mut() {
+                    o.insert("roles".into(), json!(roles));
+                }
+                return json_out(out, &v);
             }
             writeln!(out, "annotated 0x{rva:x}: {}", serde_json::to_string(&u)?)?;
+            if !roles.is_empty() {
+                writeln!(out, "  roles: {}", roles.join(", "))?;
+            }
         }
         BinCommand::Rename {
             db,
@@ -2560,7 +2840,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                         syms.symbol_count()
                     )?;
                     for m in matches {
-                        writeln!(out, "  0x{:08x}  {:?}  {}", m.rva, m.source, m.name)?;
+                        writeln!(out, "  0x{:<8x}  {:?}  {}", m.rva, m.source, m.name)?;
                     }
                 }
                 return Ok(());
@@ -2591,9 +2871,9 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                                 (Some(f), Some(l)) => format!(" ({f}:{l})"),
                                 _ => String::new(),
                             };
-                            writeln!(out, "0x{rva:08x} -> {}+0x{:x}{loc}", s.name, s.offset)?;
+                            writeln!(out, "0x{rva:<8x} -> {}+0x{:x}{loc}", s.name, s.offset)?;
                         }
-                        None => writeln!(out, "0x{rva:08x} -> <unknown>")?,
+                        None => writeln!(out, "0x{rva:<8x} -> <unknown>")?,
                     }
                 }
             }
@@ -2639,7 +2919,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 for s in &sum.sections {
                     writeln!(
                         out,
-                        "  {:<10} va=0x{:08x} vsz=0x{:08x} raw=0x{:08x} rsz=0x{:08x} {}",
+                        "  {:<10} va=0x{:<8x} vsz=0x{:<8x} raw=0x{:<8x} rsz=0x{:<8x} {}",
                         s.name,
                         s.virtual_address,
                         s.virtual_size,
@@ -2654,7 +2934,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     let at = if d.index == 4 { "file" } else { "rva" };
                     writeln!(
                         out,
-                        "  [{:>2}] {:<14} {at}=0x{:08x} size=0x{:08x} {}",
+                        "  [{:>2}] {:<14} {at}=0x{:<8x} size=0x{:<8x} {}",
                         d.index,
                         d.name,
                         d.rva,
@@ -2665,13 +2945,13 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 if exports || filter.is_some() {
                     writeln!(out, "\nEXPORTS ({}):", sum.exports.len())?;
                     for e in sum.exports.iter().take(200) {
-                        writeln!(out, "  0x{:08x}  {}", e.rva, e.name)?;
+                        writeln!(out, "  0x{:<8x}  {}", e.rva, e.name)?;
                     }
                 }
                 if imports || filter.is_some() {
                     writeln!(out, "\nIMPORTS ({}):", sum.imports.len())?;
                     for i in sum.imports.iter().take(200) {
-                        writeln!(out, "  0x{:08x}  {}!{}", i.iat_rva, i.dll, i.name)?;
+                        writeln!(out, "  0x{:<8x}  {}!{}", i.iat_rva, i.dll, i.name)?;
                     }
                 }
             }
@@ -2702,7 +2982,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     let sym = h.symbol.as_deref().unwrap_or("<unknown>");
                     writeln!(
                         out,
-                        "  rva=0x{:08x} file=0x{:08x} sec={:<8} {}",
+                        "  rva=0x{:<8x} file=0x{:<8x} sec={:<8} {}",
                         h.rva, h.file_offset, h.section, sym
                     )?;
                 }

@@ -929,10 +929,7 @@ impl<'a> Builder<'a> {
             .space_by_name("register")
             .map(|s| s.index)
             .ok_or_else(|| anyhow::anyhow!("language has no register space"))?;
-        let mut fmt = IntelFormatter::new();
-        fmt.options_mut().set_hex_prefix("0x");
-        fmt.options_mut().set_hex_suffix("");
-        fmt.options_mut().set_space_after_operand_separator(true);
+        let fmt = occam_bin::disasm::formatter();
         Ok(Self {
             lifter,
             program,

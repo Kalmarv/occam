@@ -7,7 +7,9 @@ use std::hint::black_box;
 use std::path::PathBuf;
 use std::sync::Once;
 
-use occam_bin::{BinDb, DepsOptions, EdgeOptions, ImpactOptions, OpenOptions};
+use occam_bin::{
+    BinDb, DepsOptions, EdgeOptions, FieldScanOptions, ImpactOptions, OpenOptions, SourceOptions,
+};
 
 std::arch::global_asm!(
     // A table-relative switch (clang's shape) with a bounds check: 3 cases.
@@ -312,6 +314,102 @@ std::arch::global_asm!(
     "occam_flow_obj_get:",
     "lea rax, [rip + OCCAM_FLOW_OBJ]",
     "ret",
+    // reachable through globals: a call through a pointer one function stores a function's
+    // address into, and a call through a pointer a setter stores its argument into.
+    ".globl occam_flow_gcb_target",
+    ".p2align 4",
+    "occam_flow_gcb_target:",
+    "xor eax, eax",
+    "ret",
+    ".globl occam_flow_gcb_target2",
+    ".p2align 4",
+    "occam_flow_gcb_target2:",
+    "mov eax, 2",
+    "ret",
+    ".globl occam_flow_gcb_install",
+    ".p2align 4",
+    "occam_flow_gcb_install:",
+    "sub rsp, 0x28",
+    "lea rax, [rip + occam_flow_gcb_target]",
+    "mov qword ptr [rip + OCCAM_FLOW_GCB], rax",
+    "lea rcx, [rip + occam_flow_gcb_target2]",
+    "call occam_flow_gcb_set",
+    "add rsp, 0x28",
+    "ret",
+    ".globl occam_flow_gcb_set",
+    ".p2align 4",
+    "occam_flow_gcb_set:",
+    "mov qword ptr [rip + OCCAM_FLOW_GCB2], rcx",
+    "ret",
+    ".globl occam_flow_gcb_call",
+    ".p2align 4",
+    "occam_flow_gcb_call:",
+    "sub rsp, 0x28",
+    "mov rax, qword ptr [rip + OCCAM_FLOW_GCB]",
+    "test rax, rax",
+    "je .Lgc_skip",
+    "call rax",
+    ".Lgc_skip:",
+    "call qword ptr [rip + OCCAM_FLOW_GCB2]",
+    "add rsp, 0x28",
+    "ret",
+    // field-scan: a word at +0xc masked with 0xfff, and a qword at +0x18 dereferenced.
+    ".globl occam_flow_fields",
+    ".p2align 4",
+    "occam_flow_fields:",
+    "movzx eax, word ptr [rcx + 0xc]",
+    "and eax, 0xfff",
+    "mov rdx, qword ptr [rcx + 0x18]",
+    "add eax, dword ptr [rdx]",
+    "ret",
+    // vcall-sources: calls on the object in a global, directly, on a field of it a getter
+    // returns, and on a field of it passed to a callee.
+    ".globl occam_flow_vs_use",
+    ".p2align 4",
+    "occam_flow_vs_use:",
+    "sub rsp, 0x28",
+    "mov rcx, qword ptr [rip + OCCAM_FLOW_IFACE]",
+    "mov rax, qword ptr [rcx]",
+    "call qword ptr [rax + 0x18]",
+    "mov rcx, qword ptr [rip + OCCAM_FLOW_IFACE]",
+    "call occam_flow_vs_callee",
+    "add rsp, 0x28",
+    "ret",
+    ".globl occam_flow_vs_callee",
+    ".p2align 4",
+    "occam_flow_vs_callee:",
+    "mov rcx, qword ptr [rcx + 8]",
+    "mov rax, qword ptr [rcx]",
+    "jmp qword ptr [rax + 0x28]",
+    ".globl occam_flow_vs_get",
+    ".p2align 4",
+    "occam_flow_vs_get:",
+    "mov rax, qword ptr [rip + OCCAM_FLOW_IFACE]",
+    "mov rax, qword ptr [rax + 0x40]",
+    "ret",
+    ".globl occam_flow_vs_caller",
+    ".p2align 4",
+    "occam_flow_vs_caller:",
+    "sub rsp, 0x28",
+    "call occam_flow_vs_get",
+    "mov rcx, rax",
+    "mov rax, qword ptr [rcx]",
+    "call qword ptr [rax + 0x20]",
+    "add rsp, 0x28",
+    "ret",
+    // deps: a call to a function declared an allocator.
+    ".globl occam_flow_alloc_root",
+    ".p2align 4",
+    "occam_flow_alloc_root:",
+    "sub rsp, 0x28",
+    "call occam_flow_alloc_fn",
+    "add rsp, 0x28",
+    "ret",
+    ".globl occam_flow_alloc_fn",
+    ".p2align 4",
+    "occam_flow_alloc_fn:",
+    "xor eax, eax",
+    "ret",
     ".globl occam_flow_obj_reset",
     ".p2align 4",
     "occam_flow_obj_reset:",
@@ -398,6 +496,12 @@ pub static mut OCCAM_FLOW_HELPER: u32 = 0;
 pub static mut OCCAM_FLOW_SHARED: u32 = 0;
 #[unsafe(no_mangle)]
 pub static mut OCCAM_FLOW_OBJ: [u64; 4] = [0; 4];
+#[unsafe(no_mangle)]
+pub static mut OCCAM_FLOW_GCB: usize = 0;
+#[unsafe(no_mangle)]
+pub static mut OCCAM_FLOW_GCB2: usize = 0;
+#[unsafe(no_mangle)]
+pub static mut OCCAM_FLOW_IFACE: usize = 0;
 
 unsafe extern "C" {
     fn occam_flow_switch(n: u32) -> u32;
@@ -419,6 +523,12 @@ unsafe extern "C" {
     fn occam_flow_obj_set(p: *mut u64, v: u64);
     fn occam_flow_obj_use() -> u64;
     fn occam_flow_obj_reset();
+    fn occam_flow_gcb_install();
+    fn occam_flow_gcb_call();
+    fn occam_flow_fields(p: usize) -> u32;
+    fn occam_flow_vs_use();
+    fn occam_flow_vs_caller();
+    fn occam_flow_alloc_root();
 }
 
 // Links kernel32's import library for the `__imp_GetTickCount` and `__imp_Sleep` slots the
@@ -455,6 +565,12 @@ fn db() -> BinDb {
     black_box(occam_flow_obj_set as unsafe extern "C" fn(*mut u64, u64));
     black_box(occam_flow_obj_use as unsafe extern "C" fn() -> u64);
     black_box(occam_flow_obj_reset as unsafe extern "C" fn());
+    black_box(occam_flow_gcb_install as unsafe extern "C" fn());
+    black_box(occam_flow_gcb_call as unsafe extern "C" fn());
+    black_box(occam_flow_fields as unsafe extern "C" fn(usize) -> u32);
+    black_box(occam_flow_vs_use as unsafe extern "C" fn());
+    black_box(occam_flow_vs_caller as unsafe extern "C" fn());
+    black_box(occam_flow_alloc_root as unsafe extern "C" fn());
     black_box(GetTickCount as unsafe extern "system" fn() -> u32);
     black_box(Sleep as unsafe extern "system" fn(u32));
     let opts = OpenOptions {
@@ -979,6 +1095,96 @@ fn impact_follows_pointers_into_an_objects_fields() {
     // +24: the reset writes it through the getter's return, so it is shared.
     assert!(at(24).is_none(), "{:?}", r.globals);
     assert!(r.shared >= 1);
+}
+
+#[test]
+fn reachable_follows_function_pointers_stored_in_globals() {
+    let db = db();
+    let name = |n: &str| db.resolve(n).unwrap();
+    let r = db
+        .reachable(
+            name("occam_flow_gcb_call"),
+            &[
+                name("occam_flow_gcb_target"),
+                name("occam_flow_gcb_target2"),
+            ],
+            4,
+            10_000,
+            &Default::default(),
+        )
+        .unwrap();
+    for t in &r {
+        assert_eq!(t.how, "global", "{t:?}");
+        assert_eq!(t.path.as_ref().unwrap().len(), 2, "{t:?}");
+    }
+}
+
+#[test]
+fn field_scan_finds_one_base_with_every_displacement() {
+    let db = db();
+    let f = db.resolve("occam_flow_fields").unwrap();
+    let scan = |disps| {
+        db.field_scan(&FieldScanOptions {
+            disps,
+            base: None,
+            funcs: vec![f],
+            limit: 10,
+        })
+        .unwrap()
+    };
+    let r = scan(vec![(0xc, Some(2)), (0x18, Some(8))]);
+    assert_eq!(r.total, 1, "{r:?}");
+    let m = &r.matches[0];
+    assert_eq!(m.base, "rcx");
+    let word = m.accesses.iter().find(|a| a.disp == 0xc).unwrap();
+    assert_eq!((word.width, word.mask, word.deref), (2, Some(0xfff), false));
+    let ptr = m.accesses.iter().find(|a| a.disp == 0x18).unwrap();
+    assert_eq!(
+        (ptr.width, ptr.access.as_str(), ptr.deref),
+        (8, "read", true)
+    );
+    // A width that doesn't match finds nothing.
+    assert_eq!(scan(vec![(0xc, Some(4)), (0x18, None)]).total, 0);
+}
+
+#[test]
+fn vcall_sources_follow_objects_through_fields_returns_and_arguments() {
+    let db = db();
+    let g = db.resolve("OCCAM_FLOW_IFACE").unwrap();
+    let run = |slot| {
+        db.vcall_sources(&SourceOptions {
+            globals: vec![g],
+            slot,
+            depth: 3,
+            limit: 50,
+            ..Default::default()
+        })
+        .unwrap()
+    };
+    let r = run(None);
+    let found = |object: &str, slot: i64| {
+        r.calls
+            .iter()
+            .any(|c| c.object == object && c.slot == slot && c.vptr == 0)
+    };
+    assert!(found("[OCCAM_FLOW_IFACE]", 0x18), "{:#?}", r.calls);
+    assert!(found("[[OCCAM_FLOW_IFACE]+0x8]", 0x28), "{:#?}", r.calls);
+    assert!(found("[[OCCAM_FLOW_IFACE]+0x40]", 0x20), "{:#?}", r.calls);
+    assert_eq!(run(Some(0x18)).total, 1);
+}
+
+#[test]
+fn deps_count_declared_allocators() {
+    let db = db();
+    let root = db.resolve("occam_flow_alloc_root").unwrap();
+    let alloc = db.resolve("occam_flow_alloc_fn").unwrap();
+    let allocators = || db.deps(root, &DepsOptions::default()).unwrap().allocators;
+    assert!(allocators().is_empty());
+    db.set_role(alloc, "allocator", true).unwrap();
+    let declared = allocators();
+    db.set_role(alloc, "allocator", false).unwrap();
+    assert_eq!(declared.len(), 1, "{declared:?}");
+    assert!(db.with_role("allocator").unwrap().is_empty());
 }
 
 #[test]

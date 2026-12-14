@@ -108,6 +108,41 @@ impl BinDb {
         Ok(())
     }
 
+    /// Declare (`on`) or withdraw a role for the function at `rva`; whether anything changed.
+    pub fn set_role(&self, rva: u32, role: &str, on: bool) -> Result<bool> {
+        Ok(if on {
+            self.conn.execute(
+                "INSERT OR IGNORE INTO user_roles(rva, role, updated_at) VALUES (?1, ?2, ?3)",
+                params![rva, role, now()],
+            )?
+        } else {
+            self.conn.execute(
+                "DELETE FROM user_roles WHERE rva=?1 AND role=?2",
+                params![rva, role],
+            )?
+        } > 0)
+    }
+
+    /// The functions declared with `role`.
+    pub fn with_role(&self, role: &str) -> Result<Vec<u32>> {
+        let mut st = self
+            .conn
+            .prepare_cached("SELECT rva FROM user_roles WHERE role=?1 ORDER BY rva")?;
+        Ok(st
+            .query_map([role], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The roles declared for the function at `rva`.
+    pub fn roles_at(&self, rva: u32) -> Result<Vec<String>> {
+        let mut st = self
+            .conn
+            .prepare_cached("SELECT role FROM user_roles WHERE rva=?1 ORDER BY role")?;
+        Ok(st
+            .query_map([rva], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn remove_annotation(&self, rva: u32) -> Result<bool> {
         Ok(self
             .conn

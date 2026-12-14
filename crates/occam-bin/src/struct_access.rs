@@ -256,10 +256,7 @@ pub(crate) struct Walker<'a> {
 
 impl<'a> Walker<'a> {
     pub(crate) fn new(db: &'a BinDb, opts: &'a StructAccessOptions, global: Option<u64>) -> Self {
-        let mut fmt = IntelFormatter::new();
-        fmt.options_mut().set_hex_prefix("0x");
-        fmt.options_mut().set_hex_suffix("");
-        fmt.options_mut().set_space_after_operand_separator(true);
+        let fmt = crate::disasm::formatter();
         Self {
             db,
             opts,

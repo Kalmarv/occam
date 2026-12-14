@@ -21,7 +21,8 @@ pub struct DepsOptions {
     pub depth: u32,
     /// Stop after walking this many functions.
     pub max_functions: usize,
-    /// Treat calls to these functions as allocator calls (and do not walk into them).
+    /// Treat calls to these functions as allocator calls (and do not walk into them), besides
+    /// those declared with the `allocator` role.
     pub allocators: Vec<u32>,
     /// Do not walk into these functions (they stay listed as `stopped`).
     pub stop: Vec<u32>,
@@ -179,7 +180,13 @@ impl BinDb {
             st.query_map([], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?
         };
-        let alloc: HashSet<u32> = opts.allocators.iter().copied().collect();
+        let alloc: HashSet<u32> = opts
+            .allocators
+            .iter()
+            .copied()
+            .chain(self.with_role("allocator")?)
+            .map(|a| self.thunk_final(a))
+            .collect();
         let stop: HashSet<u32> = opts.stop.iter().copied().collect();
         let mut funcs: Vec<DepsFunction> = Vec::new();
         let mut index: HashMap<u32, usize> = HashMap::new();
@@ -211,10 +218,7 @@ impl BinDb {
             caller: None,
         });
         queue.push_back(root);
-        let mut fmt = iced_x86::IntelFormatter::new();
-        fmt.options_mut().set_hex_prefix("0x");
-        fmt.options_mut().set_hex_suffix("");
-        fmt.options_mut().set_space_after_operand_separator(true);
+        let mut fmt = crate::disasm::formatter();
         let mut info = InstructionInfoFactory::new();
         while let Some(f) = queue.pop_front() {
             let fi = index[&f];

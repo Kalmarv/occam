@@ -127,10 +127,15 @@ pub struct GraphNode {
 /// How a function reaches one target (`BinDb::reachable`).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Reach {
+    /// The target as given.
     pub to: u32,
+    /// The function a thunk `to` jumps to, when `to` is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thunk_to: Option<u32>,
     pub va: u64,
     pub name: String,
-    /// `direct`, `vtable`, `callback` or `none`.
+    /// `direct`, `vtable`, `global` (through a function pointer stored in a global),
+    /// `callback` or `none`.
     pub how: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<Vec<GraphNode>>,
@@ -156,6 +161,9 @@ pub struct EdgeOptions {
     /// A function that takes a function's address (`lea`, absolute immediate) reaches it, as
     /// when it registers a callback or fills a function table.
     pub data_refs: bool,
+    /// A call through a function pointer in a global (`call [g]`) reaches the functions
+    /// stored into it (`global` edges).
+    pub globals: bool,
     /// Functions never expanded: they can be reached, but nothing is followed out of them.
     pub stop: HashSet<u32>,
 }
@@ -924,6 +932,11 @@ impl BinDb {
                 out.push((fold(f), "vtable".into(), Some(detail)));
             }
         }
+        if eo.globals {
+            for (t, g) in self.global_callees(func)? {
+                out.push((fold(t), "global".into(), Some(self.data_label(g))));
+            }
+        }
         if eo.data_refs {
             let mut st = self.conn.prepare_cached(
                 "SELECT DISTINCT x.to_rva, x.kind FROM xrefs x JOIN functions f ON f.rva=x.to_rva WHERE x.from_func=?1 AND x.kind IN ('lea','imm') AND x.to_rva<>?1",
@@ -1154,18 +1167,21 @@ impl BinDb {
     ) -> Result<Vec<Reach>> {
         let _snapshot = self.read_snapshot()?;
         let from = self.thunk_final(from);
+        let given = targets;
         let targets: Vec<u32> = targets.iter().map(|&t| self.thunk_final(t)).collect();
         let mut found: Vec<Option<(String, Vec<GraphNode>)>> = vec![None; targets.len()];
-        for (how, vtables, data_refs) in [
-            ("direct", false, false),
-            ("vtable", true, false),
-            ("callback", true, true),
+        for (how, vtables, globals, data_refs) in [
+            ("direct", false, false, false),
+            ("vtable", true, false, false),
+            ("global", true, true, false),
+            ("callback", true, true, true),
         ] {
             if found.iter().all(Option::is_some) {
                 break;
             }
             let eo = EdgeOptions {
                 vtables,
+                globals,
                 data_refs,
                 stop: stop.clone(),
             };
@@ -1175,11 +1191,17 @@ impl BinDb {
                     continue;
                 }
                 if let Some(p) = self.tree_path(&prev, from, t) {
-                    // The shortest path with every edge kind may need no taken address.
-                    let taken = p
-                        .iter()
-                        .any(|n| matches!(n.via.as_deref(), Some("lea" | "imm")));
-                    let how = if how == "callback" && !taken {
+                    // The shortest path with more edge kinds may not need the newest kind:
+                    // name it by the least direct edge it takes.
+                    let uses = |k: &[&str]| {
+                        p.iter()
+                            .any(|n| n.via.as_deref().is_some_and(|v| k.contains(&v)))
+                    };
+                    let how = if uses(&["lea", "imm"]) {
+                        "callback"
+                    } else if uses(&["global"]) {
+                        "global"
+                    } else if uses(&["vtable"]) {
                         "vtable"
                     } else {
                         how
@@ -1190,14 +1212,16 @@ impl BinDb {
         }
         Ok(targets
             .iter()
+            .zip(given)
             .zip(found)
-            .map(|(&t, f)| {
+            .map(|((&t, &g), f)| {
                 let (how, path) = match f {
                     Some((h, p)) => (h, Some(p)),
                     None => ("none".to_string(), None),
                 };
                 Reach {
-                    to: t,
+                    to: g,
+                    thunk_to: (t != g).then_some(t),
                     va: self.va(t),
                     name: self.func_label(t),
                     how,
