@@ -37,6 +37,40 @@ std::arch::global_asm!(
     ".long .Lfs_c0 - .Lfs_table",
     ".long .Lfs_c1 - .Lfs_table",
     ".long .Lfs_c2 - .Lfs_table",
+    // MSVC's image-relative switch: a byte index table maps the 5 case values onto 2 entries
+    // of a table of RVAs in .rdata.
+    ".globl occam_flow_msvc_switch",
+    ".p2align 4",
+    "occam_flow_msvc_switch:",
+    "cmp ecx, 4",
+    "ja .Lms_def",
+    "movsxd rax, ecx",
+    "lea rdx, [rip + __ImageBase]",
+    "movzx eax, byte ptr [rdx + rax + .Lms_idx@IMGREL]",
+    "mov eax, dword ptr [rdx + 4*rax + .Lms_table@IMGREL]",
+    "add rax, rdx",
+    ".globl occam_flow_msvc_jmp",
+    "occam_flow_msvc_jmp:",
+    "jmp rax",
+    ".globl occam_flow_msvc_c0",
+    "occam_flow_msvc_c0:",
+    "mov eax, 20",
+    "ret",
+    ".globl occam_flow_msvc_c1",
+    "occam_flow_msvc_c1:",
+    "mov eax, 21",
+    "ret",
+    ".Lms_def:",
+    "xor eax, eax",
+    "ret",
+    ".section .rdata,\"dr\"",
+    ".p2align 2",
+    ".Lms_table:",
+    ".rva occam_flow_msvc_c0",
+    ".rva occam_flow_msvc_c1",
+    ".Lms_idx:",
+    ".byte 0, 1, 0, 1, 1",
+    ".text",
     // Two virtual methods, a constructor that installs their table (no RTTI), and a virtual
     // call through slot 1.
     ".globl occam_flow_vf0",
@@ -107,6 +141,7 @@ pub static mut OCCAM_FLOW_STATE: u32 = 0;
 
 unsafe extern "C" {
     fn occam_flow_switch(n: u32) -> u32;
+    fn occam_flow_msvc_switch(n: u32) -> u32;
     fn occam_flow_ctor(p: *mut usize) -> *mut usize;
     fn occam_flow_vcall(p: *mut usize) -> u32;
     fn occam_flow_float() -> f32;
@@ -121,6 +156,7 @@ static BUILD: Once = Once::new();
 
 fn db() -> BinDb {
     black_box(occam_flow_switch as unsafe extern "C" fn(u32) -> u32);
+    black_box(occam_flow_msvc_switch as unsafe extern "C" fn(u32) -> u32);
     black_box(occam_flow_ctor as unsafe extern "C" fn(*mut usize) -> *mut usize);
     black_box(occam_flow_vcall as unsafe extern "C" fn(*mut usize) -> u32);
     black_box(occam_flow_float as unsafe extern "C" fn() -> f32);
@@ -141,6 +177,8 @@ fn fixtures_behave() {
     unsafe {
         assert_eq!(occam_flow_switch(1), 11);
         assert_eq!(occam_flow_switch(7), 0);
+        let got: Vec<u32> = (0..6).map(|n| occam_flow_msvc_switch(n)).collect();
+        assert_eq!(got, [20, 21, 20, 21, 21, 0]);
         let mut obj = 0usize;
         occam_flow_ctor(&mut obj);
         assert_eq!(occam_flow_vcall(&mut obj), 2);
@@ -184,6 +222,39 @@ fn switch_tables_are_decoded_with_their_bound() {
         notes.iter().any(|n| n.starts_with("case 1 of switch")),
         "{notes:?}"
     );
+}
+
+#[test]
+fn msvc_image_relative_tables_are_decoded_through_their_index_table() {
+    let db = db();
+    let f = db.resolve("occam_flow_msvc_switch").unwrap();
+    let jmp = db.resolve("occam_flow_msvc_jmp").unwrap();
+    let (j, entries, bounded, base, idx): (u32, u32, bool, String, Option<u32>) = db
+        .conn
+        .query_row(
+            "SELECT jmp_rva, entries, bounded, base, index_table_rva FROM jump_tables WHERE func_rva=?1",
+            [f],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (j, entries, bounded, base.as_str()),
+        (jmp, 2, true, "image")
+    );
+    assert!(idx.is_some(), "the byte index table is recorded");
+    let c0 = db.resolve("occam_flow_msvc_c0").unwrap();
+    let c1 = db.resolve("occam_flow_msvc_c1").unwrap();
+    // What the IR lifter is handed: the cases in table order.
+    assert_eq!(db.switch_targets(jmp), Some(vec![c0, c1]));
+    let cases: Vec<u32> = db
+        .conn
+        .prepare("SELECT to_rva FROM xrefs WHERE kind='case' AND from_rva=?1 ORDER BY to_rva")
+        .unwrap()
+        .query_map([jmp], |r| r.get(0))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(cases, [c0, c1]);
 }
 
 #[test]
