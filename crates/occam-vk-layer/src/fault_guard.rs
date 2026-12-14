@@ -161,6 +161,7 @@ pub struct CachedHotFns {
     pub cmd_bind_descriptor_buffers_ext: Option<vk::PFN_vkCmdBindDescriptorBuffersEXT>,
     pub cmd_dispatch_base: Option<vk::PFN_vkCmdDispatchBase>,
     pub cmd_draw_indirect_count: Option<vk::PFN_vkCmdDrawIndirectCount>,
+    pub cmd_draw_indexed_indirect_count: Option<vk::PFN_vkCmdDrawIndexedIndirectCount>,
     pub cmd_draw_mesh_tasks_ext: Option<vk::PFN_vkCmdDrawMeshTasksEXT>,
     pub cmd_draw_mesh_tasks_indirect_ext: Option<vk::PFN_vkCmdDrawMeshTasksIndirectEXT>,
     pub cmd_draw_mesh_tasks_indirect_count_ext: Option<vk::PFN_vkCmdDrawMeshTasksIndirectCountEXT>,
@@ -637,6 +638,11 @@ pub unsafe fn on_device_created(
         cmd_draw_indirect_count: load_either(
             c"vkCmdDrawIndirectCount",
             c"vkCmdDrawIndirectCountKHR",
+        )
+        .map(|f| std::mem::transmute(f)),
+        cmd_draw_indexed_indirect_count: load_either(
+            c"vkCmdDrawIndexedIndirectCount",
+            c"vkCmdDrawIndexedIndirectCountKHR",
         )
         .map(|f| std::mem::transmute(f)),
         cmd_draw_mesh_tasks_ext: load(c"vkCmdDrawMeshTasksEXT").map(|f| std::mem::transmute(f)),
@@ -2082,7 +2088,15 @@ unsafe fn draw_indirect_count_impl(cmd: vk::CommandBuffer, args: IndirectCount, 
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
-    let Some(f) = get_device_ctx(d.table.handle()).and_then(|c| c.fns.cmd_draw_indirect_count) else {
+    let Some(ctx) = get_device_ctx(d.table.handle()) else {
+        return;
+    };
+    let f = if indexed {
+        ctx.fns.cmd_draw_indexed_indirect_count
+    } else {
+        ctx.fns.cmd_draw_indirect_count
+    };
+    let Some(f) = f else {
         return;
     };
     let kind = if indexed {
