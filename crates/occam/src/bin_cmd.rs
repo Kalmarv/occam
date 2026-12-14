@@ -364,7 +364,8 @@ pub enum BinCommand {
         #[arg(value_delimiter = ',', required_unless_present = "around")]
         targets: Vec<String>,
         /// Sites to show in context (`0x1234,0x5678`): `--insns` instructions before and after
-        /// the instruction holding each site.
+        /// the instruction holding each site. With targets, a decimal count instead
+        /// (`0x1234 --around 15`) shows that many instructions around each target.
         #[arg(long, value_delimiter = ',', value_name = "RVA,...")]
         around: Vec<String>,
         /// Context instructions on each side for `--around`.
@@ -808,6 +809,40 @@ fn print_icall(out: &mut impl Write, ev: &occam_decomp::trace::IcallEvidence) ->
         }
     }
     Ok(())
+}
+
+/// A `bin sql` error naming a missing column or table, with the columns of the tables the
+/// query names (or every table's name).
+fn sql_error_hint(e: anyhow::Error, query: &str) -> anyhow::Error {
+    let msg = format!("{e:#}");
+    let no_table = msg.contains("no such table");
+    if !no_table && !msg.contains("no such column") {
+        return e;
+    }
+    let words: std::collections::HashSet<String> = query
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .map(|w| w.to_ascii_lowercase())
+        .collect();
+    let tables = occam_bin::schema_tables();
+    let named: Vec<String> = tables
+        .iter()
+        .filter(|t| words.contains(&t.name))
+        .map(|t| {
+            let cols: Vec<&str> = t.columns.iter().map(|(n, _)| n.as_str()).collect();
+            format!("  {}({})", t.name, cols.join(", "))
+        })
+        .collect();
+    let mut hint = msg;
+    if no_table || named.is_empty() {
+        let names: Vec<&str> = tables.iter().map(|t| t.name.as_str()).collect();
+        hint.push_str(&format!("\ntables: {}", names.join(", ")));
+    }
+    if !named.is_empty() {
+        hint.push_str("\ncolumns:\n");
+        hint.push_str(&named.join("\n"));
+    }
+    hint.push_str("\n(`occam bin sql <binary> --schema` explains every column)");
+    anyhow::anyhow!(hint)
 }
 
 /// `bin sql --help`: the tables and their columns, from the index schema.
@@ -1973,6 +2008,13 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 max_bytes: len.map(|l| l as usize).or(count.map(|n| n * 15)),
                 max_instructions: count.unwrap_or(256),
             };
+            // `<site> --around N`: N instructions of context around each target.
+            let (targets, around, insns) = match around.as_slice() {
+                [n] if !targets.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+                    (Vec::new(), targets, n.parse()?)
+                }
+                _ => (targets, around, insns),
+            };
             let mut results = Vec::new();
             for t in &targets {
                 let rva = db.resolve(t)?;
@@ -2231,10 +2273,12 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             let store = opened.path.clone();
             if json {
                 let conn = occam_timeline::open_readonly(&store)?;
-                let page = occam_timeline::query_bounded(&conn, &query, limit.max(1), offset)?;
+                let page = occam_timeline::query_bounded(&conn, &query, limit.max(1), offset)
+                    .map_err(|e| sql_error_hint(e, &query))?;
                 return json_out(out, &report(&opened, "sql", 1, json!(page)));
             }
             drop(opened);
+            let q = query.clone();
             sql_cmd::run_sql(
                 sql_cmd::SqlArgs {
                     store,
@@ -2245,7 +2289,8 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     jsonl,
                 },
                 out,
-            )?;
+            )
+            .map_err(|e| sql_error_hint(e, &q))?;
         }
         BinCommand::Sym {
             binary,
