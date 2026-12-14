@@ -425,8 +425,19 @@ struct Tracer<'t, 'a> {
     /// Locations already followed out of a function's entry.
     memo_entry: HashMap<(u32, Loc), u32>,
     active: HashSet<(u32, u32)>,
+    /// Memory phis being walked, per location and mode.
+    active_mem: HashSet<(u32, u32, Loc, bool)>,
     ret_keys: HashMap<u32, Option<(Key, i64)>>,
     assumptions: BTreeSet<String>,
+}
+
+/// `+0x10` or `-0x28`.
+fn signed_hex(v: i64) -> String {
+    if v < 0 {
+        format!("-0x{:x}", v.unsigned_abs())
+    } else {
+        format!("+0x{v:x}")
+    }
 }
 
 fn hex(v: i64) -> String {
@@ -459,6 +470,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
             memo_call: HashMap::new(),
             memo_entry: HashMap::new(),
             active: HashSet::new(),
+            active_mem: HashSet::new(),
             ret_keys: HashMap::new(),
             assumptions: BTreeSet::new(),
         }
@@ -1619,7 +1631,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
             return self.seen(id);
         }
         let saved = std::mem::replace(&mut self.unchanged_hit, false);
-        if !self.active.insert((fx.rva, phi.id)) {
+        if !self.active_mem.insert(key.clone()) {
             return self.node(
                 "loop",
                 "written in an earlier loop iteration (or not)".into(),
@@ -1670,7 +1682,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
             c.condition = Some(cond);
             n.children.push(c);
         }
-        self.active.remove(&(fx.rva, phi.id));
+        self.active_mem.remove(&key);
         let reached = self.unchanged_hit;
         self.unchanged_hit = saved || reached;
         // A loop's back edge brings what the loop body wrote, which the other paths already
@@ -2072,7 +2084,14 @@ impl<'t, 'a> Tracer<'t, 'a> {
             }
             k if k.stack() => {
                 if loc.off < 8 {
-                    return self.lost(Some(fx), None, "stack below the return address");
+                    return self.lost(
+                        Some(fx),
+                        None,
+                        format!(
+                            "a local of {} that is not written before this point (uninitialized, or written through a pointer the trace does not follow)",
+                            fx.name
+                        ),
+                    );
                 }
                 let mut n = self.node(
                     "param",
@@ -3910,7 +3929,7 @@ fn key_text(db: &BinDb, k: &Key, off: i64) -> String {
             if off == 0 {
                 format!("[{}]", pretty_loc(l))
             } else {
-                format!("[{}+{}]", pretty_loc(l), hex(off))
+                format!("[{}{}]", pretty_loc(l), signed_hex(off))
             }
         }
         Key::Load(inner, o, _) => {
@@ -3918,14 +3937,14 @@ fn key_text(db: &BinDb, k: &Key, off: i64) -> String {
             if off == 0 {
                 format!("[{p}]")
             } else {
-                format!("[{p}+{}]", hex(off))
+                format!("[{p}{}]", signed_hex(off))
             }
         }
         Key::Val(v) => {
             if off == 0 {
                 format!("[%{v}]")
             } else {
-                format!("[%{v}+{}]", hex(off))
+                format!("[%{v}{}]", signed_hex(off))
             }
         }
     }
