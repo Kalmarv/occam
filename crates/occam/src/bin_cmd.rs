@@ -698,14 +698,16 @@ pub enum BinCommand {
     ///
     /// The cut is the given functions plus the functions only they call; `--exact` keeps just
     /// the given ones, and `--reach N` adds everything they reach in N steps (calls, vtables
-    /// they install, function addresses they take), shared or not.
+    /// they install, function addresses they take), shared or not. `--stop` keeps shared
+    /// helpers (timers, allocators, loggers) out of the cut and unwalked, and with `--reach`,
+    /// `--max-callers N` keeps out every function called from more than N functions.
     ///
     /// Writes and reads are byte ranges, direct or through a pointer to the global (a `lea`,
     /// a copy, an added offset, an argument passed to a callee, a getter's return), so a field
     /// set through `&g` matches a read of `[g+8]`.
     ///
     /// `--json` (`occam.bin.impact`): `cut[] {rva, va, name, given}`, `mode`, `truncated`,
-    /// `globals[] {rva, va, name, size, initial, exclusive, writes[], only_cut_values[], reads[]
+    /// `skipped[] {rva, va, name, why, callers}`, `globals[] {rva, va, name, size, initial, exclusive, writes[], only_cut_values[], reads[]
     /// {rva, va, func_rva, at, field?, via?, insn, flags[], waits[], compared?}, total_reads}`,
     /// `total_globals`, `shared` and `unread`.
     Impact {
@@ -720,6 +722,13 @@ pub enum BinCommand {
         /// Cut everything these functions reach in this many steps, shared or not.
         #[arg(long, value_name = "DEPTH")]
         reach: Option<u32>,
+        /// Keep these functions out of the cut and don't walk into them (comma-separated or
+        /// repeated): shared helpers.
+        #[arg(long, value_delimiter = ',')]
+        stop: Vec<String>,
+        /// With `--reach`, keep out functions called from more than this many functions.
+        #[arg(long, requires = "reach", value_name = "N")]
+        max_callers: Option<usize>,
         #[arg(long, default_value_t = 20_000)]
         max_functions: usize,
         /// Globals listed.
@@ -2223,6 +2232,8 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             targets,
             exact,
             reach,
+            stop,
+            max_callers,
             max_functions,
             limit,
             reads,
@@ -2238,6 +2249,15 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 &occam_bin::ImpactOptions {
                     exact,
                     reach,
+                    stop: stop
+                        .iter()
+                        .map(|s| {
+                            let f = db.resolve(s)?;
+                            Ok([f, db.thunk_final(f)])
+                        })
+                        .collect::<Result<Vec<_>>>()?
+                        .concat(),
+                    max_callers,
                     max_functions,
                 },
             )?;
@@ -2285,6 +2305,24 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     extra.join(", "),
                     if r.cut.len() - n_given > extra.len() {
                         format!(" (+{} more)", r.cut.len() - n_given - extra.len())
+                    } else {
+                        String::new()
+                    }
+                )?;
+            }
+            if !r.skipped.is_empty() {
+                let shown: Vec<String> = r
+                    .skipped
+                    .iter()
+                    .take(limit)
+                    .map(|s| format!("{} ({}, {} callers)", s.name, s.why, s.callers))
+                    .collect();
+                writeln!(
+                    out,
+                    "  kept out: {}{}",
+                    shown.join(", "),
+                    if r.skipped.len() > shown.len() {
+                        format!(" (+{} more)", r.skipped.len() - shown.len())
                     } else {
                         String::new()
                     }

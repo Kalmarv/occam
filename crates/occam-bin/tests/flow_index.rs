@@ -1082,6 +1082,39 @@ fn impact_lists_what_only_the_cut_sets() {
         .unwrap();
     assert_eq!(exact.cut.len(), 1);
     assert!(global(&exact, "OCCAM_FLOW_HELPER").is_none());
+
+    // A helper kept out, by name or by its callers, is neither cut nor reported as unset.
+    for opts in [
+        ImpactOptions {
+            stop: vec![helper],
+            ..Default::default()
+        },
+        ImpactOptions {
+            reach: Some(3),
+            stop: vec![helper],
+            ..Default::default()
+        },
+        ImpactOptions {
+            reach: Some(3),
+            max_callers: Some(0),
+            ..Default::default()
+        },
+    ] {
+        let r = db.impact(&[init], &opts).unwrap();
+        assert!(
+            r.cut.iter().all(|f| f.rva != helper),
+            "{opts:?}: {:?}",
+            r.cut
+        );
+        assert!(global(&r, "OCCAM_FLOW_HELPER").is_none(), "{opts:?}");
+        let s = r.skipped.iter().find(|s| s.rva == helper).unwrap();
+        let why = if opts.stop.is_empty() {
+            "max_callers"
+        } else {
+            "stop"
+        };
+        assert_eq!((s.why.as_str(), s.callers), (why, 1), "{opts:?}");
+    }
 }
 
 #[test]

@@ -8,7 +8,7 @@
 //! [`crate::pointers`]), so a field written through `&g` matches a read of `[g+8]`; the cut's
 //! overlapping writes form one object.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use anyhow::Result;
 use iced_x86::{
@@ -29,6 +29,10 @@ pub struct ImpactOptions {
     /// Cut everything the given functions reach to this depth (direct calls, vtables they
     /// install, function addresses they take), shared or not.
     pub reach: Option<u32>,
+    /// Functions never cut or walked into (shared helpers), unless given.
+    pub stop: Vec<u32>,
+    /// Under `reach`, leave out functions called from more than this many functions.
+    pub max_callers: Option<usize>,
     /// Stop adding functions to the cut past this many.
     pub max_functions: usize,
 }
@@ -38,6 +42,8 @@ impl Default for ImpactOptions {
         Self {
             exact: false,
             reach: None,
+            stop: Vec::new(),
+            max_callers: None,
             max_functions: 20_000,
         }
     }
@@ -50,6 +56,18 @@ pub struct ImpactFunction {
     pub name: String,
     /// Named on the command line.
     pub given: bool,
+}
+
+/// A function the cut would have taken but was kept out of it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ImpactSkipped {
+    pub rva: u32,
+    pub va: u64,
+    pub name: String,
+    /// `stop` (named with `--stop`) or `max_callers`.
+    pub why: String,
+    /// Functions calling it.
+    pub callers: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -114,6 +132,8 @@ pub struct ImpactReport {
     pub mode: String,
     /// The cut stopped growing at `max_functions`.
     pub truncated: bool,
+    /// Functions kept out of the cut by `stop` or `max_callers`.
+    pub skipped: Vec<ImpactSkipped>,
     /// Globals the cut leaves unset that code outside it reads, riskiest first.
     pub globals: Vec<ImpactGlobal>,
     /// Globals the cut writes that code outside it also writes, with no value only the cut
@@ -206,17 +226,58 @@ impl BinDb {
             }
         }
         let n_given = cut.len();
+        let mut callers = self.conn.prepare_cached(
+            "SELECT COUNT(DISTINCT from_func) FROM xrefs WHERE to_rva=?1 AND kind IN ('call','jmp') \
+             AND from_func IS NOT NULL",
+        )?;
+        // Functions kept out: why, and how many functions call them.
+        let mut skipped: HashMap<u32, (&str, usize)> = HashMap::new();
+        let mut keep_out = |f: u32| -> Result<bool> {
+            if skipped.contains_key(&f) {
+                return Ok(true);
+            }
+            let why = if opts.stop.contains(&f) {
+                "stop"
+            } else if opts.reach.is_some() && opts.max_callers.is_some() {
+                "max_callers"
+            } else {
+                return Ok(false);
+            };
+            let n = callers.query_row([f], |r| r.get::<_, i64>(0))? as usize;
+            if why == "max_callers" && opts.max_callers.is_some_and(|m| n <= m) {
+                return Ok(false);
+            }
+            skipped.insert(f, (why, n));
+            Ok(true)
+        };
         let (mode, truncated) = match (opts.exact, opts.reach) {
             (true, _) => ("exact", false),
             (false, Some(depth)) => (
                 "reach",
-                self.grow_reach(&mut cut, &mut in_cut, depth, opts.max_functions)?,
+                self.grow_reach(
+                    &mut cut,
+                    &mut in_cut,
+                    depth,
+                    opts.max_functions,
+                    &mut keep_out,
+                )?,
             ),
             (false, None) => (
                 "exclusive",
-                self.grow_exclusive(&mut cut, &mut in_cut, opts.max_functions)?,
+                self.grow_exclusive(&mut cut, &mut in_cut, opts.max_functions, &mut keep_out)?,
             ),
         };
+        let mut skipped: Vec<ImpactSkipped> = skipped
+            .into_iter()
+            .map(|(f, (why, callers))| ImpactSkipped {
+                rva: f,
+                va: self.va(f),
+                name: self.func_label(f),
+                why: why.into(),
+                callers,
+            })
+            .collect();
+        skipped.sort_by_key(|s| (std::cmp::Reverse(s.callers), s.rva));
 
         // What the cut writes, directly or through pointers it computes or passes on, and the
         // global addresses it lets go.
@@ -298,6 +359,7 @@ impl BinDb {
                 .collect(),
             mode: mode.into(),
             truncated,
+            skipped,
             globals: Vec::new(),
             shared: 0,
             unread: 0,
@@ -500,13 +562,15 @@ impl BinDb {
     }
 
     /// Add everything the cut reaches to `depth` (calls, vtables it installs, function
-    /// addresses it takes), breadth-first. Returns whether `max` stopped it.
+    /// addresses it takes), breadth-first, but not what `keep_out` refuses. Returns whether
+    /// `max` stopped it.
     fn grow_reach(
         &self,
         cut: &mut Vec<u32>,
         in_cut: &mut HashSet<u32>,
         depth: u32,
         max: usize,
+        keep_out: &mut impl FnMut(u32) -> Result<bool>,
     ) -> Result<bool> {
         let eo = EdgeOptions {
             vtables: true,
@@ -520,7 +584,7 @@ impl BinDb {
                 continue;
             }
             for (t, _, _) in self.edges_out(f, false, &eo)? {
-                if in_cut.contains(&t) || self.function_at(t).is_none() {
+                if in_cut.contains(&t) || self.function_at(t).is_none() || keep_out(t)? {
                     continue;
                 }
                 if cut.len() >= max {
@@ -535,13 +599,14 @@ impl BinDb {
     }
 
     /// Add every function whose callers are all in the cut and that nothing else references
-    /// (no data pointer, address take or vtable slot), until nothing changes. Returns whether
-    /// `max` stopped it.
+    /// (no data pointer, address take or vtable slot), until nothing changes, but not what
+    /// `keep_out` refuses. Returns whether `max` stopped it.
     fn grow_exclusive(
         &self,
         cut: &mut Vec<u32>,
         in_cut: &mut HashSet<u32>,
         max: usize,
+        keep_out: &mut impl FnMut(u32) -> Result<bool>,
     ) -> Result<bool> {
         let mut callees = self.conn.prepare_cached(
             "SELECT DISTINCT to_rva FROM xrefs WHERE from_func=?1 AND kind IN ('call','jmp')",
@@ -566,7 +631,7 @@ impl BinDb {
             candidates.dedup();
             let mut added = false;
             for &c in &candidates {
-                if in_cut.contains(&c) || self.function_at(c).is_none() {
+                if in_cut.contains(&c) || self.function_at(c).is_none() || keep_out(c)? {
                     continue;
                 }
                 let rows: Vec<(Option<u32>, String)> = refs

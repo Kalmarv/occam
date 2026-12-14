@@ -39,7 +39,7 @@ pub use db::{BinDb, BinaryMeta, IndexInfo, OpenOptions, TableDoc, schema_tables}
 pub use deps::{DepsOptions, DepsReport};
 pub use disasm::{DisasmInstruction, DisasmOptions, DisasmResult, disassemble, disassemble_around};
 pub use field_scan::{FieldScanOptions, FieldScanReport};
-pub use impact::{ImpactOptions, ImpactReport};
+pub use impact::{ImpactOptions, ImpactReport, ImpactSkipped};
 pub use index::IndexStats;
 pub use layout::{LayoutOptions, LayoutRoot, StructLayout};
 pub use overlay::{Annotation, StructField, UserStruct, parse_field_spec};
