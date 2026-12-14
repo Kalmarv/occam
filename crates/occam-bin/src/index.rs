@@ -10,9 +10,10 @@ use iced_x86::{Decoder, DecoderOptions, FlowControl, Instruction, Mnemonic, OpKi
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
-use crate::db::{PRIO_EXPORT, PRIO_IMPORT, PRIO_PDB, PRIO_RTTI, PRIO_THUNK};
+use crate::db::{PRIO_EXPORT, PRIO_IMPORT, PRIO_PDB, PRIO_RTTI, PRIO_THUNK, PRIO_VTABLE};
 use crate::pe::PeBinary;
 use crate::rtti::{self, Rtti};
+use crate::switch;
 use crate::sym::{SymbolIndex, SymbolSource};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -32,6 +33,8 @@ pub struct IndexStats {
     pub symbols: usize,
     pub rtti_types: usize,
     pub vtables: usize,
+    pub vtables_stripped: usize,
+    pub switches: usize,
     pub pdb: Option<String>,
     pub ms_rtti_ptrs: f64,
     pub ms_decode: f64,
@@ -53,6 +56,7 @@ pub enum XKind {
     Lea,
     Imm,
     Ptr,
+    Case,
 }
 
 impl XKind {
@@ -67,6 +71,7 @@ impl XKind {
             XKind::Lea => "lea",
             XKind::Imm => "imm",
             XKind::Ptr => "ptr",
+            XKind::Case => "case",
         }
     }
 }
@@ -102,11 +107,42 @@ struct Func {
     thunk_target: Option<u32>,
 }
 
+/// `lea r, [rip+table]` followed within a few instructions by `mov [base+disp], r`: code
+/// storing a table's address into an object (a vtable install when the table holds code).
+#[derive(Clone, Copy)]
+struct Install {
+    table: u32,
+    rva: u32,
+    func: u32,
+    /// The object register, or `RIP` for a global object at RVA `disp`.
+    base: Register,
+    disp: i64,
+}
+
+/// An indirect call or jump that is not through a RIP-relative slot.
+#[derive(Clone, Copy)]
+struct ICall {
+    rva: u32,
+    func: u32,
+    jmp: bool,
+    /// `call [base+index*scale+disp]` (else `call base`).
+    mem: bool,
+    base: Register,
+    index: Register,
+    scale: u32,
+    disp: i64,
+}
+
 #[derive(Default)]
 struct Decoded {
     xrefs: Vec<Xref>,
     consts: Vec<Const>,
     insns: u64,
+    /// Targets of loads whose element type is a float (`movss xmm0, [rip+x]`): data, not text.
+    float_refs: Vec<u32>,
+    installs: Vec<Install>,
+    icalls: Vec<ICall>,
+    switches: Vec<switch::Switch>,
 }
 
 /// A code range `[begin, end)` owned by function `func`.
@@ -141,14 +177,127 @@ fn decode_range(pe: &PeBinary, r: Range, out: &mut Decoded) {
     let bitness = if pe.is_64 { 64 } else { 32 };
     let mut dec = Decoder::with_ip(bitness, bytes, base + r.begin as u64, DecoderOptions::NONE);
     let mut ins = Instruction::default();
+    let mut code: Vec<Instruction> = Vec::new();
+    // Per 64-bit GPR: the data address a `lea` put there, and the instruction count then.
+    let mut lea: [Option<(u32, u64)>; 16] = [None; 16];
+    let mut n = 0u64;
     while dec.can_decode() {
         dec.decode_out(&mut ins);
         if ins.is_invalid() {
+            lea = [None; 16];
             continue;
         }
         out.insns += 1;
+        n += 1;
         let rva = (ins.ip() - base) as u32;
         scan_insn(pe, &ins, rva, r, out);
+        if pe.is_64 {
+            track_installs(pe, &ins, rva, r.func, n, &mut lea, out);
+        }
+        code.push(ins);
+    }
+    for (j, ins) in code.iter().enumerate() {
+        if ins.flow_control() == FlowControl::IndirectBranch {
+            if let Some(sw) = switch::detect(pe, &code, j, r.func, (r.begin, r.end)) {
+                out.switches.push(sw);
+            }
+        }
+    }
+}
+
+fn gpr_slot(r: Register) -> Option<usize> {
+    let f = r.full_register();
+    (f >= Register::RAX && f <= Register::R15).then(|| f as usize - Register::RAX as usize)
+}
+
+/// Record `lea r, [rip+table]` ... `mov [base+disp], r` pairs (at most 8 instructions apart).
+fn track_installs(
+    pe: &PeBinary,
+    ins: &Instruction,
+    rva: u32,
+    func: u32,
+    n: u64,
+    lea: &mut [Option<(u32, u64)>; 16],
+    out: &mut Decoded,
+) {
+    let m = ins.mnemonic();
+    if m == Mnemonic::Mov
+        && ins.op_count() == 2
+        && ins.op0_kind() == OpKind::Memory
+        && ins.op1_kind() == OpKind::Register
+        && ins.op1_register().size() == 8
+        && ins.memory_index() == Register::None
+    {
+        if let Some((table, _)) = gpr_slot(ins.op1_register())
+            .and_then(|i| lea[i])
+            .filter(|&(_, at)| n - at <= 8)
+        {
+            let (b, disp) = if ins.is_ip_rel_memory_operand() {
+                match pe.ptr_to_rva(ins.ip_rel_memory_address()) {
+                    Some(g) => (Register::RIP, g as i64),
+                    None => return,
+                }
+            } else {
+                (ins.memory_base(), ins.memory_displacement64() as i64)
+            };
+            out.installs.push(Install {
+                table,
+                rva,
+                func,
+                base: b,
+                disp,
+            });
+        }
+        return;
+    }
+    if m == Mnemonic::Lea && ins.is_ip_rel_memory_operand() {
+        if let Some(i) = gpr_slot(ins.op0_register()) {
+            lea[i] = pe
+                .ptr_to_rva(ins.ip_rel_memory_address())
+                .filter(|&t| t != 0 && !pe.is_exec_rva(t))
+                .map(|t| (t, n));
+            return;
+        }
+    }
+    if ins.flow_control() == FlowControl::Call {
+        for r in [
+            Register::RAX,
+            Register::RCX,
+            Register::RDX,
+            Register::R8,
+            Register::R9,
+            Register::R10,
+            Register::R11,
+        ] {
+            lea[r as usize - Register::RAX as usize] = None;
+        }
+        return;
+    }
+    if !matches!(
+        m,
+        Mnemonic::Cmp | Mnemonic::Test | Mnemonic::Push | Mnemonic::Bt
+    ) {
+        for op in 0..ins.op_count().min(2) {
+            if ins.op_kind(op) == OpKind::Register && (op == 0 || m == Mnemonic::Xchg) {
+                if let Some(i) = gpr_slot(ins.op_register(op)) {
+                    lea[i] = None;
+                }
+            }
+        }
+    }
+    if matches!(
+        m,
+        Mnemonic::Mul
+            | Mnemonic::Imul
+            | Mnemonic::Div
+            | Mnemonic::Idiv
+            | Mnemonic::Cpuid
+            | Mnemonic::Rdtsc
+            | Mnemonic::Cqo
+            | Mnemonic::Cdq
+    ) {
+        lea[0] = None;
+        lea[2] = None;
     }
 }
 
@@ -179,6 +328,35 @@ fn scan_insn(pe: &PeBinary, ins: &Instruction, rva: u32, r: Range, out: &mut Dec
         }
         _ => {}
     }
+    if matches!(fc, FlowControl::IndirectCall | FlowControl::IndirectBranch) {
+        let mem = ins.op0_kind() == OpKind::Memory;
+        if (mem && !ins.is_ip_rel_memory_operand() && ins.memory_base() != Register::None)
+            || (!mem && ins.op0_kind() == OpKind::Register)
+        {
+            out.icalls.push(ICall {
+                rva,
+                func: r.func,
+                jmp: fc == FlowControl::IndirectBranch,
+                mem,
+                base: if mem {
+                    ins.memory_base()
+                } else {
+                    ins.op0_register()
+                },
+                index: if mem {
+                    ins.memory_index()
+                } else {
+                    Register::None
+                },
+                scale: if mem { ins.memory_index_scale() } else { 1 },
+                disp: if mem {
+                    ins.memory_displacement64() as i64
+                } else {
+                    0
+                },
+            });
+        }
+    }
     for op in 0..ins.op_count() {
         let k = ins.op_kind(op);
         if k == OpKind::Memory {
@@ -195,6 +373,9 @@ fn scan_insn(pe: &PeBinary, ins: &Instruction, rva: u32, r: Range, out: &mut Dec
             let Some(t) = target.and_then(|v| pe.ptr_to_rva(v)) else {
                 continue;
             };
+            if is_float_element(ins.memory_size()) {
+                out.float_refs.push(t);
+            }
             let kind = match fc {
                 FlowControl::IndirectCall => XKind::ICall,
                 FlowControl::IndirectBranch => XKind::IJmp,
@@ -248,6 +429,15 @@ fn scan_insn(pe: &PeBinary, ins: &Instruction, rva: u32, r: Range, out: &mut Dec
     }
 }
 
+/// A memory operand whose elements are IEEE floats (`movss`, `mulsd`, `movaps`, ...).
+pub(crate) fn is_float_element(m: iced_x86::MemorySize) -> bool {
+    use iced_x86::MemorySize as M;
+    matches!(
+        m.element_type(),
+        M::Float16 | M::Float32 | M::Float64 | M::Float80 | M::BFloat16
+    )
+}
+
 /// Decode ranges on all cores.
 fn decode_parallel(pe: &PeBinary, ranges: &[Range], threads: usize) -> Decoded {
     if ranges.is_empty() {
@@ -279,10 +469,8 @@ fn decode_parallel(pe: &PeBinary, ranges: &[Range], threads: usize) -> Decoded {
             .collect()
     });
     let mut all = Decoded::default();
-    for mut p in parts {
-        all.insns += p.insns;
-        all.xrefs.append(&mut p.xrefs);
-        all.consts.append(&mut p.consts);
+    for p in parts {
+        decoded_merge(&mut all, p);
     }
     all
 }
@@ -640,6 +828,96 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
                 }
             }
         }
+        // 3b. Stripped vtables: read-only tables of function entries whose address code stores
+        // into an object (the RTTI scan finds the rest).
+        let rtti_vt: HashSet<u32> = rt.vtables.iter().map(|v| v.rva).collect();
+        let col_locs: HashSet<u32> = col_refs.iter().map(|c| c.0).collect();
+        let install_targets: HashSet<u32> = decoded.installs.iter().map(|i| i.table).collect();
+        let code_refs: HashSet<u32> = decoded
+            .xrefs
+            .iter()
+            .filter(|x| matches!(x.kind, XKind::Lea | XKind::Read | XKind::Imm))
+            .map(|x| x.to)
+            .collect();
+        let mut stripped: Vec<rtti::Vtable> = Vec::new();
+        let mut targets_sorted: Vec<u32> = install_targets.iter().copied().collect();
+        targets_sorted.sort_unstable();
+        for &t in &targets_sorted {
+            if rtti_vt.contains(&t)
+                || pe
+                    .section_for_rva(t)
+                    .is_none_or(|s| s.characteristics & 0x8000_0000 != 0)
+            {
+                continue;
+            }
+            let mut slots = Vec::new();
+            let mut at = t;
+            while slots.len() < 8192 {
+                if at != t
+                    && (install_targets.contains(&at)
+                        || rtti_vt.contains(&at)
+                        || col_locs.contains(&at)
+                        || code_refs.contains(&at))
+                {
+                    break;
+                }
+                let Some(f) = pe.read_u64(at).and_then(|v| pe.ptr_to_rva(v)) else {
+                    break;
+                };
+                if !funcs.contains_key(&f) {
+                    break;
+                }
+                slots.push(f);
+                at += 8;
+            }
+            if slots.is_empty() {
+                continue;
+            }
+            let mut disps: HashMap<i64, usize> = HashMap::new();
+            for i in decoded.installs.iter().filter(|i| i.table == t) {
+                if i.base != Register::RIP {
+                    *disps.entry(i.disp).or_default() += 1;
+                }
+            }
+            let offset = disps
+                .into_iter()
+                .max_by_key(|&(d, n)| (n, std::cmp::Reverse(d)))
+                .map(|(d, _)| d.clamp(0, u32::MAX as i64) as u32)
+                .unwrap_or(0);
+            stripped.push(rtti::Vtable {
+                rva: t,
+                col_rva: 0,
+                td_rva: 0,
+                class: String::new(),
+                offset,
+                slots,
+            });
+        }
+        let vtable_set: HashSet<u32> = rtti_vt
+            .iter()
+            .copied()
+            .chain(stripped.iter().map(|v| v.rva))
+            .collect();
+        decoded.installs.retain(|i| vtable_set.contains(&i.table));
+        decoded.installs.sort_by_key(|i| (i.table, i.rva));
+        decoded.installs.dedup_by_key(|i| (i.table, i.rva));
+        decoded.switches.sort_by_key(|s| s.jmp);
+        decoded.switches.dedup_by_key(|s| s.jmp);
+        for sw in &decoded.switches {
+            let mut seen = HashSet::new();
+            for &t in &sw.targets {
+                if seen.insert(t) {
+                    decoded.xrefs.push(Xref {
+                        from: sw.jmp,
+                        to: t,
+                        kind: XKind::Case,
+                        func: sw.func,
+                    });
+                }
+            }
+        }
+        st.vtables_stripped = stripped.len();
+        st.switches = decoded.switches.len();
         st.instructions = decoded.insns;
         st.functions = funcs.len();
         st.leaf = funcs.values().filter(|f| f.kind == FKind::Leaf).count();
@@ -683,15 +961,37 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
             .filter(|x| matches!(x.kind, XKind::Lea | XKind::Read | XKind::Ptr | XKind::Imm))
             .map(|x| x.to)
             .collect();
+        // A short run that a float load reads (`movss xmm0, [x]` with 0.9f = "fff?") is a
+        // constant, not text.
+        let float_refs: HashSet<u32> = decoded.float_refs.iter().copied().collect();
+        // Nor is text that starts inside a switch table.
+        let mut tables: Vec<(u32, u32)> = decoded
+            .switches
+            .iter()
+            .map(|s| {
+                (
+                    s.table,
+                    s.table + s.targets.len() as u32 * s.entry_size as u32,
+                )
+            })
+            .collect();
+        tables.sort_unstable();
+        let in_table = |rva: u32| {
+            let i = tables.partition_point(|t| t.0 <= rva);
+            i > 0 && rva < tables[i - 1].1
+        };
         let mut strings: BTreeMap<u32, (bool, u32)> = BTreeMap::new();
         for r in &runs {
             let long_enough = if r.nul { r.len >= 4 } else { r.len >= 8 };
+            if (r.len <= 16 && float_refs.contains(&r.rva)) || in_table(r.rva) {
+                continue;
+            }
             if long_enough || referenced.contains(&r.rva) {
                 strings.insert(r.rva, (r.utf16, r.len));
             }
         }
         for &to in &referenced {
-            if strings.contains_key(&to) {
+            if strings.contains_key(&to) || float_refs.contains(&to) || in_table(to) {
                 continue;
             }
             let i = runs.partition_point(|r| r.rva <= to);
@@ -762,6 +1062,15 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
         }
         for vt in &rt.vtables {
             sym_rows.push((vt.rva, rt.vtable_name(vt), "rtti", PRIO_RTTI, None));
+        }
+        for vt in &stripped {
+            sym_rows.push((
+                vt.rva,
+                format!("vftable_{:x}", pe.va(vt.rva)),
+                "vtable",
+                PRIO_VTABLE,
+                None,
+            ));
         }
         for (f, name) in rt.virtual_function_names() {
             sym_rows.push((f, name, "rtti", PRIO_RTTI, None));
@@ -891,7 +1200,7 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
                     b.num_contained
                 ])?;
             }
-            let mut s = tx.prepare("INSERT INTO vtables VALUES (?1,?2,?3,?4,?5,?6)")?;
+            let mut s = tx.prepare("INSERT INTO vtables VALUES (?1,?2,?3,?4,?5,?6,?7)")?;
             let mut ss = tx.prepare("INSERT INTO vtable_slots VALUES (?1,?2,?3)")?;
             for vt in &rt.vtables {
                 s.execute(params![
@@ -900,11 +1209,58 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
                     vt.td_rva,
                     vt.class,
                     vt.offset,
-                    vt.slots.len() as i64
+                    vt.slots.len() as i64,
+                    "rtti"
                 ])?;
                 for (i, f) in vt.slots.iter().enumerate() {
                     ss.execute(params![vt.rva, i as i64, f])?;
                 }
+            }
+            for vt in &stripped {
+                s.execute(params![
+                    vt.rva,
+                    Option::<u32>::None,
+                    Option::<u32>::None,
+                    Option::<String>::None,
+                    vt.offset,
+                    vt.slots.len() as i64,
+                    "stripped"
+                ])?;
+                for (i, f) in vt.slots.iter().enumerate() {
+                    ss.execute(params![vt.rva, i as i64, f])?;
+                }
+            }
+            let mut s = tx.prepare("INSERT INTO vtable_installs VALUES (?1,?2,?3,?4,?5)")?;
+            for i in &decoded.installs {
+                s.execute(params![i.table, i.rva, i.func, reg_name(i.base), i.disp])?;
+            }
+            let mut s =
+                tx.prepare("INSERT OR IGNORE INTO icalls VALUES (?1,?2,?3,?4,?5,?6,?7,?8)")?;
+            for c in &decoded.icalls {
+                s.execute(params![
+                    c.rva,
+                    c.func,
+                    if c.jmp { "jmp" } else { "call" },
+                    if c.mem { "mem" } else { "reg" },
+                    reg_name(c.base),
+                    (c.index != Register::None).then(|| reg_name(c.index)),
+                    c.mem.then_some(c.scale),
+                    c.mem.then_some(c.disp)
+                ])?;
+            }
+            let mut s =
+                tx.prepare("INSERT OR IGNORE INTO jump_tables VALUES (?1,?2,?3,?4,?5,?6,?7,?8)")?;
+            for sw in &decoded.switches {
+                s.execute(params![
+                    sw.jmp,
+                    sw.func,
+                    sw.table,
+                    sw.targets.len() as i64,
+                    sw.entry_size,
+                    sw.base.as_str(),
+                    sw.bounded,
+                    sw.index_table
+                ])?;
             }
         }
         tx.commit()?;
@@ -914,8 +1270,17 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
     Ok(st)
 }
 
+/// Lowercase register name (`rcx`, `rip`).
+pub(crate) fn reg_name(r: Register) -> String {
+    format!("{r:?}").to_ascii_lowercase()
+}
+
 fn decoded_merge(into: &mut Decoded, mut d: Decoded) {
     into.insns += d.insns;
     into.xrefs.append(&mut d.xrefs);
     into.consts.append(&mut d.consts);
+    into.float_refs.append(&mut d.float_refs);
+    into.installs.append(&mut d.installs);
+    into.icalls.append(&mut d.icalls);
+    into.switches.append(&mut d.switches);
 }

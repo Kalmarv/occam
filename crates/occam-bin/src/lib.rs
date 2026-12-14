@@ -7,9 +7,12 @@
 //! - [`rtti`] / [`msvc`]: MSVC x64 RTTI scanning and type-name demangling.
 //! - [`disasm`]: function-bounded x64/x86 disassembly via `iced-x86` annotated from the index.
 //! - [`scan`]: Fast wildcard AOB byte-pattern scanner with section and function/symbol attribution.
+//! - [`deps`]: the TLS/import/indirect/global/allocator footprint of a call closure.
+//! - [`switch`]: switch jump tables; [`vtables`]: vtable slots, installs and indirect call sites.
 
 pub mod data;
 pub mod db;
+pub mod deps;
 pub mod disasm;
 pub mod index;
 pub mod layout;
@@ -20,19 +23,28 @@ pub mod query;
 pub mod rtti;
 pub mod scan;
 pub mod struct_access;
+pub mod switch;
 pub mod sym;
+pub mod vtables;
 
 pub use data::{DataField, DataRecord, Schema};
 pub use db::{BinDb, BinaryMeta, IndexInfo, OpenOptions};
-pub use disasm::{DisasmInstruction, DisasmOptions, DisasmResult, disassemble};
+pub use deps::{DepsOptions, DepsReport};
+pub use disasm::{DisasmInstruction, DisasmOptions, DisasmResult, disassemble, disassemble_around};
 pub use index::IndexStats;
 pub use layout::{LayoutOptions, LayoutRoot, StructLayout};
 pub use overlay::{Annotation, StructField, UserStruct, parse_field_spec};
-pub use pe::{ExportEntry, ImportEntry, Layout, LoadOptions, PdbInfo, PeBinary, PeSummary, RuntimeFunction, SectionInfo};
-pub use query::{Direction, FuncRow, Graph, GraphEdge, GraphNode, RttiClass, StringHit, UserSymbol, XrefHit};
+pub use pe::{
+    ExportEntry, ImportEntry, Layout, LoadOptions, PdbInfo, PeBinary, PeSummary, RuntimeFunction,
+    SectionInfo,
+};
+pub use query::{
+    Direction, FuncRow, Graph, GraphEdge, GraphNode, RttiClass, StringHit, UserSymbol, XrefHit,
+};
 pub use scan::{AobPattern, ScanHit, scan_aob};
 pub use struct_access::{Escape, StructAccess, StructAccessOptions};
 pub use sym::{ResolvedSymbol, SymbolEntry, SymbolIndex, SymbolSource, demangle_name};
+pub use vtables::{IcallSite, SlotTarget, VtableInstall};
 
 /// Parse a hex (`0x...`) or decimal `u64` address/RVA string.
 pub fn parse_hex_or_dec_u64(input: &str) -> anyhow::Result<u64> {

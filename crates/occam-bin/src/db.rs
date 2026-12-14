@@ -17,14 +17,16 @@ use crate::index::{self, IndexStats};
 use crate::pe::{Layout, LoadOptions, PeBinary};
 
 /// Bump when the index schema or its contents change; older databases are rebuilt.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
-/// Name priority (lower wins): user overlay, PDB, RTTI/vtable, exports, imports, thunks.
+/// Name priority (lower wins): user overlay, PDB, RTTI/vtable, exports, imports, thunks,
+/// stripped vtables (`vftable_<va>`).
 pub const PRIO_PDB: i64 = 1;
 pub const PRIO_RTTI: i64 = 2;
 pub const PRIO_EXPORT: i64 = 3;
 pub const PRIO_IMPORT: i64 = 4;
 pub const PRIO_THUNK: i64 = 5;
+pub const PRIO_VTABLE: i64 = 6;
 
 pub(crate) const INDEX_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -37,7 +39,7 @@ CREATE TABLE IF NOT EXISTS ranges(rva INTEGER PRIMARY KEY, end_rva INTEGER NOT N
 CREATE TABLE IF NOT EXISTS symbols(rva INTEGER NOT NULL, name TEXT NOT NULL, source TEXT NOT NULL, prio INTEGER NOT NULL, raw_name TEXT);
 CREATE TABLE IF NOT EXISTS imports(iat_rva INTEGER PRIMARY KEY, dll TEXT, name TEXT, ordinal INTEGER);
 CREATE TABLE IF NOT EXISTS exports(rva INTEGER, name TEXT, forward TEXT);
--- kind: call | jmp (tail/thunk jump) | icall/ijmp (through a RIP slot) | read | write | lea | imm (absolute VA immediate) | ptr (aligned data pointer).
+-- kind: call | jmp (tail/thunk jump) | icall/ijmp (through a RIP slot) | read | write | lea | imm (absolute VA immediate) | ptr (aligned data pointer) | case (switch jump to a case, see jump_tables).
 -- from_func is NULL for data pointers.
 CREATE TABLE IF NOT EXISTS xrefs(from_rva INTEGER NOT NULL, to_rva INTEGER NOT NULL, kind TEXT NOT NULL, from_func INTEGER);
 -- enc: ascii | utf16
@@ -47,8 +49,15 @@ CREATE TABLE IF NOT EXISTS consts(value INTEGER NOT NULL, rva INTEGER NOT NULL, 
 CREATE TABLE IF NOT EXISTS rtti_types(td_rva INTEGER PRIMARY KEY, mangled TEXT NOT NULL, name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS rtti_cols(col_rva INTEGER PRIMARY KEY, td_rva INTEGER NOT NULL, chd_rva INTEGER, offset INTEGER, cd_offset INTEGER);
 CREATE TABLE IF NOT EXISTS rtti_bases(td_rva INTEGER NOT NULL, idx INTEGER NOT NULL, base_td_rva INTEGER NOT NULL, mdisp INTEGER, pdisp INTEGER, vdisp INTEGER, attributes INTEGER, num_contained INTEGER, PRIMARY KEY(td_rva, idx));
-CREATE TABLE IF NOT EXISTS vtables(rva INTEGER PRIMARY KEY, col_rva INTEGER, td_rva INTEGER, class TEXT, offset INTEGER, slots INTEGER);
+-- source: rtti (found through an MSVC complete object locator) | stripped (no RTTI: a read-only table of function entries that code stores into an object, see vtable_installs; col_rva, td_rva and class are NULL, offset is the most common install displacement).
+CREATE TABLE IF NOT EXISTS vtables(rva INTEGER PRIMARY KEY, col_rva INTEGER, td_rva INTEGER, class TEXT, offset INTEGER, slots INTEGER, source TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS vtable_slots(vtable_rva INTEGER NOT NULL, slot INTEGER NOT NULL, func_rva INTEGER NOT NULL, PRIMARY KEY(vtable_rva, slot));
+-- Code that stores a vtable's address into an object (`lea r, [rip+vtable]` then `mov [base+disp], r`, at most 8 instructions apart): constructors and destructors. base is the object register, or `rip` for a global object whose RVA is disp.
+CREATE TABLE IF NOT EXISTS vtable_installs(vtable_rva INTEGER NOT NULL, rva INTEGER NOT NULL, func_rva INTEGER NOT NULL, base TEXT NOT NULL, disp INTEGER NOT NULL);
+-- Indirect calls and jumps not through a RIP-relative slot. form: mem (`call [base+idx*scale+disp]`; a virtual call is `call [vptr+slot*8]`) | reg (`call base`). kind: call | jmp.
+CREATE TABLE IF NOT EXISTS icalls(rva INTEGER PRIMARY KEY, func_rva INTEGER NOT NULL, kind TEXT NOT NULL, form TEXT NOT NULL, base TEXT NOT NULL, idx TEXT, scale INTEGER, disp INTEGER);
+-- Switch jump tables: the jmp at jmp_rva dispatches through `entries` entries of entry_size bytes at table_rva. base: image (entries are RVAs) | table (signed offsets from the table) | absolute (VAs). bounded: the count comes from the bounds check (else entries were read while they land in the jump's code range). index_table_rva: MSVC's byte table mapping case values to entries. The targets are `case` xrefs from jmp_rva.
+CREATE TABLE IF NOT EXISTS jump_tables(jmp_rva INTEGER PRIMARY KEY, func_rva INTEGER NOT NULL, table_rva INTEGER NOT NULL, entries INTEGER NOT NULL, entry_size INTEGER NOT NULL, base TEXT NOT NULL, bounded INTEGER NOT NULL, index_table_rva INTEGER);
 "#;
 
 pub(crate) const INDEX_INDEXES: &str = r#"
@@ -60,6 +69,11 @@ CREATE INDEX IF NOT EXISTS xrefs_func ON xrefs(from_func);
 CREATE INDEX IF NOT EXISTS consts_value ON consts(value);
 CREATE INDEX IF NOT EXISTS vtable_slots_func ON vtable_slots(func_rva);
 CREATE INDEX IF NOT EXISTS vtables_td ON vtables(td_rva);
+CREATE INDEX IF NOT EXISTS vtable_installs_vt ON vtable_installs(vtable_rva);
+CREATE INDEX IF NOT EXISTS vtable_installs_func ON vtable_installs(func_rva);
+CREATE INDEX IF NOT EXISTS icalls_disp ON icalls(disp);
+CREATE INDEX IF NOT EXISTS icalls_func ON icalls(func_rva);
+CREATE INDEX IF NOT EXISTS jump_tables_func ON jump_tables(func_rva);
 "#;
 
 pub(crate) const OVERLAY_SCHEMA: &str = r#"
@@ -229,6 +243,9 @@ impl BinDb {
             "rtti_types",
             "vtables",
             "vtable_slots",
+            "vtable_installs",
+            "icalls",
+            "jump_tables",
             "user_symbols",
             "user_structs",
             "user_struct_fields",

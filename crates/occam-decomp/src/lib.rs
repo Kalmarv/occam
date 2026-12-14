@@ -18,6 +18,7 @@ pub mod process;
 pub mod program;
 pub mod sla;
 pub mod sleigh;
+pub mod trace;
 pub mod types;
 
 pub use bin_program::{

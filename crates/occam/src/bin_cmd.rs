@@ -10,8 +10,9 @@ use clap::{Args, Subcommand, ValueEnum};
 use occam_bin::{
     Annotation, AobPattern, BinDb, Direction, DisasmOptions, Layout, LayoutOptions, LayoutRoot,
     LoadOptions, OpenOptions, PeBinary, StructAccessOptions, SymbolIndex, disassemble,
-    parse_field_spec, parse_hex_or_dec_u64, scan_aob,
+    disassemble_around, parse_field_spec, parse_hex_or_dec_u64, scan_aob,
 };
+use occam_decomp::trace::{Start, TraceOptions};
 use occam_decomp::{
     BinProgram, Decompiler, GhidraInstall, decompile_set, parse_signature, parse_type_decl,
 };
@@ -285,17 +286,27 @@ pub enum BinCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Index-annotated disassembly of a function (or from an address).
+    /// Index-annotated disassembly of a function (or from an address); `--around` shows the
+    /// instructions around one or more sites, aligned to instruction starts.
     Disasm {
         #[command(flatten)]
         db: DbArgs,
-        /// RVA/VA or symbol.
-        target: String,
+        /// RVAs/VAs or symbols (comma-separated or repeated) to disassemble from.
+        #[arg(value_delimiter = ',', required_unless_present = "around")]
+        targets: Vec<String>,
+        /// Sites to show in context (`0x1234,0x5678`): `--insns` instructions before and after
+        /// the instruction holding each site.
+        #[arg(long, value_delimiter = ',', value_name = "RVA,...")]
+        around: Vec<String>,
+        /// Context instructions on each side for `--around`.
+        #[arg(long, default_value_t = 8)]
+        insns: usize,
         /// Override max bytes to disassemble instead of using function bounds.
-        #[arg(long)]
-        len: Option<usize>,
+        #[arg(long, value_parser = parse_u64)]
+        len: Option<u64>,
         #[arg(long, default_value_t = 256)]
         max_insns: usize,
+        /// One target without `--around` prints one object; otherwise an array.
         #[arg(long)]
         json: bool,
     },
@@ -350,6 +361,105 @@ pub enum BinCommand {
         /// Ghidra install root holding `x86-64.sla` (else GHIDRA_INSTALL_DIR, %USERPROFILE%\tools\ghidra*, PATH).
         #[arg(long)]
         ghidra_dir: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Follow a value across functions: backward to every place it can come from (the default),
+    /// with the condition under which each wins and where the trace lost track, or `--forward`
+    /// to everything it reaches (`docs/json-schemas.md`, `occam.bin.trace`).
+    Trace {
+        #[command(flatten)]
+        db: DbArgs,
+        /// An instruction (the value it loads, or stores), a function with `--ret`, or a global
+        /// with `--global`: RVA/VA or symbol.
+        target: String,
+        /// Follow the value forward (where it is stored, read, passed, returned, compared).
+        #[arg(long)]
+        forward: bool,
+        /// Trace this register just before the instruction instead (`rcx`, `eax`, `xmm1`).
+        #[arg(long)]
+        reg: Option<String>,
+        /// Trace the function's return value (`rax`, or `xmm0` with `--float`).
+        #[arg(long, conflicts_with = "reg")]
+        ret: bool,
+        #[arg(long, requires = "ret")]
+        float: bool,
+        /// With `--forward`: TARGET is a global variable of this many bytes; follow every reader.
+        #[arg(long, value_name = "BYTES", value_parser = parse_u64, requires = "forward", conflicts_with_all = ["reg", "ret"])]
+        global: Option<u64>,
+        /// Function boundaries a path may cross (into callees and out to callers).
+        #[arg(long, default_value_t = 3)]
+        depth: u32,
+        /// Stop past this many nodes (the report is then truncated).
+        #[arg(long, default_value_t = 400)]
+        max_nodes: usize,
+        /// Callers, writers or candidate targets followed per step.
+        #[arg(long, default_value_t = 12)]
+        max_callers: usize,
+        /// Ghidra install root holding `x86-64.sla` (else GHIDRA_INSTALL_DIR, %USERPROFILE%\tools\ghidra*, PATH).
+        #[arg(long)]
+        ghidra_dir: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Evidence for an indirect call: the vtable slot or code pointer, the traced vtables and
+    /// the constructors that install them, and whether the target is certain or one of several
+    /// (`occam.bin.icall`).
+    Icall {
+        #[command(flatten)]
+        db: DbArgs,
+        /// The `call`/`jmp` instruction: RVA/VA or symbol+offset.
+        site: String,
+        /// Function boundaries the vtable-pointer trace may cross.
+        #[arg(long, default_value_t = 2)]
+        depth: u32,
+        /// Targets listed.
+        #[arg(long, default_value_t = 32)]
+        limit: usize,
+        /// Leave the vtable-pointer trace out of the output.
+        #[arg(long)]
+        no_trace: bool,
+        #[arg(long)]
+        ghidra_dir: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Indirect call sites through one vtable slot (`call [reg+OFFSET]`), and the functions
+    /// every indexed vtable (RTTI or stripped) holds in that slot.
+    Vcalls {
+        #[command(flatten)]
+        db: DbArgs,
+        /// Slot byte offset (`0x258`); `--slot` takes an index instead.
+        #[arg(value_parser = parse_u64, required_unless_present = "slot")]
+        offset: Option<u64>,
+        #[arg(long, conflicts_with = "offset")]
+        slot: Option<u32>,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// What a function's direct call closure depends on: TLS (`gs:`/`fs:`), imports, indirect
+    /// calls, writable globals, system calls and allocators, each with the call chain to it.
+    Deps {
+        #[command(flatten)]
+        db: DbArgs,
+        /// Function: RVA/VA or symbol.
+        target: String,
+        /// Call levels below the function.
+        #[arg(long, default_value_t = 16)]
+        depth: u32,
+        #[arg(long, default_value_t = 4096)]
+        max_functions: usize,
+        /// Count calls to this function as allocator calls (repeatable).
+        #[arg(long = "allocator")]
+        allocators: Vec<String>,
+        /// Do not walk into this function (repeatable).
+        #[arg(long = "stop")]
+        stops: Vec<String>,
+        /// Findings listed per category.
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
         #[arg(long)]
         json: bool,
     },
@@ -467,6 +577,111 @@ pub enum BinCommand {
         #[arg(long)]
         json: bool,
     },
+}
+
+fn print_disasm(out: &mut impl Write, res: &occam_bin::DisasmResult) -> Result<()> {
+    let site = match (res.site_rva, res.site_insn_rva) {
+        (Some(s), Some(i)) if s != i => format!(" | around 0x{s:x} (inside 0x{i:x})"),
+        (Some(s), _) => format!(" | around 0x{s:x}"),
+        _ => String::new(),
+    };
+    writeln!(
+        out,
+        "DISASM {} | 0x{:08x}..0x{:08x}{} | {}{site}",
+        res.path,
+        res.start_rva,
+        res.end_rva,
+        if res.bounded_by_function {
+            ""
+        } else {
+            " (unbounded)"
+        },
+        res.symbol.as_deref().unwrap_or("<unknown>")
+    )?;
+    if let Some(s) = &res.signature {
+        writeln!(out, "  // {s}")?;
+    }
+    if let Some(c) = &res.comment {
+        writeln!(out, "  // {c}")?;
+    }
+    for ins in &res.instructions {
+        let mark = if res.site_insn_rva == Some(ins.rva) {
+            ">"
+        } else {
+            " "
+        };
+        match &ins.annotation {
+            Some(note) => writeln!(
+                out,
+                " {mark}0x{:08x}  {:<26}  {:<36} ; {}",
+                ins.rva, ins.bytes, ins.text, note
+            )?,
+            None => writeln!(
+                out,
+                " {mark}0x{:08x}  {:<26}  {}",
+                ins.rva, ins.bytes, ins.text
+            )?,
+        }
+    }
+    Ok(())
+}
+
+fn print_icall(out: &mut impl Write, ev: &occam_decomp::trace::IcallEvidence) -> Result<()> {
+    writeln!(
+        out,
+        "ICALL 0x{:x} in {} | {} | {}",
+        ev.rva, ev.func, ev.insn, ev.shape
+    )?;
+    if let (Some(slot), Some(off)) = (ev.slot, ev.slot_offset) {
+        writeln!(
+            out,
+            "  slot {slot} (+0x{off:x}) of the {}",
+            ev.object.as_deref().unwrap_or("object")
+        )?;
+    }
+    writeln!(out, "  certainty: {} ({})", ev.certainty, ev.reason)?;
+    writeln!(out, "  targets ({} total):", ev.total_targets)?;
+    for t in &ev.targets {
+        writeln!(out, "    0x{:08x} {}", t.func_rva, t.func)?;
+        for c in t.conditions.iter().take(4) {
+            writeln!(out, "        when {c}")?;
+        }
+        for v in t.vtables.iter().take(6) {
+            writeln!(out, "        in {} ({}) @0x{:x}", v.name, v.source, v.rva)?;
+            for i in &v.installed_by {
+                writeln!(
+                    out,
+                    "          installed by {} (0x{:x}) into {}",
+                    i.at, i.rva, i.object
+                )?;
+            }
+        }
+    }
+    if let Some(t) = &ev.trace {
+        let r = occam_decomp::trace::TraceReport {
+            direction: "backward",
+            start: if ev.shape == "vtable" {
+                "vtable pointer".into()
+            } else {
+                "code pointer".into()
+            },
+            start_rva: ev.rva,
+            depth: 0,
+            root: t.clone(),
+            leaves: Vec::new(),
+            lost: Vec::new(),
+            assumptions: Vec::new(),
+            functions: Vec::new(),
+            truncated: false,
+            complete: false,
+        };
+        let text = occam_decomp::trace::to_text(&r);
+        writeln!(out, "  trace:")?;
+        for l in text.lines().skip(1) {
+            writeln!(out, "  {l}")?;
+        }
+    }
+    Ok(())
 }
 
 /// A versioned report (`docs/json-schemas.md`): `schema`, `schema_version` and `binary` lead,
@@ -989,6 +1204,263 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             }
             write!(out, "{}", occam_decomp::ir::to_text(&f))?;
         }
+        BinCommand::Trace {
+            db,
+            target,
+            forward,
+            reg,
+            ret,
+            float,
+            global,
+            depth,
+            max_nodes,
+            max_callers,
+            ghidra_dir,
+            json,
+        } => {
+            let db = db.open(false)?;
+            if !db.pe.is_64 {
+                bail!("trace supports x86-64 binaries only");
+            }
+            let rva = db.resolve(&target)?;
+            let g = GhidraInstall::discover(ghidra_dir.as_deref())?;
+            let lifter = occam_decomp::x86_64_lifter(&g)?;
+            let program = BinProgram::new(&db);
+            let mut builder = occam_decomp::ir::Builder::new(&lifter, &program)?;
+            let start = match (reg, ret, global) {
+                (Some(r), _, _) => Start::Reg(rva, r),
+                (_, true, _) => Start::Ret(rva, float),
+                (_, _, Some(b)) => Start::Global(rva, b as u32),
+                _ => Start::Site(rva),
+            };
+            let opts = TraceOptions {
+                depth,
+                max_nodes,
+                max_callers,
+                ..Default::default()
+            };
+            let r = if forward {
+                occam_decomp::trace::trace_forward(&mut builder, &db, &start, &opts)?
+            } else {
+                occam_decomp::trace::trace_backward(&mut builder, &db, &start, &opts)?
+            };
+            if json {
+                return json_out(
+                    out,
+                    &report(&db, "trace", occam_decomp::trace::SCHEMA_VERSION, json!(r)),
+                );
+            }
+            write!(out, "{}", occam_decomp::trace::to_text(&r))?;
+        }
+        BinCommand::Icall {
+            db,
+            site,
+            depth,
+            limit,
+            no_trace,
+            ghidra_dir,
+            json,
+        } => {
+            let db = db.open(false)?;
+            if !db.pe.is_64 {
+                bail!("icall supports x86-64 binaries only");
+            }
+            let rva = db.resolve(&site)?;
+            let g = GhidraInstall::discover(ghidra_dir.as_deref())?;
+            let lifter = occam_decomp::x86_64_lifter(&g)?;
+            let program = BinProgram::new(&db);
+            let mut builder = occam_decomp::ir::Builder::new(&lifter, &program)?;
+            let opts = TraceOptions {
+                depth,
+                ..Default::default()
+            };
+            let mut ev = occam_decomp::trace::icall_evidence(&mut builder, &db, rva, &opts, limit)?;
+            if no_trace {
+                ev.trace = None;
+            }
+            if json {
+                return json_out(
+                    out,
+                    &report(
+                        &db,
+                        "icall",
+                        occam_decomp::trace::ICALL_SCHEMA_VERSION,
+                        json!(ev),
+                    ),
+                );
+            }
+            print_icall(out, &ev)?;
+        }
+        BinCommand::Vcalls {
+            db,
+            offset,
+            slot,
+            limit,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let off = match (offset, slot) {
+                (Some(o), _) => o,
+                (_, Some(s)) => s as u64 * 8,
+                _ => bail!("give a slot offset or --slot"),
+            };
+            if off % 8 != 0 {
+                bail!("slot offset 0x{off:x} is not a multiple of 8");
+            }
+            let slot = (off / 8) as u32;
+            let (sites, total_sites) = db.icall_sites(off as i64, limit)?;
+            let targets = db.slot_targets(slot)?;
+            let mut by_func: std::collections::BTreeMap<u32, Vec<&occam_bin::SlotTarget>> =
+                Default::default();
+            for t in &targets {
+                by_func.entry(t.func_rva).or_default().push(t);
+            }
+            if json {
+                let funcs: Vec<serde_json::Value> = by_func
+                    .iter()
+                    .take(limit)
+                    .map(|(f, vts)| {
+                        json!({
+                            "func_rva": f,
+                            "va": db.va(*f),
+                            "func": db.func_label(*f),
+                            "vtables": vts.iter().map(|v| json!({"rva": v.vtable_rva, "name": v.vtable, "source": v.source})).collect::<Vec<_>>(),
+                        })
+                    })
+                    .collect();
+                return json_out(
+                    out,
+                    &report(
+                        &db,
+                        "vcalls",
+                        1,
+                        json!({
+                            "offset": off,
+                            "slot": slot,
+                            "total_sites": total_sites,
+                            "sites": sites,
+                            "total_vtables": targets.len(),
+                            "total_targets": by_func.len(),
+                            "targets": funcs,
+                        }),
+                    ),
+                );
+            }
+            writeln!(
+                out,
+                "VCALLS slot {slot} (+0x{off:x}) | {total_sites} call site(s), {} vtable(s), {} distinct target(s)",
+                targets.len(),
+                by_func.len()
+            )?;
+            writeln!(out, "sites:")?;
+            for s in &sites {
+                writeln!(
+                    out,
+                    "  0x{:08x} {:<4} [{}+0x{:x}]  {}",
+                    s.rva,
+                    s.kind,
+                    s.base,
+                    s.disp.unwrap_or(0),
+                    s.at
+                )?;
+            }
+            more(out, sites.len(), total_sites)?;
+            writeln!(out, "targets:")?;
+            for (f, vts) in by_func.iter().take(limit) {
+                let names: Vec<String> = vts
+                    .iter()
+                    .take(4)
+                    .map(|v| format!("{} ({})", v.vtable, v.source))
+                    .collect();
+                writeln!(
+                    out,
+                    "  0x{f:08x} {}  in {}{}",
+                    db.func_label(*f),
+                    names.join(", "),
+                    if vts.len() > 4 {
+                        format!(" +{} more", vts.len() - 4)
+                    } else {
+                        String::new()
+                    }
+                )?;
+            }
+            more(out, by_func.len().min(limit), by_func.len())?;
+        }
+        BinCommand::Deps {
+            db,
+            target,
+            depth,
+            max_functions,
+            allocators,
+            stops,
+            limit,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let rva = db.resolve(&target)?;
+            let opts = occam_bin::DepsOptions {
+                depth,
+                max_functions,
+                allocators: allocators
+                    .iter()
+                    .map(|a| db.resolve(a))
+                    .collect::<Result<_>>()?,
+                stop: stops.iter().map(|a| db.resolve(a)).collect::<Result<_>>()?,
+            };
+            let r = db.deps(rva, &opts)?;
+            if json {
+                return json_out(out, &report(&db, "deps", 1, json!(r)));
+            }
+            writeln!(
+                out,
+                "DEPS {} | {} function(s) to depth {}{} | {}",
+                r.root,
+                r.functions.len(),
+                r.depth,
+                if r.truncated { " (truncated)" } else { "" },
+                if r.self_contained {
+                    "self-contained"
+                } else {
+                    "has external dependencies"
+                }
+            )?;
+            let cats: [(&str, &Vec<occam_bin::deps::Finding>); 6] = [
+                ("TLS", &r.tls),
+                ("IMPORTS", &r.imports),
+                ("INDIRECT", &r.indirect),
+                ("SYSCALLS", &r.syscalls),
+                ("ALLOCATORS", &r.allocators),
+                ("NOT WALKED", &r.stopped),
+            ];
+            for (name, list) in cats {
+                writeln!(out, "{name}: {}", list.len())?;
+                for f in list.iter().take(limit) {
+                    writeln!(
+                        out,
+                        "  0x{:08x} {:<36} {}  [{}]",
+                        f.rva, f.at, f.detail, f.insn
+                    )?;
+                    if f.path.len() > 1 {
+                        writeln!(out, "      via {}", f.path.join(" > "))?;
+                    }
+                }
+                more(out, list.len().min(limit), list.len())?;
+            }
+            let writes = r.globals.iter().filter(|g| g.writes > 0).count();
+            writeln!(out, "GLOBALS: {} ({} written)", r.globals.len(), writes)?;
+            for g in r.globals.iter().take(limit) {
+                writeln!(
+                    out,
+                    "  0x{:08x} {:<28} {} read(s), {} write(s)  {}",
+                    g.rva,
+                    g.name,
+                    g.reads,
+                    g.writes,
+                    g.sites.first().cloned().unwrap_or_default()
+                )?;
+            }
+            more(out, r.globals.len().min(limit), r.globals.len())?;
+        }
         BinCommand::StructLayout {
             db,
             global,
@@ -1124,52 +1596,42 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
         }
         BinCommand::Disasm {
             db,
-            target,
+            targets,
+            around,
+            insns,
             len,
             max_insns,
             json,
         } => {
             let db = db.open(false)?;
-            let rva = db.resolve(&target)?;
-            let res = disassemble(
-                &db,
-                rva,
-                &DisasmOptions {
-                    max_bytes: len,
-                    max_instructions: max_insns,
-                },
-            )?;
+            let mut results = Vec::new();
+            for t in &targets {
+                let rva = db.resolve(t)?;
+                results.push(disassemble(
+                    &db,
+                    rva,
+                    &DisasmOptions {
+                        max_bytes: len.map(|l| l as usize),
+                        max_instructions: max_insns,
+                    },
+                )?);
+            }
+            for t in &around {
+                let rva = db.resolve(t)?;
+                results.push(disassemble_around(&db, rva, insns)?);
+            }
             if json {
-                return json_out(out, &res);
-            }
-            writeln!(
-                out,
-                "DISASM {} | 0x{:08x}..0x{:08x}{} | {}",
-                res.path,
-                res.start_rva,
-                res.end_rva,
-                if res.bounded_by_function {
-                    ""
+                return if results.len() == 1 && around.is_empty() {
+                    json_out(out, &results[0])
                 } else {
-                    " (unbounded)"
-                },
-                res.symbol.as_deref().unwrap_or("<unknown>")
-            )?;
-            if let Some(s) = &res.signature {
-                writeln!(out, "  // {s}")?;
+                    json_out(out, &results)
+                };
             }
-            if let Some(c) = &res.comment {
-                writeln!(out, "  // {c}")?;
-            }
-            for ins in &res.instructions {
-                match &ins.annotation {
-                    Some(note) => writeln!(
-                        out,
-                        "  0x{:08x}  {:<26}  {:<36} ; {}",
-                        ins.rva, ins.bytes, ins.text, note
-                    )?,
-                    None => writeln!(out, "  0x{:08x}  {:<26}  {}", ins.rva, ins.bytes, ins.text)?,
+            for (i, res) in results.iter().enumerate() {
+                if i > 0 {
+                    writeln!(out)?;
                 }
+                print_disasm(out, res)?;
             }
         }
         BinCommand::Decompile {

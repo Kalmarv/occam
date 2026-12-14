@@ -1,13 +1,20 @@
 //! Function-bounded x64/x86 disassembly via `iced-x86`, annotated from the index: names (user
-//! overlay > PDB > RTTI > exports/imports), strings, vtables and user comments.
+//! overlay > PDB > RTTI > exports/imports), strings, vtables, switch tables and cases, constants
+//! read from the image (typed by the instruction: `f32`, `f64`, packed lanes) and user comments.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{Result, bail};
-use iced_x86::{Decoder, DecoderOptions, FlowControl, Formatter, IntelFormatter, OpKind, Register};
+use iced_x86::{
+    Decoder, DecoderOptions, FlowControl, Formatter, Instruction, IntelFormatter, MemorySize,
+    OpKind, Register,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::db::BinDb;
+use crate::index::is_float_element;
+use crate::pe::PeBinary;
+use crate::switch::{self, Base};
 
 #[derive(Clone, Debug)]
 pub struct DisasmOptions {
@@ -48,7 +55,91 @@ pub struct DisasmResult {
     pub signature: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
+    /// [`disassemble_around`]: the address asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site_rva: Option<u32>,
+    /// [`disassemble_around`]: the instruction holding the site (its start, unless the site is
+    /// inside it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site_insn_rva: Option<u32>,
     pub instructions: Vec<DisasmInstruction>,
+}
+
+/// Switch tables of one function: annotations for the jumps and their cases.
+#[derive(Default)]
+struct Switches {
+    /// jmp RVA -> note.
+    jumps: HashMap<u32, String>,
+    /// case target -> (jmp RVA, entry indices).
+    cases: HashMap<u32, Vec<(u32, Vec<u32>)>>,
+    /// table RVA -> (entries, jmp RVA).
+    tables: HashMap<u32, (u32, u32)>,
+}
+
+impl Switches {
+    fn load(db: &BinDb, func: Option<u32>) -> Self {
+        let mut sw = Switches::default();
+        let Some(func) = func else { return sw };
+        let Ok(mut st) = db.conn.prepare_cached(
+            "SELECT jmp_rva, table_rva, entries, entry_size, base, bounded, index_table_rva FROM jump_tables WHERE func_rva=?1",
+        ) else {
+            return sw;
+        };
+        type Row = (u32, u32, u32, u8, String, bool, Option<u32>);
+        let rows: Vec<Row> = st
+            .query_map([func], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            })
+            .map(|it| it.flatten().collect())
+            .unwrap_or_default();
+        for (jmp, table, n, size, base, bounded, index) in rows {
+            let Some(base) = Base::parse(&base) else {
+                continue;
+            };
+            let mut by_target: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+            for k in 0..n {
+                if let Some(t) = switch::entry(&db.pe, table, size, base, k) {
+                    by_target.entry(t).or_default().push(k);
+                }
+            }
+            sw.jumps.insert(
+                jmp,
+                format!(
+                    "switch: {n} entries{} ({} targets) at {}{}",
+                    if bounded { "" } else { " (unbounded)" },
+                    by_target.len(),
+                    db.data_label(table),
+                    index
+                        .map(|i| format!(", byte index table {}", db.data_label(i)))
+                        .unwrap_or_default()
+                ),
+            );
+            sw.tables.insert(table, (n, jmp));
+            for (t, ks) in by_target {
+                sw.cases.entry(t).or_default().push((jmp, ks));
+            }
+        }
+        sw
+    }
+}
+
+fn formatter() -> IntelFormatter {
+    let mut formatter = IntelFormatter::new();
+    formatter.options_mut().set_hex_prefix("0x");
+    formatter.options_mut().set_hex_suffix("");
+    formatter.options_mut().set_uppercase_hex(false);
+    formatter
+        .options_mut()
+        .set_space_after_operand_separator(true);
+    formatter
 }
 
 pub fn disassemble(db: &BinDb, start_rva: u32, opts: &DisasmOptions) -> Result<DisasmResult> {
@@ -75,13 +166,8 @@ pub fn disassemble(db: &BinDb, start_rva: u32, opts: &DisasmOptions) -> Result<D
 
     let bitness = if pe.is_64 { 64 } else { 32 };
     let mut decoder = Decoder::with_ip(bitness, bytes, db.va(start_rva), DecoderOptions::NONE);
-    let mut formatter = IntelFormatter::new();
-    formatter.options_mut().set_hex_prefix("0x");
-    formatter.options_mut().set_hex_suffix("");
-    formatter.options_mut().set_uppercase_hex(false);
-    formatter
-        .options_mut()
-        .set_space_after_operand_separator(true);
+    let mut formatter = formatter();
+    let switches = Switches::load(db, func);
 
     // User comments on instructions after the start (the start's own comment is the header).
     let end_bound = start_rva.saturating_add(byte_len as u32);
@@ -111,12 +197,18 @@ pub fn disassemble(db: &BinDb, start_rva: u32, opts: &DisasmOptions) -> Result<D
         text.clear();
         formatter.format(&instr, &mut text);
 
-        let mut annotation = annotate_instruction(db, &instr, func);
+        let mut notes = Vec::new();
+        if let Some(cases) = switches.cases.get(&instr_rva) {
+            for (jmp, ks) in cases {
+                notes.push(format!("case {} of switch@0x{jmp:x}", ranges_text(ks)));
+            }
+        }
+        notes.extend(annotate_instruction(db, &instr, func, &switches));
+        if let Some(s) = switches.jumps.get(&instr_rva) {
+            notes.push(s.clone());
+        }
         if let Some(c) = comments.get(&instr_rva) {
-            annotation = Some(match annotation {
-                Some(a) => format!("{a} // {c}"),
-                None => format!("// {c}"),
-            });
+            notes.push(format!("// {c}"));
         }
 
         instructions.push(DisasmInstruction {
@@ -124,7 +216,7 @@ pub fn disassemble(db: &BinDb, start_rva: u32, opts: &DisasmOptions) -> Result<D
             va: instr_va,
             bytes: encode_hex_bytes(raw_slice),
             text: text.clone(),
-            annotation,
+            annotation: (!notes.is_empty()).then(|| notes.join(" ; ")),
         });
     }
 
@@ -138,15 +230,97 @@ pub fn disassemble(db: &BinDb, start_rva: u32, opts: &DisasmOptions) -> Result<D
         symbol: Some(db.label(start_rva)),
         signature: user.as_ref().and_then(|u| u.signature.clone()),
         comment: user.and_then(|u| u.comment),
+        site_rva: None,
+        site_insn_rva: None,
         instructions,
     })
 }
 
+/// `context` instructions before and after the instruction holding `site`, aligned by decoding
+/// its code range from the start (so an address inside an instruction never starts a bogus
+/// decode). Outside known code, decoding starts at `site`.
+pub fn disassemble_around(db: &BinDb, site: u32, context: usize) -> Result<DisasmResult> {
+    let func = db.function_containing(site).map(|f| f.rva);
+    let range = func.and_then(|f| {
+        db.function_ranges(f)
+            .into_iter()
+            .find(|&(b, e)| site >= b && site < e)
+    });
+    let Some((begin, end)) = range else {
+        let mut r = disassemble(
+            db,
+            site,
+            &DisasmOptions {
+                max_bytes: Some(16 * (context + 1)),
+                max_instructions: context + 1,
+            },
+        )?;
+        r.site_rva = Some(site);
+        r.site_insn_rva = Some(site);
+        return Ok(r);
+    };
+    let pe = &db.pe;
+    let Some(bytes) = pe.slice_at_rva(begin, (end - begin) as usize) else {
+        bail!("RVA 0x{begin:x} does not map to raw bytes");
+    };
+    let bitness = if pe.is_64 { 64 } else { 32 };
+    let mut dec = Decoder::with_ip(bitness, bytes, db.va(begin), DecoderOptions::NONE);
+    let mut starts: Vec<u32> = Vec::new();
+    let mut at = None;
+    let mut ins = Instruction::default();
+    while dec.can_decode() {
+        dec.decode_out(&mut ins);
+        let rva = (ins.ip() - pe.image_base) as u32;
+        starts.push(rva);
+        if at.is_none() && site < rva + ins.len() as u32 {
+            at = Some(starts.len() - 1);
+        }
+        if let Some(i) = at {
+            if starts.len() > i + context {
+                break;
+            }
+        }
+    }
+    let i = at.unwrap_or(starts.len().saturating_sub(1));
+    let first = i.saturating_sub(context);
+    let mut r = disassemble(
+        db,
+        starts[first],
+        &DisasmOptions {
+            max_bytes: None,
+            max_instructions: (i - first) + context + 1,
+        },
+    )?;
+    r.site_rva = Some(site);
+    r.site_insn_rva = Some(starts[i]);
+    Ok(r)
+}
+
+/// `0-3,7`.
+fn ranges_text(ks: &[u32]) -> String {
+    let mut parts = Vec::new();
+    let mut i = 0;
+    while i < ks.len() {
+        let mut j = i;
+        while j + 1 < ks.len() && ks[j + 1] == ks[j] + 1 {
+            j += 1;
+        }
+        parts.push(if j > i {
+            format!("{}-{}", ks[i], ks[j])
+        } else {
+            ks[i].to_string()
+        });
+        i = j + 1;
+    }
+    parts.join(",")
+}
+
 fn annotate_instruction(
     db: &BinDb,
-    instr: &iced_x86::Instruction,
+    instr: &Instruction,
     func: Option<u32>,
-) -> Option<String> {
+    switches: &Switches,
+) -> Vec<String> {
     let pe = &db.pe;
     let mut notes = Vec::new();
     for op in 0..instr.op_count() {
@@ -172,8 +346,25 @@ fn annotate_instruction(
                 } else {
                     None
                 };
-                if let Some(t) = target.and_then(|v| pe.ptr_to_rva(v)) {
-                    notes.push(describe_target(db, t, false));
+                let Some(t) = target.and_then(|v| pe.ptr_to_rva(v)) else {
+                    continue;
+                };
+                if let Some((n, jmp)) = switches.tables.get(&t) {
+                    notes.push(format!("switch table ({n} entries, jmp@0x{jmp:x})"));
+                    continue;
+                }
+                let lea = instr.mnemonic() == iced_x86::Mnemonic::Lea;
+                match (!lea).then(|| typed_constant(db, instr, t)).flatten() {
+                    Some(c) if c.float => notes.push(c.with_name(db, t)),
+                    Some(c) => {
+                        let d = describe_target(db, t, false);
+                        if d.starts_with('"') || d.starts_with("L\"") || d.starts_with("[IAT]") {
+                            notes.push(d);
+                        } else {
+                            notes.push(c.with_name(db, t));
+                        }
+                    }
+                    None => notes.push(describe_target(db, t, false)),
                 }
             }
             OpKind::Immediate64 | OpKind::Immediate32 => {
@@ -188,11 +379,163 @@ fn annotate_instruction(
             _ => {}
         }
     }
-    if notes.is_empty() {
-        None
-    } else {
-        Some(notes.join(" ; "))
+    notes
+}
+
+/// A constant read from the image, typed by the instruction's memory operand.
+struct Typed {
+    float: bool,
+    /// From a writable section: the value the image starts with.
+    initial: bool,
+    text: String,
+}
+
+impl Typed {
+    fn with_name(&self, db: &BinDb, rva: u32) -> String {
+        let mut s = self.text.clone();
+        if self.initial {
+            s.push_str(" (initial)");
+        }
+        if let Some((n, _)) = db.name_at(rva) {
+            s.push_str(&format!(" @ {n}"));
+        }
+        s
     }
+}
+
+fn lane_type(m: MemorySize) -> (&'static str, bool) {
+    use iced_x86::MemorySize as M;
+    match m {
+        M::Float16 => ("f16", true),
+        M::Float32 => ("f32", true),
+        M::Float64 => ("f64", true),
+        M::Int8 => ("i8", false),
+        M::Int16 => ("i16", false),
+        M::Int32 => ("i32", false),
+        M::Int64 => ("i64", false),
+        M::UInt8 => ("u8", false),
+        M::UInt16 => ("u16", false),
+        M::UInt32 => ("u32", false),
+        M::UInt64 => ("u64", false),
+        _ => ("", false),
+    }
+}
+
+fn f16_to_f32(h: u16) -> f32 {
+    let sign = ((h >> 15) as u32) << 31;
+    let exp = ((h >> 10) & 0x1f) as i32;
+    let man = (h & 0x3ff) as u32;
+    let bits = match exp {
+        0 if man == 0 => sign,
+        0 => {
+            // Subnormal: normalize.
+            let mut e = -14;
+            let mut m = man;
+            while m & 0x400 == 0 {
+                m <<= 1;
+                e -= 1;
+            }
+            sign | (((e + 127) as u32) << 23) | ((m & 0x3ff) << 13)
+        }
+        0x1f => sign | 0x7f80_0000 | (man << 13),
+        _ => sign | (((exp - 15 + 127) as u32) << 23) | (man << 13),
+    };
+    f32::from_bits(bits)
+}
+
+/// `0.9`, or `0.000694444 (1/1440)` when the reciprocal is a whole number.
+fn float_text(v: f64, shortest: String) -> String {
+    if v.is_finite() && v != 0.0 && v.abs() < 1.0 {
+        let r = 1.0 / v;
+        let n = r.round();
+        if n.abs() >= 2.0 && n.abs() < 1e9 && ((r - n) / r).abs() < 1e-6 {
+            return format!("{shortest} (1/{n})");
+        }
+    }
+    shortest
+}
+
+fn typed_constant(db: &BinDb, instr: &Instruction, rva: u32) -> Option<Typed> {
+    let pe = &db.pe;
+    let ms = instr.memory_size();
+    let size = ms.size();
+    if size == 0 || size > 64 {
+        return None;
+    }
+    let sec = pe.section_for_rva(rva)?;
+    if PeBinary::is_exec(sec) {
+        return None;
+    }
+    let writable = sec.characteristics & 0x8000_0000 != 0;
+    let float = is_float_element(ms);
+    if !float && writable {
+        return None;
+    }
+    let bytes = pe.slice_at_rva(rva, size)?;
+    if bytes.len() < size {
+        return None;
+    }
+    let elem = ms.element_type();
+    let (mut ty, _) = lane_type(elem);
+    let mut esz = elem.size();
+    if ty.is_empty() {
+        // `movdqa`/`vmovdqu` and other untyped vectors read as u32 lanes; skip the rest.
+        if size < 16 || size % 4 != 0 {
+            return None;
+        }
+        ty = "u32";
+        esz = 4;
+    }
+    let lanes: Vec<String> = bytes
+        .chunks_exact(esz)
+        .map(|c| match ty {
+            "f16" => {
+                let v = f16_to_f32(u16::from_le_bytes([c[0], c[1]]));
+                float_text(v as f64, format!("{v}"))
+            }
+            "f32" => {
+                let v = f32::from_le_bytes(c.try_into().unwrap());
+                float_text(v as f64, format!("{v}"))
+            }
+            "f64" => {
+                let v = f64::from_le_bytes(c.try_into().unwrap());
+                float_text(v, format!("{v}"))
+            }
+            _ => {
+                let mut u = 0u64;
+                for (i, b) in c.iter().enumerate() {
+                    u |= (*b as u64) << (8 * i);
+                }
+                let signed = ty.starts_with('i');
+                let bits = esz * 8;
+                let sv = if signed && bits < 64 {
+                    ((u << (64 - bits)) as i64) >> (64 - bits)
+                } else {
+                    u as i64
+                };
+                if signed && sv < 0 {
+                    format!("{sv}")
+                } else if u < 10 {
+                    format!("{u}")
+                } else {
+                    format!("0x{u:x}")
+                }
+            }
+        })
+        .collect();
+    let text = if lanes.len() == 1 {
+        format!("{ty} {}", lanes[0])
+    } else if ty == "u8" && lanes.len() >= 8 {
+        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        format!("u8x{} {hex}", lanes.len())
+    } else {
+        format!("{ty}x{} [{}]", lanes.len(), lanes.join(", "))
+    };
+    Some(Typed {
+        float,
+        initial: writable,
+        text,
+    })
 }
 
 fn describe_target(db: &BinDb, rva: u32, is_branch: bool) -> String {
@@ -215,4 +558,22 @@ fn encode_hex_bytes(bytes: &[u8]) -> String {
         let _ = write!(&mut s, "{b:02x}");
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn halves_and_reciprocals() {
+        assert_eq!(f16_to_f32(0x3c00), 1.0);
+        assert_eq!(f16_to_f32(0xc000), -2.0);
+        assert_eq!(f16_to_f32(0x0001), 2f32.powi(-24));
+        assert_eq!(
+            float_text((1.0f32 / 1440.0) as f64, "x".into()),
+            "x (1/1440)"
+        );
+        assert_eq!(float_text(0.9, "0.9".into()), "0.9");
+        assert_eq!(ranges_text(&[0, 1, 2, 5, 7, 8]), "0-2,5,7-8");
+    }
 }
