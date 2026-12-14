@@ -998,6 +998,7 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
         // Rust's `format_args!` templates prefix each literal piece with a length byte and code
         // points at that byte: retarget such references to the text itself.
         let printable = |b: u8| (0x20..0x7f).contains(&b) || matches!(b, b'\t' | b'\n' | b'\r');
+        let mut pieces: HashSet<u32> = HashSet::new();
         for x in decoded
             .xrefs
             .iter_mut()
@@ -1017,6 +1018,7 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
                 continue;
             }
             x.to += 1;
+            pieces.insert(x.to);
         }
         let referenced: HashSet<u32> = decoded
             .xrefs
@@ -1044,13 +1046,24 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
             let i = tables.partition_point(|t| t.0 <= rva);
             i > 0 && rva < tables[i - 1].1
         };
+        // A short run with no terminator is text only as a `format_args!` piece or when UTF-8
+        // text runs on to a terminator (`%s%s%s\u{a0}$`): referenced binary data (a GUID's
+        // `X?Lp)` before a byte like 0x9a) is not.
+        let utf8_tail = |r: &StrRun| {
+            pe.read_cstr(r.rva + r.len, 256).is_some_and(|b| {
+                std::str::from_utf8(b).is_ok_and(|t| !t.chars().any(char::is_control))
+            })
+        };
+        let text_run = |r: &StrRun| {
+            r.nul || r.len >= 8 || pieces.contains(&r.rva) || (!r.utf16 && utf8_tail(r))
+        };
         let mut strings: BTreeMap<u32, (bool, u32)> = BTreeMap::new();
         for r in &runs {
             let long_enough = if r.nul { r.len >= 4 } else { r.len >= 8 };
             if (r.len <= 16 && float_refs.contains(&r.rva)) || in_table(r.rva) {
                 continue;
             }
-            if long_enough || referenced.contains(&r.rva) {
+            if long_enough || (referenced.contains(&r.rva) && text_run(r)) {
                 strings.insert(r.rva, (r.utf16, r.len));
             }
         }
@@ -1063,6 +1076,9 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
                 continue;
             }
             let r = &runs[i - 1];
+            if !text_run(r) && !pieces.contains(&to) {
+                continue;
+            }
             let unit = if r.utf16 { 2 } else { 1 };
             let span = r.len * unit;
             if to < r.rva + span && (to - r.rva).is_multiple_of(unit) {

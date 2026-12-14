@@ -94,6 +94,7 @@ occam bin trace game.exe 0x6842f80 --global 4 --forward  # where a setting ends 
 occam bin icall game.exe 0x615109                        # vtable slot, installers, certainty
 occam bin vcalls game.exe 0x258                          # call sites and targets of a vtable slot
 occam bin deps game.exe 0x28fde40                        # transitive TLS/import/indirect/global use
+occam bin deps game.exe --targets-file cbs.txt --only strings  # per-root summary, strings in each closure
 occam bin xrefs game.exe "failed to load"                # who references a string / symbol / address
 occam bin struct-access game.exe Player::Tick --depth 2  # struct layout from [rcx+off] accesses
 occam bin struct-layout game.exe --rtti Player --json    # one layout merged across every method/reader

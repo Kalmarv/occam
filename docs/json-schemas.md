@@ -18,6 +18,7 @@ These `--json` outputs are versioned for tools that pin them, such as fact extra
 | `occam bin icall --json` | `occam.bin.icall` | 1 |
 | `occam bin vcalls --json` | `occam.bin.vcalls` | 1 |
 | `occam bin deps --json` | `occam.bin.deps` | 1 |
+| `occam bin deps --json` (several targets) | `occam.bin.deps-batch` | 1 |
 | `occam spv census --json` | `occam.spv.census` | 1 |
 
 ## The `binary` object (all `occam.bin.*` reports)
@@ -566,7 +567,7 @@ Forward node kinds: `flows`, `stored_to`, `read_by`, `arg`, `returned`, `branch`
 | `shape` | `vtable` (`call [[obj+o]+slot*8]`), `pointer` (a code pointer from memory or a register) or `import`. |
 | `slot`, `slot_offset`, `object` | The vtable slot and the object expression (`vtable` only). |
 | `certainty` | `certain`: one target, proven by a trace of the vtable or pointer. `traced`: several targets, each proven on some path. `partial`: some paths proven and others lost. `family`: the object is `this` of the calling method, so the targets are the slot in every vtable holding that method (an inference). `any`: the slot in every indexed vtable. `unknown`: nothing names a target. |
-| `targets[]` | `{func_rva, func, vtables[] {rva, name, source, installed_by[]}, conditions[]}`. `installed_by` lists the stores of that vtable into objects (`{rva, va, func_rva, at, object, ...}`), usually constructors and destructors. |
+| `targets[]` | `{func_rva, func, vtables[] {rva, name, source, installed_by[], total_installs}, total_vtables, conditions[]}`. `installed_by` lists the stores of that vtable into objects (`{rva, va, func_rva, at, object, ...}`), usually constructors and destructors. `vtables` is cut at `--vtables` (default 2) and `installed_by` at `--installs` (default 1); the totals count them all. |
 | `total_targets` | Distinct targets, since `targets` may be cut at `--limit`. |
 | `reason` | Why `certainty` is what it is. |
 | `trace` | The backward trace node of the vtable or code pointer (absent with `--no-trace`). |
@@ -593,11 +594,16 @@ Forward node kinds: `flows`, `stored_to`, `read_by`, `arg`, `returned`, `branch`
 | `globals[] {rva, va, name, reads, writes, sites[]}` | Writable globals used by address. `sites` holds up to 8 entries. |
 | `syscalls[]`, `allocators[]` | `syscall`/`int`/`sysenter` instructions, and calls to allocators (`--allocator`, or names such as `malloc`, `operator new` and `HeapAlloc`). |
 | `stopped[]` | Calls not walked: `--stop` functions, or calls past `--depth` or `--max-functions`. |
+| `strings[] {rva, va, text, uses, depth, sites[]}` | Indexed string literals referenced by address (RIP-relative), shallowest first. `text` is quoted as C and cut to 120 characters, `depth` is that of the shallowest function referencing it, and `sites` holds up to 8 entries. Not a dependency: `self_contained` ignores it. |
 | `truncated` | |
 | `self_contained` | Every category except `globals` reads is empty. Computed before any filter. |
 | `filters {only[], dll[], exclude_dll[]}` | Present when `--only`, `--dll` or `--exclude-dll` was given. Categories left out by `--only` (including `functions`) are absent from the report, and `--dll`/`--exclude-dll` drop import findings from `imports[]` and `allocators[]`. |
 
 Each finding is `{rva, va, func_rva, at, insn, detail, path[], dll?, name?}`, where `path` is the call chain from the root and `dll`/`name` identify an import.
+
+### `occam.bin.deps-batch`
+
+`occam bin deps <bin> <rva> <rva>...` or `--targets-file FILE` (`-` for stdin, one target per line) walks each root in one process. The report holds `depth`, `roots[]` (one `occam.bin.deps` body per root, without `schema` and `binary`, and with the same `--only` categories left out) and `filters` as above.
 
 ## `occam.spv.census`
 

@@ -7,8 +7,8 @@ use std::sync::Once;
 
 use occam_bin::{BinDb, OpenOptions};
 use occam_decomp::trace::{
-    IcallEvidence, Leaf, Start, TraceOptions, TraceReport, icall_evidence, trace_backward,
-    trace_forward,
+    IcallEvidence, IcallLimits, Leaf, Start, TraceOptions, TraceReport, icall_evidence,
+    trace_backward, trace_forward,
 };
 
 mod common;
@@ -357,7 +357,11 @@ fn evidence(db: &BinDb, site: u32) -> Option<IcallEvidence> {
     let l = common::lifter()?;
     let program = occam_decomp::BinProgram::new(db);
     let mut b = occam_decomp::ir::Builder::new(l, &program).unwrap();
-    Some(icall_evidence(&mut b, db, site, &TraceOptions::default(), 16).unwrap())
+    let limits = IcallLimits {
+        targets: 16,
+        ..Default::default()
+    };
+    Some(icall_evidence(&mut b, db, site, &TraceOptions::default(), limits).unwrap())
 }
 
 fn leaf(r: &TraceReport, pred: impl Fn(&Leaf) -> bool) -> &Leaf {

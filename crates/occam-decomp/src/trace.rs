@@ -126,9 +126,12 @@ pub struct TraceReport {
 pub struct IcallTarget {
     pub func_rva: u32,
     pub func: String,
-    /// The vtables (`rtti` or `stripped`) that hold it in the called slot, with their installs.
+    /// The vtables (`rtti` or `stripped`) that hold it in the called slot, with their installs
+    /// (cut at `--vtables`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub vtables: Vec<IcallVtable>,
+    /// Vtables holding it in the called slot, since `vtables` may be cut.
+    pub total_vtables: usize,
     /// Branch conditions under which a traced vtable or pointer reaches the call.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub conditions: Vec<String>,
@@ -139,9 +142,12 @@ pub struct IcallVtable {
     pub rva: u32,
     pub name: String,
     pub source: String,
-    /// Constructors and destructors that store this vtable into an object.
+    /// Constructors and destructors that store this vtable into an object (cut at
+    /// `--installs`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub installed_by: Vec<occam_bin::VtableInstall>,
+    /// Stores of this vtable, since `installed_by` may be cut.
+    pub total_installs: usize,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -387,13 +393,33 @@ pub fn trace_forward<'a>(
     Ok(t.report("forward", text, rva, root))
 }
 
+/// How much of the evidence `icall_evidence` lists.
+#[derive(Clone, Copy, Debug)]
+pub struct IcallLimits {
+    pub targets: usize,
+    /// Vtables per target.
+    pub vtables: usize,
+    /// Installs (constructors, destructors) per vtable.
+    pub installs: usize,
+}
+
+impl Default for IcallLimits {
+    fn default() -> Self {
+        Self {
+            targets: 32,
+            vtables: 2,
+            installs: 1,
+        }
+    }
+}
+
 /// Evidence for the indirect call or jump at `rva`.
 pub fn icall_evidence<'a>(
     builder: &mut Builder<'a>,
     db: &'a BinDb,
     rva: u32,
     opts: &TraceOptions,
-    limit: usize,
+    limits: IcallLimits,
 ) -> Result<IcallEvidence> {
     let mut t = Tracer::new(builder, db, opts.clone());
     let f = db
@@ -406,7 +432,16 @@ pub fn icall_evidence<'a>(
         .ok_or_else(|| anyhow::anyhow!("no indirect call or jump at 0x{va:x}"))?;
     let mut ev = t.evidence(&fx, &site, opts.depth.min(2));
     ev.total_targets = ev.targets.len();
-    ev.targets.truncate(limit);
+    ev.targets.truncate(limits.targets);
+    for t in &mut ev.targets {
+        t.total_vtables = t.vtables.len();
+        t.vtables.truncate(limits.vtables);
+        for v in &mut t.vtables {
+            let all = db.vtable_installs(v.rva).unwrap_or_default();
+            v.total_installs = all.len();
+            v.installed_by = all.into_iter().take(limits.installs).collect();
+        }
+    }
     Ok(ev)
 }
 
@@ -3482,6 +3517,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
                             func_rva: st.func_rva,
                             func: st.func.clone(),
                             vtables: Vec::new(),
+                            total_vtables: 0,
                             conditions: Vec::new(),
                         });
                         if !e.vtables.iter().any(|v| v.rva == vt) {
@@ -3489,12 +3525,8 @@ impl<'t, 'a> Tracer<'t, 'a> {
                                 rva: vt,
                                 name: st.vtable.clone(),
                                 source: st.source.clone(),
-                                installed_by: db
-                                    .vtable_installs(vt)
-                                    .unwrap_or_default()
-                                    .into_iter()
-                                    .take(6)
-                                    .collect(),
+                                installed_by: Vec::new(),
+                                total_installs: 0,
                             });
                         }
                         if !conds.is_empty() {
@@ -3514,6 +3546,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
                                     func_rva: f,
                                     func: db.func_label(f),
                                     vtables: Vec::new(),
+                                    total_vtables: 0,
                                     conditions: Vec::new(),
                                 });
                                 if !conds.is_empty() {
@@ -3591,21 +3624,16 @@ impl<'t, 'a> Tracer<'t, 'a> {
                         func_rva: st.func_rva,
                         func: st.func.clone(),
                         vtables: Vec::new(),
+                        total_vtables: 0,
                         conditions: Vec::new(),
                     });
-                    if e.vtables.len() < 8 {
-                        e.vtables.push(IcallVtable {
-                            rva: st.vtable_rva,
-                            name: st.vtable.clone(),
-                            source: st.source.clone(),
-                            installed_by: db
-                                .vtable_installs(st.vtable_rva)
-                                .unwrap_or_default()
-                                .into_iter()
-                                .take(3)
-                                .collect(),
-                        });
-                    }
+                    e.vtables.push(IcallVtable {
+                        rva: st.vtable_rva,
+                        name: st.vtable.clone(),
+                        source: st.source.clone(),
+                        installed_by: Vec::new(),
+                        total_installs: 0,
+                    });
                 }
                 ev.targets = targets.into_values().collect();
                 ev.certainty = if ev.targets.is_empty() {
@@ -3630,6 +3658,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
                             func_rva: f,
                             func: db.func_label(f),
                             vtables: Vec::new(),
+                            total_vtables: 0,
                             conditions: Vec::new(),
                         });
                         if !conds.is_empty() {

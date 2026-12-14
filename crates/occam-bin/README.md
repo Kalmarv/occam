@@ -24,7 +24,7 @@ Pure-Rust binary reverse engineering for Windows PE images: a persistent SQLite 
 |---|---|
 | `functions`, `ranges` | `.pdata` functions, with chained unwind chunks folded into their parent. Also leaf functions and `jmp` thunks found from calls, tail jumps, `lea` callbacks, data pointers, exports, the entry point and vtable slots. Thunks record their target, which is an IAT slot for import thunks. |
 | `xrefs` | `call`, tail `jmp`, `icall`/`ijmp` through RIP slots, RIP-relative `read`/`write`/`lea`, absolute `imm`, and aligned `ptr` data pointers. Each is attributed to its enclosing function (`from_func`). |
-| `strings` | ASCII and UTF-16LE strings, including Rust's unterminated literals and its `format_args!` length-prefixed template pieces, so they are linked to their references. Tail-merged literals referenced mid-string get their own entries. |
+| `strings` | ASCII and UTF-16LE strings, including Rust's unterminated literals (8 characters or more) and its `format_args!` length-prefixed template pieces, so they are linked to their references. A shorter run without a terminator counts only as such a piece or when UTF-8 text runs on to a NUL, so referenced binary data (GUIDs, float constants) is not text. Tail-merged literals referenced mid-string get their own entries. |
 | `consts` | Instruction immediates, attributed to functions. Small values (−16..16) and stack adjustments are skipped. |
 | `symbols`, `imports`, `exports` | PDB procedures and publics, exports, IAT imports, RTTI names (`Class::vftable`, `Class::vfN`, type descriptors, COLs), and thunk names. |
 | `rtti_types`, `rtti_cols`, `rtti_bases`, `vtables`, `vtable_slots` | MSVC x64 RTTI: demangled `.?AV`/`.?AU` names, complete object locators, class hierarchies, and vtables with their slot functions. |
@@ -64,6 +64,7 @@ occam bin data game.exe g_Player --schema @Player          # read with a user st
 occam bin disasm game.exe Player::Tick                     # annotated with names, strings, vtables, comments
 occam bin disasm game.exe 0x1662454 --count 12             # 12 instructions from an address
 occam bin deps game.exe 0x221edc0 --only imports,indirect --exclude-dll api-ms-win-crt,VCRUNTIME140
+occam bin deps game.exe --targets-file callbacks.txt --depth 5 --only strings   # one summary line per root
 occam bin ir game.exe Player::Tick --json                  # typed bit-vector/float SSA over the CFG (see occam-decomp)
 occam bin ir game.exe Player::Tick --inline-depth 2 --slice-store g_Player:8 --json
 occam bin annotate game.exe 0x140123450 --name Player::Tick --sig "void __fastcall Player::Tick(Player *this, float dt)" --comment "per-frame update" --provenance "xrefs+strings" --confidence 0.8
@@ -94,7 +95,10 @@ occam bin sql game.exe --schema                            # tables, columns and
 - **`data` pointers.** Pointers resolve to imports, functions, vtables, strings, objects whose first field is a vtable, or labels.
 - **`data` and `.bss`.** An address without file bytes (a section's zero-initialized tail, or outside the image) is an error that says so; read a memory dump for runtime values. A read that runs into such memory stops and reports why.
 - **`graph` and `path` edges.** Direct calls by default. `--include-vtables` adds an edge from each function that installs a vtable to every method in its slots (`vtable_installs` + `vtable_slots`). `--include-data-refs` adds an edge from each function that takes a function's address (`lea` or an absolute immediate), as callback registration does. `--stop` functions are reached but never expanded. Paths print non-call hops as `=[vtable vftable_x+0x88]=>` and `=[lea]=>`; JSON nodes carry `via`.
-- **`deps` filters.** `--only` picks categories (`tls`, `imports`, `indirect`, `globals`, `syscalls`, `allocators`, `stopped`, and `functions` for the JSON closure list). `--dll` and `--exclude-dll` keep or drop import findings by DLL substring. `self_contained` still describes the whole closure.
+- **`deps` filters.** `--only` picks categories (`tls`, `imports`, `indirect`, `globals`, `syscalls`, `allocators`, `stopped`, `strings`, and `functions` for the JSON closure list). `--dll` and `--exclude-dll` keep or drop import findings by DLL substring. `self_contained` still describes the whole closure.
+- **`deps` strings.** The string literals the closure references, with the depth of the shallowest function using each. They often name an unlabeled subsystem.
+- **`deps` batches.** Several targets, or `--targets-file` (`-` for stdin, one per line, `#` comments), are walked in one process with one index open. Text output is one summary line per root with its category counts; with `--only`, each shown category's findings follow on one line, deduplicated and cut at `--limit`.
+- **`icall` size.** Each target lists up to `--vtables` (default 2) of the vtables holding it, each with up to `--installs` (default 1) of its constructors or destructors, and says how many more there are.
 
 ### Escape soundness test
 

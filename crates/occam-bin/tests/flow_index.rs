@@ -196,13 +196,19 @@ std::arch::global_asm!(
     "occam_flow_rw_inc:",
     "inc dword ptr [rip + OCCAM_FLOW_STATE]",
     "ret",
-    // deps: a root calling a leaf that reads the TLS array, writes a global and calls
-    // through a register.
+    // deps: a root calling a leaf that reads the TLS array, writes a global, takes the
+    // address of a C string, a GUID, a Rust `format_args!` piece, a 3-character C string and
+    // a UTF-8 one, and calls through a register.
     ".globl occam_flow_deps_leaf",
     ".p2align 4",
     "occam_flow_deps_leaf:",
     "mov rax, qword ptr gs:[0x58]",
     "mov dword ptr [rip + OCCAM_FLOW_STATE], 1",
+    "lea rcx, [rip + occam_flow_label]",
+    "lea r8, [rip + occam_flow_guid]",
+    "lea r9, [rip + occam_flow_piece]",
+    "lea r10, [rip + occam_flow_short]",
+    "lea r11, [rip + occam_flow_utf8]",
     "jmp rdx",
     ".globl occam_flow_deps_root",
     ".p2align 4",
@@ -251,6 +257,30 @@ std::arch::global_asm!(
     "occam_flow_recip:",
     ".long 0x3a23d70a",
     ".long 0",
+    ".globl occam_flow_label",
+    "occam_flow_label:",
+    ".asciz \"occam-flow-deps-label\"",
+    ".p2align 3",
+    // Five printable bytes, then a byte that is neither text nor a terminator.
+    ".globl occam_flow_guid",
+    "occam_flow_guid:",
+    ".byte 0x58, 0x3f, 0x4c, 0x70, 0x29, 0x9a, 0x11, 0xd3, 0x88, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07",
+    ".globl occam_flow_piece",
+    "occam_flow_piece:",
+    ".byte 5",
+    ".ascii \"Hello\"",
+    ".byte 3",
+    ".ascii \"abc\"",
+    ".byte 0x9a",
+    ".globl occam_flow_short",
+    "occam_flow_short:",
+    ".asciz \"abc\"",
+    // `%s%s` NBSP `$`: ASCII up to a UTF-8 sequence.
+    ".globl occam_flow_utf8",
+    "occam_flow_utf8:",
+    ".ascii \"%s%s\"",
+    ".byte 0xc2, 0xa0",
+    ".asciz \"$\"",
     ".text",
 );
 
@@ -406,7 +436,10 @@ fn msvc_tables_in_text_keep_their_zero_entries() {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .unwrap();
-    assert_eq!((t, entries, bounded, base.as_str()), (table, 3, true, "image"));
+    assert_eq!(
+        (t, entries, bounded, base.as_str()),
+        (table, 3, true, "image")
+    );
     let c0 = db.resolve("occam_flow_msvc_text_c0").unwrap();
     let c2 = db.resolve("occam_flow_msvc_text_c2").unwrap();
     assert_eq!(db.switch_targets(jmp), Some(vec![c0, c2]));
@@ -537,6 +570,52 @@ fn deps_report_tls_globals_and_indirect_calls_with_their_path() {
         )
         .unwrap();
     assert_eq!((r.functions.len(), r.stopped.len()), (1, 1));
+}
+
+#[test]
+fn deps_list_the_strings_the_closure_references() {
+    let db = db();
+    let root = db.resolve("occam_flow_deps_root").unwrap();
+    let r = db.deps(root, &DepsOptions::default()).unwrap();
+    let texts: Vec<(&str, u32)> = r
+        .strings
+        .iter()
+        .map(|s| (s.text.as_str(), s.depth))
+        .collect();
+    assert!(
+        texts.contains(&("\"occam-flow-deps-label\"", 1)),
+        "{texts:?}"
+    );
+    assert!(texts.contains(&("\"Hello\"", 1)), "{texts:?}");
+    assert!(texts.contains(&("\"abc\"", 1)), "{texts:?}");
+    assert!(texts.contains(&("\"%s%s\"", 1)), "{texts:?}");
+    assert_eq!(texts.len(), 4, "the GUID is no string: {texts:?}");
+}
+
+#[test]
+fn short_unterminated_runs_are_strings_only_as_format_pieces() {
+    let db = db();
+    let count = |rva: u32| -> i64 {
+        db.conn
+            .query_row("SELECT count(*) FROM strings WHERE rva=?1", [rva], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    };
+    let guid = db.resolve("occam_flow_guid").unwrap();
+    assert_eq!(count(guid), 0, "a referenced GUID indexed as text");
+    let piece = db.resolve("occam_flow_piece").unwrap();
+    assert_eq!(
+        count(piece + 1),
+        1,
+        "the format_args! piece after its length byte"
+    );
+    assert_eq!(count(db.resolve("occam_flow_short").unwrap()), 1);
+    assert_eq!(
+        count(db.resolve("occam_flow_utf8").unwrap()),
+        1,
+        "text up to UTF-8"
+    );
 }
 
 #[test]

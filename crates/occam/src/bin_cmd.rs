@@ -128,6 +128,8 @@ pub enum DepsCategory {
     Syscalls,
     Allocators,
     Stopped,
+    /// String literals referenced in the closure.
+    Strings,
 }
 
 impl DepsCategory {
@@ -142,6 +144,7 @@ impl DepsCategory {
             Self::Syscalls => "syscalls",
             Self::Allocators => "allocators",
             Self::Stopped => "stopped",
+            Self::Strings => "strings",
         }
     }
 }
@@ -484,6 +487,12 @@ pub enum BinCommand {
         /// Targets listed.
         #[arg(long, default_value_t = 32)]
         limit: usize,
+        /// Vtables listed per target.
+        #[arg(long, default_value_t = 2)]
+        vtables: usize,
+        /// Installs (constructors, destructors) listed per vtable.
+        #[arg(long, default_value_t = 1)]
+        installs: usize,
         /// Leave the vtable-pointer trace out of the output.
         #[arg(long)]
         no_trace: bool,
@@ -508,19 +517,29 @@ pub enum BinCommand {
         json: bool,
     },
     /// What a function's direct call closure depends on: TLS (`gs:`/`fs:`), imports, indirect
-    /// calls, writable globals, system calls and allocators, each with the call chain to it.
+    /// calls, writable globals, system calls and allocators, each with the call chain to it, and
+    /// the string literals it references.
     ///
     /// `--json` (`occam.bin.deps`): `root`, `root_rva`, `depth`, `functions[] {rva, va, name,
     /// depth, caller?}`, `tls[]`, `imports[]`, `indirect[]`, `syscalls[]`, `allocators[]` and
     /// `stopped[]` of findings `{rva, va, func_rva, at, insn, detail, path[], dll?, name?}`
     /// (`path` is the call chain from the root; `dll`/`name` are set on imports),
-    /// `globals[] {rva, va, name, reads, writes, sites[]}`, `truncated`, `self_contained`, and
-    /// `filters` when `--only`/`--dll`/`--exclude-dll` dropped findings.
+    /// `globals[] {rva, va, name, reads, writes, sites[]}`, `strings[] {rva, va, text, uses,
+    /// depth, sites[]}`, `truncated`, `self_contained`, and `filters` when
+    /// `--only`/`--dll`/`--exclude-dll` dropped findings.
+    ///
+    /// Several targets (or `--targets-file`) print one summary line per root, plus the
+    /// `--only` categories' findings, deduplicated, on one line each; `--json`
+    /// (`occam.bin.deps-batch`) gives `roots[]` of the reports above.
     Deps {
         #[command(flatten)]
         db: DbArgs,
-        /// Function: RVA/VA or symbol.
-        target: String,
+        /// Functions: RVA/VA or symbol.
+        #[arg(required_unless_present = "targets_file")]
+        targets: Vec<String>,
+        /// More targets, one per line (`-` reads stdin; blank lines and `#` comments skipped).
+        #[arg(long)]
+        targets_file: Option<PathBuf>,
         /// Call levels below the function.
         #[arg(long, default_value_t = 16)]
         depth: u32,
@@ -532,7 +551,8 @@ pub enum BinCommand {
         /// Do not walk into this function (repeatable).
         #[arg(long = "stop")]
         stops: Vec<String>,
-        /// Report only these categories (`imports,indirect`); `functions` keeps the JSON closure list.
+        /// Report only these categories (`imports,strings`); `functions` keeps the JSON closure
+        /// list.
         #[arg(long, value_enum, value_delimiter = ',')]
         only: Vec<DepsCategory>,
         /// Keep only imports from DLLs whose name contains one of these (`xmem,d3d12_xs`,
@@ -738,7 +758,7 @@ fn print_icall(out: &mut impl Write, ev: &occam_decomp::trace::IcallEvidence) ->
         for c in t.conditions.iter().take(4) {
             writeln!(out, "        when {c}")?;
         }
-        for v in t.vtables.iter().take(6) {
+        for v in &t.vtables {
             writeln!(out, "        in {} ({}) @0x{:x}", v.name, v.source, v.rva)?;
             for i in &v.installed_by {
                 writeln!(
@@ -747,6 +767,20 @@ fn print_icall(out: &mut impl Write, ev: &occam_decomp::trace::IcallEvidence) ->
                     i.at, i.rva, i.object
                 )?;
             }
+            if v.total_installs > v.installed_by.len() {
+                writeln!(
+                    out,
+                    "          ... {} more install(s) (raise --installs)",
+                    v.total_installs - v.installed_by.len()
+                )?;
+            }
+        }
+        if t.total_vtables > t.vtables.len() {
+            writeln!(
+                out,
+                "        ... in {} more vtable(s) (raise --vtables)",
+                t.total_vtables - t.vtables.len()
+            )?;
         }
     }
     if let Some(t) = &ev.trace {
@@ -791,6 +825,93 @@ fn sql_long_about() -> String {
 
 /// A versioned report (`docs/json-schemas.md`): `schema`, `schema_version` and `binary` lead,
 /// followed by the payload's fields.
+/// One `deps` root on a line: its category counts and verdict; with `list`, the shown
+/// categories' findings (deduplicated, up to `limit`) on one line each.
+fn print_deps_summary(
+    out: &mut impl Write,
+    r: &occam_bin::DepsReport,
+    shown: &dyn Fn(DepsCategory) -> bool,
+    list: bool,
+    limit: usize,
+) -> Result<()> {
+    let found = |v: &[occam_bin::deps::Finding]| -> Vec<String> {
+        v.iter()
+            .map(|f| match (&f.dll, &f.name) {
+                (Some(d), Some(n)) => format!("{d}!{n}"),
+                _ => f.detail.clone(),
+            })
+            .collect()
+    };
+    let cats: [(DepsCategory, Vec<String>); 8] = [
+        (DepsCategory::Tls, found(&r.tls)),
+        (DepsCategory::Imports, found(&r.imports)),
+        (DepsCategory::Indirect, found(&r.indirect)),
+        (
+            DepsCategory::Globals,
+            r.globals
+                .iter()
+                .map(|g| format!("{}{}", g.name, if g.writes > 0 { " (w)" } else { "" }))
+                .collect(),
+        ),
+        (DepsCategory::Syscalls, found(&r.syscalls)),
+        (DepsCategory::Allocators, found(&r.allocators)),
+        (DepsCategory::Stopped, found(&r.stopped)),
+        (
+            DepsCategory::Strings,
+            r.strings.iter().map(|s| s.text.clone()).collect(),
+        ),
+    ];
+    let written = r.globals.iter().filter(|g| g.writes > 0).count();
+    let counts: Vec<String> = cats
+        .iter()
+        .filter(|(c, _)| shown(*c))
+        .map(|(c, items)| match c {
+            DepsCategory::Globals => format!("globals {} ({written} written)", items.len()),
+            _ => format!("{} {}", c.key(), items.len()),
+        })
+        .collect();
+    writeln!(
+        out,
+        "0x{:08x} {} | {} fn{} | {} | {}",
+        r.root_rva,
+        r.root,
+        r.functions.len(),
+        if r.truncated { " (truncated)" } else { "" },
+        counts.join(", "),
+        if r.self_contained {
+            "self-contained"
+        } else {
+            "has external dependencies"
+        }
+    )?;
+    if !list {
+        return Ok(());
+    }
+    for (c, items) in &cats {
+        if !shown(*c) || items.is_empty() {
+            continue;
+        }
+        let mut seen = std::collections::HashSet::new();
+        let uniq: Vec<&str> = items
+            .iter()
+            .map(String::as_str)
+            .filter(|i| seen.insert(*i))
+            .collect();
+        writeln!(
+            out,
+            "    {}: {}{}",
+            c.key(),
+            uniq[..uniq.len().min(limit)].join(", "),
+            if uniq.len() > limit {
+                format!(" (+{} more)", uniq.len() - limit)
+            } else {
+                String::new()
+            }
+        )?;
+    }
+    Ok(())
+}
+
 fn report(db: &BinDb, schema: &str, version: u32, body: serde_json::Value) -> serde_json::Value {
     let mut m = serde_json::Map::new();
     m.insert("schema".into(), json!(format!("occam.bin.{schema}")));
@@ -1373,6 +1494,8 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             site,
             depth,
             limit,
+            vtables,
+            installs,
             no_trace,
             ghidra_dir,
             json,
@@ -1390,7 +1513,13 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 depth,
                 ..Default::default()
             };
-            let mut ev = occam_decomp::trace::icall_evidence(&mut builder, &db, rva, &opts, limit)?;
+            let limits = occam_decomp::trace::IcallLimits {
+                targets: limit,
+                vtables,
+                installs,
+            };
+            let mut ev =
+                occam_decomp::trace::icall_evidence(&mut builder, &db, rva, &opts, limits)?;
             if no_trace {
                 ev.trace = None;
             }
@@ -1504,7 +1633,8 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
         }
         BinCommand::Deps {
             db,
-            target,
+            mut targets,
+            targets_file,
             depth,
             max_functions,
             allocators,
@@ -1516,7 +1646,38 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             json,
         } => {
             let db = db.open(false)?;
-            let rva = db.resolve(&target)?;
+            let batch = targets_file.is_some() || targets.len() > 1;
+            if let Some(path) = targets_file {
+                let text = if path.as_os_str() == "-" {
+                    std::io::read_to_string(std::io::stdin())?
+                } else {
+                    std::fs::read_to_string(&path)?
+                };
+                targets.extend(
+                    text.lines()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                        .map(String::from),
+                );
+            }
+            let mut roots = Vec::new();
+            let mut bad = Vec::new();
+            for t in &targets {
+                match db.resolve(t) {
+                    Ok(rva) => roots.push(rva),
+                    Err(e) => bad.push(format!("{t}: {e}")),
+                }
+            }
+            if !bad.is_empty() {
+                bail!(
+                    "{} target(s) not resolved:\n  {}",
+                    bad.len(),
+                    bad.join("\n  ")
+                );
+            }
+            if roots.is_empty() {
+                bail!("no targets");
+            }
             let opts = occam_bin::DepsOptions {
                 depth,
                 max_functions,
@@ -1526,26 +1687,57 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     .collect::<Result<_>>()?,
                 stop: stops.iter().map(|a| db.resolve(a)).collect::<Result<_>>()?,
             };
-            let mut r = db.deps(rva, &opts)?;
-            r.filter_dlls(&dll, &exclude_dll);
             let shown = |c: DepsCategory| only.is_empty() || only.contains(&c);
-            if json {
-                let mut v = report(&db, "deps", 1, json!(r));
+            let filters =
+                (!only.is_empty() || !dll.is_empty() || !exclude_dll.is_empty()).then(|| {
+                    let only: Vec<&str> = only.iter().map(|c| c.key()).collect();
+                    json!({ "only": only, "dll": dll, "exclude_dll": exclude_dll })
+                });
+            // The report's JSON without the categories `--only` leaves out.
+            let body = |r: &occam_bin::DepsReport| {
+                let mut v = json!(r);
                 if let serde_json::Value::Object(m) = &mut v {
                     for c in DepsCategory::value_variants() {
                         if !shown(*c) {
                             m.remove(c.key());
                         }
                     }
-                    if !only.is_empty() || !dll.is_empty() || !exclude_dll.is_empty() {
-                        let only: Vec<&str> = only.iter().map(|c| c.key()).collect();
-                        m.insert(
-                            "filters".into(),
-                            json!({ "only": only, "dll": dll, "exclude_dll": exclude_dll }),
-                        );
-                    }
                 }
-                return json_out(out, &v);
+                v
+            };
+            let with_filters = |mut v: serde_json::Value| {
+                if let (Some(f), serde_json::Value::Object(m)) = (&filters, &mut v) {
+                    m.insert("filters".into(), f.clone());
+                }
+                v
+            };
+            if batch {
+                let mut reports = Vec::with_capacity(roots.len());
+                for &rva in &roots {
+                    let mut r = db.deps(rva, &opts)?;
+                    r.filter_dlls(&dll, &exclude_dll);
+                    reports.push(r);
+                }
+                if json {
+                    let roots: Vec<_> = reports.iter().map(body).collect();
+                    let v = report(
+                        &db,
+                        "deps-batch",
+                        1,
+                        json!({ "depth": depth, "roots": roots }),
+                    );
+                    return json_out(out, &with_filters(v));
+                }
+                writeln!(out, "DEPS {} root(s) to depth {depth}", reports.len())?;
+                for r in &reports {
+                    print_deps_summary(out, r, &shown, !only.is_empty(), limit)?;
+                }
+                return Ok(());
+            }
+            let mut r = db.deps(roots[0], &opts)?;
+            r.filter_dlls(&dll, &exclude_dll);
+            if json {
+                return json_out(out, &with_filters(report(&db, "deps", 1, body(&r))));
             }
             writeln!(
                 out,
@@ -1600,6 +1792,25 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     )?;
                 }
                 more(out, r.globals.len().min(limit), r.globals.len())?;
+            }
+            if shown(DepsCategory::Strings) {
+                writeln!(out, "STRINGS: {}", r.strings.len())?;
+                for s in r.strings.iter().take(limit) {
+                    writeln!(
+                        out,
+                        "  0x{:08x} depth {:<2} {}  at {}{}",
+                        s.rva,
+                        s.depth,
+                        s.text,
+                        s.sites[0],
+                        if s.uses > 1 {
+                            format!(" (+{} more)", s.uses - 1)
+                        } else {
+                            String::new()
+                        }
+                    )?;
+                }
+                more(out, r.strings.len().min(limit), r.strings.len())?;
             }
         }
         BinCommand::StructLayout {

@@ -1,7 +1,7 @@
 //! Transitive dependency footprint of a function (`occam bin deps`): everything its direct
 //! call closure touches that would stop it from running in isolation: thread-local storage
 //! (`gs:`/`fs:`), imports, indirect calls and jumps, writable globals, system calls and
-//! allocators.
+//! allocators; plus the string literals it references, which often name the subsystem.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
@@ -87,6 +87,19 @@ pub struct GlobalUse {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StringUse {
+    pub rva: u32,
+    pub va: u64,
+    /// The literal, quoted as C (`L"..."` for UTF-16) and cut to 120 characters.
+    pub text: String,
+    pub uses: usize,
+    /// Depth of the shallowest function that references it.
+    pub depth: u32,
+    /// Up to 8 sites as `function+0xoff`.
+    pub sites: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DepsReport {
     pub root: String,
     pub root_rva: u32,
@@ -108,6 +121,8 @@ pub struct DepsReport {
     pub allocators: Vec<Finding>,
     /// Calls not walked: `--stop` functions, beyond `--depth`, or past `--max-functions`.
     pub stopped: Vec<Finding>,
+    /// Indexed string literals referenced by address, shallowest first.
+    pub strings: Vec<StringUse>,
     pub truncated: bool,
     /// Nothing in any category but `globals` reads: the closure reads only constants and
     /// read-only data, and writes only memory it is given.
@@ -179,10 +194,12 @@ impl BinDb {
             syscalls: Vec::new(),
             allocators: Vec::new(),
             stopped: Vec::new(),
+            strings: Vec::new(),
             truncated: false,
             self_contained: false,
         };
         let mut globals: BTreeMap<u32, GlobalUse> = BTreeMap::new();
+        let mut strings: HashMap<u32, usize> = HashMap::new();
         index.insert(root, 0);
         funcs.push(DepsFunction {
             rva: root,
@@ -211,9 +228,10 @@ impl BinDb {
             };
             let mut ranges = self.function_ranges(f);
             if ranges.is_empty()
-                && let Some(row) = self.function_at(f) {
-                    ranges.push((row.rva, row.end_rva));
-                }
+                && let Some(row) = self.function_at(f)
+            {
+                ranges.push((row.rva, row.end_rva));
+            }
             for (b, e) in ranges {
                 let Some(bytes) = pe.slice_at_rva(b, (e - b) as usize) else {
                     continue;
@@ -272,66 +290,94 @@ impl BinDb {
                         ));
                     }
                     let fc = ins.flow_control();
-                    // RIP-relative operands: import slots and writable globals.
+                    // RIP-relative operands: strings, import slots and writable globals.
                     if ins.is_ip_rel_memory_operand()
-                        && let Some(t) = pe.ptr_to_rva(ins.ip_rel_memory_address()) {
-                            if let Some(imp) = pe.iat_by_rva.get(&t) {
-                                let how = match fc {
-                                    FlowControl::IndirectCall => "call",
-                                    FlowControl::IndirectBranch => "tail jump",
-                                    _ => "pointer load",
-                                };
-                                let name = imp.to_string();
-                                let x = finding(format!("{how} {name}"), &mut text, &mut fmt)
-                                    .import(imp);
-                                if is_allocator_name(name.rsplit('!').next().unwrap_or(&name)) {
-                                    rep.allocators.push(x);
-                                } else {
-                                    rep.imports.push(x);
+                        && let Some(t) = pe.ptr_to_rva(ins.ip_rel_memory_address())
+                    {
+                        // String literals, for naming what the closure does.
+                        if !pe.iat_by_rva.contains_key(&t) {
+                            // A Rust `format_args!` piece is referenced at its length byte.
+                            let t = match pe.slice_at_rva(t, 1) {
+                                Some(&[n])
+                                    if (1..0x80).contains(&n)
+                                        && !strings.contains_key(&t)
+                                        && self.indexed_string_at(t, 1).is_none() =>
+                                {
+                                    t + 1
                                 }
-                            } else if writable(pe, t) {
-                                if matches!(
-                                    fc,
-                                    FlowControl::IndirectCall | FlowControl::IndirectBranch
-                                ) {
-                                    rep.indirect.push(finding(
-                                        format!("through the pointer in {}", self.data_label(t)),
-                                        &mut text,
-                                        &mut fmt,
-                                    ));
+                                _ => t,
+                            };
+                            let at = || format!("{}+0x{:x}", funcs[fi].name, rva - f);
+                            if let Some(&i) = strings.get(&t) {
+                                let s = &mut rep.strings[i];
+                                s.uses += 1;
+                                if s.sites.len() < 8 {
+                                    s.sites.push(at());
                                 }
-                                let write = ins.op_count() > 0
-                                    && ins.op0_kind() == OpKind::Memory
-                                    && !matches!(
-                                        ins.mnemonic(),
-                                        Mnemonic::Cmp
-                                            | Mnemonic::Test
-                                            | Mnemonic::Bt
-                                            | Mnemonic::Push
-                                    );
-                                let g = globals.entry(t).or_insert_with(|| GlobalUse {
+                            } else if let Some(text) = self.indexed_string_at(t, 120) {
+                                strings.insert(t, rep.strings.len());
+                                rep.strings.push(StringUse {
                                     rva: t,
                                     va: self.va(t),
-                                    name: self.data_label(t),
-                                    reads: 0,
-                                    writes: 0,
-                                    sites: Vec::new(),
+                                    text,
+                                    uses: 1,
+                                    depth,
+                                    sites: vec![at()],
                                 });
-                                if write {
-                                    g.writes += 1;
-                                } else {
-                                    g.reads += 1;
-                                }
-                                if g.sites.len() < 8 {
-                                    g.sites.push(format!(
-                                        "{} {}+0x{:x}",
-                                        if write { "write" } else { "read" },
-                                        funcs[fi].name,
-                                        rva - f
-                                    ));
-                                }
                             }
                         }
+                        if let Some(imp) = pe.iat_by_rva.get(&t) {
+                            let how = match fc {
+                                FlowControl::IndirectCall => "call",
+                                FlowControl::IndirectBranch => "tail jump",
+                                _ => "pointer load",
+                            };
+                            let name = imp.to_string();
+                            let x =
+                                finding(format!("{how} {name}"), &mut text, &mut fmt).import(imp);
+                            if is_allocator_name(name.rsplit('!').next().unwrap_or(&name)) {
+                                rep.allocators.push(x);
+                            } else {
+                                rep.imports.push(x);
+                            }
+                        } else if writable(pe, t) {
+                            if matches!(fc, FlowControl::IndirectCall | FlowControl::IndirectBranch)
+                            {
+                                rep.indirect.push(finding(
+                                    format!("through the pointer in {}", self.data_label(t)),
+                                    &mut text,
+                                    &mut fmt,
+                                ));
+                            }
+                            let write = ins.op_count() > 0
+                                && ins.op0_kind() == OpKind::Memory
+                                && !matches!(
+                                    ins.mnemonic(),
+                                    Mnemonic::Cmp | Mnemonic::Test | Mnemonic::Bt | Mnemonic::Push
+                                );
+                            let g = globals.entry(t).or_insert_with(|| GlobalUse {
+                                rva: t,
+                                va: self.va(t),
+                                name: self.data_label(t),
+                                reads: 0,
+                                writes: 0,
+                                sites: Vec::new(),
+                            });
+                            if write {
+                                g.writes += 1;
+                            } else {
+                                g.reads += 1;
+                            }
+                            if g.sites.len() < 8 {
+                                g.sites.push(format!(
+                                    "{} {}+0x{:x}",
+                                    if write { "write" } else { "read" },
+                                    funcs[fi].name,
+                                    rva - f
+                                ));
+                            }
+                        }
+                    }
                     match fc {
                         FlowControl::IndirectCall | FlowControl::IndirectBranch
                             if !ins.is_ip_rel_memory_operand() =>
