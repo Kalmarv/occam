@@ -59,10 +59,28 @@ std::arch::global_asm!(
     ".Ldecomp_str:",
     ".asciz \"occam-decomp-preview-string\"",
     ".text",
+    // A value passed through from a call, which only the callers show is a return value.
+    ".globl occam_decomp_test_pass",
+    ".p2align 4",
+    "occam_decomp_test_pass:",
+    "sub rsp, 0x28",
+    "call qword ptr [rip + __imp_GetTickCount]",
+    "add rsp, 0x28",
+    "ret",
+    ".globl occam_decomp_test_pass_user",
+    ".p2align 4",
+    "occam_decomp_test_pass_user:",
+    "sub rsp, 0x28",
+    "call occam_decomp_test_pass",
+    "test eax, eax",
+    "setne al",
+    "add rsp, 0x28",
+    "ret",
 );
 
 unsafe extern "C" {
     fn occam_decomp_test_iat() -> u32;
+    fn occam_decomp_test_pass_user() -> bool;
 }
 
 // Links kernel32's import library for the `__imp_GetTickCount` slot.
@@ -79,6 +97,7 @@ fn decompiles_with_user_symbols_and_structs() {
     };
     black_box(occam_decomp_test_round as unsafe extern "C" fn(*mut Player) -> u64);
     black_box(occam_decomp_test_iat as unsafe extern "C" fn() -> u32);
+    black_box(occam_decomp_test_pass_user as unsafe extern "C" fn() -> bool);
     black_box(GetTickCount as unsafe extern "system" fn() -> u32);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("occam-decomp-tests");
     let _ = std::fs::remove_dir_all(&dir);
@@ -162,6 +181,14 @@ fn decompiles_with_user_symbols_and_structs() {
         c.contains("/* \"occam-decomp-preview-string\" */"),
         "no string preview:\n{c}"
     );
+
+    // A call's result returned as is: its callers read `eax`, so it is no `void` function.
+    let pass = db.resolve("occam_decomp_test_pass").unwrap();
+    let set = decompile_set(&mut d, &db, &[pass], 0, None).unwrap();
+    let c = &set.functions[0].c;
+    eprintln!("--- pass\n{c}");
+    assert!(!c.contains("void occam_decomp_test_pass"), "{c}");
+    assert!(c.contains("return "), "{c}");
 
     // Budgeting: a tiny budget keeps the root, truncated, and lists the rest as skipped.
     let small = decompile_set(&mut d, &db, &[round], 1, Some(40)).unwrap();

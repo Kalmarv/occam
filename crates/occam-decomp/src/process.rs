@@ -48,6 +48,8 @@ pub struct Decompiler {
     unique: u32,
     /// Entry of the function currently being decompiled.
     current: u64,
+    /// Lock the output of the function being decompiled to its callers' return width.
+    lock_return: bool,
     warnings: Vec<String>,
 }
 
@@ -147,6 +149,7 @@ impl Decompiler {
             register,
             unique,
             current: 0,
+            lock_return: false,
             warnings: Vec::new(),
         };
         let none = NoProgram;
@@ -198,8 +201,36 @@ impl Decompiler {
         &self.lifter
     }
 
-    /// Decompile the function at `entry`.
+    /// Decompile the function at `entry`. A `void` result whose callers read `rax` after the
+    /// call (a value passed through from a callee, which the decompiler does not count as a
+    /// return) is decompiled again with that return width locked.
     pub fn decompile(&mut self, program: &dyn Program, entry: u64) -> Result<Decompiled> {
+        let t0 = std::time::Instant::now();
+        let mut d = self.decompile_once(program, entry)?;
+        let void =
+            d.c.lines()
+                .map(str::trim_start)
+                .find(|l| !l.is_empty() && !l.starts_with("//") && !l.starts_with("/*"))
+                .is_some_and(|l| l.starts_with("void "));
+        if void
+            && program
+                .function_at(entry)
+                .is_some_and(|f| f.returns.is_some())
+        {
+            self.lock_return = true;
+            let again = self.decompile_once(program, entry);
+            self.lock_return = false;
+            if let Ok(r) = again
+                && r.error.is_none()
+            {
+                d = r;
+            }
+        }
+        d.ms = t0.elapsed().as_secs_f64() * 1000.0;
+        Ok(d)
+    }
+
+    fn decompile_once(&mut self, program: &dyn Program, entry: u64) -> Result<Decompiled> {
         let t0 = std::time::Instant::now();
         self.current = entry;
         self.warnings.clear();
@@ -591,6 +622,7 @@ impl Decompiler {
                         name,
                         prototype: None,
                         noreturn: false,
+                        returns: None,
                     });
                 }
                 let e = self.encode_mapped(&mapped, va, program);
@@ -600,7 +632,13 @@ impl Decompiler {
                 let va = Self::addr_of(q)
                     .ok_or_else(|| anyhow::anyhow!("getExternalRef without address"))?;
                 let mut e = Encoder::new();
-                if let Mapped::Import { name, noreturn, .. } = program.mapped(va) {
+                if let Mapped::Import {
+                    name,
+                    noreturn,
+                    returns,
+                    ..
+                } = program.mapped(va)
+                {
                     // A full <function> (like Ghidra's own reply): a <functionshell> decodes
                     // without a display name, so the call would print as `func_0x<slot>`.
                     e.open(ELEM_DOC).uint(ATTRIB_ID, 0);
@@ -611,6 +649,7 @@ impl Decompiler {
                         name,
                         prototype: None,
                         noreturn,
+                        returns,
                     };
                     self.encode_function(&mut e, &f, program);
                     self.encode_entry(&mut e, va, 1);
@@ -879,6 +918,11 @@ impl Decompiler {
             .space(ATTRIB_SPACE, self.ram as u64)
             .uint(ATTRIB_OFFSET, f.entry)
             .close(ELEM_ADDR);
+        // Only on `decompile`'s second pass: otherwise the decompiler's own (typed) return
+        // recovery wins.
+        let returns = f
+            .returns
+            .filter(|_| self.lock_return && !f.noreturn && f.entry == self.current);
         if let Some(proto) = &f.prototype {
             let mut defined = HashSet::new();
             // <localdb> with locked parameter symbols.
@@ -961,16 +1005,36 @@ impl Decompiler {
             proto.ret.encode(e, &mut defined);
             e.close(ELEM_RETURNSYM);
             e.close(ELEM_PROTOTYPE);
-        } else if f.noreturn {
+        } else if f.noreturn || returns.is_some() {
             e.open(ELEM_PROTOTYPE)
                 .str(ATTRIB_MODEL, "__fastcall")
-                .sint(ATTRIB_EXTRAPOP, 8)
-                .bool(ATTRIB_NORETURN, true);
-            // Unlocked return: the decompiler still requires the element.
-            e.open(ELEM_RETURNSYM);
-            e.open(ELEM_ADDR).close(ELEM_ADDR);
-            CType::Void.encode(e, &mut HashSet::new());
-            e.close(ELEM_RETURNSYM);
+                .sint(ATTRIB_EXTRAPOP, 8);
+            if f.noreturn {
+                e.bool(ATTRIB_NORETURN, true);
+            }
+            match returns {
+                // Only the output is locked (`undefinedN` in `rax`); parameters stay inferred.
+                Some(n) => {
+                    let n = [1, 2, 4, 8].into_iter().find(|&w| w >= n).unwrap_or(8);
+                    let ty = CType::base(&format!("undefined{n}")).unwrap_or(CType::Void);
+                    let (s, o, _) = self.reg("RAX").unwrap_or((self.register, 0, 8));
+                    e.open(ELEM_RETURNSYM).bool(ATTRIB_TYPELOCK, true);
+                    e.open(ELEM_ADDR)
+                        .space(ATTRIB_SPACE, s as u64)
+                        .uint(ATTRIB_OFFSET, o)
+                        .sint(ATTRIB_SIZE, n as i64)
+                        .close(ELEM_ADDR);
+                    ty.encode(e, &mut HashSet::new());
+                    e.close(ELEM_RETURNSYM);
+                }
+                // Unlocked return: the decompiler still requires the element.
+                None => {
+                    e.open(ELEM_RETURNSYM);
+                    e.open(ELEM_ADDR).close(ELEM_ADDR);
+                    CType::Void.encode(e, &mut HashSet::new());
+                    e.close(ELEM_RETURNSYM);
+                }
+            }
             e.close(ELEM_PROTOTYPE);
         }
         e.close(ELEM_FUNCTION);

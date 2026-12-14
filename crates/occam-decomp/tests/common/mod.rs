@@ -46,6 +46,7 @@ impl Program for Raw {
                 slot: va,
                 name: n.to_string(),
                 noreturn: false,
+                returns: None,
             };
         }
         Mapped::Hole {
@@ -61,6 +62,7 @@ impl Program for Raw {
             name: name.into(),
             prototype: None,
             noreturn,
+            returns: None,
         })
     }
     fn comments(&self, _: u64) -> Vec<(u64, String, bool)> {

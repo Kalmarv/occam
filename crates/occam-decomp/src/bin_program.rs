@@ -85,6 +85,8 @@ pub fn is_noreturn_name(name: &str) -> bool {
 pub struct BinProgram<'a> {
     pub db: &'a BinDb,
     types: RefCell<HashMap<String, Option<CType>>>,
+    /// `BinDb::return_width` per function or import slot.
+    returns: RefCell<HashMap<u32, Option<u32>>>,
 }
 
 impl<'a> BinProgram<'a> {
@@ -92,7 +94,17 @@ impl<'a> BinProgram<'a> {
         Self {
             db,
             types: RefCell::new(HashMap::new()),
+            returns: RefCell::new(HashMap::new()),
         }
+    }
+
+    fn return_width(&self, rva: u32) -> Option<u32> {
+        if let Some(&w) = self.returns.borrow().get(&rva) {
+            return w;
+        }
+        let w = self.db.return_width(rva);
+        self.returns.borrow_mut().insert(rva, w);
+        w
     }
 
     fn rva(&self, va: u64) -> Option<u32> {
@@ -177,12 +189,18 @@ impl<'a> BinProgram<'a> {
                 noreturn |= is_noreturn_name(&self.db.func_label(fin));
             }
         }
+        let returns = if prototype.is_none() && !noreturn {
+            self.return_width(f.rva)
+        } else {
+            None
+        };
         FuncInfo {
             entry: self.db.va(f.rva),
             size: (f.end_rva - f.rva).max(1) as u64,
             name,
             prototype,
             noreturn,
+            returns,
         }
     }
 
@@ -229,9 +247,15 @@ impl Program for BinProgram<'_> {
         };
         if let Some(imp) = self.db.pe.iat_by_rva.get(&rva) {
             let name = imp.rsplit('!').next().unwrap_or(imp).to_string();
+            let noreturn = is_noreturn_name(&name);
             return Mapped::Import {
                 slot: va,
-                noreturn: is_noreturn_name(&name),
+                returns: if noreturn {
+                    None
+                } else {
+                    self.return_width(rva)
+                },
+                noreturn,
                 name,
             };
         }

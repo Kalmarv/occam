@@ -13,6 +13,9 @@ pub struct FuncInfo {
     pub prototype: Option<Prototype>,
     /// Calls never return (exit, abort, throw helpers, or a `noreturn` user signature).
     pub noreturn: bool,
+    /// Without a prototype: the bytes of `rax` its callers read after the call, so the
+    /// decompiler keeps a return value it cannot see the source of (a call's result).
+    pub returns: Option<u32>,
 }
 
 /// A named non-function address (global, vtable, string, RTTI record, ...).
@@ -32,6 +35,8 @@ pub enum Mapped {
         slot: u64,
         name: String,
         noreturn: bool,
+        /// The bytes of `rax` its callers read after the call.
+        returns: Option<u32>,
     },
     Data(DataSym),
     /// Nothing known; `readonly` marks constant memory so loads from it fold.

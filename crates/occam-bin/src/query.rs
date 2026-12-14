@@ -408,6 +408,78 @@ impl BinDb {
         cur
     }
 
+    /// Bytes of `rax` the callers of a function (or import slot) read right after calling it,
+    /// or calling what it thunks to: the width of its return value, or `None` when no sampled
+    /// caller uses one.
+    pub fn return_width(&self, rva: u32) -> Option<u32> {
+        use iced_x86::{
+            Decoder, DecoderOptions, FlowControl, Instruction, InstructionInfoFactory, OpAccess,
+            Register,
+        };
+        let fin = self.thunk_final(rva);
+        let targets = if fin == rva {
+            vec![rva]
+        } else {
+            vec![rva, fin]
+        };
+        let mut st = self
+            .conn
+            .prepare_cached(
+                "SELECT from_rva FROM xrefs WHERE to_rva=?1 AND kind IN ('call','icall') LIMIT 32",
+            )
+            .ok()?;
+        let mut sites: Vec<u32> = Vec::new();
+        for t in targets {
+            sites.extend(st.query_map([t], |r| r.get::<_, u32>(0)).ok()?.flatten());
+        }
+        let mut info = InstructionInfoFactory::new();
+        let mut width = 0u32;
+        for site in sites.into_iter().take(64) {
+            // The call and the 8 instructions after it (at most 15 bytes each).
+            let Some(bytes) = self.pe.slice_at_rva(site, 15 * 9) else {
+                continue;
+            };
+            let mut dec = Decoder::with_ip(64, bytes, site as u64, DecoderOptions::NONE);
+            let mut ins = Instruction::default();
+            dec.decode_out(&mut ins);
+            if !matches!(
+                ins.flow_control(),
+                FlowControl::Call | FlowControl::IndirectCall
+            ) {
+                continue;
+            }
+            'site: for _ in 0..8 {
+                if !dec.can_decode() {
+                    break;
+                }
+                dec.decode_out(&mut ins);
+                if ins.is_invalid() {
+                    break;
+                }
+                for u in info.info(&ins).used_registers() {
+                    if u.register().full_register() != Register::RAX {
+                        continue;
+                    }
+                    match u.access() {
+                        OpAccess::Read
+                        | OpAccess::CondRead
+                        | OpAccess::ReadWrite
+                        | OpAccess::ReadCondWrite => {
+                            width = width.max(u.register().size() as u32);
+                            break 'site;
+                        }
+                        OpAccess::Write => break 'site,
+                        _ => {}
+                    }
+                }
+                if ins.flow_control() != FlowControl::Next {
+                    break;
+                }
+            }
+        }
+        (width > 0).then_some(width)
+    }
+
     fn xref_hit(&self, from: u32, to: u32, kind: String, func: Option<u32>) -> XrefHit {
         let from_label = match func {
             Some(f) => {
