@@ -406,6 +406,17 @@ struct Site {
     call: Option<u32>,
 }
 
+/// Where a function the trace descended into returns to: the call (or tail jump) at `va` in
+/// `caller`, or, after a tail call, wherever `Callers`' function returns to.
+#[derive(Clone)]
+enum Ctx {
+    Call(Rc<Lifted>, u64, bool),
+    Callers(Rc<Lifted>),
+}
+
+/// A memo key's function part: the calling context's hash and the function.
+type Cx = (u64, u32);
+
 struct Tracer<'t, 'a> {
     db: &'a BinDb,
     builder: &'t mut Builder<'a>,
@@ -414,20 +425,25 @@ struct Tracer<'t, 'a> {
     order: Vec<u32>,
     next: u32,
     truncated: bool,
-    memo: HashMap<(u32, u32, u32, u32), u32>,
+    memo: HashMap<(Cx, u32, u32, u32), u32>,
     /// Memory phis walked: node id, whether some path reached "not written" (summaries), and
     /// whether every path did (the node collapsed to "not written").
-    memo_phi: HashMap<(u32, u32, Loc, bool), (u32, bool, bool)>,
+    memo_phi: HashMap<(Cx, u32, Loc, bool), (u32, bool, bool)>,
     /// A callee summary reached the callee's entry without a write.
     unchanged_hit: bool,
     /// Calls already judged for a location: the nodes they added and where the walk went on.
-    memo_call: HashMap<(u32, u32, Loc, bool), (Vec<u32>, Option<u32>)>,
+    memo_call: HashMap<(Cx, u32, Loc, bool), (Vec<u32>, Option<u32>)>,
     /// Locations already followed out of a function's entry.
-    memo_entry: HashMap<(u32, Loc), u32>,
-    active: HashSet<(u32, u32)>,
+    memo_entry: HashMap<(Cx, Loc), u32>,
+    active: HashSet<(Cx, u32)>,
     /// Memory phis being walked, per location and mode.
-    active_mem: HashSet<(u32, u32, Loc, bool)>,
+    active_mem: HashSet<(Cx, u32, Loc, bool)>,
+    /// The calls the trace descended through, innermost last, each with the hash of the stack
+    /// up to it: a parameter of a function entered through a call comes from that call only.
+    ctx: Vec<(Ctx, u64)>,
     ret_keys: HashMap<u32, Option<(Key, i64)>>,
+    /// Struct accesses through a parameter register of a function (`None`: not complete).
+    accesses: HashMap<(u32, &'static str), Option<Rc<occam_bin::StructAccess>>>,
     assumptions: BTreeSet<String>,
 }
 
@@ -484,7 +500,9 @@ impl<'t, 'a> Tracer<'t, 'a> {
             memo_entry: HashMap::new(),
             active: HashSet::new(),
             active_mem: HashSet::new(),
+            ctx: Vec::new(),
             ret_keys: HashMap::new(),
+            accesses: HashMap::new(),
             assumptions: BTreeSet::new(),
         }
     }
@@ -509,6 +527,32 @@ impl<'t, 'a> Tracer<'t, 'a> {
             self.order.push(rva);
         }
         self.cache.insert(rva, r.clone());
+        r
+    }
+
+    /// `fx` in the current calling context, for memo keys.
+    fn cx(&self, fx: &Lifted) -> Cx {
+        (self.ctx.last().map_or(0, |c| c.1), fx.rva)
+    }
+
+    fn push_ctx(&mut self, c: Ctx) {
+        let prev = self.ctx.last().map_or(0, |c| c.1);
+        let part = match &c {
+            Ctx::Call(f, va, jmp) => ((f.rva as u64) << 1 | *jmp as u64) ^ va.rotate_left(29),
+            Ctx::Callers(f) => (f.rva as u64) | 1 << 63,
+        };
+        let h = (prev ^ part)
+            .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            .rotate_left(31)
+            .wrapping_add(1);
+        self.ctx.push((c, h));
+    }
+
+    /// Run `f` with `c` pushed as the innermost calling context.
+    fn within<R>(&mut self, c: Ctx, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.push_ctx(c);
+        let r = f(self);
+        self.ctx.pop();
         r
     }
 
@@ -755,11 +799,11 @@ impl<'t, 'a> Tracer<'t, 'a> {
         if self.over() {
             return self.budget(fx);
         }
-        let key = (fx.rva, v, lo, w);
+        let key = (self.cx(fx), v, lo, w);
         if let Some(&id) = self.memo.get(&key) {
             return self.seen(id);
         }
-        if !self.active.insert((fx.rva, v)) {
+        if !self.active.insert((key.0, v)) {
             return self.node(
                 "loop",
                 format!("the value from an earlier iteration (%{v})"),
@@ -768,7 +812,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
             );
         }
         let n = self.val_inner(fx, v, lo, w, depth);
-        self.active.remove(&(fx.rva, v));
+        self.active.remove(&(key.0, v));
         self.memo.insert(key, n.id);
         n
     }
@@ -1048,7 +1092,11 @@ impl<'t, 'a> Tracer<'t, 'a> {
                     return n;
                 }
                 match self.lift(trva) {
-                    Ok(callee) => n.children = self.returns(&callee, &loc, lo, w, depth - 1),
+                    Ok(callee) => {
+                        n.children = self.within(Ctx::Call(fx.clone(), call.va, false), |t| {
+                            t.returns(&callee, &loc, lo, w, depth - 1)
+                        })
+                    }
                     Err(e) => {
                         let l =
                             self.lost(Some(fx), Some(call.va), format!("cannot lift {name}: {e}"));
@@ -1125,7 +1173,9 @@ impl<'t, 'a> Tracer<'t, 'a> {
                         "if the call dispatches to {} ({})",
                         t.func, ev.certainty
                     ));
-                    c.children = self.returns(&callee, &loc, lo, w, depth - 1);
+                    c.children = self.within(Ctx::Call(fx.clone(), call.va, false), |t| {
+                        t.returns(&callee, &loc, lo, w, depth - 1)
+                    });
                     n.children.push(c);
                 }
                 n
@@ -1170,7 +1220,9 @@ impl<'t, 'a> Tracer<'t, 'a> {
                                     None,
                                 );
                                 c.condition = Some(format!("tail call at 0x{va:x}"));
-                                c.children = self.returns(&callee, loc, lo, w, depth - 1);
+                                c.children = self.within(Ctx::Call(fx.clone(), *va, true), |t| {
+                                    t.returns(&callee, loc, lo, w, depth - 1)
+                                });
                                 out.push(c);
                             }
                         }
@@ -1226,7 +1278,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
             n.children.push(l);
             return n;
         }
-        self.callers_into(fx, depth, &mut n, |t, caller, args, depth| {
+        self.callers_into(fx, depth, &mut n, |t, caller, args, _, depth| {
             match args.get(loc) {
                 Some(&v) => t.val(caller, v, lo, w, depth),
                 None => t.lost(Some(caller), None, format!("{loc} not passed")),
@@ -1241,8 +1293,45 @@ impl<'t, 'a> Tracer<'t, 'a> {
         fx: &Rc<Lifted>,
         depth: u32,
         n: &mut Node,
-        mut each: impl FnMut(&mut Self, &Rc<Lifted>, &HashMap<String, u32>, u32) -> Node,
+        mut each: impl FnMut(&mut Self, &Rc<Lifted>, &HashMap<String, u32>, u64, u32) -> Node,
     ) {
+        self.callers_dyn(fx, depth, n, &mut each)
+    }
+
+    fn callers_dyn(
+        &mut self,
+        fx: &Rc<Lifted>,
+        depth: u32,
+        n: &mut Node,
+        each: &mut dyn FnMut(&mut Self, &Rc<Lifted>, &HashMap<String, u32>, u64, u32) -> Node,
+    ) {
+        // Entered through a known call: back to that call only.
+        if let Some((top, h)) = self.ctx.pop() {
+            match &top {
+                Ctx::Call(caller, va, jmp) => match call_args(caller, *va, *jmp) {
+                    Some(args) => {
+                        let mut c = each(self, caller, &args, *va, depth);
+                        let cond = format!("back in {} at the call at 0x{va:x}", caller.name);
+                        c.condition = Some(match c.condition.take() {
+                            Some(prev) => format!("{cond}; {prev}"),
+                            None => cond,
+                        });
+                        n.children.push(c);
+                    }
+                    None => {
+                        let l = self.lost(
+                            Some(caller),
+                            Some(*va),
+                            "the call is not in the caller's lifted code",
+                        );
+                        n.children.push(l);
+                    }
+                },
+                Ctx::Callers(g) => self.callers_dyn(g, depth, n, each),
+            }
+            self.ctx.push((top, h));
+            return;
+        }
         let virt = self.db.vtable_slots_of(fx.rva).unwrap_or_default();
         if !virt.is_empty() {
             let slots: BTreeSet<u32> = virt.iter().map(|s| s.slot).collect();
@@ -1319,7 +1408,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
                 n.children.push(l);
                 continue;
             };
-            let mut c = each(self, &caller, &args, depth - 1);
+            let mut c = each(self, &caller, &args, va, depth - 1);
             let cond = format!("called from {} at 0x{va:x}", caller.name);
             c.condition = Some(match c.condition.take() {
                 Some(prev) => format!("{cond}; {prev}"),
@@ -1491,12 +1580,12 @@ impl<'t, 'a> Tracer<'t, 'a> {
                     if summary {
                         self.unchanged_hit = true;
                         out.push(self.node("unchanged", "not written".into(), Some(fx), None));
-                    } else if let Some(&id) = self.memo_entry.get(&(fx.rva, loc.clone())) {
+                    } else if let Some(&id) = self.memo_entry.get(&(self.cx(fx), loc.clone())) {
                         let n = self.seen(id);
                         out.push(n);
                     } else {
                         let e = self.entry_mem(fx, loc, depth);
-                        self.memo_entry.insert((fx.rva, loc.clone()), e.id);
+                        self.memo_entry.insert((self.cx(fx), loc.clone()), e.id);
                         out.push(e);
                     }
                     break;
@@ -1575,7 +1664,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
                             }
                         }
                         "call" | "call_indirect" => {
-                            let key = (fx.rva, o.id, loc.clone(), summary);
+                            let key = (self.cx(fx), o.id, loc.clone(), summary);
                             let next = match self.memo_call.get(&key).cloned() {
                                 Some((ids, next)) => {
                                     for id in ids {
@@ -1650,7 +1739,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
     ) -> Node {
         let blk = &fx.f.blocks[b];
         let phi = &blk.phis[k];
-        let key = (fx.rva, phi.id, loc.clone(), summary);
+        let key = (self.cx(fx), phi.id, loc.clone(), summary);
         if let Some(&(id, reached, collapsed)) = self.memo_phi.get(&key) {
             self.unchanged_hit |= reached;
             if collapsed {
@@ -1913,7 +2002,9 @@ impl<'t, 'a> Tracer<'t, 'a> {
                 },
                 None => loc.clone(),
             };
-            let (sources, unchanged) = self.summarize(crva, &callee_loc, depth - 1);
+            let (sources, unchanged) = self.within(Ctx::Call(fx.clone(), o.va, false), |t| {
+                t.summarize(crva, &callee_loc, depth - 1)
+            });
             reaches |= unchanged;
             if !sources.is_empty() {
                 let mut c = self.node(
@@ -2003,13 +2094,14 @@ impl<'t, 'a> Tracer<'t, 'a> {
         (sources, unchanged)
     }
 
-    /// Some function within 4 direct-call levels of `root` writes `loc` (an absolute address).
+    /// Some function within 4 direct-call levels of `root` writes `loc` (an absolute address)
+    /// by its address, or takes an address it may write through.
     fn closure_writes(&self, root: u32, loc: &Loc) -> bool {
         let Key::Abs = loc.key else { return true };
         let Some(rva) = self.db.pe.ptr_to_rva(loc.off as u64) else {
             return false;
         };
-        let writers: HashSet<u32> = self
+        let mut writers: HashSet<u32> = self
             .db
             .conn
             .prepare_cached(
@@ -2020,6 +2112,12 @@ impl<'t, 'a> Tracer<'t, 'a> {
                     .map(|it| it.flatten().collect())
             })
             .unwrap_or_default();
+        writers.extend(
+            self.address_takers(rva, loc.bytes)
+                .0
+                .into_iter()
+                .map(|t| t.1),
+        );
         if writers.is_empty() {
             return false;
         }
@@ -2132,7 +2230,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
                     None,
                 );
                 let l2 = loc.clone();
-                self.callers_into(fx, depth, &mut n, |t, caller, args, depth| {
+                self.callers_into(fx, depth, &mut n, |t, caller, args, _, depth| {
                     match (args.get("mem"), args.get("RSP")) {
                         (Some(&m), Some(&rsp)) => {
                             let (k, o) = t.norm(caller, rsp, depth);
@@ -2172,7 +2270,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
                     );
                 }
                 let l2 = loc.clone();
-                self.callers_into(fx, depth, &mut n, |t, caller, args, depth| {
+                self.callers_into(fx, depth, &mut n, |t, caller, args, _, depth| {
                     let (Some(&m), Some(&p)) = (args.get("mem"), args.get(reg.as_str())) else {
                         return t.lost(Some(caller), None, "no memory state at the call");
                     };
@@ -2232,28 +2330,18 @@ impl<'t, 'a> Tracer<'t, 'a> {
                     .map(|it| it.flatten().collect())
             })
             .unwrap_or_default();
-        let taken: i64 = db
-            .conn
-            .query_row(
-                "SELECT count(*) FROM xrefs WHERE to_rva=?1 AND kind IN ('lea','imm','ptr')",
-                [rva],
-                |r| r.get(0),
-            )
-            .unwrap_or(0);
-        if taken > 0 {
-            let l = self.lost(
-                None,
-                None,
-                format!("its address is taken at {taken} place(s); writes through those pointers are not traced"),
-            );
-            n.children.push(l);
-        }
+        let (takers, in_data) = self.address_takers(rva, loc.bytes);
+        self.data_pointers(in_data, "writes", &mut n.children);
         if depth == 0 {
-            if !rows.is_empty() {
+            if !rows.is_empty() || !takers.is_empty() {
                 let l = self.lost(
                     None,
                     None,
-                    format!("{} writer(s) not followed (depth limit)", rows.len()),
+                    format!(
+                        "{} writer(s) and {} address-taking site(s) not followed (depth limit)",
+                        rows.len(),
+                        takers.len()
+                    ),
                 );
                 n.children.push(l);
             }
@@ -2271,8 +2359,10 @@ impl<'t, 'a> Tracer<'t, 'a> {
             );
             n.children.push(l);
         }
+        let mut direct = HashSet::new();
         for (site, func) in rows.into_iter().take(self.opts.max_callers) {
             let va = db.va(site);
+            direct.insert(va);
             let Ok(wf) = self.lift(func) else { continue };
             let store =
                 wf.f.blocks
@@ -2281,30 +2371,386 @@ impl<'t, 'a> Tracer<'t, 'a> {
                     .find(|o| o.va == va && o.op == "store")
                     .cloned();
             let Some(s) = store else { continue };
-            let (k, off) = self.norm(&wf, s.args[1], depth);
-            let n2 = s.bytes.unwrap_or(0) as i64;
-            let c = match self.relate(&wf, loc, &k, off, n2) {
-                Rel::Covers => {
-                    let mut c = self.node(
-                        "stored",
-                        format!("stored to {}", key_text(db, &k, off)),
-                        Some(&wf),
-                        Some(va),
-                    );
-                    let lo = ((loc.off - off) * 8) as u32;
-                    let v = self.val(&wf, s.args[2], lo, loc.bytes * 8, depth - 1);
-                    c.children.push(v);
-                    c
-                }
-                Rel::Disjoint => continue,
-                _ => self.lost(Some(&wf), Some(va), "a store that overlaps part of it"),
+            if let Some(c) = self.writer(&wf, &s, loc, depth) {
+                n.children.push(c);
+            }
+        }
+        self.pointer_writers(&takers, loc, &direct, depth, n);
+    }
+
+    /// The store `s` in `wf` as a writer of `loc` (with the condition under which it runs), or
+    /// `None` when it does not touch `loc`.
+    fn writer(
+        &mut self,
+        wf: &Rc<Lifted>,
+        s: &crate::ir::Op,
+        loc: &Loc,
+        depth: u32,
+    ) -> Option<Node> {
+        let db = self.db;
+        let (k, off) = self.norm(wf, s.args[1], depth);
+        let n2 = s.bytes.unwrap_or(0) as i64;
+        let mut c = match self.relate(wf, loc, &k, off, n2) {
+            Rel::Covers => {
+                let mut c = self.node(
+                    "stored",
+                    format!("stored to {}", key_text(db, &k, off)),
+                    Some(wf),
+                    Some(s.va),
+                );
+                let lo = ((loc.off - off) * 8) as u32;
+                let v = self.val(wf, s.args[2], lo, loc.bytes * 8, depth - 1);
+                c.children.push(v);
+                c
+            }
+            Rel::Disjoint => return None,
+            _ => self.lost(Some(wf), Some(s.va), "a store that overlaps part of it"),
+        };
+        c.condition = Some(self.site_condition(wf, s.va, "written by"));
+        Some(c)
+    }
+
+    /// `if <what> <function> at 0x<va>[, which runs if ...]`.
+    fn site_condition(&self, fx: &Lifted, va: u64, what: &str) -> String {
+        match self.block_condition(fx, va) {
+            Some(bc) => format!("if {what} {} at 0x{va:x}, which runs {bc}", fx.name),
+            None => format!("if {what} {} at 0x{va:x}", fx.name),
+        }
+    }
+
+    /// Code that takes an address at most 4 KiB below the end of `[rva, rva+bytes)`, where a
+    /// pointer into it may start (the reach of [`points_into`]): `(site, function)`, nearest
+    /// address first, and the pointers in data to the location itself and to below it.
+    fn address_takers(&self, rva: u32, bytes: u32) -> (Vec<(u32, u32)>, (usize, usize)) {
+        let rows: Vec<(u32, Option<u32>, u32)> = self
+            .db
+            .conn
+            .prepare_cached(
+                "SELECT from_rva, from_func, to_rva FROM xrefs WHERE to_rva>=?1 AND to_rva<?2 AND kind IN ('lea','imm','ptr') ORDER BY to_rva DESC, from_rva",
+            )
+            .and_then(|mut st| {
+                st.query_map([rva.saturating_sub(0xfff), rva + bytes.max(1)], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .map(|it| it.flatten().collect())
+            })
+            .unwrap_or_default();
+        let data = |near: bool| {
+            rows.iter()
+                .filter(|r| r.1.is_none() && (r.2 >= rva) == near)
+                .count()
+        };
+        let in_data = (data(true), data(false));
+        (
+            rows.into_iter()
+                .filter_map(|(s, f, _)| Some((s, f?)))
+                .collect(),
+            in_data,
+        )
+    }
+
+    /// Report pointers in data: to the location itself (lost), and to below it (assumed not to
+    /// reach it).
+    fn data_pointers(&mut self, (near, far): (usize, usize), what: &str, out: &mut Vec<Node>) {
+        if near > 0 {
+            let l = self.lost(
+                None,
+                None,
+                format!("{near} pointer(s) to it sit in data; {what} through them are not traced"),
+            );
+            out.push(l);
+        }
+        if far > 0 {
+            self.assumptions.insert(format!(
+                "pointers in data to addresses below a global do not reach it ({what} through them are not traced)"
+            ));
+        }
+    }
+
+    /// Whether a pointer `rel` bytes below `loc` points at `loc` itself rather than at an
+    /// object starting below it.
+    fn at_loc(rel: i64) -> bool {
+        rel <= 0
+    }
+
+    /// Whether `callee`, given a pointer in `reg` that is `rel` bytes below the location,
+    /// accesses `[rel, rel+bytes)` through it with a store (`write`) or load: `None` when
+    /// struct-access cannot see every use of the pointer (3 call levels, 1 loaded field).
+    fn callee_touches(
+        &mut self,
+        callee: u32,
+        reg: &'static str,
+        rel: i64,
+        bytes: u32,
+        write: bool,
+    ) -> Option<bool> {
+        let db = self.db;
+        let sa = self
+            .accesses
+            .entry((callee, reg))
+            .or_insert_with(|| {
+                let opts = occam_bin::StructAccessOptions {
+                    reg: reg.to_ascii_lowercase(),
+                    depth: 3,
+                    deref: 1,
+                    max_accesses: 0,
+                    max_functions: 64,
+                };
+                db.struct_access(callee, &opts)
+                    .ok()
+                    .filter(|sa| sa.complete)
+                    .map(Rc::new)
+            })
+            .clone()?;
+        let kinds: &[&str] = if write {
+            &["store", "rmw"]
+        } else {
+            &["load", "rmw"]
+        };
+        Some(sa.fields.iter().any(|f| {
+            !f.field.starts_with('[')
+                && f.access.iter().any(|a| kinds.contains(&a.as_str()))
+                && f.offset < rel + bytes as i64
+                && f.offset + f.widths.iter().copied().max().unwrap_or(8) as i64 > rel
+        }))
+    }
+
+    /// Whether to follow call `o`, which is given a pointer in `reg` that is `rel` bytes below
+    /// the location: not when struct-access shows the callee never reaches it, and, for a
+    /// pointer to an object starting below the location, only when it shows that it does.
+    fn follow_passed(
+        &mut self,
+        o: &crate::ir::Op,
+        reg: &'static str,
+        rel: i64,
+        bytes: u32,
+        write: bool,
+    ) -> bool {
+        let direct = o
+            .target
+            .as_ref()
+            .filter(|t| o.op == "call" && t.kind == "direct")
+            .and_then(|t| t.va)
+            .and_then(|v| self.db.pe.ptr_to_rva(v));
+        let touches = direct.and_then(|t| self.callee_touches(t, reg, rel, bytes, write));
+        match touches {
+            Some(t) => t,
+            None if Self::at_loc(rel) => true,
+            None => {
+                self.assumptions.insert(
+                    "a call given a pointer to an object below a global, whose accesses through it cannot all be seen, does not reach the global".into(),
+                );
+                false
+            }
+        }
+    }
+
+    /// The distinct functions of `takers`, nearest first, up to the search cap (with a lost
+    /// node in `n` past it).
+    fn taker_funcs(&mut self, takers: &[(u32, u32)], n: &mut Vec<Node>) -> Vec<u32> {
+        let mut funcs: Vec<u32> = Vec::new();
+        for &(_, f) in takers {
+            if !funcs.contains(&f) {
+                funcs.push(f);
+            }
+        }
+        let cap = self.opts.max_callers * 4;
+        if funcs.len() > cap {
+            let l = self.lost(
+                None,
+                None,
+                format!(
+                    "{} functions take an address in it or up to 4 KiB below it; searched the {cap} nearest",
+                    funcs.len()
+                ),
+            );
+            n.push(l);
+            funcs.truncate(cap);
+        }
+        funcs
+    }
+
+    /// The parameter register of call `o` that carries a pointer into `loc`, with `loc`'s offset
+    /// from it.
+    fn passed_pointer(
+        &mut self,
+        fx: &Rc<Lifted>,
+        o: &crate::ir::Op,
+        loc: &Loc,
+        depth: u32,
+    ) -> Option<(&'static str, i64)> {
+        let first = if o.op == "call_indirect" { 3 } else { 2 };
+        for (i, p) in ["RCX", "RDX", "R8", "R9"].into_iter().enumerate() {
+            let Some(&v) = o.args.get(first + i) else {
+                break;
             };
-            let mut c = c;
-            c.condition = Some(match self.block_condition(&wf, va) {
-                Some(bc) => format!("if written by {} at 0x{va:x}, which runs {bc}", wf.name),
-                None => format!("if written by {} at 0x{va:x}", wf.name),
-            });
-            n.children.push(c);
+            let (k, off) = self.norm(fx, v, depth);
+            if k == loc.key && points_into(&k, loc.off - off) {
+                return Some((p, loc.off - off));
+            }
+        }
+        None
+    }
+
+    /// An access through `[k+off]` where `k` is a computed index and `off` is the absolute
+    /// `loc` itself: an indexed access that may reach it. One based below `loc` (an array
+    /// that may extend to it) is assumed not to.
+    fn indexed_into(&mut self, k: &Key, off: i64, loc: &Loc) -> bool {
+        if !matches!(k, Key::Val(_))
+            || loc.key != Key::Abs
+            || !points_into(&Key::Abs, loc.off - off)
+        {
+            return false;
+        }
+        if Self::at_loc(loc.off - off) {
+            return true;
+        }
+        self.assumptions.insert(
+            "an indexed access based below a global (an array that may extend to it) does not reach it".into(),
+        );
+        false
+    }
+
+    /// Where `fx` lets a pointer into the absolute `loc` out of its sight: stored to memory,
+    /// returned, or passed to a tail call or unresolved jump.
+    fn pointer_escapes(&mut self, fx: &Rc<Lifted>, loc: &Loc, depth: u32) -> Vec<Node> {
+        let mut out = Vec::new();
+        let into = |t: &mut Self, v: u32| {
+            let (k, off) = t.norm(fx, v, depth);
+            if k != Key::Abs || fx.width(v) != 64 || !points_into(&k, loc.off - off) {
+                return false;
+            }
+            if Self::at_loc(loc.off - off) {
+                return true;
+            }
+            t.assumptions.insert(
+                "a copy of a pointer to an object below a global (stored, returned or passed on) does not reach the global".into(),
+            );
+            false
+        };
+        let stores: Vec<(u64, u32)> =
+            fx.f.blocks
+                .iter()
+                .flat_map(|b| b.ops.iter())
+                .filter(|o| o.op == "store")
+                .map(|o| (o.va, o.args[2]))
+                .collect();
+        for (va, v) in stores {
+            if into(self, v) {
+                let l = self.lost(
+                    Some(fx),
+                    Some(va),
+                    "a pointer to it is stored to memory here; accesses through that copy are not traced",
+                );
+                out.push(l);
+            }
+        }
+        let exits: Vec<(u64, &'static str, Vec<u32>)> =
+            fx.f.blocks
+                .iter()
+                .filter_map(|b| match &b.term {
+                    Term::Return { va, state } => Some((
+                        *va,
+                        "returned",
+                        state.get("RAX").copied().into_iter().collect(),
+                    )),
+                    Term::TailCall { va, state, .. } | Term::Indirect { va, state, .. } => Some((
+                        *va,
+                        "passed to a tail call or unresolved jump",
+                        PARAMS[..4]
+                            .iter()
+                            .filter_map(|p| state.get(*p).copied())
+                            .collect(),
+                    )),
+                    _ => None,
+                })
+                .collect();
+        for (va, how, vs) in exits {
+            if vs.into_iter().any(|v| into(self, v)) {
+                let l = self.lost(
+                    Some(fx),
+                    Some(va),
+                    format!("a pointer to it is {how} here; accesses through it are not traced"),
+                );
+                out.push(l);
+            }
+        }
+        out
+    }
+
+    /// Writes to the absolute `loc` through pointers formed in the functions of `takers`:
+    /// stores through them, callees given them, indexed stores, and copies that escape. Stores
+    /// at `skip` were already listed.
+    fn pointer_writers(
+        &mut self,
+        takers: &[(u32, u32)],
+        loc: &Loc,
+        skip: &HashSet<u64>,
+        depth: u32,
+        n: &mut Node,
+    ) {
+        for f in self.taker_funcs(takers, &mut n.children) {
+            let wf = match self.lift(f) {
+                Ok(wf) => wf,
+                Err(e) => {
+                    let l = self.lost(
+                        None,
+                        None,
+                        format!(
+                            "cannot lift {}, which takes its address: {e}",
+                            self.db.func_label(f)
+                        ),
+                    );
+                    n.children.push(l);
+                    continue;
+                }
+            };
+            let ops: Vec<crate::ir::Op> =
+                wf.f.blocks
+                    .iter()
+                    .flat_map(|b| b.ops.iter())
+                    .cloned()
+                    .collect();
+            for o in &ops {
+                match o.op {
+                    "store" if !skip.contains(&o.va) => {
+                        let (k, off) = self.norm(&wf, o.args[1], depth);
+                        if k == Key::Abs {
+                            if let Some(c) = self.writer(&wf, o, loc, depth) {
+                                n.children.push(c);
+                            }
+                        } else if self.indexed_into(&k, off, loc) {
+                            let l = self.lost(
+                                Some(&wf),
+                                Some(o.va),
+                                "an indexed store into the object holding it, which may write it",
+                            );
+                            n.children.push(l);
+                        }
+                    }
+                    "call" | "call_indirect" => {
+                        let Some((reg, rel)) = self.passed_pointer(&wf, o, loc, depth) else {
+                            continue;
+                        };
+                        if !self.follow_passed(o, reg, rel, loc.bytes, true) {
+                            continue;
+                        }
+                        let mut out = Vec::new();
+                        self.call_effect(&wf, o, loc, depth - 1, false, &mut out);
+                        let at = self.site_condition(&wf, o.va, "passed by");
+                        for mut c in out {
+                            c.condition = Some(match c.condition.take() {
+                                Some(inner) => format!("{at}; {inner}"),
+                                None => at.clone(),
+                            });
+                            n.children.push(c);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let esc = self.pointer_escapes(&wf, loc, depth);
+            n.children.extend(esc);
         }
     }
 
@@ -2361,36 +2807,14 @@ impl<'t, 'a> Tracer<'t, 'a> {
                     .cloned()
                     .collect();
             for s in stores {
-                let (k, off) = self.norm(&wf, s.args[1], depth);
+                let (k, _) = self.norm(&wf, s.args[1], depth);
                 if k != loc.key {
                     continue;
                 }
-                let n2 = s.bytes.unwrap_or(0) as i64;
-                let c = match self.relate(&wf, loc, &k, off, n2) {
-                    Rel::Covers => {
-                        let mut c = self.node(
-                            "stored",
-                            format!("stored to {}", key_text(db, &k, off)),
-                            Some(&wf),
-                            Some(s.va),
-                        );
-                        let lo = ((loc.off - off) * 8) as u32;
-                        let v = self.val(&wf, s.args[2], lo, loc.bytes * 8, depth - 1);
-                        c.children.push(v);
-                        c
-                    }
-                    Rel::Disjoint => continue,
-                    _ => self.lost(Some(&wf), Some(s.va), "a store that overlaps part of it"),
-                };
-                let mut c = c;
-                c.condition = Some(match self.block_condition(&wf, s.va) {
-                    Some(bc) => {
-                        format!("if written by {} at 0x{:x}, which runs {bc}", wf.name, s.va)
-                    }
-                    None => format!("if written by {} at 0x{:x}", wf.name, s.va),
-                });
-                n.children.push(c);
-                found += 1;
+                if let Some(c) = self.writer(&wf, &s, loc, depth) {
+                    n.children.push(c);
+                    found += 1;
+                }
             }
         }
         let l = self.lost(
@@ -2992,13 +3416,14 @@ impl<'t, 'a> Tracer<'t, 'a> {
             out.push(self.budget(fx));
             return out;
         }
-        if !self.active.insert((fx.rva, v)) {
+        let cx = self.cx(fx);
+        if !self.active.insert((cx, v)) {
             return out;
         }
-        let key = (fx.rva, v, u32::MAX, 0);
+        let key = (cx, v, u32::MAX, 0);
         if let Some(&id) = self.memo.get(&key) {
             out.push(self.seen(id));
-            self.active.remove(&(fx.rva, v));
+            self.active.remove(&(cx, v));
             return out;
         }
         let mut users = users_of(fx, v);
@@ -3170,21 +3595,8 @@ impl<'t, 'a> Tracer<'t, 'a> {
                         }
                     }
                     Term::TailCall { va, target, state } => {
-                        let n = self.lost(
-                            Some(fx),
-                            Some(*va),
-                            format!(
-                                "passed in {} to tail-called {} (not followed)",
-                                state
-                                    .iter()
-                                    .filter(|(_, x)| **x == v)
-                                    .map(|(l, _)| pretty_loc(l))
-                                    .collect::<Vec<_>>()
-                                    .join(", "),
-                                target.name.clone().unwrap_or_default()
-                            ),
-                        );
-                        out.push(n);
+                        let (va, target, state) = (*va, target.clone(), state.clone());
+                        out.extend(self.into_tail_callee(fx, va, &target, &state, v, depth));
                     }
                     Term::Indirect { va, .. } => {
                         let n =
@@ -3195,7 +3607,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
                 },
             }
         }
-        self.active.remove(&(fx.rva, v));
+        self.active.remove(&(cx, v));
         if let Some(first) = out.first() {
             self.memo.insert(key, first.id);
         }
@@ -3280,7 +3692,11 @@ impl<'t, 'a> Tracer<'t, 'a> {
             );
             c.condition = cond;
             match callee.inputs.get(reg).copied() {
-                Some(iv) => c.children = self.uses(&callee, iv, depth - 1),
+                Some(iv) => {
+                    c.children = self.within(Ctx::Call(fx.clone(), o.va, false), |t| {
+                        t.uses(&callee, iv, depth - 1)
+                    })
+                }
                 None => {
                     let u = self.node(
                         "unused",
@@ -3296,41 +3712,134 @@ impl<'t, 'a> Tracer<'t, 'a> {
         n
     }
 
-    /// The value returned in `loc` by `fx`, followed in every caller.
+    /// `v`, passed in parameter registers to the function `fx` tail-calls at `va`, followed
+    /// there; what that function returns goes to wherever `fx` returns.
+    fn into_tail_callee(
+        &mut self,
+        fx: &Rc<Lifted>,
+        va: u64,
+        target: &crate::ir::CallTarget,
+        state: &BTreeMap<String, u32>,
+        v: u32,
+        depth: u32,
+    ) -> Vec<Node> {
+        let regs: Vec<&str> = PARAMS
+            .iter()
+            .copied()
+            .filter(|p| state.get(*p) == Some(&v))
+            .collect();
+        let name = target.name.clone().unwrap_or_else(|| "?".into());
+        if regs.is_empty() {
+            return Vec::new();
+        }
+        let shown = regs
+            .iter()
+            .map(|r| pretty_loc(r))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if target.kind == "import" {
+            return vec![self.node(
+                "external",
+                format!("passed in {shown} to tail-called import {name}"),
+                Some(fx),
+                Some(va),
+            )];
+        }
+        let callee = target
+            .va
+            .filter(|_| target.kind == "direct")
+            .and_then(|t| self.db.pe.ptr_to_rva(t));
+        let Some(callee) = callee else {
+            return vec![self.lost(
+                Some(fx),
+                Some(va),
+                format!("passed in {shown} to a tail call with no known target"),
+            )];
+        };
+        if depth == 0 {
+            return vec![self.lost(
+                Some(fx),
+                Some(va),
+                format!("passed in {shown} to tail-called {name}; not followed (depth limit)"),
+            )];
+        }
+        let callee = match self.lift(callee) {
+            Ok(c) => c,
+            Err(e) => {
+                return vec![self.lost(Some(fx), Some(va), format!("cannot lift {name}: {e}"))];
+            }
+        };
+        let mut n = self.node(
+            "arg",
+            format!("passed in {shown} to tail-called {}", callee.name),
+            Some(fx),
+            Some(va),
+        );
+        // The callee returns to whoever `fx` returns to.
+        let ret = match self.ctx.last() {
+            Some(_) => None,
+            None => Some(Ctx::Callers(fx.clone())),
+        };
+        for r in regs {
+            let mut c = self.node(
+                "param",
+                format!("{} in {}", pretty_loc(r), callee.name),
+                Some(&callee),
+                None,
+            );
+            match callee.inputs.get(r).copied() {
+                Some(iv) => {
+                    c.children = match ret.clone() {
+                        Some(ctx) => self.within(ctx, |t| t.uses(&callee, iv, depth - 1)),
+                        None => self.uses(&callee, iv, depth - 1),
+                    }
+                }
+                None => {
+                    let u = self.node(
+                        "unused",
+                        format!("{} does not use {}", callee.name, pretty_loc(r)),
+                        Some(&callee),
+                        None,
+                    );
+                    c.children.push(u);
+                }
+            }
+            n.children.push(c);
+        }
+        vec![n]
+    }
+
+    /// The value returned in `loc` by `fx`, followed in every caller (or the one it was
+    /// entered from).
     fn into_callers_ret(&mut self, fx: &Rc<Lifted>, loc: &str, depth: u32) -> Vec<Node> {
         let mut holder = self.node("callers", "callers".into(), Some(fx), None);
         let l = loc.to_string();
-        let fva = fx.f.function.entry_va;
-        self.callers_into(fx, depth, &mut holder, move |t, caller, _args, depth| {
-            let site_defs: Vec<u32> = caller
-                .f
-                .blocks
-                .iter()
-                .flat_map(|b| b.ops.iter())
-                .filter(|o| o.op == "call_def" && o.loc.as_deref() == Some(l.as_str()))
-                .filter(|o| {
-                    caller
-                        .op(o.args[0])
-                        .and_then(|c| c.target.as_ref())
-                        .and_then(|t| t.va)
-                        .is_some_and(|v| {
-                            t.db.thunk_final(t.db.pe.ptr_to_rva(v).unwrap_or(0))
-                                == t.db.pe.ptr_to_rva(fva).unwrap_or(1)
-                        })
-                })
-                .map(|o| o.id)
-                .collect();
-            let mut g = t.node(
-                "flows",
-                format!("{} after the call", pretty_loc(&l)),
-                Some(caller),
-                None,
-            );
-            for d in site_defs {
-                g.children.extend(t.uses(caller, d, depth));
-            }
-            g
-        });
+        self.callers_into(
+            fx,
+            depth,
+            &mut holder,
+            move |t, caller, _args, va, depth| {
+                let site_defs: Vec<u32> = caller
+                    .f
+                    .blocks
+                    .iter()
+                    .flat_map(|b| b.ops.iter())
+                    .filter(|o| o.op == "call_def" && o.loc.as_deref() == Some(l.as_str()))
+                    .filter(|o| caller.op(o.args[0]).is_some_and(|c| c.va == va))
+                    .map(|o| o.id)
+                    .collect();
+                let mut g = t.node(
+                    "flows",
+                    format!("{} after the call", pretty_loc(&l)),
+                    Some(caller),
+                    None,
+                );
+                for d in site_defs {
+                    g.children.extend(t.uses(caller, d, depth));
+                }
+                g
+            },
+        );
         holder.children
     }
 
@@ -3461,8 +3970,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
                         None,
                     );
                     let l2 = loc.clone();
-                    let fva = fx.f.function.entry_va;
-                    self.callers_into(fx, depth, &mut holder, move |t, caller, args, depth| {
+                    self.callers_into(fx, depth, &mut holder, move |t, caller, args, va, depth| {
                         let Some(&p) = args.get(reg.as_str()) else {
                             return t.lost(Some(caller), None, "object not passed");
                         };
@@ -3484,13 +3992,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
                             .blocks
                             .iter()
                             .flat_map(|b| b.ops.iter())
-                            .find(|o| {
-                                o.op == "call"
-                                    && o.target.as_ref().and_then(|x| x.va).is_some_and(|v| {
-                                        t.db.thunk_final(t.db.pe.ptr_to_rva(v).unwrap_or(0))
-                                            == t.db.pe.ptr_to_rva(fva).unwrap_or(1)
-                                    })
-                            })
+                            .find(|o| o.va == va && matches!(o.op, "call" | "call_indirect"))
                             .map(|o| o.id);
                         let mut g = t.node(
                             "flows",
@@ -3582,7 +4084,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
         let rows: Vec<(u32, String, u32)> = db
             .conn
             .prepare_cached(
-                "SELECT from_rva, kind, from_func FROM xrefs WHERE to_rva>=?1 AND to_rva<?2 AND from_func IS NOT NULL AND kind IN ('read','write','lea') ORDER BY from_rva",
+                "SELECT from_rva, kind, from_func FROM xrefs WHERE to_rva>=?1 AND to_rva<?2 AND from_func IS NOT NULL AND kind IN ('read','write') ORDER BY from_rva",
             )
             .and_then(|mut st| {
                 st.query_map([rva, rva + bytes.max(1)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
@@ -3623,18 +4125,11 @@ impl<'t, 'a> Tracer<'t, 'a> {
             .take(self.opts.max_callers * 2)
             .cloned()
             .collect();
-        for (site, kind, func) in reads {
+        let mut direct = HashSet::new();
+        for (site, _, func) in reads {
             let va = db.va(site);
+            direct.insert(va);
             let Ok(fx) = self.lift(func) else { continue };
-            if kind == "lea" {
-                let l = self.lost(
-                    Some(&fx),
-                    Some(va),
-                    "address taken; reads through the pointer are not traced",
-                );
-                out.push(l);
-                continue;
-            }
             let load =
                 fx.f.blocks
                     .iter()
@@ -3655,7 +4150,96 @@ impl<'t, 'a> Tracer<'t, 'a> {
             };
             out.push(n);
         }
+        let loc = Loc {
+            key: Key::Abs,
+            off: db.va(rva) as i64,
+            bytes: bytes.max(1),
+        };
+        let (takers, in_data) = self.address_takers(rva, loc.bytes);
+        self.data_pointers(in_data, "reads", &mut out);
+        self.pointer_readers(&takers, &loc, &direct, depth, &mut out);
         out
+    }
+
+    /// Reads of the absolute `loc` through pointers formed in the functions of `takers`: loads
+    /// through them, callees given them, indexed loads, and copies that escape. Loads at `skip`
+    /// were already listed.
+    fn pointer_readers(
+        &mut self,
+        takers: &[(u32, u32)],
+        loc: &Loc,
+        skip: &HashSet<u64>,
+        depth: u32,
+        out: &mut Vec<Node>,
+    ) {
+        for f in self.taker_funcs(takers, out) {
+            let fx = match self.lift(f) {
+                Ok(fx) => fx,
+                Err(e) => {
+                    let l = self.lost(
+                        None,
+                        None,
+                        format!(
+                            "cannot lift {}, which takes its address: {e}",
+                            self.db.func_label(f)
+                        ),
+                    );
+                    out.push(l);
+                    continue;
+                }
+            };
+            let ops: Vec<crate::ir::Op> =
+                fx.f.blocks
+                    .iter()
+                    .flat_map(|b| b.ops.iter())
+                    .cloned()
+                    .collect();
+            for o in &ops {
+                match o.op {
+                    "load" if !skip.contains(&o.va) => {
+                        let (k, off) = self.norm(&fx, o.args[1], depth);
+                        let n2 = o.bytes.unwrap_or(0) as i64;
+                        if k == Key::Abs {
+                            if matches!(self.relate(&fx, loc, &k, off, n2), Rel::Disjoint) {
+                                continue;
+                            }
+                            let mut n = self.node(
+                                "read_by",
+                                format!(
+                                    "read by {} through {}",
+                                    fx.name,
+                                    key_text(self.db, &k, off)
+                                ),
+                                Some(&fx),
+                                Some(o.va),
+                            );
+                            if depth > 0 {
+                                n.children = self.uses(&fx, o.id, depth);
+                            }
+                            out.push(n);
+                        } else if self.indexed_into(&k, off, loc) {
+                            let l = self.lost(
+                                Some(&fx),
+                                Some(o.va),
+                                "an indexed load from the object holding it, which may read it",
+                            );
+                            out.push(l);
+                        }
+                    }
+                    "call" | "call_indirect" => {
+                        if let Some((reg, rel)) = self.passed_pointer(&fx, o, loc, depth)
+                            && self.follow_passed(o, reg, rel, loc.bytes, false)
+                        {
+                            let n = self.callee_readers(&fx, o, reg, rel, loc.bytes, depth);
+                            out.push(n);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let esc = self.pointer_escapes(&fx, loc, depth);
+            out.extend(esc);
+        }
     }
 }
 
@@ -3722,15 +4306,21 @@ fn call_args(fx: &Lifted, va: u64, jmp: bool) -> Option<HashMap<String, u32>> {
     if !jmp {
         for b in &fx.f.blocks {
             for o in &b.ops {
-                if o.va == va && o.op == "call" {
+                if o.va == va && matches!(o.op, "call" | "call_indirect") {
                     let names = [
                         "mem", "RSP", "RCX", "RDX", "R8", "R9", "ZMM0", "ZMM1", "ZMM2", "ZMM3",
                     ];
+                    // `call_indirect(mem, target, RSP, ...)`.
+                    let args = o
+                        .args
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| o.op == "call" || *i != 1);
                     return Some(
                         names
                             .iter()
-                            .zip(o.args.iter())
-                            .map(|(n, &v)| (n.to_string(), v))
+                            .zip(args)
+                            .map(|(n, (_, &v))| (n.to_string(), v))
                             .collect(),
                     );
                 }

@@ -87,6 +87,78 @@ std::arch::global_asm!(
     "call qword ptr [rax + 8]",
     "add rsp, 0x38",
     "ret",
+    // A settings struct written only through pointers formed by `lea`: directly, and by a
+    // callee it is passed to; and read through a pointer.
+    ".globl occam_tr_fill",
+    ".p2align 4",
+    "occam_tr_fill:",
+    "mov dword ptr [rcx + 0x48], 1920",
+    "ret",
+    ".globl occam_tr_init_struct",
+    ".p2align 4",
+    "occam_tr_init_struct:",
+    "lea rcx, [rip + OCCAM_TR_STRUCT]",
+    "jmp .Ltr_init_call",
+    ".Ltr_init_call:",
+    "sub rsp, 0x28",
+    "call occam_tr_fill",
+    "add rsp, 0x28",
+    "ret",
+    ".globl occam_tr_set_ptr",
+    ".p2align 4",
+    "occam_tr_set_ptr:",
+    "lea rax, [rip + OCCAM_TR_STRUCT]",
+    "mov dword ptr [rax + 0x48], 2560",
+    "ret",
+    ".globl occam_tr_read_struct",
+    ".p2align 4",
+    "occam_tr_read_struct:",
+    "mov eax, dword ptr [rip + OCCAM_TR_STRUCT + 0x48]",
+    "ret",
+    ".globl occam_tr_read_ptr",
+    ".p2align 4",
+    "occam_tr_read_ptr:",
+    "lea rax, [rip + OCCAM_TR_STRUCT]",
+    "mov eax, dword ptr [rax + 0x48]",
+    "ret",
+    // A function that returns its argument, called with different constants, and with a
+    // setting whose value then also goes to a tail call.
+    ".globl occam_tr_ident",
+    ".p2align 4",
+    "occam_tr_ident:",
+    "mov eax, ecx",
+    "ret",
+    ".globl occam_tr_ctx_a",
+    ".p2align 4",
+    "occam_tr_ctx_a:",
+    "sub rsp, 0x28",
+    "mov ecx, 5",
+    "call occam_tr_ident",
+    "add rsp, 0x28",
+    "ret",
+    ".globl occam_tr_ctx_b",
+    ".p2align 4",
+    "occam_tr_ctx_b:",
+    "sub rsp, 0x28",
+    "mov ecx, 9",
+    "call occam_tr_ident",
+    "add rsp, 0x28",
+    "ret",
+    ".globl occam_tr_fwd_src",
+    ".p2align 4",
+    "occam_tr_fwd_src:",
+    "sub rsp, 0x28",
+    "mov ecx, dword ptr [rip + OCCAM_TR_FWD]",
+    "call occam_tr_ident",
+    "mov dword ptr [rip + OCCAM_TR_OUT], eax",
+    "mov ecx, dword ptr [rip + OCCAM_TR_FWD]",
+    "add rsp, 0x28",
+    "jmp occam_tr_tail_dst",
+    ".globl occam_tr_tail_dst",
+    ".p2align 4",
+    "occam_tr_tail_dst:",
+    "mov dword ptr [rip + OCCAM_TR_OUT2], ecx",
+    "ret",
     // A table-relative switch with a bounds check: 3 cases and a default.
     ".globl occam_tr_switch",
     ".p2align 4",
@@ -128,6 +200,16 @@ std::arch::global_asm!(
 #[unsafe(no_mangle)]
 pub static mut OCCAM_TR_SETTING: u32 = 0x3f80_0000;
 
+#[unsafe(no_mangle)]
+pub static mut OCCAM_TR_STRUCT: [u32; 32] = [1; 32];
+
+#[unsafe(no_mangle)]
+pub static mut OCCAM_TR_FWD: u32 = 77;
+#[unsafe(no_mangle)]
+pub static mut OCCAM_TR_OUT: u32 = 1;
+#[unsafe(no_mangle)]
+pub static mut OCCAM_TR_OUT2: u32 = 1;
+
 unsafe extern "C" {
     fn occam_tr_set_a();
     fn occam_tr_set_b(on: u32);
@@ -135,6 +217,13 @@ unsafe extern "C" {
     fn occam_tr_caller(_: usize, settings: *const u8, overwrite: u32) -> u32;
     fn occam_tr_vuser() -> u32;
     fn occam_tr_switch(k: u32) -> u32;
+    fn occam_tr_init_struct();
+    fn occam_tr_set_ptr();
+    fn occam_tr_read_struct() -> u32;
+    fn occam_tr_read_ptr() -> u32;
+    fn occam_tr_ctx_a() -> u32;
+    fn occam_tr_ctx_b() -> u32;
+    fn occam_tr_fwd_src();
 }
 
 fn tmp() -> PathBuf {
@@ -150,6 +239,13 @@ fn db() -> BinDb {
     black_box(occam_tr_caller as unsafe extern "C" fn(usize, *const u8, u32) -> u32);
     black_box(occam_tr_vuser as unsafe extern "C" fn() -> u32);
     black_box(occam_tr_switch as unsafe extern "C" fn(u32) -> u32);
+    black_box(occam_tr_init_struct as unsafe extern "C" fn());
+    black_box(occam_tr_set_ptr as unsafe extern "C" fn());
+    black_box(occam_tr_read_struct as unsafe extern "C" fn() -> u32);
+    black_box(occam_tr_read_ptr as unsafe extern "C" fn() -> u32);
+    black_box(occam_tr_ctx_a as unsafe extern "C" fn() -> u32);
+    black_box(occam_tr_ctx_b as unsafe extern "C" fn() -> u32);
+    black_box(occam_tr_fwd_src as unsafe extern "C" fn());
     let opts = OpenOptions {
         db: Some(tmp()),
         ..Default::default()
@@ -204,6 +300,13 @@ fn fixtures_behave() {
         assert_eq!(occam_tr_read(), 1.0);
         let got: Vec<u32> = (0..4).map(|k| occam_tr_switch(k)).collect();
         assert_eq!(got, [10, 11, 12, 0]);
+        occam_tr_set_ptr();
+        assert_eq!(occam_tr_read_ptr(), 2560);
+        occam_tr_init_struct();
+        assert_eq!(occam_tr_read_struct(), 1920);
+        assert_eq!((occam_tr_ctx_a(), occam_tr_ctx_b()), (5, 9));
+        occam_tr_fwd_src();
+        assert_eq!((OCCAM_TR_OUT, OCCAM_TR_OUT2), (77, 77));
     }
 }
 
@@ -381,4 +484,98 @@ fn a_switch_is_followed_into_its_cases() {
         );
     }
     leaf(&r, |l| l.kind == "constant" && l.text.starts_with("0 (xor"));
+}
+
+#[test]
+fn writes_and_reads_through_a_taken_address_are_followed() {
+    let db = db();
+    let read = db.resolve("occam_tr_read_struct").unwrap();
+    let Some(r) = run(&db, Start::Site(read), false) else {
+        return;
+    };
+    assert!(r.complete, "{:#?}", r.lost);
+    leaf(&r, |l| {
+        l.kind == "initial" && l.text == "initial value in the image: 0x1"
+    });
+    // Stored through the pointer `lea` formed.
+    let direct = leaf(&r, |l| l.kind == "constant" && l.text.starts_with("0xa00"));
+    assert!(
+        direct
+            .conditions
+            .iter()
+            .any(|c| c.contains("written by occam_tr_set_ptr")),
+        "{:?}",
+        direct.conditions
+    );
+    // Written by the callee the pointer is passed to.
+    let callee = leaf(&r, |l| l.kind == "constant" && l.text.starts_with("0x780"));
+    assert!(
+        callee
+            .conditions
+            .iter()
+            .any(|c| c.contains("passed by occam_tr_init_struct")),
+        "{:?}",
+        callee.conditions
+    );
+    // Forward: the read through a pointer is found too.
+    let g = db.resolve("OCCAM_TR_STRUCT").unwrap();
+    let Some(f) = run(&db, Start::Global(g + 0x48, 4), true) else {
+        return;
+    };
+    let via_ptr = db.resolve("occam_tr_read_ptr").unwrap();
+    fn find(n: &occam_decomp::trace::Node, f: u32) -> bool {
+        (n.kind == "read_by" && n.func_rva == Some(f)) || n.children.iter().any(|c| find(c, f))
+    }
+    assert!(find(&f.root, via_ptr), "{:#?}", f.root);
+    assert!(find(&f.root, read), "{:#?}", f.root);
+}
+
+/// Whether any node under `n` is in function `f`.
+fn touches(n: &occam_decomp::trace::Node, f: u32) -> bool {
+    n.func_rva == Some(f) || n.children.iter().any(|c| touches(c, f))
+}
+
+#[test]
+fn a_callee_s_parameter_comes_from_the_call_it_was_entered_through() {
+    let db = db();
+    let a = db.resolve("occam_tr_ctx_a").unwrap();
+    let Some(r) = run(&db, Start::Ret(a, false), false) else {
+        return;
+    };
+    assert!(r.complete, "{:#?}", r.lost);
+    assert_eq!(r.leaves.len(), 1, "{:#?}", r.leaves);
+    let c = leaf(&r, |l| l.kind == "constant" && l.text == "0x5");
+    assert!(
+        c.conditions
+            .iter()
+            .any(|x| x.contains("back in occam_tr_ctx_a")),
+        "{:?}",
+        c.conditions
+    );
+}
+
+#[test]
+fn a_value_is_followed_forward_through_a_call_s_return_and_a_tail_call() {
+    let db = db();
+    let g = db.resolve("OCCAM_TR_FWD").unwrap();
+    let Some(r) = run(&db, Start::Global(g, 4), true) else {
+        return;
+    };
+    fn stored(n: &occam_decomp::trace::Node, what: &str) -> bool {
+        (n.kind == "stored_to" && n.text.contains(what))
+            || n.children.iter().any(|c| stored(c, what))
+    }
+    assert!(stored(&r.root, "OCCAM_TR_OUT2"), "{:#?}", r.root);
+    assert!(stored(&r.root, "OCCAM_TR_OUT"), "{:#?}", r.root);
+    // The identity function returns to the call that passed the value, not to its other
+    // callers.
+    for other in ["occam_tr_ctx_a", "occam_tr_ctx_b"] {
+        let f = db.resolve(other).unwrap();
+        assert!(!touches(&r.root, f), "{other} in {:#?}", r.root);
+    }
+    assert!(
+        !r.lost.iter().any(|l| l.text.contains("tail")),
+        "{:#?}",
+        r.lost
+    );
 }
