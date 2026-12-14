@@ -6,7 +6,10 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::Result;
-use iced_x86::{Decoder, DecoderOptions, FlowControl, Instruction, Mnemonic, OpKind, Register};
+use iced_x86::{
+    Decoder, DecoderOptions, FlowControl, Instruction, InstructionInfoFactory,
+    InstructionInfoOptions, Mnemonic, OpAccess, OpKind, Register,
+};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
@@ -181,6 +184,7 @@ fn decode_range(pe: &PeBinary, r: Range, out: &mut Decoded) {
     // Per 64-bit GPR: the data address a `lea` put there, and the instruction count then.
     let mut lea: [Option<(u32, u64)>; 16] = [None; 16];
     let mut n = 0u64;
+    let mut info = InstructionInfoFactory::new();
     while dec.can_decode() {
         dec.decode_out(&mut ins);
         if ins.is_invalid() {
@@ -190,7 +194,7 @@ fn decode_range(pe: &PeBinary, r: Range, out: &mut Decoded) {
         out.insns += 1;
         n += 1;
         let rva = (ins.ip() - base) as u32;
-        scan_insn(pe, &ins, rva, r, out);
+        scan_insn(pe, &ins, rva, r, &mut info, out);
         if pe.is_64 {
             track_installs(pe, &ins, rva, r.func, n, &mut lea, out);
         }
@@ -298,7 +302,14 @@ fn track_installs(
     }
 }
 
-fn scan_insn(pe: &PeBinary, ins: &Instruction, rva: u32, r: Range, out: &mut Decoded) {
+fn scan_insn(
+    pe: &PeBinary,
+    ins: &Instruction,
+    rva: u32,
+    r: Range,
+    info: &mut InstructionInfoFactory,
+    out: &mut Decoded,
+) {
     let fc = ins.flow_control();
     let push = |out: &mut Decoded, to: u32, kind: XKind| {
         out.xrefs.push(Xref {
@@ -376,15 +387,17 @@ fn scan_insn(pe: &PeBinary, ins: &Instruction, rva: u32, r: Range, out: &mut Dec
                 FlowControl::IndirectCall => XKind::ICall,
                 FlowControl::IndirectBranch => XKind::IJmp,
                 _ if ins.mnemonic() == Mnemonic::Lea => XKind::Lea,
-                _ if op == 0
-                    && !matches!(
-                        ins.mnemonic(),
-                        Mnemonic::Cmp | Mnemonic::Test | Mnemonic::Push | Mnemonic::Bt
-                    ) =>
-                {
-                    XKind::Write
+                _ => {
+                    let opts =
+                        InstructionInfoOptions::NO_REGISTER_USAGE | InstructionInfoOptions::NO_MEMORY_USAGE;
+                    match info.info_options(ins, opts).op_access(op) {
+                        OpAccess::Write
+                        | OpAccess::CondWrite
+                        | OpAccess::ReadWrite
+                        | OpAccess::ReadCondWrite => XKind::Write,
+                        _ => XKind::Read,
+                    }
                 }
-                _ => XKind::Read,
             };
             push(out, t, kind);
             continue;
@@ -837,6 +850,23 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
             .filter(|x| matches!(x.kind, XKind::Lea | XKind::Read | XKind::Imm))
             .map(|x| x.to)
             .collect();
+        // An RTTI vtable ends where code takes the address of a later slot: an adjacent table of
+        // function pointers, or another vtable without RTTI. (Code also loads single slots, to
+        // guard a devirtualized call, so a read is no table start.)
+        let addr_taken: HashSet<u32> = decoded
+            .xrefs
+            .iter()
+            .filter(|x| matches!(x.kind, XKind::Lea | XKind::Imm))
+            .map(|x| x.to)
+            .collect();
+        for vt in &mut rt.vtables {
+            if let Some(k) = (1..vt.slots.len()).find(|&k| {
+                let at = vt.rva + 8 * k as u32;
+                install_targets.contains(&at) || addr_taken.contains(&at)
+            }) {
+                vt.slots.truncate(k);
+            }
+        }
         let mut stripped: Vec<rtti::Vtable> = Vec::new();
         let mut targets_sorted: Vec<u32> = install_targets.iter().copied().collect();
         targets_sorted.sort_unstable();
@@ -901,9 +931,11 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
         decoded.installs.dedup_by_key(|i| (i.table, i.rva));
         decoded.switches.sort_by_key(|s| s.jmp);
         decoded.switches.dedup_by_key(|s| s.jmp);
-        // A table ends where the next one starts, and before the first case that lands in
-        // another function: past it, a guessed bound (or none) reads unrelated data. A cut
-        // table's bound was wrong, so it is no longer `bounded`.
+        // A table ends where the next one starts, and, unless its bound is exact, before the
+        // first case that lands in another function: past it, a guessed bound (or none) reads
+        // unrelated data. (An exact bound's cases may lie in other functions: post-link
+        // optimizers scatter a function's blocks.) A cut table's bound was wrong, so it is no
+        // longer `bounded`.
         let mut starts: Vec<u32> = decoded
             .switches
             .iter()
@@ -920,9 +952,10 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
                 .first()
                 .map(|&s| ((s - sw.table) / sw.entry_size as u32) as usize);
             let mut keep = sw.targets.len().min(next.unwrap_or(usize::MAX));
-            if let Some(k) = sw.targets[..keep]
-                .iter()
-                .position(|&t| owner(t).is_some_and(|f| f != sw.func))
+            if !sw.exact
+                && let Some(k) = sw.targets[..keep]
+                    .iter()
+                    .position(|&t| t.and_then(owner).is_some_and(|f| f != sw.func))
             {
                 keep = k;
             }
@@ -931,10 +964,12 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
                 sw.bounded = false;
             }
         }
-        decoded.switches.retain(|s| !s.targets.is_empty());
+        decoded
+            .switches
+            .retain(|s| s.targets.iter().any(Option::is_some));
         for sw in &decoded.switches {
             let mut seen = HashSet::new();
-            for &t in &sw.targets {
+            for &t in sw.targets.iter().flatten() {
                 if seen.insert(t) {
                     decoded.xrefs.push(Xref {
                         from: sw.jmp,

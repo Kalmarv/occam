@@ -72,6 +72,44 @@ std::arch::global_asm!(
     ".Lms_idx:",
     ".byte 0, 1, 0, 1, 1",
     ".text",
+    // MSVC's default layout (no /jumptablerdata): the table sits in .text after the function,
+    // case 1 is handled before the jump so its entry is 0, and the load and the add use two
+    // registers that both hold the image base.
+    ".globl occam_flow_msvc_text_switch",
+    ".p2align 4",
+    "occam_flow_msvc_text_switch:",
+    "cmp ecx, 1",
+    "je .Lmt_one",
+    "cmp ecx, 2",
+    "ja .Lmt_def",
+    "mov eax, ecx",
+    "lea r8, [rip + __ImageBase]",
+    "mov eax, dword ptr [r8 + 4*rax + occam_flow_msvc_text_table@IMGREL]",
+    "lea rdx, [rip + __ImageBase]",
+    "add rax, rdx",
+    ".globl occam_flow_msvc_text_jmp",
+    "occam_flow_msvc_text_jmp:",
+    "jmp rax",
+    ".globl occam_flow_msvc_text_c0",
+    "occam_flow_msvc_text_c0:",
+    "mov eax, 30",
+    "ret",
+    ".globl occam_flow_msvc_text_c2",
+    "occam_flow_msvc_text_c2:",
+    "mov eax, 32",
+    "ret",
+    ".Lmt_one:",
+    "mov eax, 31",
+    "ret",
+    ".Lmt_def:",
+    "xor eax, eax",
+    "ret",
+    ".p2align 2",
+    ".globl occam_flow_msvc_text_table",
+    "occam_flow_msvc_text_table:",
+    ".rva occam_flow_msvc_text_c0",
+    ".long 0",
+    ".rva occam_flow_msvc_text_c2",
     // Two virtual methods, a constructor that installs their table (no RTTI), and a virtual
     // call through slot 1.
     ".globl occam_flow_vf0",
@@ -102,6 +140,61 @@ std::arch::global_asm!(
     "occam_flow_float:",
     "movss xmm0, dword ptr [rip + occam_flow_f09]",
     "mulss xmm0, dword ptr [rip + occam_flow_recip]",
+    "ret",
+    // An RTTI vtable of two slots followed by a table of callbacks whose address code takes,
+    // and code that loads the vtable's second slot.
+    ".globl occam_flow_rtti_m0",
+    ".p2align 4",
+    "occam_flow_rtti_m0:",
+    "mov eax, 3",
+    "ret",
+    ".globl occam_flow_rtti_m1",
+    ".p2align 4",
+    "occam_flow_rtti_m1:",
+    "mov eax, 4",
+    "ret",
+    ".globl occam_flow_rtti_use",
+    ".p2align 4",
+    "occam_flow_rtti_use:",
+    "lea rax, [rip + occam_flow_rtti_callbacks]",
+    "mov rcx, qword ptr [rip + occam_flow_rtti_vtbl + 8]",
+    "ret",
+    ".section .rdata,\"dr\"",
+    ".p2align 3",
+    "occam_flow_rtti_td:",
+    ".quad 0",
+    ".quad 0",
+    ".asciz \".?AVOccamFlowRtti@@\"",
+    ".p2align 2",
+    "occam_flow_rtti_col:",
+    ".long 1, 0, 0",
+    ".rva occam_flow_rtti_td",
+    ".rva occam_flow_rtti_chd",
+    ".rva occam_flow_rtti_col",
+    "occam_flow_rtti_chd:",
+    ".long 0, 0, 0, 0",
+    ".p2align 3",
+    ".quad occam_flow_rtti_col",
+    ".globl occam_flow_rtti_vtbl",
+    "occam_flow_rtti_vtbl:",
+    ".quad occam_flow_rtti_m0",
+    ".quad occam_flow_rtti_m1",
+    ".globl occam_flow_rtti_callbacks",
+    "occam_flow_rtti_callbacks:",
+    ".quad occam_flow_rtti_m1",
+    ".quad occam_flow_rtti_m0",
+    ".text",
+    // A one-operand read and a read-modify-write of one global.
+    ".globl occam_flow_rw",
+    ".p2align 4",
+    "occam_flow_rw:",
+    "xor edx, edx",
+    ".globl occam_flow_rw_div",
+    "occam_flow_rw_div:",
+    "div dword ptr [rip + OCCAM_FLOW_STATE]",
+    ".globl occam_flow_rw_inc",
+    "occam_flow_rw_inc:",
+    "inc dword ptr [rip + OCCAM_FLOW_STATE]",
     "ret",
     // deps: a root calling a leaf that reads the TLS array, writes a global and calls
     // through a register.
@@ -167,9 +260,12 @@ pub static mut OCCAM_FLOW_STATE: u32 = 0;
 unsafe extern "C" {
     fn occam_flow_switch(n: u32) -> u32;
     fn occam_flow_msvc_switch(n: u32) -> u32;
+    fn occam_flow_msvc_text_switch(n: u32) -> u32;
     fn occam_flow_ctor(p: *mut usize) -> *mut usize;
     fn occam_flow_vcall(p: *mut usize) -> u32;
     fn occam_flow_float() -> f32;
+    fn occam_flow_rw(n: u32) -> u32;
+    fn occam_flow_rtti_use();
     fn occam_flow_deps_root(a: usize, f: usize);
     fn occam_flow_reach(p: *mut usize);
 }
@@ -189,9 +285,12 @@ static BUILD: Once = Once::new();
 fn db() -> BinDb {
     black_box(occam_flow_switch as unsafe extern "C" fn(u32) -> u32);
     black_box(occam_flow_msvc_switch as unsafe extern "C" fn(u32) -> u32);
+    black_box(occam_flow_msvc_text_switch as unsafe extern "C" fn(u32) -> u32);
     black_box(occam_flow_ctor as unsafe extern "C" fn(*mut usize) -> *mut usize);
     black_box(occam_flow_vcall as unsafe extern "C" fn(*mut usize) -> u32);
     black_box(occam_flow_float as unsafe extern "C" fn() -> f32);
+    black_box(occam_flow_rw as unsafe extern "C" fn(u32) -> u32);
+    black_box(occam_flow_rtti_use as unsafe extern "C" fn());
     black_box(occam_flow_deps_root as unsafe extern "C" fn(usize, usize));
     black_box(occam_flow_reach as unsafe extern "C" fn(*mut usize));
     black_box(GetTickCount as unsafe extern "system" fn() -> u32);
@@ -213,6 +312,8 @@ fn fixtures_behave() {
         assert_eq!(occam_flow_switch(7), 0);
         let got: Vec<u32> = (0..6).map(|n| occam_flow_msvc_switch(n)).collect();
         assert_eq!(got, [20, 21, 20, 21, 21, 0]);
+        let got: Vec<u32> = (0..4).map(|n| occam_flow_msvc_text_switch(n)).collect();
+        assert_eq!(got, [30, 31, 32, 0]);
         let mut obj = 0usize;
         occam_flow_ctor(&mut obj);
         assert_eq!(occam_flow_vcall(&mut obj), 2);
@@ -289,6 +390,38 @@ fn msvc_image_relative_tables_are_decoded_through_their_index_table() {
         .flatten()
         .collect();
     assert_eq!(cases, [c0, c1]);
+}
+
+#[test]
+fn msvc_tables_in_text_keep_their_zero_entries() {
+    let db = db();
+    let jmp = db.resolve("occam_flow_msvc_text_jmp").unwrap();
+    let table = db.resolve("occam_flow_msvc_text_table").unwrap();
+    assert!(db.pe.is_exec_rva(table), "the fixture's table is in .text");
+    let (t, entries, bounded, base): (u32, u32, bool, String) = db
+        .conn
+        .query_row(
+            "SELECT table_rva, entries, bounded, base FROM jump_tables WHERE jmp_rva=?1",
+            [jmp],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!((t, entries, bounded, base.as_str()), (table, 3, true, "image"));
+    let c0 = db.resolve("occam_flow_msvc_text_c0").unwrap();
+    let c2 = db.resolve("occam_flow_msvc_text_c2").unwrap();
+    assert_eq!(db.switch_targets(jmp), Some(vec![c0, c2]));
+    // Case numbers stay table positions across the zero entry.
+    let f = db.resolve("occam_flow_msvc_text_switch").unwrap();
+    let d = occam_bin::disassemble(&db, f, &Default::default()).unwrap();
+    let notes: Vec<&str> = d
+        .instructions
+        .iter()
+        .filter_map(|i| i.annotation.as_deref())
+        .collect();
+    assert!(
+        notes.iter().any(|n| n.starts_with("case 2 of switch")),
+        "{notes:?}"
+    );
 }
 
 #[test]
@@ -404,6 +537,42 @@ fn deps_report_tls_globals_and_indirect_calls_with_their_path() {
         )
         .unwrap();
     assert_eq!((r.functions.len(), r.stopped.len()), (1, 1));
+}
+
+#[test]
+fn rtti_vtables_end_where_code_takes_a_later_address() {
+    let db = db();
+    let vt = db.resolve("occam_flow_rtti_vtbl").unwrap();
+    let (class, slots, source): (String, u32, String) = db
+        .conn
+        .query_row(
+            "SELECT class, slots, source FROM vtables WHERE rva=?1",
+            [vt],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (class.as_str(), slots, source.as_str()),
+        ("OccamFlowRtti", 2, "rtti")
+    );
+}
+
+#[test]
+fn xrefs_tell_one_operand_reads_from_writes() {
+    let db = db();
+    let g = db.resolve("OCCAM_FLOW_STATE").unwrap();
+    let kind = |at: &str| -> String {
+        let from = db.resolve(at).unwrap();
+        db.conn
+            .query_row(
+                "SELECT kind FROM xrefs WHERE from_rva=?1 AND to_rva=?2",
+                [from, g],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(kind("occam_flow_rw_div"), "read");
+    assert_eq!(kind("occam_flow_rw_inc"), "write");
 }
 
 #[test]

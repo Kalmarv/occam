@@ -90,7 +90,9 @@ pub struct Escape {
     /// `function_limit` (the walk stopped at `max_functions`), `deref_limit` (a pointer loaded
     /// past `--deref` levels is dereferenced), `mid_function_entry` / `chunk_not_walked` (a
     /// branch with the pointer live goes to code before the walk's start, or to another chunk),
-    /// `indirect_jump` (a switch jump ends the function's code while the pointer is live).
+    /// `indirect_jump` (a switch jump ends the function's code while the pointer is live),
+    /// `stack_argument` (a call can receive the pointer on the stack: a fifth or later
+    /// argument, or a local whose address is passed).
     pub kind: String,
     /// Register holding the pointer, and the tracked field path (`+0x0`, `[+0x40]+0x8`).
     pub reg: String,
@@ -229,6 +231,9 @@ struct State {
     regs: HashMap<Register, Alias>,
     /// Spilled copies by offset from RSP at the function's entry.
     slots: HashMap<i64, Alias>,
+    /// Slots given a pointer since the last call: at the next call, those at `[rsp+0x20]` and
+    /// above are its stack arguments (a local spilled earlier is not).
+    fresh: HashSet<i64>,
     /// RSP, and RBP while it is a frame pointer, as offsets from RSP at the entry.
     sp: Option<i64>,
     fp: Option<i64>,
@@ -627,6 +632,9 @@ impl Walker<'_> {
                                 Some(_) => {}
                             }
                         }
+                        for k in &st.fresh {
+                            grew |= to.fresh.insert(*k);
+                        }
                         let lost_sp = to.sp.is_some() && to.sp != st.sp;
                         if lost_sp {
                             to.sp = None;
@@ -891,6 +899,7 @@ impl Walker<'_> {
                 let from_slot = st.slots.remove(&key);
                 if let Some(a) = st.regs.get(&r).filter(|_| r.size() == 8) {
                     st.slots.insert(key, a.clone());
+                    st.fresh.insert(key);
                 }
                 if let Some(a) = from_slot.filter(|_| r.size() == 8) {
                     loaded = Some((r, a));
@@ -906,6 +915,7 @@ impl Walker<'_> {
                 {
                     Some(a) => {
                         st.slots.insert(key, a.clone());
+                        st.fresh.insert(key);
                     }
                     None => {
                         st.slots.remove(&key);
@@ -1058,6 +1068,21 @@ impl Walker<'_> {
                     _ => self.escape(ins, rva, fname, "call_not_followed", r, &a),
                 }
             }
+            // Stack arguments sit above the callee's 0x20-byte home space, inside this function's
+            // frame (below its return address); the walk does not follow them into the callee.
+            if let Some(sp) = st.sp {
+                let mut args: Vec<(i64, Alias)> = st
+                    .fresh
+                    .iter()
+                    .filter(|&&k| k >= sp + 0x20 && k < 0)
+                    .filter_map(|k| st.slots.get(k).map(|a| (*k, a.clone())))
+                    .collect();
+                args.sort_by_key(|(k, _)| *k);
+                for (_, a) in args {
+                    self.escape(ins, rva, fname, "stack_argument", Register::RSP, &a);
+                }
+            }
+            st.fresh.clear();
             for r in VOLATILE {
                 st.regs.remove(&r);
             }

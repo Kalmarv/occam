@@ -214,6 +214,33 @@ std::arch::global_asm!(
     "occam_test_switch_out:",
     "mov rdx, rcx",
     "jmp rax",
+    // The pointer as a call's fifth argument, and spilled to the caller's home space across a
+    // call (no argument).
+    ".globl occam_test_stack_arg_callee",
+    ".p2align 4",
+    "occam_test_stack_arg_callee:",
+    "ret",
+    ".globl occam_test_stack_arg",
+    ".p2align 4",
+    "occam_test_stack_arg:",
+    "sub rsp, 0x38",
+    "mov dword ptr [rcx + 0x10], 1",
+    "mov qword ptr [rsp + 0x20], rcx",
+    "xor ecx, ecx",
+    "call occam_test_stack_arg_callee",
+    "add rsp, 0x38",
+    "ret",
+    ".globl occam_test_stack_home",
+    ".p2align 4",
+    "occam_test_stack_home:",
+    "mov qword ptr [rsp + 8], rcx",
+    "sub rsp, 0x28",
+    "xor ecx, ecx",
+    "call occam_test_stack_arg_callee",
+    "add rsp, 0x28",
+    "mov rcx, qword ptr [rsp + 8]",
+    "mov dword ptr [rcx + 0x14], 2",
+    "ret",
     // The pointer moves through cmov (register, field and spill slot sources).
     ".globl occam_test_cmov",
     ".p2align 4",
@@ -413,6 +440,8 @@ unsafe extern "C" {
     fn occam_test_switch_out(p: *mut Marked);
     fn occam_test_epilogue(n: u32, p: *mut Marked);
     fn occam_test_cmov(p: *mut Marked);
+    fn occam_test_stack_arg(p: *mut Marked);
+    fn occam_test_stack_home(p: *mut Marked);
     fn occam_test_xchg(p: *mut Marked);
     fn occam_test_cmov_merge(p: *mut Marked);
     fn occam_test_arith(p: *mut Marked);
@@ -490,6 +519,8 @@ fn self_db() -> BinDb {
     black_box(occam_test_switch_out as unsafe extern "C" fn(*mut Marked));
     black_box(occam_test_epilogue as unsafe extern "C" fn(u32, *mut Marked));
     black_box(occam_test_cmov as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_stack_arg as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_stack_home as unsafe extern "C" fn(*mut Marked));
     black_box(occam_test_xchg as unsafe extern "C" fn(*mut Marked));
     black_box(occam_test_cmov_merge as unsafe extern "C" fn(*mut Marked));
     black_box(occam_test_arith as unsafe extern "C" fn(*mut Marked));
@@ -841,6 +872,24 @@ fn struct_access_tracks_pointers_through_cmov_and_xchg() {
         "{:?}",
         merge.escapes
     );
+}
+
+#[test]
+fn struct_access_reports_pointers_passed_on_the_stack() {
+    let db = self_db();
+    let walk = |name: &str| {
+        db.struct_access(db.resolve(name).unwrap(), &StructAccessOptions::default())
+            .unwrap()
+    };
+    let arg = walk("occam_test_stack_arg");
+    assert!(!arg.complete);
+    assert_eq!(
+        arg.escapes.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(),
+        ["stack_argument"]
+    );
+    let home = walk("occam_test_stack_home");
+    assert!(home.complete, "{:?}", home.escapes);
+    assert!(home.fields.iter().any(|f| f.field == "+0x14"));
 }
 
 #[test]

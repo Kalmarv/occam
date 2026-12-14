@@ -372,7 +372,7 @@ fn cases() -> Vec<Case> {
                 a.ret()
             },
             ListedOrEscape("+0x40", "store"),
-            Some("documented: stack arguments are not followed, but the report is still complete"),
+            None,
         ),
         case(
             "switch whose second case is entered by fall-through and by the jump",

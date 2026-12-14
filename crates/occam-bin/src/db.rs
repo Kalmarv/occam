@@ -17,7 +17,7 @@ use crate::index::{self, IndexStats};
 use crate::pe::{Layout, LoadOptions, PeBinary};
 
 /// Bump when the index schema or its contents change; older databases are rebuilt.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// Name priority (lower wins): user overlay, PDB, RTTI/vtable, exports, imports, thunks,
 /// stripped vtables (`vftable_<va>`).

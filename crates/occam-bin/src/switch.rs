@@ -3,7 +3,10 @@
 //!
 //! Shapes recognized (`B` holds a `lea B, [rip+X]`, `I` is the case index):
 //!
-//! - MSVC, image-relative: `X` is the image base; `mov R32, [B+I*4+T]`, `add R, B`, `jmp R`.
+//! - MSVC, image-relative: `X` is the image base; `mov R32, [B+I*4+T]`, `add R, B`, `jmp R`
+//!   (the load and the add may use two registers that both hold the image base). The table sits
+//!   in `.text` after the function by default (`.rdata` with `/jumptablerdata`), and an entry
+//!   is 0 for a case value the code handles before the jump.
 //! - Table-relative (clang/GCC): `X` is the table; `movsxd R, [B+I*4]`, `add R, B`, `jmp R`.
 //! - Absolute: `X` is the image base; `jmp [B+I*8+T]` with VAs in the table.
 //! - A single image-relative entry: `mov R32, [rip+T]`, `add R, B`, `jmp R`.
@@ -66,10 +69,13 @@ pub struct Switch {
     pub base: Base,
     /// The entry count comes from a bounds check.
     pub bounded: bool,
+    /// The bound is a compare or MSVC's index table, not a guess from a byte register or mask.
+    pub exact: bool,
     /// MSVC's byte table mapping case values to entries, if any.
     pub index_table: Option<u32>,
-    /// Case targets in entry order (`targets.len()` entries).
-    pub targets: Vec<u32>,
+    /// Case targets in entry order (`targets.len()` entries); `None` for a zero entry, a case
+    /// value handled before the jump.
+    pub targets: Vec<Option<u32>>,
 }
 
 fn full(r: Register) -> Register {
@@ -179,8 +185,9 @@ impl<'a> Back<'a> {
     }
 
     /// The case count implied by a bounds check on `idx` older than `from`: `cmp idx, n`
-    /// followed by an unsigned jump. Looks through an MSVC byte index table.
-    fn bound(&self, pe: &PeBinary, idx: Register, from: usize) -> Option<(u32, Option<u32>)> {
+    /// followed by an unsigned jump. Looks through an MSVC byte index table. The flag is false
+    /// for a count guessed from a byte register or a mask.
+    fn bound(&self, pe: &PeBinary, idx: Register, from: usize) -> Option<(u32, Option<u32>, bool)> {
         let idx = full(idx);
         for k in from..self.0.len() {
             let i = self.0[k];
@@ -203,7 +210,8 @@ impl<'a> Back<'a> {
                     Some(Mnemonic::Jae | Mnemonic::Jb) => n,
                     _ => return None,
                 };
-                return (count > 0 && count <= MAX_ENTRIES as u64).then_some((count as u32, None));
+                return (count > 0 && count <= MAX_ENTRIES as u64)
+                    .then_some((count as u32, None, true));
             }
             if writes(i, idx) {
                 // A byte index: at most 256 entries.
@@ -211,7 +219,7 @@ impl<'a> Back<'a> {
                     && i.op1_kind() == OpKind::Register
                     && i.op1_register().size() == 1
                 {
-                    return Some((256, None));
+                    return Some((256, None, false));
                 }
                 // A copy (`movsxd rax, ecx`): bound the source instead.
                 if matches!(
@@ -231,7 +239,7 @@ impl<'a> Back<'a> {
                 {
                     let m = i.immediate(1).wrapping_add(1);
                     if m.is_power_of_two() && m <= MAX_ENTRIES as u64 {
-                        return Some((m as u32, None));
+                        return Some((m as u32, None, false));
                     }
                 }
                 // `movzx idx32, byte [B+J+T2]`: an MSVC index table.
@@ -243,13 +251,13 @@ impl<'a> Back<'a> {
                     && self.lea_rva(pe, i.memory_base(), k + 1) == Some(0)
                 {
                     let t2 = i.memory_displacement64() as u32;
-                    let (n2, _) = self.bound(pe, i.memory_index(), k + 1)?;
+                    let (n2, _, _) = self.bound(pe, i.memory_index(), k + 1)?;
                     let bytes = pe.slice_at_rva(t2, n2 as usize)?;
                     if bytes.len() != n2 as usize {
                         return None;
                     }
                     let count = *bytes.iter().max()? as u32 + 1;
-                    return Some((count, Some(t2)));
+                    return Some((count, Some(t2), true));
                 }
                 return None;
             }
@@ -259,8 +267,8 @@ impl<'a> Back<'a> {
 }
 
 impl BinDb {
-    /// The case targets, in table order, of the switch jump at `jmp`, when the index knows its
-    /// bound (an unbounded table may miss cases).
+    /// The case targets, in table order and without zero entries, of the switch jump at `jmp`,
+    /// when the index knows its bound (an unbounded table may miss cases).
     pub fn switch_targets(&self, jmp: u32) -> Option<Vec<u32>> {
         let (table, n, size, base): (u32, u32, u8, String) = self
             .conn
@@ -271,23 +279,34 @@ impl BinDb {
             .query_row([jmp], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
             .ok()?;
         let base = Base::parse(&base)?;
-        (0..n)
-            .map(|k| entry(&self.pe, table, size, base, k))
-            .collect()
+        Some(
+            (0..n)
+                .filter_map(|k| entry(&self.pe, table, size, base, k))
+                .collect(),
+        )
     }
 }
 
-/// Case target `k` of a table.
+/// Case target `k` of a table; `None` for a zero entry (see [`is_hole`]) or one outside the
+/// image.
 pub fn entry(pe: &PeBinary, table: u32, entry_size: u8, base: Base, k: u32) -> Option<u32> {
     let at = table.checked_add(k.checked_mul(entry_size as u32)?)?;
     match base {
-        Base::Image => pe.read_u32(at),
+        Base::Image => pe.read_u32(at).filter(|&t| t != 0),
         Base::Table => {
-            let off = pe.read_u32(at)? as i32 as i64;
+            let off = pe.read_u32(at).filter(|&o| o != 0)? as i32 as i64;
             u32::try_from(table as i64 + off).ok()
         }
         Base::Absolute => pe.ptr_to_rva(pe.read_u64(at)?),
     }
+}
+
+/// Entry `k` is all zero: MSVC leaves one for a case value the code handles before the jump.
+fn is_hole(pe: &PeBinary, table: u32, entry_size: u8, k: u32) -> bool {
+    table
+        .checked_add(k * entry_size as u32)
+        .and_then(|at| pe.slice_at_rva(at, entry_size as usize))
+        .is_some_and(|b| b.len() == entry_size as usize && b.iter().all(|&x| x == 0))
 }
 
 /// The switch table dispatched by the indirect branch `code[j]`, where `code` is the decoded
@@ -302,6 +321,9 @@ pub fn detect(
     let jmp = &code[j];
     let back = path(code, j);
     let jmp_rva = pe.ptr_to_rva(jmp.ip())?;
+    // The base register is set before the instructions looked at; the table must prove it is
+    // the image base.
+    let mut inferred = false;
     let (table, entry_size, base, idx, from, single) = match jmp.op0_kind() {
         OpKind::Register if jmp.op0_register().size() == 8 => {
             let r = jmp.op0_register();
@@ -328,17 +350,26 @@ pub fn detect(
                 let t = pe.ptr_to_rva(ld.ip_rel_memory_address())?;
                 (t, 4u8, Base::Image, Register::None, li + 1, true)
             } else {
+                // The load may use another register holding the image base.
+                let same = full(ld.memory_base()) == full(b);
                 if ld.memory_index() == Register::None
                     || ld.memory_index_scale() != 4
-                    || full(ld.memory_base()) != full(b)
+                    || (!same && back.lea_rva(pe, ld.memory_base(), li + 1) != Some(0))
                 {
                     return None;
                 }
-                let x = back.lea_rva(pe, b, ai + 1)?;
+                let x = match back.lea_rva(pe, b, ai + 1) {
+                    Some(x) => x,
+                    None if same && back.writer(b, ai + 1).is_none() => {
+                        inferred = true;
+                        0
+                    }
+                    None => return None,
+                };
                 let disp = ld.memory_displacement64() as i64;
                 let (t, base) = if x == 0 {
                     (u32::try_from(disp).ok()?, Base::Image)
-                } else if disp == 0 {
+                } else if disp == 0 && same {
                     (x, Base::Table)
                 } else {
                     return None;
@@ -360,29 +391,37 @@ pub fn detect(
         }
         _ => return None,
     };
-    if pe.is_exec_rva(table) && base != Base::Table {
-        // Tables live in data (MSVC) or, table-relative, sometimes in code.
-        return None;
-    }
-    let (count, index_table, bounded) = if single {
-        (1, None, true)
+    let (count, index_table, bounded, exact) = if single {
+        (1, None, true, true)
     } else {
         match back.bound(pe, idx, from) {
-            Some((n, t2)) => (n, t2, true),
-            None => (MAX_UNBOUNDED, None, false),
+            Some((n, t2, exact)) => (n, t2, true, exact),
+            None => (MAX_UNBOUNDED, None, false, false),
         }
     };
+    if inferred && !exact {
+        return None;
+    }
+    let jmp_section = pe.section_for_rva(jmp_rva).map(|s| s.virtual_address);
     let mut targets = Vec::new();
     for k in 0..count {
         match entry(pe, table, entry_size, base, k) {
-            Some(t) if pe.is_exec_rva(t) && (bounded || (t >= range.0 && t < range.1)) => {
-                targets.push(t)
+            Some(t)
+                if pe.is_exec_rva(t)
+                    && (bounded || (t >= range.0 && t < range.1))
+                    && (!inferred
+                        || pe.section_for_rva(t).map(|s| s.virtual_address) == jmp_section) =>
+            {
+                targets.push(Some(t))
             }
+            None if bounded && is_hole(pe, table, entry_size, k) => targets.push(None),
             _ if bounded => return None,
             _ => break,
         }
     }
-    if targets.is_empty() {
+    // Mostly zeros is not a table.
+    let cases = targets.iter().flatten().count();
+    if cases == 0 || cases <= targets.len() - cases {
         return None;
     }
     Some(Switch {
@@ -392,6 +431,7 @@ pub fn detect(
         entry_size,
         base,
         bounded,
+        exact,
         index_table,
         targets,
     })
