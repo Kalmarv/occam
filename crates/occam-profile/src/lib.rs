@@ -1,7 +1,7 @@
 //! Non-admin Windows CPU sampling profiler (`occam-profile`).
 //!
-//! Samples active threads via `QueryThreadCycleTime` + brief `SuspendThread` + `GetThreadContext`
-//! + `StackWalkEx`/`StackWalk64`, symbolizes via `occam-bin` (PDB + PE exports + `rustc-demangle`),
+//! Samples active threads via `QueryThreadCycleTime`, a brief `SuspendThread`, `GetThreadContext`
+//! and `StackWalkEx`/`StackWalk64`, symbolizes via `occam-bin` (PDB + PE exports + `rustc-demangle`),
 //! and aggregates folded stacks, self/inclusive top-N, `--module` frame charging, and `--raw-rva` mode.
 
 #![allow(unsafe_op_in_unsafe_fn)]
@@ -222,11 +222,10 @@ pub fn aggregate_samples(
 }
 
 pub fn write_folded(path: &Path, folded: &[(String, u64)]) -> anyhow::Result<()> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;
         }
-    }
     let mut out = String::new();
     for (stack, count) in folded {
         use std::fmt::Write;

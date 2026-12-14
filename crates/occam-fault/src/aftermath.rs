@@ -520,18 +520,16 @@ pub fn discover_aftermath_dlls(explicit: Option<&Path>) -> Vec<PathBuf> {
     }
 
     // 2. Explicit env var OCCAM_FAULT_AFTERMATH_DLL
-    if let Some(env_dll) = std::env::var_os("OCCAM_FAULT_AFTERMATH_DLL") {
-        if !env_dll.is_empty() {
+    if let Some(env_dll) = std::env::var_os("OCCAM_FAULT_AFTERMATH_DLL")
+        && !env_dll.is_empty() {
             push_file(PathBuf::from(env_dll), &mut ordered);
         }
-    }
 
     // 3. Beside current executable & beside occam_vk_layer.dll
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent() {
             push_file(dir.join(AFTERMATH_DLL_NAME), &mut ordered);
         }
-    }
     if let Some(dir) = current_module_dir() {
         push_file(dir.join(AFTERMATH_DLL_NAME), &mut ordered);
     }
@@ -557,7 +555,7 @@ pub fn discover_aftermath_dlls(explicit: Option<&Path>) -> Vec<PathBuf> {
         let home_path = PathBuf::from(home);
         scan_dir_for_aftermath(&home_path.join("tools"), 12, &mut discovered);
     }
-    discovered.sort_by(|a, b| score_dll_path(b).cmp(&score_dll_path(a)));
+    discovered.sort_by_key(|p| std::cmp::Reverse(score_dll_path(p)));
     for p in discovered {
         push_file(p, &mut ordered);
     }
@@ -1154,11 +1152,10 @@ pub fn enable_vulkan_crash_dumps(cfg: AftermathCaptureConfig) -> Result<Aftermat
 /// Disable Aftermath GPU crash-dump collection (for clean shutdown).
 pub fn disable_vulkan_crash_dumps() {
     let was_active = AFTERMATH_ACTIVE.swap(false, Ordering::AcqRel);
-    if was_active {
-        if let Ok(api) = loaded_api() {
+    if was_active
+        && let Ok(api) = loaded_api() {
             let _ = unsafe { (api.disable_gpu_crash_dumps)() };
         }
-    }
     let mut st = global_capture()
         .state
         .lock()
@@ -2035,8 +2032,8 @@ fn decode_crash_dump_bytes_internal(
         let mut cnt = 0u32;
         if unsafe { get_cnt(decoder, &mut cnt) } == RESULT_SUCCESS && cnt > 0 {
             let mut gpus = vec![RawGpuInfo::default(); cnt as usize];
-            if unsafe { get_gpu(decoder, cnt, gpus.as_mut_ptr()) } == RESULT_SUCCESS {
-                if let Some(g) = gpus.first() {
+            if unsafe { get_gpu(decoder, cnt, gpus.as_mut_ptr()) } == RESULT_SUCCESS
+                && let Some(g) = gpus.first() {
                     let name = cbuf_to_string(&g.adapter_name);
                     if !name.is_empty() {
                         out.base_info.adapter_name = Some(name);
@@ -2047,7 +2044,6 @@ fn decode_crash_dump_bytes_internal(
                     }
                     out.base_info.adapter_luid = Some(g.adapter_luid);
                 }
-            }
         }
     }
 
@@ -2189,11 +2185,10 @@ fn decode_crash_dump_bytes_internal(
             if buf.last() == Some(&0) {
                 buf.pop();
             }
-            if let Some(jp) = write_raw_json_to {
-                if fs::write(jp, &buf).is_ok() {
+            if let Some(jp) = write_raw_json_to
+                && fs::write(jp, &buf).is_ok() {
                     out.json_path = Some(jp.display().to_string());
                 }
-            }
             if let Ok(sdk_json) = serde_json::from_slice::<serde_json::Value>(&buf) {
                 merge_sdk_json_into_decoded(&sdk_json, &lookup_ctx, &mut out);
             }
@@ -2602,11 +2597,10 @@ fn merge_sdk_json_into_decoded(
                 "GPU state" => {
                     parse_gpu_state_gpc_tpc(v, &resolve_shader, &mut out.gpc_tpc_warps);
                 }
-                "Aftermath markers" => {
-                    if out.event_markers.is_empty() {
+                "Aftermath markers"
+                    if out.event_markers.is_empty() => {
                         parse_aftermath_markers_json(v, &mut out.event_markers);
                     }
-                }
                 _ => {}
             }
         }
@@ -2882,8 +2876,8 @@ pub fn inspect_spirv_bytes(bytes: &[u8], spv_path: &Path) -> Option<MatchedSpirv
         return None;
     }
     let words: Vec<u32> = bytes
-        .chunks_exact(4)
-        .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+        .as_chunks::<4>().0.iter()
+        .map(|c| u32::from_le_bytes(*c))
         .collect();
     if words[0] != 0x0723_0203 {
         return None;

@@ -157,8 +157,8 @@ impl PeBinary {
         let is_64 = pe.is_64;
         let machine = pe.header.coff_header.machine;
         let timestamp = pe.header.coff_header.time_date_stamp;
-        let image_base = pe.image_base as u64;
-        let entry_rva = pe.entry as u32;
+        let image_base = pe.image_base;
+        let entry_rva = pe.entry;
         let size_of_image = pe
             .header
             .optional_header
@@ -257,11 +257,10 @@ impl PeBinary {
             iat_by_rva,
             pdata,
         };
-        if opts.image_base.is_none() && (opts.rebased || layout == Layout::Virtual) {
-            if let Some(base) = bin.detect_runtime_base() {
+        if opts.image_base.is_none() && (opts.rebased || layout == Layout::Virtual)
+            && let Some(base) = bin.detect_runtime_base() {
                 bin.image_base = base;
             }
-        }
         Ok(bin)
     }
 
@@ -330,8 +329,8 @@ impl PeBinary {
         let mut distinct: std::collections::HashSet<u64> = std::collections::HashSet::new();
         let mut considered = 0usize;
         'outer: for sec in self.sections.iter().filter(|s| Self::is_data(s)) {
-            for chunk in self.section_bytes(sec).chunks_exact(8) {
-                let v = u64::from_le_bytes(chunk.try_into().unwrap());
+            for chunk in self.section_bytes(sec).as_chunks::<8>().0.iter() {
+                let v = u64::from_le_bytes(*chunk);
                 if v < 0x10000 || v >> 48 != 0 {
                     continue;
                 }
@@ -512,19 +511,18 @@ impl PeBinary {
         }
 
         // Try UTF-8 / ASCII C-string first.
-        if let Some(nul) = bytes.iter().position(|&b| b == 0) {
-            if nul >= 4 {
+        if let Some(nul) = bytes.iter().position(|&b| b == 0)
+            && nul >= 4 {
                 let slice = &bytes[..nul];
                 if slice.iter().all(|&b| is_printable_ascii(b)) {
                     let s = std::str::from_utf8(slice).ok()?;
                     return Some(format!("\"{}\"", escape_preview(s, max_chars)));
                 }
             }
-        }
 
         // Try UTF-16LE wide string (common in Win32 binaries).
         let mut units = Vec::new();
-        for chunk in bytes.chunks_exact(2) {
+        for chunk in bytes.as_chunks::<2>().0.iter() {
             let u = u16::from_le_bytes([chunk[0], chunk[1]]);
             if u == 0 {
                 break;
@@ -542,11 +540,10 @@ impl PeBinary {
                 break;
             }
         }
-        if units.len() >= 4 {
-            if let Ok(s) = String::from_utf16(&units) {
+        if units.len() >= 4
+            && let Ok(s) = String::from_utf16(&units) {
                 return Some(format!("L\"{}\"", escape_preview(&s, max_chars)));
             }
-        }
         None
     }
 
@@ -564,14 +561,13 @@ impl PeBinary {
             if cv.is_file() {
                 return Some(cv);
             }
-            if let Some(name) = cv.file_name() {
-                if let Some(parent) = self.path.parent() {
+            if let Some(name) = cv.file_name()
+                && let Some(parent) = self.path.parent() {
                     let sibling = parent.join(name);
                     if sibling.is_file() {
                         return Some(sibling);
                     }
                 }
-            }
         }
         None
     }
@@ -614,7 +610,7 @@ fn detect_layout(data: &[u8]) -> Layout {
             return 0;
         }
         data[off..end]
-            .chunks_exact(12)
+            .as_chunks::<12>().0.iter()
             .filter(|c| {
                 let b = u32::from_le_bytes(c[0..4].try_into().unwrap());
                 let e = u32::from_le_bytes(c[4..8].try_into().unwrap());
@@ -674,7 +670,7 @@ fn parse_pdata(pe: &PE<'_>, data: &[u8], sections: &[SectionInfo]) -> Vec<Runtim
     };
     let max_bytes = (exc_dir.size as usize).min(data.len().saturating_sub(off));
     let slice = &data[off..off + max_bytes];
-    for chunk in slice.chunks_exact(12) {
+    for chunk in slice.as_chunks::<12>().0.iter() {
         let begin_rva = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
         let end_rva = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
         let unwind_rva = u32::from_le_bytes([chunk[8], chunk[9], chunk[10], chunk[11]]);

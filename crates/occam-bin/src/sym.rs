@@ -75,12 +75,11 @@ impl SymbolIndex {
         }
 
         // 2. Load PDB public + module procedure symbols if a PDB exists.
-        if let Some(ref p) = pdb_path {
-            if p.is_file() {
+        if let Some(ref p) = pdb_path
+            && p.is_file() {
                 load_pdb_symbols(p, &mut by_rva)
                     .with_context(|| format!("failed to parse PDB {}", p.display()))?;
             }
-        }
 
         let entries: Vec<SymbolEntry> = by_rva.into_values().collect();
         Ok(Self { pdb_path, entries })
@@ -252,8 +251,8 @@ fn load_pdb_symbols(pdb_path: &Path, by_rva: &mut BTreeMap<u32, SymbolEntry>) ->
         };
         let mut msyms = info.symbols()?;
         while let Some(sym) = msyms.next()? {
-            if let Ok(SymbolData::Procedure(data)) = sym.parse() {
-                if let Some(Rva(rva)) = data.offset.to_rva(&address_map) {
+            if let Ok(SymbolData::Procedure(data)) = sym.parse()
+                && let Some(Rva(rva)) = data.offset.to_rva(&address_map) {
                     let raw = data.name.to_string().into_owned();
                     by_rva.insert(
                         rva,
@@ -266,7 +265,6 @@ fn load_pdb_symbols(pdb_path: &Path, by_rva: &mut BTreeMap<u32, SymbolEntry>) ->
                         },
                     );
                 }
-            }
         }
     }
 
@@ -319,13 +317,10 @@ fn lookup_pdb_lines_batch(pdb_path: &Path, rvas: &[u32]) -> Result<BTreeMap<u32,
                 if line_info.offset.section == target_iso.section
                     && target_iso.offset >= line_info.offset.offset
                     && target_iso.offset < line_info.offset.offset.saturating_add(line_info.length.unwrap_or(1))
-                {
-                    if let Ok(file_info) = program.get_file_info(line_info.file_index) {
-                        if let Ok(name) = file_info.name.to_raw_string(&string_table) {
+                    && let Ok(file_info) = program.get_file_info(line_info.file_index)
+                        && let Ok(name) = file_info.name.to_raw_string(&string_table) {
                             out.insert(rva, (name.to_string().into_owned(), line_info.line_start));
                         }
-                    }
-                }
             }
         }
     }

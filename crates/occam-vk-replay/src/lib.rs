@@ -186,7 +186,7 @@ fn validate_impl(d: &Dispatch, expected: bool) -> Result<()> {
         d.accesses.iter().any(|a| a.write),
         "no writable output checkpoint"
     );
-    ensure!(d.push.len() % 4 == 0, "push constants are not word aligned");
+    ensure!(d.push.len().is_multiple_of(4), "push constants are not word aligned");
     ensure!(!d.entry.is_empty(), "empty shader entry");
     CString::new(d.entry.as_str())?;
     ensure!(
@@ -354,7 +354,7 @@ fn validate_impl(d: &Dispatch, expected: bool) -> Result<()> {
     for r in &d.relocations {
         let p = r.push_offset as usize;
         ensure!(
-            p % 4 == 0 && p.checked_add(8).is_some_and(|e| e <= d.push.len()),
+            p.is_multiple_of(4) && p.checked_add(8).is_some_and(|e| e <= d.push.len()),
             "invalid BDA push offset"
         );
         ensure!(

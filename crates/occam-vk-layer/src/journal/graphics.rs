@@ -20,8 +20,6 @@ pub(super) struct ImageInfo {
     pub extent: vk::Extent3D,
     pub usage: vk::ImageUsageFlags,
     pub samples: vk::SampleCountFlags,
-    pub mip_levels: u32,
-    pub array_layers: u32,
 }
 fn images() -> &'static Mutex<HashMap<u64, ImageInfo>> {
     static IMAGES: OnceLock<Mutex<HashMap<u64, ImageInfo>>> = OnceLock::new();
@@ -495,8 +493,6 @@ unsafe extern "system" fn vkCreateImage(
                 extent: i.extent,
                 usage: effective.usage,
                 samples: i.samples,
-                mip_levels: i.mip_levels,
-                array_layers: i.array_layers,
             },
         );
         pnext_gap(image, i.p_next);

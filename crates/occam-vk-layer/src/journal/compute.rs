@@ -400,13 +400,12 @@ fn observe_inner(kind: &str, object: u64, p: &Value) -> Result<()> {
             c.push_layout = number(p, "layout")?;
         }
         "vkCmdDispatch" => {
-            if let Some(c) = s.commands.get_mut(&object) {
-                if let Some(i) = c.active {
+            if let Some(c) = s.commands.get_mut(&object)
+                && let Some(i) = c.active {
                     c.captures[i]
                         .event
                         .store(number(p, "sequence")?, Ordering::Release);
                 }
-            }
         }
         "vkCmdExecuteCommands"
         | "vkCmdDispatchIndirect"
@@ -557,8 +556,8 @@ fn prepare(s: &State, cmd: vk::CommandBuffer, groups: [u32; 3]) -> Result<Captur
     let code = blob(&pipeline.shader)?;
     ensure!(code.len() % 4 == 0, "unaligned SPIR-V blob");
     let spirv = code
-        .chunks_exact(4)
-        .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
+        .as_chunks::<4>().0.iter()
+        .map(|w| u32::from_le_bytes(*w))
         .collect();
     Ok(Captured {
         device,
@@ -688,13 +687,12 @@ pub(super) fn after_dispatch(cmd: vk::CommandBuffer) {
         return;
     }
     let mut s = state();
-    if let Some(c) = s.commands.get_mut(&cmd.as_raw()) {
-        if let Some(i) = c.active.take() {
+    if let Some(c) = s.commands.get_mut(&cmd.as_raw())
+        && let Some(i) = c.active.take() {
             unsafe {
                 copies(&c.captures[i], cmd, false);
             }
         }
-    }
 }
 
 fn submit_metadata(
@@ -779,21 +777,6 @@ fn require_pnext_coverage(s: &State, related: &[u64], submission: u64) -> Result
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn extension_gap_is_rejected_only_for_related_prior_state() {
-        let mut s = State::default();
-        s.pnext_gaps
-            .push((11, 7, "unsupported pNext sType 123".into()));
-        assert!(require_pnext_coverage(&s, &[12], 9).is_ok());
-        assert!(require_pnext_coverage(&s, &[11], 6).is_ok());
-        assert!(require_pnext_coverage(&s, &[11], 7).is_err());
-        assert!(require_pnext_coverage(&s, &[11, 12], 9).is_err());
-    }
-}
-
 pub(super) fn submitted(queue: vk::Queue, commands: &[vk::CommandBuffer]) {
     if manifest().is_none() {
         return;
@@ -852,5 +835,20 @@ pub(super) fn submitted(queue: vk::Queue, commands: &[vk::CommandBuffer]) {
                 gap(capture.command, format!("completion: {e:#}"));
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn extension_gap_is_rejected_only_for_related_prior_state() {
+        let mut s = State::default();
+        s.pnext_gaps
+            .push((11, 7, "unsupported pNext sType 123".into()));
+        assert!(require_pnext_coverage(&s, &[12], 9).is_ok());
+        assert!(require_pnext_coverage(&s, &[11], 6).is_ok());
+        assert!(require_pnext_coverage(&s, &[11], 7).is_err());
+        assert!(require_pnext_coverage(&s, &[11, 12], 9).is_err());
     }
 }

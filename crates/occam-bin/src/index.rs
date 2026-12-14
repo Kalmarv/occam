@@ -197,11 +197,10 @@ fn decode_range(pe: &PeBinary, r: Range, out: &mut Decoded) {
         code.push(ins);
     }
     for (j, ins) in code.iter().enumerate() {
-        if ins.flow_control() == FlowControl::IndirectBranch {
-            if let Some(sw) = switch::detect(pe, &code, j, r.func, (r.begin, r.end)) {
+        if ins.flow_control() == FlowControl::IndirectBranch
+            && let Some(sw) = switch::detect(pe, &code, j, r.func, (r.begin, r.end)) {
                 out.switches.push(sw);
             }
-        }
     }
 }
 
@@ -250,15 +249,14 @@ fn track_installs(
         }
         return;
     }
-    if m == Mnemonic::Lea && ins.is_ip_rel_memory_operand() {
-        if let Some(i) = gpr_slot(ins.op0_register()) {
+    if m == Mnemonic::Lea && ins.is_ip_rel_memory_operand()
+        && let Some(i) = gpr_slot(ins.op0_register()) {
             lea[i] = pe
                 .ptr_to_rva(ins.ip_rel_memory_address())
                 .filter(|&t| t != 0 && !pe.is_exec_rva(t))
                 .map(|t| (t, n));
             return;
         }
-    }
     if ins.flow_control() == FlowControl::Call {
         for r in [
             Register::RAX,
@@ -278,11 +276,10 @@ fn track_installs(
         Mnemonic::Cmp | Mnemonic::Test | Mnemonic::Push | Mnemonic::Bt
     ) {
         for op in 0..ins.op_count().min(2) {
-            if ins.op_kind(op) == OpKind::Register && (op == 0 || m == Mnemonic::Xchg) {
-                if let Some(i) = gpr_slot(ins.op_register(op)) {
+            if ins.op_kind(op) == OpKind::Register && (op == 0 || m == Mnemonic::Xchg)
+                && let Some(i) = gpr_slot(ins.op_register(op)) {
                     lea[i] = None;
                 }
-            }
         }
     }
     if matches!(
@@ -316,15 +313,14 @@ fn scan_insn(pe: &PeBinary, ins: &Instruction, rva: u32, r: Range, out: &mut Dec
             if matches!(
                 ins.op0_kind(),
                 OpKind::NearBranch64 | OpKind::NearBranch32 | OpKind::NearBranch16
-            ) {
-                if let Some(t) = pe.ptr_to_rva(ins.near_branch_target()) {
+            )
+                && let Some(t) = pe.ptr_to_rva(ins.near_branch_target()) {
                     if fc == FlowControl::Call {
                         push(out, t, XKind::Call);
                     } else if t < r.begin || t >= r.end {
                         push(out, t, XKind::Jmp);
                     }
                 }
-            }
         }
         _ => {}
     }
@@ -398,14 +394,12 @@ fn scan_insn(pe: &PeBinary, ins: &Instruction, rva: u32, r: Range, out: &mut Dec
             continue;
         }
         let v = ins.immediate(op);
-        if w >= 4 {
-            if let Some(t) = pe.ptr_to_rva(v) {
-                if pe.section_for_rva(t).is_some() && (!pe.is_64 || w == 8) {
+        if w >= 4
+            && let Some(t) = pe.ptr_to_rva(v)
+                && pe.section_for_rva(t).is_some() && (!pe.is_64 || w == 8) {
                     push(out, t, XKind::Imm);
                     continue;
                 }
-            }
-        }
         if SMALL_IMM.contains(&(v as i64)) {
             continue;
         }
@@ -508,11 +502,10 @@ fn leaf_bounds(pe: &PeBinary, start: u32, limit: u32) -> Option<(u32, Option<u32
                 return Some((next, target));
             }
             FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch => {
-                if let Some(t) = pe.ptr_to_rva(ins.near_branch_target()) {
-                    if t > reach && t < start + len as u32 {
+                if let Some(t) = pe.ptr_to_rva(ins.near_branch_target())
+                    && t > reach && t < start + len as u32 {
                         reach = t;
                     }
-                }
                 if ins.flow_control() == FlowControl::UnconditionalBranch && next > reach {
                     return Some((next, None));
                 }
@@ -632,7 +625,7 @@ fn string_text(pe: &PeBinary, s: &StrRun) -> String {
     let n = (s.len as usize).min(MAX_STRING_TEXT);
     if s.utf16 {
         let b = pe.slice_at_rva(s.rva, n * 2).unwrap_or(&[]);
-        b.chunks_exact(2).map(|c| c[0] as char).collect()
+        b.as_chunks::<2>().0.iter().map(|c| c[0] as char).collect()
     } else {
         let b = pe.slice_at_rva(s.rva, n).unwrap_or(&[]);
         b.iter().map(|&c| c as char).collect()
@@ -817,16 +810,15 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
             if f.kind != FKind::Pdata || f.end - rva > 16 {
                 continue;
             }
-            if let Some((end, Some(t))) = leaf_bounds(pe, rva, f.end) {
-                if end == f.end
+            if let Some((end, Some(t))) = leaf_bounds(pe, rva, f.end)
+                && (end == f.end
                     || pe
                         .slice_at_rva(end, (f.end - end) as usize)
-                        .is_some_and(|b| b.iter().all(|&x| x == 0xcc))
+                        .is_some_and(|b| b.iter().all(|&x| x == 0xcc)))
                 {
                     f.kind = FKind::Thunk;
                     f.thunk_target = Some(t);
                 }
-            }
         }
         // 3b. Stripped vtables: read-only tables of function entries whose address code stores
         // into an object (the RTTI scan finds the rest).
@@ -1032,7 +1024,7 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
             let r = &runs[i - 1];
             let unit = if r.utf16 { 2 } else { 1 };
             let span = r.len * unit;
-            if to < r.rva + span && (to - r.rva) % unit == 0 {
+            if to < r.rva + span && (to - r.rva).is_multiple_of(unit) {
                 let len = r.len - (to - r.rva) / unit;
                 if len >= 2 {
                     strings.insert(to, (r.utf16, len));

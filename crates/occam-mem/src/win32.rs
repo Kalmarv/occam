@@ -1156,14 +1156,13 @@ pub fn pick_best_descendant_candidate<'a>(
     if exe_name.is_some() {
         return best_desc;
     }
-    if prefer_child && root_gpu == 0 {
-        if best_desc.private_commit_bytes > root.private_commit_bytes
+    if prefer_child && root_gpu == 0
+        && (best_desc.private_commit_bytes > root.private_commit_bytes
             || best_desc.working_set_bytes > root.working_set_bytes
-            || root.working_set_bytes < 128 * 1024 * 1024
+            || root.working_set_bytes < 128 * 1024 * 1024)
         {
             return best_desc;
         }
-    }
     root
 }
 

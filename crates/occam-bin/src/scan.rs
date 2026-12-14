@@ -47,7 +47,7 @@ impl AobPattern {
             if !chars.len().is_multiple_of(2) {
                 bail!("unspaced AOB pattern must have an even number of characters");
             }
-            for pair in chars.chunks_exact(2) {
+            for pair in chars.as_chunks::<2>().0.iter() {
                 if (pair[0] == '?' && pair[1] == '?') || (pair[0] == '*' && pair[1] == '*') {
                     bytes.push(None);
                 } else {
@@ -90,11 +90,10 @@ pub fn scan_aob(
         .expect("AobPattern guarantees at least one concrete byte");
 
     for sec in &pe.sections {
-        if let Some(filter) = section_filter {
-            if !sec.name.eq_ignore_ascii_case(filter) {
+        if let Some(filter) = section_filter
+            && !sec.name.eq_ignore_ascii_case(filter) {
                 continue;
             }
-        }
         let start = sec.raw_offset as usize;
         let end = start
             .saturating_add(sec.raw_size as usize)

@@ -940,8 +940,18 @@ impl FlightRecorder {
     ) {
         let seq = self.bump_seq();
         let ts = self.now_ns();
-        self.address
-            .on_create_buffer(device, handle, size, usage, flags, sparse, seq, ts);
+        self.address.on_create_buffer(
+            address::BufferCreate {
+                device,
+                handle,
+                size,
+                usage,
+                flags,
+                sparse,
+            },
+            seq,
+            ts,
+        );
     }
 
     pub fn on_buffer_device_address(&mut self, handle: u64, address: u64) {
@@ -973,8 +983,18 @@ impl FlightRecorder {
     ) {
         let seq = self.bump_seq();
         let ts = self.now_ns();
-        self.address
-            .on_create_image(device, handle, format, extent, usage, flags, seq, ts);
+        self.address.on_create_image(
+            address::ImageCreate {
+                device,
+                handle,
+                format,
+                extent,
+                usage,
+                flags,
+            },
+            seq,
+            ts,
+        );
     }
 
     pub fn on_bind_image_memory(&mut self, handle: u64, memory: u64, memory_offset: u64) {
@@ -1769,8 +1789,8 @@ impl FlightRecorder {
                     sh.dumped_spirv_path = Some(path.clone());
                     continue;
                 }
-                if let Some(bytes) = self.spirv_cache.get(&sh.blake3) {
-                    if fs::create_dir_all(&shader_dir).is_ok() {
+                if let Some(bytes) = self.spirv_cache.get(&sh.blake3)
+                    && fs::create_dir_all(&shader_dir).is_ok() {
                         let spv_path = shader_dir.join(format!("{}.spv", sh.blake3));
                         if fs::write(&spv_path, &bytes).is_ok() {
                             let s = spv_path.display().to_string();
@@ -1778,7 +1798,6 @@ impl FlightRecorder {
                             sh.dumped_spirv_path = Some(s);
                         }
                     }
-                }
             }
         }
 
@@ -1918,11 +1937,10 @@ impl FlightRecorder {
                 .copied()
                 .filter(|id| !completed_leave_set.contains(id))
                 .collect();
-            if let Some(id) = bottom_enter {
-                if !completed_leave_set.contains(&id) && !q_in_flight.contains(&id) {
+            if let Some(id) = bottom_enter
+                && !completed_leave_set.contains(&id) && !q_in_flight.contains(&id) {
                     q_in_flight.push(id);
                 }
-            }
             q_in_flight.sort_unstable();
 
             // Determine last_completed_op_id:
@@ -1958,24 +1976,21 @@ impl FlightRecorder {
                     q_in_flight.truncate(16);
                 }
             }
-            if q_in_flight.is_empty() {
-                if let Some(last_done) = last_completed {
-                    if let Some(next_op) = self.next_op_after_on_queue(rq.queue, last_done) {
+            if q_in_flight.is_empty()
+                && let Some(last_done) = last_completed
+                    && let Some(next_op) = self.next_op_after_on_queue(rq.queue, last_done) {
                         q_in_flight.push(next_op);
                     }
-                }
-            }
 
             for &id in &q_in_flight {
                 if !in_flight_ids.contains(&id) {
                     in_flight_ids.push(id);
                 }
             }
-            if let Some(done) = last_completed {
-                if !completed_ids.contains(&done) {
+            if let Some(done) = last_completed
+                && !completed_ids.contains(&done) {
                     completed_ids.push(done);
                 }
-            }
 
             queue_reports.push(QueueCheckpointReport {
                 queue: rq.queue,
@@ -2314,8 +2329,8 @@ impl FlightRecorder {
         };
         if bound_pipe != 0 {
             pipeline_handle = Some(bound_pipe);
-            if shaders.is_empty() {
-                if let Some(pipe) = self.pipelines.get(&bound_pipe) {
+            if shaders.is_empty()
+                && let Some(pipe) = self.pipelines.get(&bound_pipe) {
                     for st in &pipe.stages {
                         shaders.push(ShaderRef {
                             stage: shader_stage_name(st.stage),
@@ -2331,7 +2346,6 @@ impl FlightRecorder {
                         });
                     }
                 }
-            }
         }
 
         let push_len = rec.bound.push_len as usize;
@@ -2339,12 +2353,12 @@ impl FlightRecorder {
             let slice = &rec.bound.push_bytes[..push_len];
             let hex: String = slice.iter().map(|b| format!("{:02x}", b)).collect();
             let u32s: Vec<u32> = slice
-                .chunks_exact(4)
-                .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+                .as_chunks::<4>().0.iter()
+                .map(|c| u32::from_le_bytes(*c))
                 .collect();
             let u64s: Vec<String> = slice
-                .chunks_exact(8)
-                .map(|c| format!("0x{:016x}", u64::from_le_bytes(c.try_into().unwrap())))
+                .as_chunks::<8>().0.iter()
+                .map(|c| format!("0x{:016x}", u64::from_le_bytes(*c)))
                 .collect();
             (Some(hex), u32s, u64s)
         } else {

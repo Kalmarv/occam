@@ -122,7 +122,7 @@ fn ensure_aftermath_enabled() -> bool {
             .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
             .unwrap_or_else(|| "vulkan-app".into());
         let marker_resolver: aftermath::MarkerResolver = Arc::new(|marker_id: u64| {
-            if let Some(cell) = recorder_cell().try_lock().ok() {
+            if let Ok(cell) = recorder_cell().try_lock() {
                 cell.describe_checkpoint_marker(marker_id)
             } else {
                 None
@@ -352,6 +352,9 @@ pub struct PreparedDeviceCreate {
 
 /// Inspect physical device support and prepare extension/feature additions for `vkCreateDevice`.
 /// The returned `PreparedDeviceCreate` MUST stay alive across the downstream `vkCreateDevice` call!
+///
+/// # Safety
+/// Called from `vkCreateDevice` with the caller's valid `VkDeviceCreateInfo`.
 pub unsafe fn prepare_device_create(
     instance: &ash::Instance,
     physical: vk::PhysicalDevice,
@@ -392,8 +395,8 @@ pub unsafe fn prepare_device_create(
 
     // Query queue family checkpoint masks if supported.
     let mut queue_family_checkpoint_masks = Vec::new();
-    if checkpoints_enabled && can_query_features2 {
-        if let Some(fp) = next_instance_proc(
+    if checkpoints_enabled && can_query_features2
+        && let Some(fp) = next_instance_proc(
             instance.handle(),
             c"vkGetPhysicalDeviceQueueFamilyProperties2",
         )
@@ -412,11 +415,7 @@ pub unsafe fn prepare_device_create(
                     vec![vk::QueueFamilyCheckpointProperties2NV::default(); count as usize];
                 let mut qf_props: Vec<vk::QueueFamilyProperties2<'_>> = cp_props
                     .iter_mut()
-                    .map(|cp| {
-                        let mut q = vk::QueueFamilyProperties2::default();
-                        q.p_next = (cp as *mut vk::QueueFamilyCheckpointProperties2NV<'_>).cast();
-                        q
-                    })
+                    .map(|cp| vk::QueueFamilyProperties2::default().push_next(cp))
                     .collect();
                 get_qf2(physical, &mut count, qf_props.as_mut_ptr());
                 queue_family_checkpoint_masks = cp_props
@@ -425,21 +424,19 @@ pub unsafe fn prepare_device_create(
                     .collect();
             }
         }
-    }
 
     // Auto-enable VK_EXT_device_fault if supported on physical device.
     let fault_ext = c"VK_EXT_device_fault";
     let mut device_fault_enabled = false;
     let mut fault_features: Option<vk::PhysicalDeviceFaultFeaturesEXT<'static>> = None;
 
-    if has_avail(fault_ext) && can_query_features2 {
-        if let Some(fp) = next_instance_proc(instance.handle(), c"vkGetPhysicalDeviceFeatures2")
+    if has_avail(fault_ext) && can_query_features2
+        && let Some(fp) = next_instance_proc(instance.handle(), c"vkGetPhysicalDeviceFeatures2")
             .or_else(|| next_instance_proc(instance.handle(), c"vkGetPhysicalDeviceFeatures2KHR"))
         {
             let get_f2: vk::PFN_vkGetPhysicalDeviceFeatures2 = std::mem::transmute(fp);
             let mut supported_fault = vk::PhysicalDeviceFaultFeaturesEXT::default();
-            let mut f2 = vk::PhysicalDeviceFeatures2::default();
-            f2.p_next = (&mut supported_fault as *mut vk::PhysicalDeviceFaultFeaturesEXT<'_>).cast();
+            let mut f2 = vk::PhysicalDeviceFeatures2::default().push_next(&mut supported_fault);
             get_f2(physical, &mut f2);
 
             if supported_fault.device_fault != 0 {
@@ -473,16 +470,18 @@ pub unsafe fn prepare_device_create(
                         if !already_requested(&extensions, fault_ext) {
                             extensions.push(fault_ext.as_ptr());
                         }
-                        let mut feat = vk::PhysicalDeviceFaultFeaturesEXT::default();
-                        feat.device_fault = vk::TRUE;
-                        feat.device_fault_vendor_binary = supported_fault.device_fault_vendor_binary;
-                        fault_features = Some(feat);
+                        fault_features = Some(
+                            vk::PhysicalDeviceFaultFeaturesEXT::default()
+                                .device_fault(true)
+                                .device_fault_vendor_binary(
+                                    supported_fault.device_fault_vendor_binary != 0,
+                                ),
+                        );
                         device_fault_enabled = true;
                     }
                 }
             }
         }
-    }
 
     // Auto-enable VK_EXT_memory_budget if supported so OOM reports always include live heap usage/budget.
     let budget_ext = c"VK_EXT_memory_budget";
@@ -498,8 +497,8 @@ pub unsafe fn prepare_device_create(
     if ensure_aftermath_enabled() {
         aftermath_enabled = true;
         let diag_ext = c"VK_NV_device_diagnostics_config";
-        if has_avail(diag_ext) && can_query_features2 {
-            if let Some(fp) =
+        if has_avail(diag_ext) && can_query_features2
+            && let Some(fp) =
                 next_instance_proc(instance.handle(), c"vkGetPhysicalDeviceFeatures2").or_else(
                     || next_instance_proc(instance.handle(), c"vkGetPhysicalDeviceFeatures2KHR"),
                 )
@@ -507,10 +506,7 @@ pub unsafe fn prepare_device_create(
                 let get_f2: vk::PFN_vkGetPhysicalDeviceFeatures2 = std::mem::transmute(fp);
                 let mut supported_diag =
                     vk::PhysicalDeviceDiagnosticsConfigFeaturesNV::default();
-                let mut f2 = vk::PhysicalDeviceFeatures2::default();
-                f2.p_next =
-                    (&mut supported_diag as *mut vk::PhysicalDeviceDiagnosticsConfigFeaturesNV<'_>)
-                        .cast();
+                let mut f2 = vk::PhysicalDeviceFeatures2::default().push_next(&mut supported_diag);
                 get_f2(physical, &mut f2);
 
                 if supported_diag.diagnostics_config != 0 {
@@ -537,9 +533,10 @@ pub unsafe fn prepare_device_create(
                         extensions.push(diag_ext.as_ptr());
                     }
                     if !has_diag_feat {
-                        let mut df = vk::PhysicalDeviceDiagnosticsConfigFeaturesNV::default();
-                        df.diagnostics_config = vk::TRUE;
-                        diag_features = Some(df);
+                        diag_features = Some(
+                            vk::PhysicalDeviceDiagnosticsConfigFeaturesNV::default()
+                                .diagnostics_config(true),
+                        );
                     }
                     if !has_diag_info {
                         let mut flags =
@@ -552,13 +549,11 @@ pub unsafe fn prepare_device_create(
                             flags |=
                                 vk::DeviceDiagnosticsConfigFlagsNV::ENABLE_AUTOMATIC_CHECKPOINTS;
                         }
-                        let mut dci = vk::DeviceDiagnosticsConfigCreateInfoNV::default();
-                        dci.flags = flags;
-                        diag_create_info = Some(dci);
+                        diag_create_info =
+                            Some(vk::DeviceDiagnosticsConfigCreateInfoNV::default().flags(flags));
                     }
                 }
             }
-        }
     }
 
     PreparedDeviceCreate {
@@ -574,6 +569,8 @@ pub unsafe fn prepare_device_create(
     }
 }
 
+/// # Safety
+/// Called right after a successful downstream `vkCreateDevice`, with its live handles.
 pub unsafe fn on_device_created(
     device: vk::Device,
     gdpa: vk::PFN_vkGetDeviceProcAddr,
@@ -589,21 +586,19 @@ pub unsafe fn on_device_created(
         .to_string_lossy()
         .into_owned();
     let mut driver_info = String::new();
-    if props.api_version >= vk::API_VERSION_1_2 {
-        if let Some(fp) = next_instance_proc(
+    if props.api_version >= vk::API_VERSION_1_2
+        && let Some(fp) = next_instance_proc(
             dispatch.instance.handle(),
             c"vkGetPhysicalDeviceProperties2",
         ) {
             let get_p2: vk::PFN_vkGetPhysicalDeviceProperties2 = std::mem::transmute(fp);
             let mut drv = vk::PhysicalDeviceDriverProperties::default();
-            let mut p2 = vk::PhysicalDeviceProperties2::default();
-            p2.p_next = (&mut drv as *mut vk::PhysicalDeviceDriverProperties<'_>).cast();
+            let mut p2 = vk::PhysicalDeviceProperties2::default().push_next(&mut drv);
             get_p2(dispatch.physical_device, &mut p2);
             driver_info = CStr::from_ptr(drv.driver_info.as_ptr())
                 .to_string_lossy()
                 .into_owned();
         }
-    }
 
     let load = |n: &CStr| gdpa(device, n.as_ptr());
     let cmd_set_checkpoint_nv: Option<vk::PFN_vkCmdSetCheckpointNV> = if prepared.checkpoints_enabled {
@@ -842,6 +837,9 @@ pub fn on_command_pool_destroyed(device: vk::Device, pool: vk::CommandPool) {
 
 /// Immediately collect `VK_EXT_device_fault` + per-queue `VK_NV_device_diagnostic_checkpoints`
 /// and atomically flush `fault_report.json` (+ active faulting shader SPIR-V).
+///
+/// # Safety
+/// `device` is a live device this layer dispatches.
 pub unsafe fn on_device_lost(device: vk::Device, trigger_api: &str, trigger_queue: Option<vk::Queue>) {
     let Some(ctx) = get_device_ctx(device) else {
         return;
@@ -903,8 +901,8 @@ pub unsafe fn on_device_lost(device: vk::Device, trigger_api: &str, trigger_queu
 
     // 2. Query VK_NV_device_diagnostic_checkpoints on EVERY queue of this device.
     let mut queues = recorder().device_queues(device.as_raw());
-    if let Some(tq) = trigger_queue {
-        if !queues.iter().any(|q| q.handle == tq.as_raw()) {
+    if let Some(tq) = trigger_queue
+        && !queues.iter().any(|q| q.handle == tq.as_raw()) {
             queues.push(QueueMeta {
                 handle: tq.as_raw(),
                 device: device.as_raw(),
@@ -913,7 +911,6 @@ pub unsafe fn on_device_lost(device: vk::Device, trigger_api: &str, trigger_queu
                 checkpoint_stage_mask: u64::MAX,
             });
         }
-    }
 
     let mut raw_queues = Vec::with_capacity(queues.len());
     for qm in &queues {
@@ -937,8 +934,8 @@ pub unsafe fn on_device_lost(device: vk::Device, trigger_api: &str, trigger_queu
                 }
             }
         }
-        if checkpoints.is_empty() {
-            if let Some(get_cp) = ctx.get_queue_checkpoint_data_nv {
+        if checkpoints.is_empty()
+            && let Some(get_cp) = ctx.get_queue_checkpoint_data_nv {
                 queried = true;
                 let mut count = 0u32;
                 get_cp(q, &mut count, std::ptr::null_mut());
@@ -954,7 +951,6 @@ pub unsafe fn on_device_lost(device: vk::Device, trigger_api: &str, trigger_queu
                     }
                 }
             }
-        }
 
         raw_queues.push(RawQueueCheckpoints {
             queue: qm.handle,
@@ -1071,14 +1067,13 @@ unsafe extern "system" fn fg_vkCreateCommandPool(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let r = f(device, info, alloc, out);
-    if r == vk::Result::SUCCESS && !info.is_null() && !out.is_null() {
-        if let Some(ctx) = get_device_ctx(device) {
+    if r == vk::Result::SUCCESS && !info.is_null() && !out.is_null()
+        && let Some(ctx) = get_device_ctx(device) {
             ctx.pool_families
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .insert((*out).as_raw(), (*info).queue_family_index);
         }
-    }
     r
 }
 
@@ -1920,7 +1915,6 @@ unsafe fn dispatch_base_impl(
     x: u32,
     y: u32,
     z: u32,
-    name: &CStr,
 ) {
     let Some(d) = command_dispatch(cmd) else {
         return;
@@ -1948,7 +1942,7 @@ unsafe extern "system" fn fg_vkCmdDispatchBase(
     y: u32,
     z: u32,
 ) {
-    dispatch_base_impl(cmd, bx, by, bz, x, y, z, c"vkCmdDispatchBase");
+    dispatch_base_impl(cmd, bx, by, bz, x, y, z);
 }
 
 unsafe extern "system" fn fg_vkCmdDispatchBaseKHR(
@@ -1960,7 +1954,7 @@ unsafe extern "system" fn fg_vkCmdDispatchBaseKHR(
     y: u32,
     z: u32,
 ) {
-    dispatch_base_impl(cmd, bx, by, bz, x, y, z, c"vkCmdDispatchBaseKHR");
+    dispatch_base_impl(cmd, bx, by, bz, x, y, z);
 }
 
 unsafe extern "system" fn fg_vkCmdDraw(
@@ -2066,17 +2060,25 @@ unsafe extern "system" fn fg_vkCmdDrawIndexedIndirect(
     );
 }
 
-unsafe fn draw_indirect_count_impl(
-    cmd: vk::CommandBuffer,
+/// The arguments of `vkCmdDraw[Indexed]IndirectCount` after the command buffer.
+struct IndirectCount {
     buffer: vk::Buffer,
     offset: vk::DeviceSize,
     count_buffer: vk::Buffer,
     count_offset: vk::DeviceSize,
     max_count: u32,
     stride: u32,
-    indexed: bool,
-    name: &CStr,
-) {
+}
+
+unsafe fn draw_indirect_count_impl(cmd: vk::CommandBuffer, args: IndirectCount, indexed: bool) {
+    let IndirectCount {
+        buffer,
+        offset,
+        count_buffer,
+        count_offset,
+        max_count,
+        stride,
+    } = args;
     let Some(d) = command_dispatch(cmd) else {
         return;
     };
@@ -2118,14 +2120,15 @@ unsafe extern "system" fn fg_vkCmdDrawIndirectCount(
 ) {
     draw_indirect_count_impl(
         cmd,
-        buffer,
-        offset,
-        count_buffer,
-        count_offset,
-        max_count,
-        stride,
+        IndirectCount {
+            buffer,
+            offset,
+            count_buffer,
+            count_offset,
+            max_count,
+            stride,
+        },
         false,
-        c"vkCmdDrawIndirectCount",
     );
 }
 
@@ -2140,14 +2143,15 @@ unsafe extern "system" fn fg_vkCmdDrawIndirectCountKHR(
 ) {
     draw_indirect_count_impl(
         cmd,
-        buffer,
-        offset,
-        count_buffer,
-        count_offset,
-        max_count,
-        stride,
+        IndirectCount {
+            buffer,
+            offset,
+            count_buffer,
+            count_offset,
+            max_count,
+            stride,
+        },
         false,
-        c"vkCmdDrawIndirectCountKHR",
     );
 }
 
@@ -2162,14 +2166,15 @@ unsafe extern "system" fn fg_vkCmdDrawIndexedIndirectCount(
 ) {
     draw_indirect_count_impl(
         cmd,
-        buffer,
-        offset,
-        count_buffer,
-        count_offset,
-        max_count,
-        stride,
+        IndirectCount {
+            buffer,
+            offset,
+            count_buffer,
+            count_offset,
+            max_count,
+            stride,
+        },
         true,
-        c"vkCmdDrawIndexedIndirectCount",
     );
 }
 
@@ -2184,14 +2189,15 @@ unsafe extern "system" fn fg_vkCmdDrawIndexedIndirectCountKHR(
 ) {
     draw_indirect_count_impl(
         cmd,
-        buffer,
-        offset,
-        count_buffer,
-        count_offset,
-        max_count,
-        stride,
+        IndirectCount {
+            buffer,
+            offset,
+            count_buffer,
+            count_offset,
+            max_count,
+            stride,
+        },
         true,
-        c"vkCmdDrawIndexedIndirectCountKHR",
     );
 }
 
@@ -2302,7 +2308,7 @@ unsafe extern "system" fn fg_vkCmdCopyBuffer(
 unsafe fn copy_buffer2_impl(
     cmd: vk::CommandBuffer,
     info: *const vk::CopyBufferInfo2<'_>,
-    name: &CStr,
+    _name: &CStr,
 ) {
     let Some(d) = command_dispatch(cmd) else {
         return;
@@ -2368,7 +2374,7 @@ unsafe extern "system" fn fg_vkCmdCopyImage(
 unsafe fn copy_image2_impl(
     cmd: vk::CommandBuffer,
     info: *const vk::CopyImageInfo2<'_>,
-    name: &CStr,
+    _name: &CStr,
 ) {
     let Some(d) = command_dispatch(cmd) else {
         return;
@@ -2431,7 +2437,7 @@ unsafe extern "system" fn fg_vkCmdCopyBufferToImage(
 unsafe fn copy_buf_to_img2_impl(
     cmd: vk::CommandBuffer,
     info: *const vk::CopyBufferToImageInfo2<'_>,
-    name: &CStr,
+    _name: &CStr,
 ) {
     let Some(d) = command_dispatch(cmd) else {
         return;
@@ -2494,7 +2500,7 @@ unsafe extern "system" fn fg_vkCmdCopyImageToBuffer(
 unsafe fn copy_img_to_buf2_impl(
     cmd: vk::CommandBuffer,
     info: *const vk::CopyImageToBufferInfo2<'_>,
-    name: &CStr,
+    _name: &CStr,
 ) {
     let Some(d) = command_dispatch(cmd) else {
         return;
@@ -2561,7 +2567,7 @@ unsafe extern "system" fn fg_vkCmdBlitImage(
 unsafe fn blit_image2_impl(
     cmd: vk::CommandBuffer,
     info: *const vk::BlitImageInfo2<'_>,
-    name: &CStr,
+    _name: &CStr,
 ) {
     let Some(d) = command_dispatch(cmd) else {
         return;
@@ -3274,7 +3280,7 @@ unsafe fn wait_semaphores_impl(
     device: vk::Device,
     info: *const vk::SemaphoreWaitInfo<'_>,
     timeout: u64,
-    name: &CStr,
+    _name: &CStr,
     label: &str,
 ) -> vk::Result {
     let Some(f) = get_device_ctx(device).and_then(|c| c.fns.wait_semaphores) else {

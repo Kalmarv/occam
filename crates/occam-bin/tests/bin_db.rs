@@ -18,9 +18,11 @@ pub struct Marked {
     pub total: u64,
 }
 
+/// # Safety
+/// `p` points to a writable `Marked`.
 #[unsafe(no_mangle)]
 #[inline(never)]
-pub extern "C" fn occam_test_touch(p: *mut Marked) {
+pub unsafe extern "C" fn occam_test_touch(p: *mut Marked) {
     unsafe {
         (*p).id = black_box(7);
         (*p).speed = black_box((*p).speed * 2.0);
@@ -32,14 +34,17 @@ pub extern "C" fn occam_test_touch(p: *mut Marked) {
 }
 
 /// Stores the pointer and passes it on: both make a shallow walk incomplete.
+///
+/// # Safety
+/// `p` points to a writable `Marked` and `sink` to a writable pointer.
 #[unsafe(no_mangle)]
 #[inline(never)]
-pub extern "C" fn occam_test_escape(p: *mut Marked, sink: *mut *mut Marked) {
+pub unsafe extern "C" fn occam_test_escape(p: *mut Marked, sink: *mut *mut Marked) {
     unsafe {
         (*p).id = black_box(1);
         *sink = p;
+        occam_test_touch(p);
     }
-    occam_test_touch(p);
 }
 
 /// A singleton: set by one function, read by two (one passes it on to a storing callee).
@@ -468,8 +473,8 @@ fn self_db() -> BinDb {
     });
     // Keep the markers alive in the binary.
     black_box(occam_test_top as extern "C" fn(u64) -> u64);
-    black_box(occam_test_touch as extern "C" fn(*mut Marked));
-    black_box(occam_test_escape as extern "C" fn(*mut Marked, *mut *mut Marked));
+    black_box(occam_test_touch as unsafe extern "C" fn(*mut Marked));
+    black_box(occam_test_escape as unsafe extern "C" fn(*mut Marked, *mut *mut Marked));
     black_box(occam_test_global_set as unsafe extern "C" fn(*mut Marked));
     black_box(occam_test_global_read as unsafe extern "C" fn() -> f32);
     black_box(occam_test_global_bump as unsafe extern "C" fn(*mut *mut Marked));

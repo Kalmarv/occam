@@ -212,13 +212,12 @@ fn load_string_ids(conn: &Connection, tables: &HashSet<&str>) -> HashMap<i64, St
     if !tables.contains("StringIds") {
         return map;
     }
-    if let Ok(mut stmt) = conn.prepare("SELECT id, value FROM StringIds") {
-        if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))) {
+    if let Ok(mut stmt) = conn.prepare("SELECT id, value FROM StringIds")
+        && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))) {
             for (id, val) in rows.flatten() {
                 map.insert(id, val);
             }
         }
-    }
     map
 }
 
@@ -260,28 +259,26 @@ fn query_gpu_metrics(conn: &Connection, tables: &HashSet<&str>) -> Vec<MetricSta
         };
         if let Some(nc) = name_col {
             let sql = format!("SELECT metricId, {nc} FROM TARGET_INFO_GPU_METRICS");
-            if let Ok(mut stmt) = conn.prepare(&sql) {
-                if let Ok(rows) =
+            if let Ok(mut stmt) = conn.prepare(&sql)
+                && let Ok(rows) =
                     stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
                 {
                     for (id, name) in rows.flatten() {
                         names.insert(id, name);
                     }
                 }
-            }
         }
     }
 
     let mut series: BTreeMap<i64, Vec<f64>> = BTreeMap::new();
-    if let Ok(mut stmt) = conn.prepare("SELECT metricId, value FROM GPU_METRICS") {
-        if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))) {
+    if let Ok(mut stmt) = conn.prepare("SELECT metricId, value FROM GPU_METRICS")
+        && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))) {
             for (id, val) in rows.flatten() {
                 if val.is_finite() {
                     series.entry(id).or_default().push(val);
                 }
             }
         }
-    }
 
     let mut out = Vec::new();
     for (id, mut vals) in series {

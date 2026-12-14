@@ -176,6 +176,8 @@ impl Gpu {
         }
         Ok(())
     }
+    /// # Safety
+    /// Loads the system Vulkan loader and calls into it; the returned replay owns every object it creates.
     pub unsafe fn new() -> Result<Self> {
         let entry = ash::Entry::load()?;
         let validate = std::env::var_os("OCCAM_VALIDATE").is_some_and(|v| v == "1");
@@ -305,6 +307,8 @@ impl Gpu {
             modules: Vec::new(),
         })
     }
+    /// # Safety
+    /// The replay's device must still be alive.
     pub unsafe fn image(
         &mut self,
         format: vk::Format,
@@ -405,8 +409,8 @@ impl Gpu {
         let bytes = store.get_blob(s(&v, "spirv")?)?;
         ensure!(bytes.len() % 4 == 0, "SPIR-V alignment");
         let words: Vec<_> = bytes
-            .chunks_exact(4)
-            .map(|x| u32::from_le_bytes(x.try_into().unwrap()))
+            .as_chunks::<4>().0.iter()
+            .map(|x| u32::from_le_bytes(*x))
             .collect();
         validate_spirv(&words)?;
         let module = self
@@ -714,7 +718,7 @@ unsafe fn replay_scope(
                 "LOAD attachment lacks one unambiguous submission input"
             );
             let text = &rows[0];
-            let input: Value = serde_json::from_str(&text)?;
+            let input: Value = serde_json::from_str(text)?;
             ensure!(
                 i(&input, "format")? == format.as_raw()
                     && n(&input, "aspect")? == aspect.as_raw()
@@ -833,8 +837,8 @@ unsafe fn replay_scope(
         actual.len(),
         expected.len()
     );
-    if !omit_draws {
-        if let Some((offset, (got, want))) = actual
+    if !omit_draws
+        && let Some((offset, (got, want))) = actual
             .iter()
             .zip(&expected)
             .enumerate()
@@ -844,10 +848,10 @@ unsafe fn replay_scope(
                 "graphics checkpoint differs at byte {offset}: got {got:02x}, expected {want:02x}"
             )
         }
-    }
     Ok(actual)
 }
 
-include!("replay_state.rs");
 include!("replay_pipeline.rs");
 include!("replay_commands.rs");
+// Last: it ends with the tests.
+include!("replay_state.rs");

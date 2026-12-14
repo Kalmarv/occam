@@ -605,8 +605,10 @@ mod tests {
             p_next: std::ptr::null(),
             ..Default::default()
         };
-        let mut info = vk::DeviceCreateInfo::default();
-        info.p_next = (&unknown as *const vk::BaseInStructure<'_>).cast();
+        let info = vk::DeviceCreateInfo {
+            p_next: (&unknown as *const vk::BaseInStructure<'_>).cast(),
+            ..Default::default()
+        };
         let value = unsafe { requested(&info) };
         assert!(value["core"]
             .as_object()

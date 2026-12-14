@@ -57,6 +57,7 @@ struct NvmlUtilization {
 }
 
 #[repr(C)]
+#[derive(Default)]
 struct NvmlPciInfo {
     bus_id_legacy: [c_char; 16],
     domain: c_uint,
@@ -67,19 +68,6 @@ struct NvmlPciInfo {
     bus_id: [c_char; 32],
 }
 
-impl Default for NvmlPciInfo {
-    fn default() -> Self {
-        Self {
-            bus_id_legacy: [0; 16],
-            domain: 0,
-            bus: 0,
-            device: 0,
-            pci_device_id: 0,
-            pci_sub_system_id: 0,
-            bus_id: [0; 32],
-        }
-    }
-}
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]

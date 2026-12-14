@@ -80,7 +80,7 @@ pub fn report(path: &Path, scope: &str, id: i64) -> Result<Value> {
                 changed_scopes.push(json!({"event":row.get::<_,i64>(0)?,"aspect":row.get::<_,i64>(1)?,"changed_load_bytes":changed(&before,&after,1)}));
             }
             // The presentation backend accepts four-byte RGBA/BGRA formats.
-            let mut texels = output.chunks_exact(4);
+            let mut texels = output.as_chunks::<4>().0.iter();
             let first = texels.next();
             json!({"present_bytes":output.len(),"target_has_spatial_variation":texels.any(|t|Some(t)!=first),
                 "src_extent":p["src_extent"],"dst_extent":p["dst_extent"],"loaded_attachments":changed_scopes})

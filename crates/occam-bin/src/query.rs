@@ -279,13 +279,11 @@ impl BinDb {
     /// `name`, `Class::name`, `::suffix` matches, `entry` (the entry point), optionally `+0xoff`.
     pub fn resolve(&self, spec: &str) -> Result<u32> {
         let spec = spec.trim();
-        if let Some((base, off)) = spec.rsplit_once('+') {
-            if let Ok(o) = crate::parse_hex_or_dec_u64(off) {
-                if !base.is_empty() {
+        if let Some((base, off)) = spec.rsplit_once('+')
+            && let Ok(o) = crate::parse_hex_or_dec_u64(off)
+                && !base.is_empty() {
                     return Ok(self.resolve(base)?.wrapping_add(o as u32));
                 }
-            }
-        }
         let numeric = spec.starts_with("0x")
             || spec.starts_with("0X")
             || spec.chars().all(|c| c.is_ascii_digit());
@@ -293,11 +291,10 @@ impl BinDb {
             return self.pe.normalize_to_rva(crate::parse_hex_or_dec_u64(spec)?);
         }
         for p in ["FUN_", "sub_", "DAT_", "LAB_", "fn_", "vt_"] {
-            if let Some(h) = spec.strip_prefix(p) {
-                if let Ok(v) = u64::from_str_radix(h, 16) {
+            if let Some(h) = spec.strip_prefix(p)
+                && let Ok(v) = u64::from_str_radix(h, 16) {
                     return self.pe.normalize_to_rva(v);
                 }
-            }
         }
         let user: Vec<u32> = self
             .conn
@@ -528,11 +525,10 @@ impl BinDb {
         let mut total = 0usize;
         while let Some(r) = rows.next()? {
             let text: String = r.get(3)?;
-            if let Some(re) = &re {
-                if !re.is_match(&text) {
+            if let Some(re) = &re
+                && !re.is_match(&text) {
                     continue;
                 }
-            }
             total += 1;
             if total <= offset || out.len() >= limit {
                 continue;
@@ -730,11 +726,9 @@ impl BinDb {
             thunk_target: Some(t),
             ..
         }) = self.function_at(func)
-        {
-            if kind == "thunk" {
+            && kind == "thunk" {
                 return Ok(vec![(t, "jmp".to_string())]);
             }
-        }
         let mut st = self.conn.prepare_cached(
             "SELECT to_rva, kind FROM xrefs WHERE from_func=?1 AND kind IN ('call','jmp','icall','ijmp') ORDER BY from_rva",
         )?;

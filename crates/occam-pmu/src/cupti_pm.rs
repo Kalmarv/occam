@@ -442,7 +442,7 @@ pub fn discover_cupti_dlls() -> Vec<PathBuf> {
             }
         }
         // Highest version first within each directory
-        in_dir.sort_by(|a, b| b.0.cmp(&a.0));
+        in_dir.sort_by_key(|a| std::cmp::Reverse(a.0));
         found.extend(in_dir);
     }
 
@@ -450,7 +450,7 @@ pub fn discover_cupti_dlls() -> Vec<PathBuf> {
     let has_override = std::env::var_os("OCCAM_NVPERF_DIR").is_some()
         || std::env::var_os("OCCAM_CUPTI_DIR").is_some();
     if !has_override {
-        found.sort_by(|a, b| b.0.cmp(&a.0));
+        found.sort_by_key(|a| std::cmp::Reverse(a.0));
     }
 
     let mut out = Vec::new();
@@ -823,13 +823,12 @@ impl CuptiApi {
     }
 
     /// Build a strictly single-pass (`num_of_passes == 1`) host + config image for a candidate list.
-    /// Returns `(host_obj, config_image, accepted_metrics, dropped_metrics)`.
     fn build_single_pass_config(
         &self,
         chip: &str,
         avail: Option<&[u8]>,
         candidates: &[String],
-    ) -> Result<(*mut c_void, Vec<u8>, Vec<String>, Vec<String>)> {
+    ) -> Result<SinglePassConfig> {
         // Fast path: try all candidates together first
         if let Ok((host, cfg, passes)) = self.try_build_config(chip, avail, candidates) {
             if passes == 1 {
@@ -1237,7 +1236,7 @@ fn validate_presets_on_api(
         let mut preset_ok = true;
         for (idx, plan) in plans.iter().enumerate() {
             match api.try_build_config(chip, avail, plan) {
-                Ok((host, _cfg, passes)) if passes == 1 => {
+                Ok((host, _cfg, 1)) => {
                     api.destroy_host(host);
                     pass_results.push(PresetPassValidation {
                         pass_index: idx,
@@ -1406,6 +1405,9 @@ pub fn sample_cupti_pmu(
     })
     .unwrap_or_else(|e| error_report(PmuStatusKind::Error, format!("{e:#}"), None, None, opts))
 }
+
+/// `(host_obj, config_image, accepted_metrics, dropped_metrics)` of a single-pass config.
+type SinglePassConfig = (*mut c_void, Vec<u8>, Vec<String>, Vec<String>);
 
 pub type CuptiRowCallback = Arc<dyn Fn(&[PmuSampleRow]) + Send + Sync>;
 

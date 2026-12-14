@@ -31,7 +31,8 @@ impl Gpu {
         let viewports=a(x,"viewports")?.iter().map(viewport).collect::<Result<Vec<_>>>()?;
         let scissors=a(x,"scissors")?.iter().map(rect).collect::<Result<Vec<_>>>()?;
         let mut vp=vk::PipelineViewportStateCreateInfo::default().viewport_count(n(x,"viewport_count")?).scissor_count(n(x,"scissor_count")?);
-        if !viewports.is_empty(){vp=vp.viewports(&viewports)}if !scissors.is_empty(){vp=vp.scissors(&scissors)}
+        if !viewports.is_empty(){vp=vp.viewports(&viewports)}
+        if !scissors.is_empty(){vp=vp.scissors(&scissors)}
         let x=&v["raster"];ensure!(n(x,"flags")?==0,"raster flags unsupported");
         ensure!(n(x,"depth_clamp")?==0 && i(x,"polygon_mode")?==vk::PolygonMode::FILL.as_raw() && f(x,"line_width")?==1.0 && f(x,"depth_bias_clamp")?==0.0,"pipeline requires unsupported optional raster feature");
         let rs=vk::PipelineRasterizationStateCreateInfo::default().depth_clamp_enable(n(x,"depth_clamp")?!=0).rasterizer_discard_enable(n(x,"discard")?!=0)
@@ -75,7 +76,7 @@ impl Gpu {
             ensure!(i(r,"code_type")?==vk::ShaderCodeTypeEXT::SPIRV.as_raw(),"shader binary is device-dependent; SPIR-V required");
             ensure!(a(r,"set_layouts")?.is_empty(),"shader object descriptor closure missing");
             let bytes=store.get_blob(s(r,"code")?)?;ensure!(bytes.len()%4==0,"shader SPIR-V alignment");
-            code.push(bytes.chunks_exact(4).map(|v|u32::from_le_bytes(v.try_into().unwrap())).collect::<Vec<_>>());
+            code.push(bytes.as_chunks::<4>().0.iter().map(|v|u32::from_le_bytes(*v)).collect::<Vec<_>>());
             validate_spirv(code.last().unwrap())?;
             names.push(CString::new(s(r,"entry")?)?);
             pushes.push(a(r,"push_ranges")?.iter().map(|v|Ok(vk::PushConstantRange{stage_flags:vk::ShaderStageFlags::from_raw(n(v,"stages")?),offset:n(v,"offset")?,size:n(v,"size")?})).collect::<Result<Vec<_>>>()?);

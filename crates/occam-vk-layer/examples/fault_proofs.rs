@@ -116,8 +116,10 @@ unsafe extern "system" {
 #[cfg(windows)]
 fn process_memory_bytes() -> (usize, usize) {
     unsafe {
-        let mut c = ProcessMemoryCountersEx::default();
-        c.cb = size_of::<ProcessMemoryCountersEx>() as u32;
+        let mut c = ProcessMemoryCountersEx {
+            cb: size_of::<ProcessMemoryCountersEx>() as u32,
+            ..Default::default()
+        };
         let ok = K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb);
         assert!(ok != 0, "K32GetProcessMemoryInfo failed");
         (c.private_usage, c.working_set_size)

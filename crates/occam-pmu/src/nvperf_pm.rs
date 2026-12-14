@@ -716,6 +716,9 @@ struct NvperfApi {
 unsafe impl Send for NvperfApi {}
 unsafe impl Sync for NvperfApi {}
 
+/// `(config_image, counter_data_prefix, eval_requests, num_passes)` of a raw metrics config.
+type BuiltConfig = (Vec<u8>, Vec<u8>, Vec<NvpwMetricEvalRequest>, usize);
+
 impl NvperfApi {
     fn load() -> Result<Self> {
         let pairs = discover_nvperf_pairs();
@@ -1171,7 +1174,7 @@ impl NvperfApi {
         avail: Option<&[u8]>,
         eval: &HostEvaluator,
         metrics: &[String],
-    ) -> Result<(Vec<u8>, Vec<u8>, Vec<NvpwMetricEvalRequest>, usize)> {
+    ) -> Result<BuiltConfig> {
         let mut eval_reqs = Vec::with_capacity(metrics.len());
         for m in metrics {
             eval_reqs.push(self.convert_metric_name(eval, m)?);
@@ -1441,7 +1444,7 @@ impl NvperfApi {
             let mut trial = accepted.clone();
             trial.push(cand.clone());
             match self.try_build_config(chip, avail, eval, &trial) {
-                Ok((_, _, _, passes)) if passes == 1 => {
+                Ok((_, _, _, 1)) => {
                     accepted.push(cand.clone());
                 }
                 Ok((_, _, _, passes)) => {
@@ -1542,71 +1545,71 @@ impl NvperfSession {
     ///
     /// Call this BEFORE spawning a child Vulkan process (`-- <cmd>`) so the periodic sampler
     /// session is already armed before the game opens its Vulkan device/queues.
-    pub fn prepare(opts: &PmuCaptureOptions) -> std::result::Result<Self, CuptiPmReport> {
+    pub fn prepare(opts: &PmuCaptureOptions) -> std::result::Result<Self, Box<CuptiPmReport>> {
         let api = match NvperfApi::load() {
             Ok(a) => Arc::new(a),
             Err(e) => {
-                return Err(error_report(
+                return Err(Box::new(error_report(
                     PmuStatusKind::LibraryNotFound,
                     format!("{e:#}"),
                     None,
                     None,
                     opts,
-                ));
+                )));
             }
         };
         let lib_str = api.library_summary();
         let (_dev_name, chip) = match api.device_names(opts.device_index) {
             Ok(v) => v,
             Err(e) => {
-                return Err(error_report(
+                return Err(Box::new(error_report(
                     PmuStatusKind::UnsupportedGpu,
                     format!("{e:#}"),
                     Some(lib_str),
                     None,
                     opts,
-                ));
+                )));
             }
         };
         match api.is_gpu_supported(opts.device_index) {
             Ok(true) => {}
             Ok(false) => {
-                return Err(error_report(
+                return Err(Box::new(error_report(
                     PmuStatusKind::UnsupportedGpu,
                     format!("NVPW_GPU_PeriodicSampler_IsGpuSupported returned false for {chip}"),
                     Some(lib_str),
                     Some(chip),
                     opts,
-                ));
+                )));
             }
             Err(e) => {
-                return Err(error_report(
+                return Err(Box::new(error_report(
                     PmuStatusKind::UnsupportedGpu,
                     format!("{e:#}"),
                     Some(lib_str),
                     Some(chip),
                     opts,
-                ));
+                )));
             }
         }
 
         let avail = match api.get_counter_availability(opts.device_index) {
             Ok(v) => v,
             Err((status, detail)) => {
-                return Err(error_report(status, detail, Some(lib_str), Some(chip), opts));
+                return Err(Box::new(error_report(status, detail, Some(lib_str), Some(chip), opts)));
             }
         };
 
         let eval = match api.create_evaluator(&chip, avail.as_deref()) {
             Ok(e) => Arc::new(e),
             Err(e) => {
-                return Err(error_report(
+                return Err(Box::new(error_report(
                     PmuStatusKind::Error,
                     format!("{e:#}"),
                     Some(lib_str),
                     Some(chip),
                     opts,
-                ));
+                )));
             }
         };
 
@@ -1625,7 +1628,7 @@ impl NvperfSession {
             }
         }
         if passes.is_empty() {
-            return Err(error_report(
+            return Err(Box::new(error_report(
                 PmuStatusKind::Error,
                 format!(
                     "no valid 1-pass NvPerf configs built for '{}' on {chip}",
@@ -1634,7 +1637,7 @@ impl NvperfSession {
                 Some(lib_str),
                 Some(chip),
                 opts,
-            ));
+            )));
         }
 
         // Open hardware session now (before child Vulkan spawn!)
@@ -1668,7 +1671,7 @@ impl NvperfSession {
         if rc != NVPA_STATUS_SUCCESS {
             let (status, detail) =
                 classify_nvpa_error("NVPW_GPU_PeriodicSampler_BeginSession_V2", rc);
-            return Err(error_report(status, detail, Some(lib_str), Some(chip), opts));
+            return Err(Box::new(error_report(status, detail, Some(lib_str), Some(chip), opts)));
         }
 
         let session = Self {
@@ -1687,7 +1690,7 @@ impl NvperfSession {
             let lib = session.api.library_summary();
             let chip_name = session.chip_name.clone();
             drop(session);
-            return Err(error_report(status, detail, Some(lib), Some(chip_name), opts));
+            return Err(Box::new(error_report(status, detail, Some(lib), Some(chip_name), opts)));
         }
 
         Ok(session)
@@ -2329,7 +2332,7 @@ pub fn sample_nvperf_pmu(
 ) -> CuptiPmReport {
     match NvperfSession::prepare(opts) {
         Ok(sess) => sess.capture(stop_flag),
-        Err(rep) => rep,
+        Err(rep) => *rep,
     }
 }
 
@@ -2347,7 +2350,7 @@ where
         Ok(sess) => sess.capture_around_streaming(stop_flag, None, run_window),
         Err(rep) => {
             run_window(0, opts.duration_ms.max(200), &stop_flag)?;
-            Ok(rep)
+            Ok(*rep)
         }
     }
 }
@@ -2415,7 +2418,7 @@ pub fn list_nvperf_base_metrics_and_validate(
             let mut preset_ok = true;
             for (idx, plan) in plans.iter().enumerate() {
                 match api.try_build_config(&chip, None, &eval, plan) {
-                    Ok((_, _, _, passes)) if passes == 1 => {
+                    Ok((_, _, _, 1)) => {
                         pass_results.push(PresetPassValidation {
                             pass_index: idx,
                             requested: plan.len(),

@@ -367,7 +367,7 @@ pub fn run_bench(opts: &BenchOptions) -> Result<BenchReport> {
             bail!("invalid SPIR-V file size ({} bytes)", bytes.len());
         }
         let words: Vec<u32> = bytes
-            .chunks_exact(4)
+            .as_chunks::<4>().0.iter()
             .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
             .collect();
         (format!("spv:{spv_path}"), words, false, false)
@@ -1034,16 +1034,12 @@ fn find_mem_type(
     type_bits: u32,
     required: vk::MemoryPropertyFlags,
 ) -> Option<u32> {
-    for i in 0..mem_props.memory_type_count {
-        if (type_bits & (1 << i)) != 0
+    (0..mem_props.memory_type_count).find(|&i| {
+        (type_bits & (1 << i)) != 0
             && mem_props.memory_types[i as usize]
                 .property_flags
                 .contains(required)
-        {
-            return Some(i);
-        }
-    }
-    None
+    })
 }
 
 fn create_device_buffer(

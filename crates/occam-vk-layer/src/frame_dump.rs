@@ -345,6 +345,8 @@ fn layout_short_name(layout: vk::ImageLayout) -> String {
     }
 }
 
+/// # Safety
+/// Called right after a successful downstream `vkCreateDevice`, with its live handles.
 pub unsafe fn on_device_created(
     device: vk::Device,
     physical: vk::PhysicalDevice,
@@ -517,6 +519,8 @@ pub unsafe fn on_device_created(
         .insert(device.as_raw(), ctx);
 }
 
+/// # Safety
+/// Called from `vkDestroyDevice` before the downstream call, with a live device.
 pub unsafe fn on_device_destroyed(device: vk::Device) {
     let ctx = devices_map()
         .write()
@@ -581,6 +585,8 @@ pub fn on_command_buffers_allocated(
     }
 }
 
+/// # Safety
+/// Called from `vkFreeCommandBuffers` with the handles being freed.
 pub unsafe fn on_command_buffers_freed(device: vk::Device, cmds: &[vk::CommandBuffer]) {
     let Some(ctx) = device_ctx(device) else { return };
     {
@@ -620,6 +626,9 @@ pub fn on_command_pool_destroyed(device: vk::Device, pool: vk::CommandPool) {
 /// Filter out `VK_KHR_unified_image_layouts` during device extension enumeration when
 /// `hide_unified_layouts()` is active so engines like `xcl-vk` emit per-image
 /// `VkImageMemoryBarrier2` barriers for compute storage writes.
+///
+/// # Safety
+/// Called from `vkCreateDevice` with the caller's valid `VkDeviceCreateInfo`.
 pub unsafe fn filter_device_extensions(
     next: vk::PFN_vkEnumerateDeviceExtensionProperties,
     physical: vk::PhysicalDevice,
@@ -677,16 +686,12 @@ unsafe fn find_host_staging_memory_type(
     }
     let coherent =
         vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
-    for i in 0..mem_props.memory_type_count {
-        if (type_bits & (1u32 << i)) != 0
+    (0..mem_props.memory_type_count).find(|&i| {
+        (type_bits & (1u32 << i)) != 0
             && mem_props.memory_types[i as usize]
                 .property_flags
                 .contains(coherent)
-        {
-            return Some(i);
-        }
-    }
-    None
+    })
 }
 
 unsafe fn allocate_staging(
@@ -804,6 +809,16 @@ fn can_capture_image(meta: &ImageMeta, fmt: vk::Format, is_depth: bool) -> bool 
     format_info(fmt).is_some()
 }
 
+/// One image subresource in the layout it is in now.
+#[derive(Clone, Copy)]
+struct Subresource {
+    image: u64,
+    mip_level: u32,
+    array_layer: u32,
+    layout: vk::ImageLayout,
+    is_depth: bool,
+}
+
 /// Record a layout-preserving `vkCmdCopyImageToBuffer` into a freshly allocated staging buffer.
 /// Must ONLY be called OUTSIDE a render pass on a transfer-capable command buffer!
 unsafe fn record_image_readback(
@@ -811,14 +826,17 @@ unsafe fn record_image_readback(
     ctx: &DeviceFrameCtx,
     cmd: vk::CommandBuffer,
     role: String,
-    image_handle: u64,
     view_handle: Option<u64>,
     format: vk::Format,
-    mip_level: u32,
-    array_layer: u32,
-    current_layout: vk::ImageLayout,
-    is_depth: bool,
+    sub: Subresource,
 ) -> Option<PendingCapture> {
+    let Subresource {
+        image: image_handle,
+        mip_level,
+        array_layer,
+        layout: current_layout,
+        is_depth,
+    } = sub;
     if matches!(
         current_layout,
         vk::ImageLayout::UNDEFINED | vk::ImageLayout::PREINITIALIZED
@@ -1191,13 +1209,15 @@ unsafe fn capture_presented_swapchain_image(
         ctx,
         cmd,
         "swapchain".to_string(),
-        image_handle,
         None,
         format,
-        0,
-        0,
-        vk::ImageLayout::PRESENT_SRC_KHR,
-        false,
+        Subresource {
+            image: image_handle,
+            mip_level: 0,
+            array_layer: 0,
+            layout: vk::ImageLayout::PRESENT_SRC_KHR,
+            is_depth: false,
+        },
     );
     let _ = (d.table.fp_v1_0().end_command_buffer)(cmd);
 
@@ -2143,13 +2163,15 @@ unsafe fn finish_active_render_pass(
             ctx,
             cmd,
             att.role.clone(),
-            att.image_handle,
             Some(att.view_handle),
             att.format,
-            att.mip_level,
-            att.array_layer,
-            att.layout,
-            att.is_depth,
+            Subresource {
+                image: att.image_handle,
+                mip_level: att.mip_level,
+                array_layer: att.array_layer,
+                layout: att.layout,
+                is_depth: att.is_depth,
+            },
         ) {
             added_bytes += cap.staging.size;
             captures.push(cap);
@@ -2635,13 +2657,15 @@ unsafe fn snapshot_compute_barrier_images(
             } else {
                 "image".to_string()
             },
-            cand.image_handle,
             None,
             meta.format,
-            cand.mip_level,
-            cand.array_layer,
-            cand.new_layout,
-            is_depth,
+            Subresource {
+                image: cand.image_handle,
+                mip_level: cand.mip_level,
+                array_layer: cand.array_layer,
+                layout: cand.new_layout,
+                is_depth,
+            },
         ) {
             added_bytes += cap.staging.size;
             detail_parts.push(cand.detail);
@@ -2845,11 +2869,7 @@ unsafe fn snapshot_transfer_op(
     ctx: &DeviceFrameCtx,
     cmd: vk::CommandBuffer,
     kind: PassKind,
-    image: vk::Image,
-    layout: vk::ImageLayout,
-    mip_level: u32,
-    array_layer: u32,
-    is_depth: bool,
+    sub: Subresource,
 ) {
     if !cmd_supports_transfer(ctx, cmd) {
         return;
@@ -2866,24 +2886,12 @@ unsafe fn snapshot_transfer_op(
         .images
         .read()
         .unwrap_or_else(|e| e.into_inner())
-        .get(&image.as_raw())
+        .get(&sub.image)
     {
         Some(m) => m.format,
         None => return,
     };
-    let Some(cap) = record_image_readback(
-        d,
-        ctx,
-        cmd,
-        "dst".to_string(),
-        image.as_raw(),
-        None,
-        fmt,
-        mip_level,
-        array_layer,
-        layout,
-        is_depth,
-    ) else {
+    let Some(cap) = record_image_readback(d, ctx, cmd, "dst".to_string(), None, fmt, sub) else {
         return;
     };
     let bytes = cap.staging.size;
@@ -2927,7 +2935,19 @@ unsafe extern "system" fn fd_vkCmdClearColorImage(
         } else {
             (0, 0)
         };
-        snapshot_transfer_op(&d, &ctx, cmd, PassKind::ClearColor, image, layout, mip, layer, false);
+        snapshot_transfer_op(
+            &d,
+            &ctx,
+            cmd,
+            PassKind::ClearColor,
+            Subresource {
+                image: image.as_raw(),
+                mip_level: mip,
+                array_layer: layer,
+                layout,
+                is_depth: false,
+            },
+        );
     }
 }
 
@@ -2950,7 +2970,19 @@ unsafe extern "system" fn fd_vkCmdClearDepthStencilImage(
         } else {
             (0, 0)
         };
-        snapshot_transfer_op(&d, &ctx, cmd, PassKind::ClearDepth, image, layout, mip, layer, true);
+        snapshot_transfer_op(
+            &d,
+            &ctx,
+            cmd,
+            PassKind::ClearDepth,
+            Subresource {
+                image: image.as_raw(),
+                mip_level: mip,
+                array_layer: layer,
+                layout,
+                is_depth: true,
+            },
+        );
     }
 }
 
@@ -2987,7 +3019,19 @@ unsafe extern "system" fn fd_vkCmdCopyImage(
         } else {
             (0, 0, false)
         };
-        snapshot_transfer_op(&d, &ctx, cmd, PassKind::CopyImage, dst, dst_layout, mip, layer, is_depth);
+        snapshot_transfer_op(
+            &d,
+            &ctx,
+            cmd,
+            PassKind::CopyImage,
+            Subresource {
+                image: dst.as_raw(),
+                mip_level: mip,
+                array_layer: layer,
+                layout: dst_layout,
+                is_depth,
+            },
+        );
     }
 }
 
@@ -3018,11 +3062,13 @@ unsafe extern "system" fn fd_vkCmdCopyImage2(
         &ctx,
         cmd,
         PassKind::CopyImage,
-        ci.dst_image,
-        ci.dst_image_layout,
-        mip,
-        layer,
-        is_depth,
+        Subresource {
+            image: ci.dst_image.as_raw(),
+            mip_level: mip,
+            array_layer: layer,
+            layout: ci.dst_image_layout,
+            is_depth,
+        },
     );
 }
 
@@ -3057,7 +3103,19 @@ unsafe extern "system" fn fd_vkCmdBlitImage(
         } else {
             (0, 0)
         };
-        snapshot_transfer_op(&d, &ctx, cmd, PassKind::BlitImage, dst, dst_layout, mip, layer, false);
+        snapshot_transfer_op(
+            &d,
+            &ctx,
+            cmd,
+            PassKind::BlitImage,
+            Subresource {
+                image: dst.as_raw(),
+                mip_level: mip,
+                array_layer: layer,
+                layout: dst_layout,
+                is_depth: false,
+            },
+        );
     }
 }
 
@@ -3084,11 +3142,13 @@ unsafe extern "system" fn fd_vkCmdBlitImage2(
         &ctx,
         cmd,
         PassKind::BlitImage,
-        bi.dst_image,
-        bi.dst_image_layout,
-        mip,
-        layer,
-        false,
+        Subresource {
+            image: bi.dst_image.as_raw(),
+            mip_level: mip,
+            array_layer: layer,
+            layout: bi.dst_image_layout,
+            is_depth: false,
+        },
     );
 }
 
@@ -3121,7 +3181,19 @@ unsafe extern "system" fn fd_vkCmdResolveImage(
         } else {
             (0, 0)
         };
-        snapshot_transfer_op(&d, &ctx, cmd, PassKind::ResolveImage, dst, dst_layout, mip, layer, false);
+        snapshot_transfer_op(
+            &d,
+            &ctx,
+            cmd,
+            PassKind::ResolveImage,
+            Subresource {
+                image: dst.as_raw(),
+                mip_level: mip,
+                array_layer: layer,
+                layout: dst_layout,
+                is_depth: false,
+            },
+        );
     }
 }
 
@@ -3148,11 +3220,13 @@ unsafe extern "system" fn fd_vkCmdResolveImage2(
         &ctx,
         cmd,
         PassKind::ResolveImage,
-        ri.dst_image,
-        ri.dst_image_layout,
-        mip,
-        layer,
-        false,
+        Subresource {
+            image: ri.dst_image.as_raw(),
+            mip_level: mip,
+            array_layer: layer,
+            layout: ri.dst_image_layout,
+            is_depth: false,
+        },
     );
 }
 
@@ -3229,8 +3303,8 @@ unsafe extern "system" fn fd_vkQueueSubmit(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let r = (d.table.fp_v1_0().queue_submit)(queue, submit_count, submits, fence);
-    if r == vk::Result::SUCCESS && is_armed() && submit_count > 0 && !submits.is_null() {
-        if let Some(ctx) = device_ctx(d.table.handle()) {
+    if r == vk::Result::SUCCESS && is_armed() && submit_count > 0 && !submits.is_null()
+        && let Some(ctx) = device_ctx(d.table.handle()) {
             let mut cmds = Vec::new();
             let slice = std::slice::from_raw_parts(submits, submit_count as usize);
             for s in slice {
@@ -3243,7 +3317,6 @@ unsafe extern "system" fn fd_vkQueueSubmit(
             }
             collect_submitted_cmds(&d, &ctx, queue, &cmds);
         }
-    }
     r
 }
 
@@ -3425,6 +3498,8 @@ macro_rules! erased {
     };
 }
 
+/// # Safety
+/// The returned pointer is a Vulkan entry point; call it only through its own PFN type.
 pub unsafe fn resolve(name: &CStr) -> vk::PFN_vkVoidFunction {
     match name.to_bytes() {
         // Always-on lightweight metadata tracking

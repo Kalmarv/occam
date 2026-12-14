@@ -112,8 +112,8 @@ pub fn snapshot_process(opts: &SnapshotOptions) -> Result<SnapshotReceipt> {
     let _proc_guard = HandleGuard(hproc);
 
     let ct = query_creation_time_100ns(hproc);
-    if let Some(expected) = opts.expected_creation_time_100ns {
-        if ct != Some(expected) {
+    if let Some(expected) = opts.expected_creation_time_100ns
+        && ct != Some(expected) {
             bail!(
                 "PID {} creation time mismatch: expected {}, observed {:?}",
                 opts.pid,
@@ -121,7 +121,6 @@ pub fn snapshot_process(opts: &SnapshotOptions) -> Result<SnapshotReceipt> {
                 ct
             );
         }
-    }
     let mut exit_code = 0u32;
     if unsafe { GetExitCodeProcess(hproc, &mut exit_code).is_ok() } && exit_code != STILL_ACTIVE {
         bail!("target PID {} already exited (code=0x{exit_code:x})", opts.pid);
@@ -398,8 +397,8 @@ pub fn catch_crash(opts: &CatchOptions) -> Result<CatchReport> {
                     }
 
                     // Capture faulting thread registers + stack.
-                    if let Ok(modules) = enumerate_process_modules(event.dwProcessId) {
-                        if let Some(ref walker) = dbghelp {
+                    if let Ok(modules) = enumerate_process_modules(event.dwProcessId)
+                        && let Some(ref walker) = dbghelp {
                             let mut sym_cache = ModuleSymbolCache::new(opts.sym_paths.clone());
                             if let Ok((regs, frames)) = capture_suspended_thread(
                                 hproc,
@@ -414,16 +413,14 @@ pub fn catch_crash(opts: &CatchOptions) -> Result<CatchReport> {
                                 report.faulting_stack = frames;
                             }
                         }
-                    }
 
                     // Optionally write bounded diagnostic minidump with exception pointers.
-                    if let Some(ref out_path) = opts.dump_out {
-                        if write_crash_minidump(hproc, event.dwProcessId, event.dwThreadId, out_path)
+                    if let Some(ref out_path) = opts.dump_out
+                        && write_crash_minidump(hproc, event.dwProcessId, event.dwThreadId, out_path)
                             .is_ok()
                         {
                             report.dump_path = Some(out_path.display().to_string());
                         }
-                    }
 
                     // Let the OS terminate the crashed process cleanly.
                     continue_status = DBG_EXCEPTION_NOT_HANDLED;
@@ -600,11 +597,11 @@ impl DbgHelpWalker {
             .context("SymCleanup not found in dbghelp.dll")?;
 
         Ok(Self {
-            stack_walk64: unsafe { std::mem::transmute(sw) },
+            stack_walk64: unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, StackWalk64Fn>(sw) },
             sym_function_table_access64: fta as *const c_void,
             sym_get_module_base64: gmb as *const c_void,
-            sym_initialize_w: unsafe { std::mem::transmute(si) },
-            sym_cleanup: unsafe { std::mem::transmute(sc) },
+            sym_initialize_w: unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, SymInitializeWFn>(si) },
+            sym_cleanup: unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, SymCleanupFn>(sc) },
         })
     }
 
@@ -618,21 +615,23 @@ impl DbgHelpWalker {
         unsafe {
             let _ = (self.sym_initialize_w)(hproc, std::ptr::null(), 1);
         }
-        let mut frame = StackFrame64::default();
-        frame.addr_pc = Address64 {
-            offset: ctx.Rip,
-            segment: 0,
-            mode: ADDR_MODE_FLAT,
-        };
-        frame.addr_frame = Address64 {
-            offset: ctx.Rbp,
-            segment: 0,
-            mode: ADDR_MODE_FLAT,
-        };
-        frame.addr_stack = Address64 {
-            offset: ctx.Rsp,
-            segment: 0,
-            mode: ADDR_MODE_FLAT,
+        let mut frame = StackFrame64 {
+            addr_pc: Address64 {
+                offset: ctx.Rip,
+                segment: 0,
+                mode: ADDR_MODE_FLAT,
+            },
+            addr_frame: Address64 {
+                offset: ctx.Rbp,
+                segment: 0,
+                mode: ADDR_MODE_FLAT,
+            },
+            addr_stack: Address64 {
+                offset: ctx.Rsp,
+                segment: 0,
+                mode: ADDR_MODE_FLAT,
+            },
+            ..Default::default()
         };
 
         let mut ips = Vec::with_capacity(max_frames.min(64));

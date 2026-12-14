@@ -138,7 +138,7 @@ pub fn scan(pe: &PeBinary) -> Rtti {
             let at = i + pos;
             i = at + 3;
             let rva = sec.virtual_address + at as u32;
-            if rva < name_off || (rva - name_off) % ptr_align != 0 {
+            if rva < name_off || !(rva - name_off).is_multiple_of(ptr_align) {
                 continue;
             }
             let td = rva - name_off;
@@ -166,11 +166,10 @@ pub fn scan(pe: &PeBinary) -> Rtti {
                         td_rva: rd(12),
                         chd_rva: rd(16),
                     };
-                    if !rtti.types.contains_key(&col.td_rva) {
-                        if let Some(t) = type_at(pe, col.td_rva, name_off) {
+                    if !rtti.types.contains_key(&col.td_rva)
+                        && let Some(t) = type_at(pe, col.td_rva, name_off) {
                             rtti.types.insert(col.td_rva, t);
                         }
-                    }
                     if rtti.types.contains_key(&col.td_rva) {
                         rtti.cols.insert(rva, col);
                     }
@@ -202,10 +201,10 @@ pub fn scan(pe: &PeBinary) -> Rtti {
             else {
                 break;
             };
-            if !rtti.types.contains_key(&base_td) {
+            if let std::collections::btree_map::Entry::Vacant(e) = rtti.types.entry(base_td) {
                 match type_at(pe, base_td, name_off) {
                     Some(t) => {
-                        rtti.types.insert(base_td, t);
+                        e.insert(t);
                     }
                     None => break,
                 }

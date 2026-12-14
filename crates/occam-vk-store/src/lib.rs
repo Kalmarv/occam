@@ -411,8 +411,8 @@ impl Store {
         let shader = self.get_blob(&shader)?;
         ensure!(shader.len() % 4 == 0, "truncated SPIR-V");
         let spirv = shader
-            .chunks_exact(4)
-            .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
+            .as_chunks::<4>().0.iter()
+            .map(|w| u32::from_le_bytes(*w))
             .collect();
         let allocations=rows(&self.db,"SELECT id,size,memory_type,property_flags FROM allocations WHERE dispatch=? ORDER BY id",id,|r|Ok(Allocation{id:r.get::<_,i64>(0)? as u64,size:r.get::<_,i64>(1)? as u64,memory_type:r.get(2)?,property_flags:r.get(3)?}))?;
         let mut buffers = rows(

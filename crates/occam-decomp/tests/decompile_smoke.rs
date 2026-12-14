@@ -15,9 +15,11 @@ pub struct Player {
     pub score: u64,
 }
 
+/// # Safety
+/// `p` points to a writable `Player`.
 #[unsafe(no_mangle)]
 #[inline(never)]
-pub extern "C" fn occam_decomp_test_hit(p: *mut Player, dmg: f32) -> u64 {
+pub unsafe extern "C" fn occam_decomp_test_hit(p: *mut Player, dmg: f32) -> u64 {
     unsafe {
         (*p).health -= dmg;
         if (*p).health <= 0.0 {
@@ -27,10 +29,12 @@ pub extern "C" fn occam_decomp_test_hit(p: *mut Player, dmg: f32) -> u64 {
     }
 }
 
+/// # Safety
+/// `p` points to a writable `Player`.
 #[unsafe(no_mangle)]
 #[inline(never)]
-pub extern "C" fn occam_decomp_test_round(p: *mut Player) -> u64 {
-    occam_decomp_test_hit(p, black_box(5.0)) + 1
+pub unsafe extern "C" fn occam_decomp_test_round(p: *mut Player) -> u64 {
+    unsafe { occam_decomp_test_hit(p, black_box(5.0)) + 1 }
 }
 
 #[unsafe(no_mangle)]
@@ -73,7 +77,7 @@ fn decompiles_with_user_symbols_and_structs() {
         eprintln!("skipping: no Ghidra install found");
         return;
     };
-    black_box(occam_decomp_test_round as extern "C" fn(*mut Player) -> u64);
+    black_box(occam_decomp_test_round as unsafe extern "C" fn(*mut Player) -> u64);
     black_box(occam_decomp_test_iat as unsafe extern "C" fn() -> u32);
     black_box(GetTickCount as unsafe extern "system" fn() -> u32);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("occam-decomp-tests");

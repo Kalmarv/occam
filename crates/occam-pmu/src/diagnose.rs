@@ -1,7 +1,7 @@
 //! Agent-native hardware bottleneck classifier.
 //!
-//! Translates raw hardware PMU metrics + derived aperture-split bandwidths + idle-gap timelines
-//! + NVML/DXGI/OS process telemetry (+ optional Vulkan pipeline executable stats) into an
+//! Translates raw hardware PMU metrics, derived aperture-split bandwidths, idle-gap timelines
+//! and NVML/DXGI/OS process telemetry (plus optional Vulkan pipeline executable stats) into an
 //! explicit primary bottleneck classification with structured evidence and warnings.
 
 use std::collections::BTreeMap;
@@ -179,7 +179,7 @@ pub fn classify_bottleneck_with_context(
         pmu_metrics,
         &["dram__throughput.avg.pct_of_peak_sustained_elapsed"],
     )
-    .or_else(|| match (dram_rd_pct, dram_wr_pct) {
+    .or(match (dram_rd_pct, dram_wr_pct) {
         (Some(r), Some(w)) => Some(r + w),
         (Some(r), None) => Some(r),
         (None, Some(w)) => Some(w),

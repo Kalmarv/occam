@@ -155,13 +155,12 @@ fn poll_inner(device: vk::Device) {
     }
 }
 fn finish(batch: Batch) {
-    if let Some(fence) = batch.fence {
-        if let Some(d) = crate::device_dispatch(batch.device) {
+    if let Some(fence) = batch.fence
+        && let Some(d) = crate::device_dispatch(batch.device) {
             unsafe {
                 d.table.destroy_fence(fence, None);
             }
         }
-    }
     for job in batch.jobs {
         let error = batch.error.or_else(|| {
             let s = state();

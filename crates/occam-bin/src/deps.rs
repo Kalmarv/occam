@@ -210,11 +210,10 @@ impl BinDb {
                 p
             };
             let mut ranges = self.function_ranges(f);
-            if ranges.is_empty() {
-                if let Some(row) = self.function_at(f) {
+            if ranges.is_empty()
+                && let Some(row) = self.function_at(f) {
                     ranges.push((row.rva, row.end_rva));
                 }
-            }
             for (b, e) in ranges {
                 let Some(bytes) = pe.slice_at_rva(b, (e - b) as usize) else {
                     continue;
@@ -274,8 +273,8 @@ impl BinDb {
                     }
                     let fc = ins.flow_control();
                     // RIP-relative operands: import slots and writable globals.
-                    if ins.is_ip_rel_memory_operand() {
-                        if let Some(t) = pe.ptr_to_rva(ins.ip_rel_memory_address()) {
+                    if ins.is_ip_rel_memory_operand()
+                        && let Some(t) = pe.ptr_to_rva(ins.ip_rel_memory_address()) {
                             if let Some(imp) = pe.iat_by_rva.get(&t) {
                                 let how = match fc {
                                     FlowControl::IndirectCall => "call",
@@ -333,7 +332,6 @@ impl BinDb {
                                 }
                             }
                         }
-                    }
                     match fc {
                         FlowControl::IndirectCall | FlowControl::IndirectBranch
                             if !ins.is_ip_rel_memory_operand() =>

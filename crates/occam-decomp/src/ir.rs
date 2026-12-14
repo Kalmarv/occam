@@ -1481,8 +1481,8 @@ impl<'a> Builder<'a> {
                 .ops
                 .as_ref()
                 .is_ok_and(|o| o.last().is_some_and(|op| op.opc == pc::BRANCHIND));
-            if indirect {
-                if let Some(cases) = self.program.switch_targets(va).filter(|c| {
+            if indirect
+                && let Some(cases) = self.program.switch_targets(va).filter(|c| {
                     !c.is_empty()
                         && c.iter()
                             .all(|&t| inside(t) || self.program.function_at(t).is_none())
@@ -1490,7 +1490,6 @@ impl<'a> Builder<'a> {
                     work.extend(cases.iter().copied());
                     self.switches.insert(va, cases);
                 }
-            }
             insns.insert(va, d);
         }
         Ok(Some(insns.into_values().collect()))

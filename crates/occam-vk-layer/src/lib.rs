@@ -4,7 +4,7 @@ use ash::vk::{self, Handle};
 use std::{
     collections::HashMap,
     ffi::{c_char, c_void, CStr},
-    sync::{Arc, Mutex, OnceLock, RwLock},
+    sync::{Arc, OnceLock, RwLock},
 };
 pub mod completion;
 pub mod fault_guard;
@@ -15,6 +15,8 @@ mod unsupported;
 
 mod unsupported_events {
     use super::*;
+    #[cfg(test)]
+    use std::sync::Mutex;
     pub fn host(device: vk::Device, name: &str) {
         #[cfg(feature = "journal")]
         journal::unsupported_host(device, name);
@@ -105,9 +107,13 @@ pub fn pool_commands(device: vk::Device, pool: vk::CommandPool) -> Vec<vk::Comma
         .map(|(handle, _)| vk::CommandBuffer::from_raw(*handle))
         .collect()
 }
+/// # Safety
+/// `device` is a device this layer created and has not destroyed.
 pub unsafe fn next_device_proc(device: vk::Device, name: &CStr) -> vk::PFN_vkVoidFunction {
     device_dispatch(device).and_then(|d| (d.gdpa)(device, name.as_ptr()))
 }
+/// # Safety
+/// `instance` is an instance this layer created and has not destroyed.
 pub unsafe fn next_instance_proc(instance: vk::Instance, name: &CStr) -> vk::PFN_vkVoidFunction {
     let dispatch = registry_read().instances.get(&instance.as_raw()).cloned()?;
     (dispatch.gipa)(instance, name.as_ptr())
@@ -154,6 +160,8 @@ unsafe fn link_info(mut p: *const c_void, ty: vk::StructureType) -> *mut LayerIn
     }
     std::ptr::null_mut()
 }
+/// # Safety
+/// Called by the Vulkan loader or the layer above, with arguments valid for this command per the Vulkan spec.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vkNegotiateLoaderLayerInterfaceVersion(
     p: *mut Negotiate,
@@ -233,6 +241,8 @@ unsafe fn intercept(name: &CStr, next: vk::PFN_vkVoidFunction) -> vk::PFN_vkVoid
     }
     next
 }
+/// # Safety
+/// Called by the Vulkan loader or the layer above, with arguments valid for this command per the Vulkan spec.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vkGetInstanceProcAddr(
     instance: vk::Instance,
@@ -252,6 +262,8 @@ pub unsafe extern "system" fn vkGetInstanceProcAddr(
     let next = (d.gipa)(instance, name);
     intercept(n, next)
 }
+/// # Safety
+/// Called by the Vulkan loader or the layer above, with arguments valid for this command per the Vulkan spec.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vkGetDeviceProcAddr(
     device: vk::Device,
@@ -264,6 +276,8 @@ pub unsafe extern "system" fn vkGetDeviceProcAddr(
     let next = (d.gdpa)(device, name);
     intercept(CStr::from_ptr(name), next)
 }
+/// # Safety
+/// Called by the Vulkan loader or the layer above, with arguments valid for this command per the Vulkan spec.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vk_layerGetPhysicalDeviceProcAddr(
     instance: vk::Instance,
@@ -292,6 +306,8 @@ pub unsafe extern "system" fn vk_layerGetPhysicalDeviceProcAddr(
     }
     next
 }
+/// # Safety
+/// Called by the Vulkan loader or the layer above, with arguments valid for this command per the Vulkan spec.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vkCreateInstance(
     info: *const vk::InstanceCreateInfo,
@@ -345,6 +361,8 @@ pub unsafe extern "system" fn vkCreateInstance(
     }
     result
 }
+/// # Safety
+/// Called by the Vulkan loader or the layer above, with arguments valid for this command per the Vulkan spec.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vkDestroyInstance(
     instance: vk::Instance,
@@ -359,6 +377,8 @@ pub unsafe extern "system" fn vkDestroyInstance(
         (d.table.fp_v1_0().destroy_instance)(instance, alloc);
     }
 }
+/// # Safety
+/// Called by the Vulkan loader or the layer above, with arguments valid for this command per the Vulkan spec.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vkEnumeratePhysicalDevices(
     instance: vk::Instance,
@@ -377,6 +397,8 @@ pub unsafe extern "system" fn vkEnumeratePhysicalDevices(
     }
     result
 }
+/// # Safety
+/// Called by the Vulkan loader or the layer above, with arguments valid for this command per the Vulkan spec.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vkEnumeratePhysicalDeviceGroups(
     instance: vk::Instance,
@@ -403,6 +425,8 @@ pub unsafe extern "system" fn vkEnumeratePhysicalDeviceGroups(
     }
     result
 }
+/// # Safety
+/// Called by the Vulkan loader or the layer above, with arguments valid for this command per the Vulkan spec.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vkEnumerateDeviceExtensionProperties(
     physical: vk::PhysicalDevice,
@@ -423,6 +447,8 @@ pub unsafe extern "system" fn vkEnumerateDeviceExtensionProperties(
     let next = d.table.fp_v1_0().enumerate_device_extension_properties;
     frame_dump::filter_device_extensions(next, physical, layer_name, count, props)
 }
+/// # Safety
+/// Called by the Vulkan loader or the layer above, with arguments valid for this command per the Vulkan spec.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vkCreateDevice(
     physical: vk::PhysicalDevice,
@@ -522,6 +548,8 @@ pub unsafe extern "system" fn vkCreateDevice(
     }
     result
 }
+/// # Safety
+/// Called by the Vulkan loader or the layer above, with arguments valid for this command per the Vulkan spec.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vkDestroyDevice(
     device: vk::Device,
@@ -559,6 +587,8 @@ pub unsafe extern "system" fn vkDestroyDevice(
         (d.table.fp_v1_0().destroy_device)(device, alloc);
     }
 }
+/// # Safety
+/// Called by the Vulkan loader or the layer above, with arguments valid for this command per the Vulkan spec.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vkGetDeviceQueue(
     device: vk::Device,
@@ -579,6 +609,8 @@ pub unsafe extern "system" fn vkGetDeviceQueue(
         }
     }
 }
+/// # Safety
+/// Called by the Vulkan loader or the layer above, with arguments valid for this command per the Vulkan spec.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vkGetDeviceQueue2(
     device: vk::Device,
@@ -603,6 +635,8 @@ pub unsafe extern "system" fn vkGetDeviceQueue2(
         }
     }
 }
+/// # Safety
+/// Called by the Vulkan loader or the layer above, with arguments valid for this command per the Vulkan spec.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vkAllocateCommandBuffers(
     device: vk::Device,
@@ -635,6 +669,8 @@ pub unsafe extern "system" fn vkAllocateCommandBuffers(
     }
     result
 }
+/// # Safety
+/// Called by the Vulkan loader or the layer above, with arguments valid for this command per the Vulkan spec.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vkFreeCommandBuffers(
     device: vk::Device,
@@ -667,6 +703,8 @@ pub unsafe extern "system" fn vkFreeCommandBuffers(
     }
     (d.table.fp_v1_0().free_command_buffers)(device, pool, count, cmds);
 }
+/// # Safety
+/// Called by the Vulkan loader or the layer above, with arguments valid for this command per the Vulkan spec.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vkDestroyCommandPool(
     device: vk::Device,
@@ -711,6 +749,7 @@ pub unsafe extern "system" fn vkDestroyCommandPool(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
     #[test]
     fn negotiated_abi_rejects_old_loader_and_sets_all_entries() {
         unsafe {
@@ -749,7 +788,9 @@ mod tests {
     #[cfg(feature = "journal")]
     #[test]
     fn indirect_mesh_journal_forwards_adjacent_draws() {
-        static CALLS: Mutex<Vec<(u64, u64, u64, u32, u32)>> = Mutex::new(Vec::new());
+        // cmd, buffer, offset, draw count, stride
+        type Call = (u64, u64, u64, u32, u32);
+        static CALLS: Mutex<Vec<Call>> = Mutex::new(Vec::new());
         unsafe extern "system" fn draw(
             cmd: vk::CommandBuffer,
             buffer: vk::Buffer,

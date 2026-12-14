@@ -1,5 +1,8 @@
 //! Shared by the IR tests: a raw code buffer as a `Program`, and the SLEIGH lifter.
 
+// Each test binary uses its own part of this module.
+#![allow(dead_code)]
+
 use std::collections::HashMap;
 use std::sync::OnceLock;
 

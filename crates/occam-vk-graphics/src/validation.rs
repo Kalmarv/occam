@@ -18,14 +18,13 @@ unsafe extern "system" fn callback(
 ) -> vk::Bool32 {
     if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::ERROR) {
         (*user.cast::<AtomicBool>()).store(true, Ordering::Relaxed);
-        if let Some(data) = data.as_ref() {
-            if !data.p_message.is_null() {
+        if let Some(data) = data.as_ref()
+            && !data.p_message.is_null() {
                 eprintln!(
                     "Occam Vulkan validation: {}",
                     CStr::from_ptr(data.p_message).to_string_lossy()
                 );
             }
-        }
     }
     vk::FALSE
 }

@@ -286,18 +286,17 @@ impl BinDb {
         let mut w = Walker::new(self, opts, None);
         w.walk_from(entry, func, Some(reg), Alias::root(0), 0);
 
-        let mut fields: BTreeMap<
-            (Vec<i64>, i64),
-            (
-                BTreeSet<u32>,
-                BTreeSet<String>,
-                BTreeSet<String>,
-                u32,
-                BTreeSet<i64>,
-                BTreeSet<u32>,
-                u32,
-            ),
-        > = BTreeMap::new();
+        // Per field: widths, access kinds, types, count, constants, vcall slots, first site.
+        type Field = (
+            BTreeSet<u32>,
+            BTreeSet<String>,
+            BTreeSet<String>,
+            u32,
+            BTreeSet<i64>,
+            BTreeSet<u32>,
+            u32,
+        );
+        let mut fields: BTreeMap<(Vec<i64>, i64), Field> = BTreeMap::new();
         for a in &w.accesses {
             let path = parse_path(&a.field);
             let e = fields.entry((path, a.offset)).or_insert_with(|| {
@@ -317,11 +316,10 @@ impl BinDb {
             e.1.insert(a.access.clone());
             e.2.insert(a.ty.clone());
             e.3 += 1;
-            if let Some(v) = a.value {
-                if e.4.len() < 8 {
+            if let Some(v) = a.value
+                && e.4.len() < 8 {
                     e.4.insert(v);
                 }
-            }
             if let Some(s) = a.vcall_slot {
                 e.5.insert(s);
             }
@@ -662,6 +660,8 @@ impl Walker<'_> {
         }
     }
 
+    /// Record one access at `off` from `a`: its kind (`load`, `store`, `vcall`, ...), a constant
+    /// it stores or compares, and the vtable slot of a virtual call.
     fn record(
         &mut self,
         ins: &Instruction,
@@ -669,9 +669,7 @@ impl Walker<'_> {
         fname: &str,
         a: &Alias,
         off: i64,
-        access: &str,
-        value: Option<i64>,
-        vcall_slot: Option<u32>,
+        (access, value, vcall_slot): (&str, Option<i64>, Option<u32>),
     ) {
         let mut text = String::new();
         self.fmt.format(ins, &mut text);
@@ -928,8 +926,8 @@ impl Walker<'_> {
             && ins.ip_rel_memory_address() == g
         {
             loaded = Some((ins.op0_register(), Alias::root(0)));
-        } else if has_mem && mem_index == Register::None {
-            if let Some(a) = st.regs.get(&mem_base).cloned() {
+        } else if has_mem && mem_index == Register::None
+            && let Some(a) = st.regs.get(&mem_base).cloned() {
                 let off = a.bias + ins.memory_displacement64() as i64;
                 let imm = (0..ins.op_count()).find_map(|i| match ins.op_kind(i) {
                     OpKind::Immediate8
@@ -952,7 +950,7 @@ impl Walker<'_> {
                         path: a.path.clone(),
                         bias: 0,
                     };
-                    self.record(ins, rva, fname, &parent, off, "vcall", None, Some(slot));
+                    self.record(ins, rva, fname, &parent, off, ("vcall", None, Some(slot)));
                 } else if (a.path.len() as u32) > self.opts.deref {
                     // A pointer loaded one level past `--deref`: its fields are not reported,
                     // so using it as an address leaves the walk.
@@ -968,7 +966,7 @@ impl Walker<'_> {
                         self.escape(ins, rva, fname, "deref_limit", mem_base, &a);
                     }
                 } else if m == M::Lea {
-                    self.record(ins, rva, fname, &a, off, "addr", None, None);
+                    self.record(ins, rva, fname, &a, off, ("addr", None, None));
                     loaded = Some((
                         ins.op0_register().full_register(),
                         Alias {
@@ -987,7 +985,7 @@ impl Walker<'_> {
                         OpAccess::ReadWrite | OpAccess::ReadCondWrite => "rmw",
                         _ => "load",
                     };
-                    self.record(ins, rva, fname, &a, off, kind, imm, None);
+                    self.record(ins, rva, fname, &a, off, (kind, imm, None));
                     let dest = match xchg_reg {
                         Some(r) => Some(r),
                         None if kind == "load" && (m == M::Mov || is_cmov(m)) => r0,
@@ -1003,7 +1001,6 @@ impl Walker<'_> {
                     }
                 }
             }
-        }
         // 2. Control leaving the function.
         let direct_target = || {
             self.db

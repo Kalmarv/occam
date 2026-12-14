@@ -1,7 +1,7 @@
 //! Zero-admin target-process OS trap, CPU, memory, and I/O telemetry.
 //!
-//! On Windows, uses `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `GetProcessTimes`
-//! + `GetProcessMemoryInfo` + `GetProcessIoCounters` (~50 us/sample, zero admin required)
+//! On Windows, uses `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)`, `GetProcessTimes`,
+//! `GetProcessMemoryInfo` and `GetProcessIoCounters` (~50 us/sample, zero admin required)
 //! to catch VEH / `#PF` page-fault storms, kernel trap/driver overhead, commit spikes,
 //! and host CPU saturation alongside GPU PMU/NVML telemetry.
 //!
@@ -165,8 +165,10 @@ mod platform {
                 unsafe { GetProcessTimes(self.handle, &mut creation, &mut exit, &mut kernel, &mut user) }
                     .is_ok();
 
-            let mut pmc_ex = PROCESS_MEMORY_COUNTERS_EX::default();
-            pmc_ex.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+            let mut pmc_ex = PROCESS_MEMORY_COUNTERS_EX {
+                cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+                ..Default::default()
+            };
             let mem_ok = unsafe {
                 GetProcessMemoryInfo(
                     self.handle,
@@ -372,11 +374,11 @@ pub(crate) fn is_helper_process(exe: &str) -> bool {
 }
 
 /// Collect non-helper descendants of `root_pid` with BFS depth >= 1.
-pub fn collect_descendants<'a>(
-    procs: &'a [ProcessEntry],
+pub fn collect_descendants(
+    procs: &[ProcessEntry],
     root_pid: u32,
     self_pid: u32,
-) -> Vec<(&'a ProcessEntry, usize)> {
+) -> Vec<(&ProcessEntry, usize)> {
     let mut children_by_parent: std::collections::HashMap<u32, Vec<&ProcessEntry>> =
         std::collections::HashMap::new();
     for p in procs {
@@ -533,14 +535,13 @@ pub fn pick_best_descendant_candidate<'a>(
     // When following a launched/wrapper process and no GPU VRAM is allocated yet,
     // follow a non-helper descendant if root has no GPU usage and the descendant is heavier
     // (or is a child spawned by a small launcher wrapper).
-    if prefer_child && root_gpu == 0 {
-        if best_desc.private_commit_bytes > root.private_commit_bytes
+    if prefer_child && root_gpu == 0
+        && (best_desc.private_commit_bytes > root.private_commit_bytes
             || best_desc.working_set_bytes > root.working_set_bytes
-            || root.working_set_bytes < 128 * 1024 * 1024
+            || root.working_set_bytes < 128 * 1024 * 1024)
         {
             return best_desc;
         }
-    }
 
     root
 }
@@ -635,8 +636,10 @@ fn query_candidate_metrics(
         return cand;
     };
 
-    let mut pmc = PROCESS_MEMORY_COUNTERS_EX::default();
-    pmc.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    let mut pmc = PROCESS_MEMORY_COUNTERS_EX {
+        cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+        ..Default::default()
+    };
     if unsafe {
         GetProcessMemoryInfo(
             hproc,

@@ -267,7 +267,7 @@ impl<'a> Parser<'a> {
                 _ => return None,
             }
         };
-        if self.i - start > 1 && self.types.len() < 10 && !self.types.iter().any(|t| *t == out) {
+        if self.i - start > 1 && self.types.len() < 10 && !self.types.contains(&out) {
             self.types.push(out.clone());
         }
         Some(out)

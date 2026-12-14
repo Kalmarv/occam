@@ -28,7 +28,7 @@ unsafe extern "system" fn vkDestroySemaphore(
     device: vk::Device,
     object: vk::Semaphore,
     allocator: *const vk::AllocationCallbacks<'_>,
-) -> () {
+) {
     let Some(_ctx) = device_dispatch(device) else {
         return;
     };
@@ -37,13 +37,12 @@ unsafe extern "system" fn vkDestroySemaphore(
         return;
     };
     let call: vk::PFN_vkDestroySemaphore = std::mem::transmute(p);
-    let result = call(device, object, allocator);
+    call(device, object, allocator);
     emit(
         "vkDestroySemaphore",
         object.as_raw(),
         json!({"device":device.as_raw()}),
     );
-    result
 }
 unsafe extern "system" fn vkCreateFence(
     device: vk::Device,
@@ -73,7 +72,7 @@ unsafe extern "system" fn vkDestroyFence(
     device: vk::Device,
     object: vk::Fence,
     allocator: *const vk::AllocationCallbacks<'_>,
-) -> () {
+) {
     let Some(_ctx) = device_dispatch(device) else {
         return;
     };
@@ -82,13 +81,12 @@ unsafe extern "system" fn vkDestroyFence(
         return;
     };
     let call: vk::PFN_vkDestroyFence = std::mem::transmute(p);
-    let result = call(device, object, allocator);
+    call(device, object, allocator);
     emit(
         "vkDestroyFence",
         object.as_raw(),
         json!({"device":device.as_raw()}),
     );
-    result
 }
 unsafe extern "system" fn vkCreateCommandPool(
     device: vk::Device,
@@ -142,7 +140,7 @@ unsafe extern "system" fn vkDestroyPipelineCache(
     device: vk::Device,
     object: vk::PipelineCache,
     allocator: *const vk::AllocationCallbacks<'_>,
-) -> () {
+) {
     let Some(_ctx) = device_dispatch(device) else {
         return;
     };
@@ -151,13 +149,12 @@ unsafe extern "system" fn vkDestroyPipelineCache(
         return;
     };
     let call: vk::PFN_vkDestroyPipelineCache = std::mem::transmute(p);
-    let result = call(device, object, allocator);
+    call(device, object, allocator);
     emit(
         "vkDestroyPipelineCache",
         object.as_raw(),
         json!({"device":device.as_raw()}),
     );
-    result
 }
 unsafe extern "system" fn vkCreateBufferView(
     device: vk::Device,
@@ -187,7 +184,7 @@ unsafe extern "system" fn vkDestroyBufferView(
     device: vk::Device,
     object: vk::BufferView,
     allocator: *const vk::AllocationCallbacks<'_>,
-) -> () {
+) {
     let Some(_ctx) = device_dispatch(device) else {
         return;
     };
@@ -196,13 +193,12 @@ unsafe extern "system" fn vkDestroyBufferView(
         return;
     };
     let call: vk::PFN_vkDestroyBufferView = std::mem::transmute(p);
-    let result = call(device, object, allocator);
+    call(device, object, allocator);
     emit(
         "vkDestroyBufferView",
         object.as_raw(),
         json!({"device":device.as_raw()}),
     );
-    result
 }
 unsafe extern "system" fn vkResetFences(
     device: vk::Device,

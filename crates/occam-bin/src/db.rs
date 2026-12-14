@@ -465,8 +465,8 @@ fn install(tmp: &Path, path: &Path) -> Result<()> {
     }
     for side in ["-wal", "-shm"] {
         let p = PathBuf::from(format!("{}{side}", path.display()));
-        if p.exists() {
-            if let Err(e) = std::fs::remove_file(&p) {
+        if p.exists()
+            && let Err(e) = std::fs::remove_file(&p) {
                 remove_db_files(tmp);
                 bail!(
                     "cannot replace {}: {} is in use by another process ({e}); close other occam bin readers and retry",
@@ -474,7 +474,6 @@ fn install(tmp: &Path, path: &Path) -> Result<()> {
                     p.display()
                 );
             }
-        }
     }
     if let Err(e) = std::fs::rename(tmp, path) {
         remove_db_files(tmp);

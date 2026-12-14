@@ -275,11 +275,10 @@ pub fn disassemble_around(db: &BinDb, site: u32, context: usize) -> Result<Disas
         if at.is_none() && site < rva + ins.len() as u32 {
             at = Some(starts.len() - 1);
         }
-        if let Some(i) = at {
-            if starts.len() > i + context {
+        if let Some(i) = at
+            && starts.len() > i + context {
                 break;
             }
-        }
     }
     let i = at.unwrap_or(starts.len().saturating_sub(1));
     let first = i.saturating_sub(context);
@@ -368,13 +367,12 @@ fn annotate_instruction(
                 }
             }
             OpKind::Immediate64 | OpKind::Immediate32 => {
-                if let Some(t) = pe.ptr_to_rva(instr.immediate(op)) {
-                    if pe.section_for_rva(t).is_some()
+                if let Some(t) = pe.ptr_to_rva(instr.immediate(op))
+                    && pe.section_for_rva(t).is_some()
                         && (!pe.is_64 || instr.op_kind(op) == OpKind::Immediate64)
                     {
                         notes.push(describe_target(db, t, false));
                     }
-                }
             }
             _ => {}
         }
@@ -480,7 +478,7 @@ fn typed_constant(db: &BinDb, instr: &Instruction, rva: u32) -> Option<Typed> {
     let mut esz = elem.size();
     if ty.is_empty() {
         // `movdqa`/`vmovdqu` and other untyped vectors read as u32 lanes; skip the rest.
-        if size < 16 || size % 4 != 0 {
+        if size < 16 || !size.is_multiple_of(4) {
             return None;
         }
         ty = "u32";

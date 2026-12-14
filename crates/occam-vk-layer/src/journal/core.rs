@@ -11,7 +11,7 @@ unsafe extern "system" fn vkCreateBuffer(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCreateBuffer\0"),
+        c"vkCreateBuffer",
     ) else {
         gap(device.as_raw(), "missing downstream vkCreateBuffer");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -46,7 +46,7 @@ unsafe extern "system" fn vkAllocateMemory(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkAllocateMemory\0"),
+        c"vkAllocateMemory",
     ) else {
         gap(device.as_raw(), "missing downstream vkAllocateMemory");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -68,88 +68,85 @@ unsafe extern "system" fn vkDestroyBuffer(
     device: vk::Device,
     object: vk::Buffer,
     allocator: *const vk::AllocationCallbacks<'_>,
-) -> () {
+) {
     let Some(ctx) = device_dispatch(device) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkDestroyBuffer\0"),
+        c"vkDestroyBuffer",
     ) else {
         gap(device.as_raw(), "missing downstream vkDestroyBuffer");
         return;
     };
     let call: vk::PFN_vkDestroyBuffer = std::mem::transmute(proc);
 
-    let result = call(device, object, allocator);
+    call(device, object, allocator);
     emit(
         "vkDestroyBuffer",
         object.as_raw(),
         json!({"device":device.as_raw()}),
     );
-    result
 }
 unsafe extern "system" fn vkDestroyShaderModule(
     device: vk::Device,
     object: vk::ShaderModule,
     allocator: *const vk::AllocationCallbacks<'_>,
-) -> () {
+) {
     let Some(ctx) = device_dispatch(device) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkDestroyShaderModule\0"),
+        c"vkDestroyShaderModule",
     ) else {
         gap(device.as_raw(), "missing downstream vkDestroyShaderModule");
         return;
     };
     let call: vk::PFN_vkDestroyShaderModule = std::mem::transmute(proc);
 
-    let result = call(device, object, allocator);
+    call(device, object, allocator);
     emit(
         "vkDestroyShaderModule",
         object.as_raw(),
         json!({"device":device.as_raw()}),
     );
-    result
 }
 unsafe extern "system" fn vkDestroyPipeline(
     device: vk::Device,
     object: vk::Pipeline,
     allocator: *const vk::AllocationCallbacks<'_>,
-) -> () {
+) {
     let Some(ctx) = device_dispatch(device) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkDestroyPipeline\0"),
+        c"vkDestroyPipeline",
     ) else {
         gap(device.as_raw(), "missing downstream vkDestroyPipeline");
         return;
     };
     let call: vk::PFN_vkDestroyPipeline = std::mem::transmute(proc);
 
-    let result = call(device, object, allocator);
+    call(device, object, allocator);
     emit(
         "vkDestroyPipeline",
         object.as_raw(),
         json!({"device":device.as_raw()}),
     );
-    result
 }
 unsafe extern "system" fn vkDestroyPipelineLayout(
     device: vk::Device,
     object: vk::PipelineLayout,
     allocator: *const vk::AllocationCallbacks<'_>,
-) -> () {
+) {
     let Some(ctx) = device_dispatch(device) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkDestroyPipelineLayout\0"),
+        c"vkDestroyPipelineLayout",
     ) else {
         gap(
             device.as_raw(),
@@ -159,25 +156,24 @@ unsafe extern "system" fn vkDestroyPipelineLayout(
     };
     let call: vk::PFN_vkDestroyPipelineLayout = std::mem::transmute(proc);
 
-    let result = call(device, object, allocator);
+    call(device, object, allocator);
     emit(
         "vkDestroyPipelineLayout",
         object.as_raw(),
         json!({"device":device.as_raw()}),
     );
-    result
 }
 unsafe extern "system" fn vkDestroyDescriptorSetLayout(
     device: vk::Device,
     object: vk::DescriptorSetLayout,
     allocator: *const vk::AllocationCallbacks<'_>,
-) -> () {
+) {
     let Some(ctx) = device_dispatch(device) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkDestroyDescriptorSetLayout\0"),
+        c"vkDestroyDescriptorSetLayout",
     ) else {
         gap(
             device.as_raw(),
@@ -187,25 +183,24 @@ unsafe extern "system" fn vkDestroyDescriptorSetLayout(
     };
     let call: vk::PFN_vkDestroyDescriptorSetLayout = std::mem::transmute(proc);
 
-    let result = call(device, object, allocator);
+    call(device, object, allocator);
     emit(
         "vkDestroyDescriptorSetLayout",
         object.as_raw(),
         json!({"device":device.as_raw()}),
     );
-    result
 }
 unsafe extern "system" fn vkDestroyDescriptorPool(
     device: vk::Device,
     object: vk::DescriptorPool,
     allocator: *const vk::AllocationCallbacks<'_>,
-) -> () {
+) {
     let Some(ctx) = device_dispatch(device) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkDestroyDescriptorPool\0"),
+        c"vkDestroyDescriptorPool",
     ) else {
         gap(
             device.as_raw(),
@@ -215,38 +210,36 @@ unsafe extern "system" fn vkDestroyDescriptorPool(
     };
     let call: vk::PFN_vkDestroyDescriptorPool = std::mem::transmute(proc);
 
-    let result = call(device, object, allocator);
+    call(device, object, allocator);
     emit(
         "vkDestroyDescriptorPool",
         object.as_raw(),
         json!({"device":device.as_raw()}),
     );
-    result
 }
 unsafe extern "system" fn vkFreeMemory(
     device: vk::Device,
     memory: vk::DeviceMemory,
     allocator: *const vk::AllocationCallbacks<'_>,
-) -> () {
+) {
     let Some(ctx) = device_dispatch(device) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkFreeMemory\0"),
+        c"vkFreeMemory",
     ) else {
         gap(device.as_raw(), "missing downstream vkFreeMemory");
         return;
     };
     let call: vk::PFN_vkFreeMemory = std::mem::transmute(proc);
 
-    let result = call(device, memory, allocator);
+    call(device, memory, allocator);
     emit(
         "vkFreeMemory",
         memory.as_raw(),
         json!({"device":device.as_raw()}),
     );
-    result
 }
 unsafe extern "system" fn vkBindBufferMemory(
     device: vk::Device,
@@ -259,7 +252,7 @@ unsafe extern "system" fn vkBindBufferMemory(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkBindBufferMemory\0"),
+        c"vkBindBufferMemory",
     ) else {
         gap(device.as_raw(), "missing downstream vkBindBufferMemory");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -284,7 +277,7 @@ unsafe extern "system" fn vkBindBufferMemory2(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkBindBufferMemory2\0"),
+        c"vkBindBufferMemory2",
     ) else {
         gap(device.as_raw(), "missing downstream vkBindBufferMemory2");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -312,7 +305,7 @@ unsafe extern "system" fn vkBindBufferMemory2KHR(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkBindBufferMemory2KHR\0"),
+        c"vkBindBufferMemory2KHR",
     ) else {
         gap(device.as_raw(), "missing downstream vkBindBufferMemory2KHR");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -339,7 +332,7 @@ unsafe extern "system" fn vkGetBufferDeviceAddress(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkGetBufferDeviceAddress\0"),
+        c"vkGetBufferDeviceAddress",
     ) else {
         gap(
             device.as_raw(),
@@ -366,7 +359,7 @@ unsafe extern "system" fn vkGetBufferDeviceAddressKHR(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkGetBufferDeviceAddressKHR\0"),
+        c"vkGetBufferDeviceAddressKHR",
     ) else {
         gap(
             device.as_raw(),
@@ -393,7 +386,7 @@ unsafe extern "system" fn vkGetBufferDeviceAddressEXT(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkGetBufferDeviceAddressEXT\0"),
+        c"vkGetBufferDeviceAddressEXT",
     ) else {
         gap(
             device.as_raw(),
@@ -424,7 +417,7 @@ unsafe extern "system" fn vkMapMemory(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkMapMemory\0"),
+        c"vkMapMemory",
     ) else {
         gap(device.as_raw(), "missing downstream vkMapMemory");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -439,26 +432,25 @@ unsafe extern "system" fn vkMapMemory(
     );
     result
 }
-unsafe extern "system" fn vkUnmapMemory(device: vk::Device, memory: vk::DeviceMemory) -> () {
+unsafe extern "system" fn vkUnmapMemory(device: vk::Device, memory: vk::DeviceMemory) {
     let Some(ctx) = device_dispatch(device) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkUnmapMemory\0"),
+        c"vkUnmapMemory",
     ) else {
         gap(device.as_raw(), "missing downstream vkUnmapMemory");
         return;
     };
     let call: vk::PFN_vkUnmapMemory = std::mem::transmute(proc);
 
-    let result = call(device, memory);
+    call(device, memory);
     emit(
         "vkUnmapMemory",
         memory.as_raw(),
         json!({"gap":"host memory bytes not snapshotted"}),
     );
-    result
 }
 unsafe extern "system" fn vkCreateShaderModule(
     device: vk::Device,
@@ -471,7 +463,7 @@ unsafe extern "system" fn vkCreateShaderModule(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCreateShaderModule\0"),
+        c"vkCreateShaderModule",
     ) else {
         gap(device.as_raw(), "missing downstream vkCreateShaderModule");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -501,7 +493,7 @@ unsafe extern "system" fn vkCreatePipelineLayout(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCreatePipelineLayout\0"),
+        c"vkCreatePipelineLayout",
     ) else {
         gap(device.as_raw(), "missing downstream vkCreatePipelineLayout");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -533,7 +525,7 @@ unsafe extern "system" fn vkCreateComputePipelines(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCreateComputePipelines\0"),
+        c"vkCreateComputePipelines",
     ) else {
         gap(
             device.as_raw(),
@@ -572,7 +564,7 @@ unsafe extern "system" fn vkBeginCommandBuffer(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkBeginCommandBuffer\0"),
+        c"vkBeginCommandBuffer",
     ) else {
         gap(cmd.as_raw(), "missing downstream vkBeginCommandBuffer");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -601,7 +593,7 @@ unsafe extern "system" fn vkEndCommandBuffer(cmd: vk::CommandBuffer) -> vk::Resu
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkEndCommandBuffer\0"),
+        c"vkEndCommandBuffer",
     ) else {
         gap(cmd.as_raw(), "missing downstream vkEndCommandBuffer");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -609,11 +601,10 @@ unsafe extern "system" fn vkEndCommandBuffer(cmd: vk::CommandBuffer) -> vk::Resu
     let call: vk::PFN_vkEndCommandBuffer = std::mem::transmute(proc);
 
     let result = call(cmd);
-    if result == vk::Result::SUCCESS {
-        if let Some(c) = lock().commands.get_mut(&cmd.as_raw()) {
+    if result == vk::Result::SUCCESS
+        && let Some(c) = lock().commands.get_mut(&cmd.as_raw()) {
             c.recording = false;
         }
-    }
     emit(
         "vkEndCommandBuffer",
         cmd.as_raw(),
@@ -630,7 +621,7 @@ unsafe extern "system" fn vkResetCommandBuffer(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkResetCommandBuffer\0"),
+        c"vkResetCommandBuffer",
     ) else {
         gap(cmd.as_raw(), "missing downstream vkResetCommandBuffer");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -663,7 +654,7 @@ unsafe extern "system" fn vkResetCommandPool(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkResetCommandPool\0"),
+        c"vkResetCommandPool",
     ) else {
         gap(device.as_raw(), "missing downstream vkResetCommandPool");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -692,26 +683,25 @@ unsafe extern "system" fn vkCmdBindPipeline(
     cmd: vk::CommandBuffer,
     bind_point: vk::PipelineBindPoint,
     pipeline: vk::Pipeline,
-) -> () {
+) {
     let Some(ctx) = command_dispatch(cmd) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdBindPipeline\0"),
+        c"vkCmdBindPipeline",
     ) else {
         gap(cmd.as_raw(), "missing downstream vkCmdBindPipeline");
         return;
     };
     let call: vk::PFN_vkCmdBindPipeline = std::mem::transmute(proc);
 
-    let result = call(cmd, bind_point, pipeline);
+    call(cmd, bind_point, pipeline);
     emit(
         "vkCmdBindPipeline",
         cmd.as_raw(),
         json!({"bind_point":bind_point.as_raw(),"pipeline":pipeline.as_raw()}),
     );
-    result
 }
 unsafe extern "system" fn vkCmdPushConstants(
     cmd: vk::CommandBuffer,
@@ -720,34 +710,33 @@ unsafe extern "system" fn vkCmdPushConstants(
     offset: u32,
     size: u32,
     values: *const std::ffi::c_void,
-) -> () {
+) {
     let Some(ctx) = command_dispatch(cmd) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdPushConstants\0"),
+        c"vkCmdPushConstants",
     ) else {
         gap(cmd.as_raw(), "missing downstream vkCmdPushConstants");
         return;
     };
     let call: vk::PFN_vkCmdPushConstants = std::mem::transmute(proc);
 
-    let result = call(cmd, layout, stages, offset, size, values);
+    call(cmd, layout, stages, offset, size, values);
     emit(
         "vkCmdPushConstants",
         cmd.as_raw(),
         json!({"layout":layout.as_raw(),"stages":stages.as_raw(),"offset":offset,"size":size,"bytes":blob(bytes(values,size as usize))}),
     );
-    result
 }
-unsafe extern "system" fn vkCmdDispatch(cmd: vk::CommandBuffer, x: u32, y: u32, z: u32) -> () {
+unsafe extern "system" fn vkCmdDispatch(cmd: vk::CommandBuffer, x: u32, y: u32, z: u32) {
     let Some(ctx) = command_dispatch(cmd) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdDispatch\0"),
+        c"vkCmdDispatch",
     ) else {
         gap(cmd.as_raw(), "missing downstream vkCmdDispatch");
         return;
@@ -758,39 +747,37 @@ unsafe extern "system" fn vkCmdDispatch(cmd: vk::CommandBuffer, x: u32, y: u32, 
     {
         descriptors::before_dispatch(cmd, [x, y, z]);
     }
-    let result = call(cmd, x, y, z);
+    call(cmd, x, y, z);
     emit("vkCmdDispatch", cmd.as_raw(), json!({"groups":[x,y,z]}));
     compute::after_dispatch(cmd);
     #[cfg(feature = "descriptor-capture")]
     {
         descriptors::after_dispatch(cmd);
     }
-    result
 }
 unsafe extern "system" fn vkCmdDispatchIndirect(
     cmd: vk::CommandBuffer,
     buffer: vk::Buffer,
     offset: vk::DeviceSize,
-) -> () {
+) {
     let Some(ctx) = command_dispatch(cmd) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdDispatchIndirect\0"),
+        c"vkCmdDispatchIndirect",
     ) else {
         gap(cmd.as_raw(), "missing downstream vkCmdDispatchIndirect");
         return;
     };
     let call: vk::PFN_vkCmdDispatchIndirect = std::mem::transmute(proc);
 
-    let result = call(cmd, buffer, offset);
+    call(cmd, buffer, offset);
     emit(
         "vkCmdDispatchIndirect",
         cmd.as_raw(),
         json!({"buffer":buffer.as_raw(),"offset":offset,"gap":"indirect argument bytes require GPU snapshot"}),
     );
-    result
 }
 unsafe extern "system" fn vkCmdDispatchBase(
     cmd: vk::CommandBuffer,
@@ -800,26 +787,25 @@ unsafe extern "system" fn vkCmdDispatchBase(
     x: u32,
     y: u32,
     z: u32,
-) -> () {
+) {
     let Some(ctx) = command_dispatch(cmd) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdDispatchBase\0"),
+        c"vkCmdDispatchBase",
     ) else {
         gap(cmd.as_raw(), "missing downstream vkCmdDispatchBase");
         return;
     };
     let call: vk::PFN_vkCmdDispatchBase = std::mem::transmute(proc);
 
-    let result = call(cmd, bx, by, bz, x, y, z);
+    call(cmd, bx, by, bz, x, y, z);
     emit(
         "vkCmdDispatchBase",
         cmd.as_raw(),
         json!({"base":[bx,by,bz],"groups":[x,y,z],"gap":"base dispatch snapshots not captured"}),
     );
-    result
 }
 unsafe extern "system" fn vkCmdDispatchBaseKHR(
     cmd: vk::CommandBuffer,
@@ -829,51 +815,49 @@ unsafe extern "system" fn vkCmdDispatchBaseKHR(
     x: u32,
     y: u32,
     z: u32,
-) -> () {
+) {
     let Some(ctx) = command_dispatch(cmd) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdDispatchBaseKHR\0"),
+        c"vkCmdDispatchBaseKHR",
     ) else {
         gap(cmd.as_raw(), "missing downstream vkCmdDispatchBaseKHR");
         return;
     };
     let call: vk::PFN_vkCmdDispatchBase = std::mem::transmute(proc);
 
-    let result = call(cmd, bx, by, bz, x, y, z);
+    call(cmd, bx, by, bz, x, y, z);
     emit(
         "vkCmdDispatchBase",
         cmd.as_raw(),
         json!({"base":[bx,by,bz],"groups":[x,y,z],"gap":"base dispatch snapshots not captured"}),
     );
-    result
 }
 unsafe extern "system" fn vkCmdExecuteCommands(
     cmd: vk::CommandBuffer,
     count: u32,
     buffers: *const vk::CommandBuffer,
-) -> () {
+) {
     let Some(ctx) = command_dispatch(cmd) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdExecuteCommands\0"),
+        c"vkCmdExecuteCommands",
     ) else {
         gap(cmd.as_raw(), "missing downstream vkCmdExecuteCommands");
         return;
     };
     let call: vk::PFN_vkCmdExecuteCommands = std::mem::transmute(proc);
 
-    let result = call(cmd, count, buffers);
+    call(cmd, count, buffers);
     emit(
         "vkCmdExecuteCommands",
         cmd.as_raw(),
         json!({"secondary":execution_refs(slice(buffers,count))}),
     );
-    result
 }
 unsafe extern "system" fn vkCmdCopyBuffer(
     cmd: vk::CommandBuffer,
@@ -881,76 +865,73 @@ unsafe extern "system" fn vkCmdCopyBuffer(
     dst: vk::Buffer,
     count: u32,
     regions: *const vk::BufferCopy,
-) -> () {
+) {
     let Some(ctx) = command_dispatch(cmd) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyBuffer\0"),
+        c"vkCmdCopyBuffer",
     ) else {
         gap(cmd.as_raw(), "missing downstream vkCmdCopyBuffer");
         return;
     };
     let call: vk::PFN_vkCmdCopyBuffer = std::mem::transmute(proc);
 
-    let result = call(cmd, src, dst, count, regions);
+    call(cmd, src, dst, count, regions);
     emit(
         "vkCmdCopyBuffer",
         cmd.as_raw(),
         json!({"src":src.as_raw(),"dst":dst.as_raw(),"regions":slice(regions,count).iter().map(|r|json!({"src_offset":r.src_offset,"dst_offset":r.dst_offset,"size":r.size})).collect::<Vec<_>>()}),
     );
-    result
 }
 unsafe extern "system" fn vkCmdCopyBuffer2(
     cmd: vk::CommandBuffer,
     info: *const vk::CopyBufferInfo2<'_>,
-) -> () {
+) {
     let Some(ctx) = command_dispatch(cmd) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyBuffer2\0"),
+        c"vkCmdCopyBuffer2",
     ) else {
         gap(cmd.as_raw(), "missing downstream vkCmdCopyBuffer2");
         return;
     };
     let call: vk::PFN_vkCmdCopyBuffer2 = std::mem::transmute(proc);
 
-    let result = call(cmd, info);
+    call(cmd, info);
     let i = &*info;
     emit(
         "vkCmdCopyBuffer2",
         cmd.as_raw(),
         json!({"src":i.src_buffer.as_raw(),"dst":i.dst_buffer.as_raw(),"regions":slice(i.p_regions,i.region_count).iter().map(|r|json!({"src_offset":r.src_offset,"dst_offset":r.dst_offset,"size":r.size})).collect::<Vec<_>>()}),
     );
-    result
 }
 unsafe extern "system" fn vkCmdCopyBuffer2KHR(
     cmd: vk::CommandBuffer,
     info: *const vk::CopyBufferInfo2<'_>,
-) -> () {
+) {
     let Some(ctx) = command_dispatch(cmd) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyBuffer2KHR\0"),
+        c"vkCmdCopyBuffer2KHR",
     ) else {
         gap(cmd.as_raw(), "missing downstream vkCmdCopyBuffer2KHR");
         return;
     };
     let call: vk::PFN_vkCmdCopyBuffer2 = std::mem::transmute(proc);
 
-    let result = call(cmd, info);
+    call(cmd, info);
     let i = &*info;
     emit(
         "vkCmdCopyBuffer2",
         cmd.as_raw(),
         json!({"src":i.src_buffer.as_raw(),"dst":i.dst_buffer.as_raw(),"regions":slice(i.p_regions,i.region_count).iter().map(|r|json!({"src_offset":r.src_offset,"dst_offset":r.dst_offset,"size":r.size})).collect::<Vec<_>>()}),
     );
-    result
 }
 unsafe extern "system" fn vkCmdFillBuffer(
     cmd: vk::CommandBuffer,
@@ -958,26 +939,25 @@ unsafe extern "system" fn vkCmdFillBuffer(
     offset: vk::DeviceSize,
     size: vk::DeviceSize,
     data: u32,
-) -> () {
+) {
     let Some(ctx) = command_dispatch(cmd) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdFillBuffer\0"),
+        c"vkCmdFillBuffer",
     ) else {
         gap(cmd.as_raw(), "missing downstream vkCmdFillBuffer");
         return;
     };
     let call: vk::PFN_vkCmdFillBuffer = std::mem::transmute(proc);
 
-    let result = call(cmd, dst, offset, size, data);
+    call(cmd, dst, offset, size, data);
     emit(
         "vkCmdFillBuffer",
         cmd.as_raw(),
         json!({"dst":dst.as_raw(),"offset":offset,"size":size,"data":data}),
     );
-    result
 }
 unsafe extern "system" fn vkCmdUpdateBuffer(
     cmd: vk::CommandBuffer,
@@ -985,26 +965,25 @@ unsafe extern "system" fn vkCmdUpdateBuffer(
     offset: vk::DeviceSize,
     size: vk::DeviceSize,
     data: *const std::ffi::c_void,
-) -> () {
+) {
     let Some(ctx) = command_dispatch(cmd) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdUpdateBuffer\0"),
+        c"vkCmdUpdateBuffer",
     ) else {
         gap(cmd.as_raw(), "missing downstream vkCmdUpdateBuffer");
         return;
     };
     let call: vk::PFN_vkCmdUpdateBuffer = std::mem::transmute(proc);
 
-    let result = call(cmd, dst, offset, size, data);
+    call(cmd, dst, offset, size, data);
     emit(
         "vkCmdUpdateBuffer",
         cmd.as_raw(),
         json!({"dst":dst.as_raw(),"offset":offset,"size":size,"bytes":blob(bytes(data,size as usize))}),
     );
-    result
 }
 unsafe extern "system" fn vkCmdPipelineBarrier(
     cmd: vk::CommandBuffer,
@@ -1017,13 +996,13 @@ unsafe extern "system" fn vkCmdPipelineBarrier(
     buffer_barriers: *const vk::BufferMemoryBarrier<'_>,
     image_count: u32,
     image_barriers: *const vk::ImageMemoryBarrier<'_>,
-) -> () {
+) {
     let Some(ctx) = command_dispatch(cmd) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdPipelineBarrier\0"),
+        c"vkCmdPipelineBarrier",
     ) else {
         gap(cmd.as_raw(), "missing downstream vkCmdPipelineBarrier");
         return;
@@ -1034,7 +1013,7 @@ unsafe extern "system" fn vkCmdPipelineBarrier(
             present::before_present_transition(cmd, b.image, b.old_layout);
         }
     }
-    let result = call(
+    call(
         cmd,
         src_stage,
         dst_stage,
@@ -1053,18 +1032,17 @@ unsafe extern "system" fn vkCmdPipelineBarrier(
         cmd.as_raw(),
         json!({"src_stage":src_stage.as_raw(),"dst_stage":dst_stage.as_raw(),"dependency_flags":flags.as_raw(),"memory":slice(memory_barriers,memory_count).iter().map(|b|json!({"src_access":b.src_access_mask.as_raw(),"dst_access":b.dst_access_mask.as_raw()})).collect::<Vec<_>>(),"buffers":buffers,"images":images}),
     );
-    result
 }
 unsafe extern "system" fn vkCmdPipelineBarrier2(
     cmd: vk::CommandBuffer,
     info: *const vk::DependencyInfo<'_>,
-) -> () {
+) {
     let Some(ctx) = command_dispatch(cmd) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdPipelineBarrier2\0"),
+        c"vkCmdPipelineBarrier2",
     ) else {
         gap(cmd.as_raw(), "missing downstream vkCmdPipelineBarrier2");
         return;
@@ -1078,20 +1056,19 @@ unsafe extern "system" fn vkCmdPipelineBarrier2(
             present::before_present_transition(cmd, b.image, b.old_layout);
         }
     }
-    let result = call(cmd, info);
+    call(cmd, info);
     emit("vkCmdPipelineBarrier2", cmd.as_raw(), dependency(&*info));
-    result
 }
 unsafe extern "system" fn vkCmdPipelineBarrier2KHR(
     cmd: vk::CommandBuffer,
     info: *const vk::DependencyInfo<'_>,
-) -> () {
+) {
     let Some(ctx) = command_dispatch(cmd) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdPipelineBarrier2KHR\0"),
+        c"vkCmdPipelineBarrier2KHR",
     ) else {
         gap(cmd.as_raw(), "missing downstream vkCmdPipelineBarrier2KHR");
         return;
@@ -1105,9 +1082,8 @@ unsafe extern "system" fn vkCmdPipelineBarrier2KHR(
             present::before_present_transition(cmd, b.image, b.old_layout);
         }
     }
-    let result = call(cmd, info);
+    call(cmd, info);
     emit("vkCmdPipelineBarrier2", cmd.as_raw(), dependency(&*info));
-    result
 }
 unsafe extern "system" fn vkQueueSubmit(
     queue: vk::Queue,
@@ -1120,7 +1096,7 @@ unsafe extern "system" fn vkQueueSubmit(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkQueueSubmit\0"),
+        c"vkQueueSubmit",
     ) else {
         gap(queue.as_raw(), "missing downstream vkQueueSubmit");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -1177,7 +1153,7 @@ unsafe extern "system" fn vkQueueSubmit2(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkQueueSubmit2\0"),
+        c"vkQueueSubmit2",
     ) else {
         gap(queue.as_raw(), "missing downstream vkQueueSubmit2");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -1255,7 +1231,7 @@ unsafe extern "system" fn vkQueueSubmit2KHR(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkQueueSubmit2KHR\0"),
+        c"vkQueueSubmit2KHR",
     ) else {
         gap(queue.as_raw(), "missing downstream vkQueueSubmit2KHR");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -1333,7 +1309,7 @@ unsafe extern "system" fn vkQueueBindSparse(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkQueueBindSparse\0"),
+        c"vkQueueBindSparse",
     ) else {
         gap(queue.as_raw(), "missing downstream vkQueueBindSparse");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -1360,7 +1336,7 @@ unsafe extern "system" fn vkQueuePresentKHR(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkQueuePresentKHR\0"),
+        c"vkQueuePresentKHR",
     ) else {
         gap(queue.as_raw(), "missing downstream vkQueuePresentKHR");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -1384,7 +1360,7 @@ unsafe extern "system" fn vkQueueWaitIdle(queue: vk::Queue) -> vk::Result {
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkQueueWaitIdle\0"),
+        c"vkQueueWaitIdle",
     ) else {
         gap(queue.as_raw(), "missing downstream vkQueueWaitIdle");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -1406,7 +1382,7 @@ unsafe extern "system" fn vkDeviceWaitIdle(device: vk::Device) -> vk::Result {
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkDeviceWaitIdle\0"),
+        c"vkDeviceWaitIdle",
     ) else {
         gap(device.as_raw(), "missing downstream vkDeviceWaitIdle");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -1433,7 +1409,7 @@ unsafe extern "system" fn vkCreateDescriptorSetLayout(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCreateDescriptorSetLayout\0"),
+        c"vkCreateDescriptorSetLayout",
     ) else {
         gap(
             device.as_raw(),
@@ -1466,7 +1442,7 @@ unsafe extern "system" fn vkCreateDescriptorPool(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCreateDescriptorPool\0"),
+        c"vkCreateDescriptorPool",
     ) else {
         gap(device.as_raw(), "missing downstream vkCreateDescriptorPool");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -1495,7 +1471,7 @@ unsafe extern "system" fn vkAllocateDescriptorSets(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkAllocateDescriptorSets\0"),
+        c"vkAllocateDescriptorSets",
     ) else {
         gap(
             device.as_raw(),
@@ -1533,7 +1509,7 @@ unsafe extern "system" fn vkFreeDescriptorSets(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkFreeDescriptorSets\0"),
+        c"vkFreeDescriptorSets",
     ) else {
         gap(device.as_raw(), "missing downstream vkFreeDescriptorSets");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -1558,7 +1534,7 @@ unsafe extern "system" fn vkResetDescriptorPool(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkResetDescriptorPool\0"),
+        c"vkResetDescriptorPool",
     ) else {
         gap(device.as_raw(), "missing downstream vkResetDescriptorPool");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -1579,26 +1555,25 @@ unsafe extern "system" fn vkUpdateDescriptorSets(
     writes: *const vk::WriteDescriptorSet<'_>,
     copy_count: u32,
     copies: *const vk::CopyDescriptorSet<'_>,
-) -> () {
+) {
     let Some(ctx) = device_dispatch(device) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkUpdateDescriptorSets\0"),
+        c"vkUpdateDescriptorSets",
     ) else {
         gap(device.as_raw(), "missing downstream vkUpdateDescriptorSets");
         return;
     };
     let call: vk::PFN_vkUpdateDescriptorSets = std::mem::transmute(proc);
 
-    let result = call(device, write_count, writes, copy_count, copies);
+    call(device, write_count, writes, copy_count, copies);
     emit(
         "vkUpdateDescriptorSets",
         device.as_raw(),
         json!({"writes":slice(writes,write_count).iter().map(|w|descriptor_write(w)).collect::<Vec<_>>(),"copies":slice(copies,copy_count).iter().map(|c|json!({"src_set":c.src_set.as_raw(),"src_binding":c.src_binding,"src_element":c.src_array_element,"dst_set":c.dst_set.as_raw(),"dst_binding":c.dst_binding,"dst_element":c.dst_array_element,"count":c.descriptor_count})).collect::<Vec<_>>()}),
     );
-    result
 }
 unsafe extern "system" fn vkCmdBindDescriptorSets(
     cmd: vk::CommandBuffer,
@@ -1609,20 +1584,20 @@ unsafe extern "system" fn vkCmdBindDescriptorSets(
     sets: *const vk::DescriptorSet,
     offset_count: u32,
     offsets: *const u32,
-) -> () {
+) {
     let Some(ctx) = command_dispatch(cmd) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdBindDescriptorSets\0"),
+        c"vkCmdBindDescriptorSets",
     ) else {
         gap(cmd.as_raw(), "missing downstream vkCmdBindDescriptorSets");
         return;
     };
     let call: vk::PFN_vkCmdBindDescriptorSets = std::mem::transmute(proc);
 
-    let result = call(
+    call(
         cmd,
         bind_point,
         layout,
@@ -1637,7 +1612,6 @@ unsafe extern "system" fn vkCmdBindDescriptorSets(
         cmd.as_raw(),
         json!({"bind_point":bind_point.as_raw(),"layout":layout.as_raw(),"first_set":first_set,"sets":slice(sets,count).iter().map(|s|s.as_raw()).collect::<Vec<_>>(),"dynamic_offsets":slice(offsets,offset_count)}),
     );
-    result
 }
 unsafe extern "system" fn vkCmdPushDescriptorSetKHR(
     cmd: vk::CommandBuffer,
@@ -1646,65 +1620,63 @@ unsafe extern "system" fn vkCmdPushDescriptorSetKHR(
     set: u32,
     count: u32,
     writes: *const vk::WriteDescriptorSet<'_>,
-) -> () {
+) {
     let Some(ctx) = command_dispatch(cmd) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdPushDescriptorSetKHR\0"),
+        c"vkCmdPushDescriptorSetKHR",
     ) else {
         gap(cmd.as_raw(), "missing downstream vkCmdPushDescriptorSetKHR");
         return;
     };
     let call: vk::PFN_vkCmdPushDescriptorSetKHR = std::mem::transmute(proc);
 
-    let result = call(cmd, bind_point, layout, set, count, writes);
+    call(cmd, bind_point, layout, set, count, writes);
     emit(
         "vkCmdPushDescriptorSetKHR",
         cmd.as_raw(),
         json!({"bind_point":bind_point.as_raw(),"layout":layout.as_raw(),"set":set,"writes":slice(writes,count).iter().map(|w|descriptor_write(w)).collect::<Vec<_>>()}),
     );
-    result
 }
 unsafe extern "system" fn vkGetDescriptorEXT(
     device: vk::Device,
     info: *const vk::DescriptorGetInfoEXT<'_>,
     size: usize,
     output: *mut std::ffi::c_void,
-) -> () {
+) {
     let Some(ctx) = device_dispatch(device) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkGetDescriptorEXT\0"),
+        c"vkGetDescriptorEXT",
     ) else {
         gap(device.as_raw(), "missing downstream vkGetDescriptorEXT");
         return;
     };
     let call: vk::PFN_vkGetDescriptorEXT = std::mem::transmute(proc);
 
-    let result = call(device, info, size, output);
+    call(device, info, size, output);
     emit(
         "vkGetDescriptorEXT",
         device.as_raw(),
         json!({"type":(*info).ty.as_raw(),"size":size,"bytes":blob(bytes(output,size)),"source":descriptor_get(&*info)}),
     );
     pnext_gap(device.as_raw(), (*info).p_next);
-    result
 }
 unsafe extern "system" fn vkGetDescriptorSetLayoutSizeEXT(
     device: vk::Device,
     layout: vk::DescriptorSetLayout,
     size: *mut vk::DeviceSize,
-) -> () {
+) {
     let Some(ctx) = device_dispatch(device) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkGetDescriptorSetLayoutSizeEXT\0"),
+        c"vkGetDescriptorSetLayoutSizeEXT",
     ) else {
         gap(
             device.as_raw(),
@@ -1714,26 +1686,25 @@ unsafe extern "system" fn vkGetDescriptorSetLayoutSizeEXT(
     };
     let call: vk::PFN_vkGetDescriptorSetLayoutSizeEXT = std::mem::transmute(proc);
 
-    let result = call(device, layout, size);
+    call(device, layout, size);
     emit(
         "vkGetDescriptorSetLayoutSizeEXT",
         layout.as_raw(),
         json!({"size":*size}),
     );
-    result
 }
 unsafe extern "system" fn vkGetDescriptorSetLayoutBindingOffsetEXT(
     device: vk::Device,
     layout: vk::DescriptorSetLayout,
     binding: u32,
     offset: *mut vk::DeviceSize,
-) -> () {
+) {
     let Some(ctx) = device_dispatch(device) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkGetDescriptorSetLayoutBindingOffsetEXT\0"),
+        c"vkGetDescriptorSetLayoutBindingOffsetEXT",
     ) else {
         gap(
             device.as_raw(),
@@ -1743,25 +1714,24 @@ unsafe extern "system" fn vkGetDescriptorSetLayoutBindingOffsetEXT(
     };
     let call: vk::PFN_vkGetDescriptorSetLayoutBindingOffsetEXT = std::mem::transmute(proc);
 
-    let result = call(device, layout, binding, offset);
+    call(device, layout, binding, offset);
     emit(
         "vkGetDescriptorSetLayoutBindingOffsetEXT",
         layout.as_raw(),
         json!({"binding":binding,"offset":*offset}),
     );
-    result
 }
 unsafe extern "system" fn vkCmdBindDescriptorBuffersEXT(
     cmd: vk::CommandBuffer,
     count: u32,
     infos: *const vk::DescriptorBufferBindingInfoEXT<'_>,
-) -> () {
+) {
     let Some(ctx) = command_dispatch(cmd) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdBindDescriptorBuffersEXT\0"),
+        c"vkCmdBindDescriptorBuffersEXT",
     ) else {
         gap(
             cmd.as_raw(),
@@ -1771,13 +1741,12 @@ unsafe extern "system" fn vkCmdBindDescriptorBuffersEXT(
     };
     let call: vk::PFN_vkCmdBindDescriptorBuffersEXT = std::mem::transmute(proc);
 
-    let result = call(cmd, count, infos);
+    call(cmd, count, infos);
     emit(
         "vkCmdBindDescriptorBuffersEXT",
         cmd.as_raw(),
         json!({"buffers":slice(infos,count).iter().map(|i|json!({"address":i.address,"usage":i.usage.as_raw()})).collect::<Vec<_>>(),"gap":"GPU-written descriptor contents require execution-time snapshot"}),
     );
-    result
 }
 unsafe extern "system" fn vkCmdSetDescriptorBufferOffsetsEXT(
     cmd: vk::CommandBuffer,
@@ -1787,13 +1756,13 @@ unsafe extern "system" fn vkCmdSetDescriptorBufferOffsetsEXT(
     count: u32,
     indices: *const u32,
     offsets: *const vk::DeviceSize,
-) -> () {
+) {
     let Some(ctx) = command_dispatch(cmd) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDescriptorBufferOffsetsEXT\0"),
+        c"vkCmdSetDescriptorBufferOffsetsEXT",
     ) else {
         gap(
             cmd.as_raw(),
@@ -1803,26 +1772,25 @@ unsafe extern "system" fn vkCmdSetDescriptorBufferOffsetsEXT(
     };
     let call: vk::PFN_vkCmdSetDescriptorBufferOffsetsEXT = std::mem::transmute(proc);
 
-    let result = call(cmd, bind_point, layout, first_set, count, indices, offsets);
+    call(cmd, bind_point, layout, first_set, count, indices, offsets);
     emit(
         "vkCmdSetDescriptorBufferOffsetsEXT",
         cmd.as_raw(),
         json!({"bind_point":bind_point.as_raw(),"layout":layout.as_raw(),"first_set":first_set,"buffer_indices":slice(indices,count),"offsets":slice(offsets,count)}),
     );
-    result
 }
 unsafe extern "system" fn vkCmdBindDescriptorBufferEmbeddedSamplersEXT(
     cmd: vk::CommandBuffer,
     bind_point: vk::PipelineBindPoint,
     layout: vk::PipelineLayout,
     set: u32,
-) -> () {
+) {
     let Some(ctx) = command_dispatch(cmd) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdBindDescriptorBufferEmbeddedSamplersEXT\0"),
+        c"vkCmdBindDescriptorBufferEmbeddedSamplersEXT",
     ) else {
         gap(
             cmd.as_raw(),
@@ -1832,13 +1800,12 @@ unsafe extern "system" fn vkCmdBindDescriptorBufferEmbeddedSamplersEXT(
     };
     let call: vk::PFN_vkCmdBindDescriptorBufferEmbeddedSamplersEXT = std::mem::transmute(proc);
 
-    let result = call(cmd, bind_point, layout, set);
+    call(cmd, bind_point, layout, set);
     emit(
         "vkCmdBindDescriptorBufferEmbeddedSamplersEXT",
         cmd.as_raw(),
         json!({"bind_point":bind_point.as_raw(),"layout":layout.as_raw(),"set":set}),
     );
-    result
 }
 unsafe extern "system" fn vkCreateSampler(
     device: vk::Device,
@@ -1851,7 +1818,7 @@ unsafe extern "system" fn vkCreateSampler(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkCreateSampler\0"),
+        c"vkCreateSampler",
     ) else {
         gap(device.as_raw(), "missing downstream vkCreateSampler");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -1874,22 +1841,21 @@ unsafe extern "system" fn vkDestroySampler(
     device: vk::Device,
     sampler: vk::Sampler,
     allocator: *const vk::AllocationCallbacks<'_>,
-) -> () {
+) {
     let Some(ctx) = device_dispatch(device) else {
         return;
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkDestroySampler\0"),
+        c"vkDestroySampler",
     ) else {
         gap(device.as_raw(), "missing downstream vkDestroySampler");
         return;
     };
     let call: vk::PFN_vkDestroySampler = std::mem::transmute(proc);
 
-    let result = call(device, sampler, allocator);
+    call(device, sampler, allocator);
     emit("vkDestroySampler", sampler.as_raw(), json!({}));
-    result
 }
 unsafe extern "system" fn vkFlushMappedMemoryRanges(
     device: vk::Device,
@@ -1901,7 +1867,7 @@ unsafe extern "system" fn vkFlushMappedMemoryRanges(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkFlushMappedMemoryRanges\0"),
+        c"vkFlushMappedMemoryRanges",
     ) else {
         gap(
             device.as_raw(),
@@ -1929,7 +1895,7 @@ unsafe extern "system" fn vkInvalidateMappedMemoryRanges(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkInvalidateMappedMemoryRanges\0"),
+        c"vkInvalidateMappedMemoryRanges",
     ) else {
         gap(
             device.as_raw(),
@@ -1959,7 +1925,7 @@ unsafe extern "system" fn vkWaitForFences(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkWaitForFences\0"),
+        c"vkWaitForFences",
     ) else {
         gap(device.as_raw(), "missing downstream vkWaitForFences");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -1985,7 +1951,7 @@ unsafe extern "system" fn vkWaitSemaphores(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkWaitSemaphores\0"),
+        c"vkWaitSemaphores",
     ) else {
         gap(device.as_raw(), "missing downstream vkWaitSemaphores");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -2010,7 +1976,7 @@ unsafe extern "system" fn vkSignalSemaphore(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkSignalSemaphore\0"),
+        c"vkSignalSemaphore",
     ) else {
         gap(device.as_raw(), "missing downstream vkSignalSemaphore");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -2036,7 +2002,7 @@ unsafe extern "system" fn vkWaitSemaphoresKHR(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkWaitSemaphoresKHR\0"),
+        c"vkWaitSemaphoresKHR",
     ) else {
         gap(device.as_raw(), "missing downstream vkWaitSemaphoresKHR");
         return vk::Result::ERROR_INITIALIZATION_FAILED;
@@ -2061,7 +2027,7 @@ unsafe extern "system" fn vkSignalSemaphoreKHR(
     };
     let Some(proc) = crate::next_device_proc(
         ctx.table.handle(),
-        CStr::from_bytes_with_nul_unchecked(b"vkSignalSemaphoreKHR\0"),
+        c"vkSignalSemaphoreKHR",
     ) else {
         gap(device.as_raw(), "missing downstream vkSignalSemaphoreKHR");
         return vk::Result::ERROR_INITIALIZATION_FAILED;

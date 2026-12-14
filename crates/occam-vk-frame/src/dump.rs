@@ -1436,7 +1436,7 @@ mod tests {
         assert_eq!(rgba, rgba_b);
 
         // A2B10G10R10: R=1023 (1.0), G=511 (~0.4995), B=0, A=2 (2/3)
-        let packed: u32 = 1023 | (511 << 10) | (0 << 20) | (2 << 30);
+        let packed: u32 = (1023 | (511 << 10)) | (2 << 30);
         let p = decode_texel(vk::Format::A2B10G10R10_UNORM_PACK32, &packed.to_le_bytes());
         assert!((p[0] - 1.0).abs() < 1e-6);
         assert!((p[1] - 511.0 / 1023.0).abs() < 1e-6);
@@ -1463,7 +1463,7 @@ mod tests {
         let r_2_5: u32 = (16 << 6) | 16;
         // 0.5 in ufloat10: exp=14, mant=0 -> 14<<5
         let b_0_5: u32 = 14 << 5;
-        let packed2 = r_2_5 | (0 << 11) | (b_0_5 << 22);
+        let packed2 = r_2_5 | (b_0_5 << 22);
         let rgba2 = decode_texel(vk::Format::B10G11R11_UFLOAT_PACK32, &packed2.to_le_bytes());
         assert!((rgba2[0] - 2.5).abs() < 1e-6);
         assert_eq!(rgba2[1], 0.0);

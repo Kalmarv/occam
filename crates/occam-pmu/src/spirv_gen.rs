@@ -153,11 +153,11 @@ fn emit(out: &mut Vec<u32>, opcode: u16, operands: &[u32]) {
 fn encode_str(s: &str) -> Vec<u32> {
     let mut bytes = s.as_bytes().to_vec();
     bytes.push(0);
-    while bytes.len() % 4 != 0 {
+    while !bytes.len().is_multiple_of(4) {
         bytes.push(0);
     }
     bytes
-        .chunks_exact(4)
+        .as_chunks::<4>().0.iter()
         .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
         .collect()
 }
@@ -328,7 +328,7 @@ fn load_u32_field(b: &mut SpvBuilder, c: &CommonIds, base: u32, ptr_ty: u32, idx
     v
 }
 
-/// 1. ALU / FP32 FMA compute-bound kernel (set=0, binding=0 is output `u32[]`).
+/// Kernel 1: ALU / FP32 FMA compute-bound kernel (set=0, binding=0 is output `u32[]`).
 pub fn build_alu_spv() -> Vec<u32> {
     let mut b = SpvBuilder::new();
     let c = emit_common(&mut b, 0, 256);
@@ -636,7 +636,7 @@ pub fn build_stream_uvec4_spv() -> Vec<u32> {
     b.finish()
 }
 
-/// 4. Heavy `Private`/`Function`-array LMEM spill kernel (set=0, binding=0 is output `u32[]`).
+/// Kernel 4: heavy `Private`/`Function`-array LMEM spill kernel (set=0, binding=0 is output `u32[]`).
 /// Declares a dynamically-indexed `[u32; 512]` (2048 bytes/thread) array in `Function` storage
 /// so the GPU compiler MUST spill it to Local Memory (LMEM), driving heavy L1/L2 local-memory
 /// loads/stores and `lg_throttle`/`long_scoreboard` stalls.

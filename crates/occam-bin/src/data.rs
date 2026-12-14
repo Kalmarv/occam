@@ -148,7 +148,7 @@ impl BinDb {
             };
             let mut fields = Vec::new();
             for f in &s.fields {
-                let kind = kind_of(&f.field_type).unwrap_or_else(|_| {
+                let kind = kind_of(&f.field_type).unwrap_or({
                     // Unknown/opaque types become raw bytes up to the next field.
                     FieldKind::Bytes(4)
                 });
@@ -312,9 +312,7 @@ impl BinDb {
         if let Some(imp) = self.pe.iat_by_rva.get(&rva) {
             return Some(format!("import {imp}"));
         }
-        if self.pe.section_for_rva(rva).is_none() {
-            return None;
-        }
+        self.pe.section_for_rva(rva)?;
         if let Some(f) = self.function_at(rva) {
             let _ = f;
             return Some(format!("fn {}", self.func_label(rva)));
@@ -326,9 +324,9 @@ impl BinDb {
             return Some(s);
         }
         // An object whose first pointer is a vtable.
-        if !self.pe.is_exec_rva(rva) {
-            if let Some(vp) = self.pe.read_u64(rva).and_then(|v| self.pe.ptr_to_rva(v)) {
-                if let Ok(Some(vt)) = self.vtable_at(vp, false) {
+        if !self.pe.is_exec_rva(rva)
+            && let Some(vp) = self.pe.read_u64(rva).and_then(|v| self.pe.ptr_to_rva(v))
+                && let Ok(Some(vt)) = self.vtable_at(vp, false) {
                     let class = vt
                         .name
                         .split("::vftable")
@@ -337,8 +335,6 @@ impl BinDb {
                         .to_string();
                     return Some(format!("&{} ({class} object)", self.label(rva)));
                 }
-            }
-        }
         Some(self.label(rva))
     }
 

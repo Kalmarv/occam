@@ -360,7 +360,7 @@ fn evidence(db: &BinDb, site: u32) -> Option<IcallEvidence> {
     Some(icall_evidence(&mut b, db, site, &TraceOptions::default(), 16).unwrap())
 }
 
-fn leaf<'r>(r: &'r TraceReport, pred: impl Fn(&Leaf) -> bool) -> &'r Leaf {
+fn leaf(r: &TraceReport, pred: impl Fn(&Leaf) -> bool) -> &Leaf {
     r.leaves
         .iter()
         .find(|l| pred(l))

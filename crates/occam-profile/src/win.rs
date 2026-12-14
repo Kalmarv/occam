@@ -172,31 +172,33 @@ impl SamplerDbgHelp {
             .context("SymCleanup missing from dbghelp.dll")?;
         Ok(Self {
             stack_walk_ex: sw_ex,
-            stack_walk64: unsafe { std::mem::transmute(sw64) },
+            stack_walk64: unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, StackWalk64Fn>(sw64) },
             sym_function_table_access64: fta as *const c_void,
             sym_get_module_base64: gmb as *const c_void,
-            sym_initialize_w: unsafe { std::mem::transmute(si) },
-            sym_cleanup: unsafe { std::mem::transmute(sc) },
+            sym_initialize_w: unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, SymInitializeWFn>(si) },
+            sym_cleanup: unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, SymCleanupFn>(sc) },
         })
     }
 
     fn walk(&self, hproc: HANDLE, hthread: HANDLE, ctx: &mut CONTEXT, max_depth: usize) -> Vec<u64> {
-        let mut frame = StackFrameEx::default();
-        frame.stack_frame_size = std::mem::size_of::<StackFrameEx>() as u32;
-        frame.addr_pc = Address64 {
-            offset: ctx.Rip,
-            segment: 0,
-            mode: ADDR_MODE_FLAT,
-        };
-        frame.addr_frame = Address64 {
-            offset: ctx.Rbp,
-            segment: 0,
-            mode: ADDR_MODE_FLAT,
-        };
-        frame.addr_stack = Address64 {
-            offset: ctx.Rsp,
-            segment: 0,
-            mode: ADDR_MODE_FLAT,
+        let mut frame = StackFrameEx {
+            stack_frame_size: std::mem::size_of::<StackFrameEx>() as u32,
+            addr_pc: Address64 {
+                offset: ctx.Rip,
+                segment: 0,
+                mode: ADDR_MODE_FLAT,
+            },
+            addr_frame: Address64 {
+                offset: ctx.Rbp,
+                segment: 0,
+                mode: ADDR_MODE_FLAT,
+            },
+            addr_stack: Address64 {
+                offset: ctx.Rsp,
+                segment: 0,
+                mode: ADDR_MODE_FLAT,
+            },
+            ..Default::default()
         };
 
         let mut ips = Vec::with_capacity(max_depth.min(64));
@@ -330,7 +332,7 @@ where
         std::thread::sleep(period);
     }
 
-    while deadline.map_or(true, |dl| Instant::now() < dl) {
+    while deadline.is_none_or(|dl| Instant::now() < dl) {
         if stop_flag
             .as_ref()
             .is_some_and(|f| f.load(Ordering::Relaxed))
@@ -530,14 +532,13 @@ fn resolve_ip(
         let loaded = load_module_index(&m.path, &m.name, sym_paths);
         cache.insert(key.clone(), loaded);
     }
-    if let Some(Some(sym_idx)) = cache.get(&key) {
-        if let Some(sym) = sym_idx.resolve_rva(rva, false) {
+    if let Some(Some(sym_idx)) = cache.get(&key)
+        && let Some(sym) = sym_idx.resolve_rva(rva, false) {
             return ResolvedFrame {
                 module: Some(m.name.clone()),
                 label: format!("{}!{}", m.name, sym.name),
             };
         }
-    }
     ResolvedFrame {
         module: Some(m.name.clone()),
         label: format!("{}+0x{rva:x}", m.name),

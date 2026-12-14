@@ -221,8 +221,8 @@ unsafe fn acquired(
         let Some(d) = device_dispatch(device) else {
             return;
         };
-        if let Ok(images) = query_images(d.table.handle(), sc) {
-            if let Some(image) = images.get(*index as usize) {
+        if let Ok(images) = query_images(d.table.handle(), sc)
+            && let Some(image) = images.get(*index as usize) {
                 let mut s = state();
                 s.ordinal += 1;
                 let ordinal = s.ordinal;
@@ -242,7 +242,6 @@ unsafe fn acquired(
                     );
                 }
             }
-        }
     }
 }
 unsafe extern "system" fn vkAcquireNextImageKHR(
@@ -449,13 +448,6 @@ pub(super) unsafe fn before_present_transition(
         }
     }
 }
-/// Whether these submitted command buffers reference present staging resources.
-pub(super) fn has_pending(commands: &[vk::CommandBuffer]) -> bool {
-    state()
-        .pending
-        .iter()
-        .any(|p| commands.iter().any(|c| c.as_raw() == p.command))
-}
 fn publish_ready(s: &mut State, key: (u64, u64)) {
     if s.completed.contains_key(&key) && s.presented.contains_key(&key) {
         let mut data = s.completed.remove(&key).unwrap();
@@ -550,8 +542,8 @@ pub(super) unsafe fn presented(queue: vk::Queue, info: &vk::PresentInfoKHR, resu
         .iter()
         .zip(slice(info.p_image_indices, info.swapchain_count))
     {
-        if let Ok(images) = query_images(d.table.handle(), sc) {
-            if let Some(image) = images.get(index as usize) {
+        if let Ok(images) = query_images(d.table.handle(), sc)
+            && let Some(image) = images.get(index as usize) {
                 if let Some((frame, true)) = s.acquired.get(&image.as_raw()).copied() {
                     let key = (image.as_raw(), frame);
                     let known = s.pending.iter().any(|p| {
@@ -596,7 +588,6 @@ pub(super) unsafe fn presented(queue: vk::Queue, info: &vk::PresentInfoKHR, resu
                 }
                 s.acquired.remove(&image.as_raw());
             }
-        }
     }
     s.last_present = end;
 }
@@ -700,7 +691,7 @@ unsafe extern "system" fn vkCmdCopyImage2(c: vk::CommandBuffer, i: *const vk::Co
     }
 }
 pub fn resolve(name: &CStr) -> vk::PFN_vkVoidFunction {
-    macro_rules! hooks{($($f:ident),*)=>{$(if name.to_bytes()==stringify!($f).as_bytes(){return Some(unsafe{std::mem::transmute($f as *const ())});})*}}
+    macro_rules! hooks{($($f:ident),*)=>{$(if name.to_bytes()==stringify!($f).as_bytes(){return Some(unsafe{std::mem::transmute::<*const (), unsafe extern "system" fn()>($f as *const ())});})*}}
     hooks!(
         vkCreateSwapchainKHR,
         vkDestroySwapchainKHR,

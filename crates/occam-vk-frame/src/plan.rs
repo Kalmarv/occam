@@ -141,13 +141,11 @@ impl Plan {
         let mut commands = Vec::new();
         let mut signaled = HashSet::new();
         let mut timeline = HashMap::<u64, u64>::new();
-        let mut seen = 0;
-        for (_, e) in events.range((start + 1)..=end) {
+        for (seen, (_, e)) in (0u64..).zip(events.range((start + 1)..=end)) {
             ensure!(
                 e.sequence == start + seen + 1,
                 "journal sequence hole in frame"
             );
-            seen += 1;
             ensure!(
                 e.kind != "gap" && e.data.get("gap").is_none(),
                 "journal gap at {}: {}",
@@ -260,13 +258,11 @@ fn resolve(events: &BTreeMap<u64, Event>, reference: &Value, submit: u64) -> Res
         begin.data["result"].as_i64() == Some(0),
         "unsuccessful begin"
     );
-    let mut expected = begin.sequence;
-    for (&sequence, _) in events.range(begin.sequence..=submit) {
+    for (expected, (&sequence, _)) in (begin.sequence..).zip(events.range(begin.sequence..=submit)) {
         ensure!(
             sequence == expected,
             "missing journal event between recorded generation and execution"
         );
-        expected += 1;
     }
     let end = events
         .range((begin.sequence + 1)..submit)

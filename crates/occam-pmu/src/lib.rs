@@ -144,7 +144,7 @@ pub fn run_pmu(opts: &RunPmuOptions) -> Result<PmuReport> {
     enum PreparedPmu {
         Nvperf(NvperfSession),
         Cupti,
-        PreFailed(CuptiPmReport),
+        PreFailed(Box<CuptiPmReport>),
         None,
     }
 
@@ -219,7 +219,7 @@ pub fn run_pmu(opts: &RunPmuOptions) -> Result<PmuReport> {
             Some(std::thread::spawn(move || sample_cupti_pmu(&po, Some(sf))))
         }
         PreparedPmu::PreFailed(rep) => {
-            pre_failed_pmu = Some(rep);
+            pre_failed_pmu = Some(*rep);
             None
         }
         PreparedPmu::None => None,

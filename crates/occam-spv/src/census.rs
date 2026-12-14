@@ -77,8 +77,8 @@ pub fn bytes_to_words(bytes: &[u8]) -> Result<Vec<u32>> {
         bytes.len()
     );
     let mut words = Vec::with_capacity(bytes.len() / 4);
-    for chunk in bytes.chunks_exact(4) {
-        words.push(u32::from_le_bytes(chunk.try_into().unwrap()));
+    for chunk in bytes.as_chunks::<4>().0.iter() {
+        words.push(u32::from_le_bytes(*chunk));
     }
     if words[0] != SPIRV_MAGIC {
         if words[0].swap_bytes() == SPIRV_MAGIC {

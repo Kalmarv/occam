@@ -167,18 +167,15 @@ impl ModuleSymbolCache {
             self.find_file(p, &fname)
         });
 
-        if let Some(pe_p) = pe_path {
-            if let Ok(pe) = PeBinary::load(&pe_p) {
-                if let Ok(idx) = SymbolIndex::load(&pe, pdb_path.as_deref()) {
+        if let Some(pe_p) = pe_path
+            && let Ok(pe) = PeBinary::load(&pe_p)
+                && let Ok(idx) = SymbolIndex::load(&pe, pdb_path.as_deref()) {
                     return Some(idx);
                 }
-            }
-        }
-        if let Some(pdb_p) = pdb_path {
-            if let Ok(idx) = SymbolIndex::load_pdb_only(&pdb_p) {
+        if let Some(pdb_p) = pdb_path
+            && let Ok(idx) = SymbolIndex::load_pdb_only(&pdb_p) {
                 return Some(idx);
             }
-        }
         None
     }
 

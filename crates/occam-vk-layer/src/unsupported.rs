@@ -3634,7 +3634,7 @@ unsafe extern "system" fn forward_vkAcquireFullScreenExclusiveModeEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkAcquireFullScreenExclusiveModeEXT\0");
+    let name = c"vkAcquireFullScreenExclusiveModeEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -3652,7 +3652,7 @@ unsafe extern "system" fn forward_vkAcquireImageANDROID(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkAcquireImageANDROID\0");
+    let name = c"vkAcquireImageANDROID";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -3670,7 +3670,7 @@ unsafe extern "system" fn forward_vkAcquireImageOHOS(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkAcquireImageOHOS\0");
+    let name = c"vkAcquireImageOHOS";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -3692,7 +3692,7 @@ unsafe extern "system" fn forward_vkAcquireNextImage2KHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkAcquireNextImage2KHR\0");
+    let name = c"vkAcquireNextImage2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -3711,7 +3711,7 @@ unsafe extern "system" fn forward_vkAcquireNextImageKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkAcquireNextImageKHR\0");
+    let name = c"vkAcquireNextImageKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -3727,7 +3727,7 @@ unsafe extern "system" fn forward_vkAcquirePerformanceConfigurationINTEL(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkAcquirePerformanceConfigurationINTEL\0");
+    let name = c"vkAcquirePerformanceConfigurationINTEL";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -3742,7 +3742,7 @@ unsafe extern "system" fn forward_vkAcquireProfilingLockKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkAcquireProfilingLockKHR\0");
+    let name = c"vkAcquireProfilingLockKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -3758,7 +3758,7 @@ unsafe extern "system" fn forward_vkAllocateCommandBuffers(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkAllocateCommandBuffers\0");
+    let name = c"vkAllocateCommandBuffers";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -3774,7 +3774,7 @@ unsafe extern "system" fn forward_vkAllocateDescriptorSets(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkAllocateDescriptorSets\0");
+    let name = c"vkAllocateDescriptorSets";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -3791,7 +3791,7 @@ unsafe extern "system" fn forward_vkAllocateMemory(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkAllocateMemory\0");
+    let name = c"vkAllocateMemory";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -3803,7 +3803,7 @@ unsafe extern "system" fn forward_vkAntiLagUpdateAMD(arg0: Device, arg1: *const 
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkAntiLagUpdateAMD\0");
+    let name = c"vkAntiLagUpdateAMD";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -3820,7 +3820,7 @@ unsafe extern "system" fn forward_vkBindAccelerationStructureMemoryNV(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkBindAccelerationStructureMemoryNV\0");
+    let name = c"vkBindAccelerationStructureMemoryNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -3837,7 +3837,7 @@ unsafe extern "system" fn forward_vkBindBufferMemory(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkBindBufferMemory\0");
+    let name = c"vkBindBufferMemory";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -3853,7 +3853,7 @@ unsafe extern "system" fn forward_vkBindBufferMemory2(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkBindBufferMemory2\0");
+    let name = c"vkBindBufferMemory2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -3869,7 +3869,7 @@ unsafe extern "system" fn forward_vkBindBufferMemory2KHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkBindBufferMemory2KHR\0");
+    let name = c"vkBindBufferMemory2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -3885,7 +3885,7 @@ unsafe extern "system" fn forward_vkBindDataGraphPipelineSessionMemoryARM(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkBindDataGraphPipelineSessionMemoryARM\0");
+    let name = c"vkBindDataGraphPipelineSessionMemoryARM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -3903,7 +3903,7 @@ unsafe extern "system" fn forward_vkBindImageMemory(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkBindImageMemory\0");
+    let name = c"vkBindImageMemory";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -3919,7 +3919,7 @@ unsafe extern "system" fn forward_vkBindImageMemory2(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkBindImageMemory2\0");
+    let name = c"vkBindImageMemory2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -3935,7 +3935,7 @@ unsafe extern "system" fn forward_vkBindImageMemory2KHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkBindImageMemory2KHR\0");
+    let name = c"vkBindImageMemory2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -3953,7 +3953,7 @@ unsafe extern "system" fn forward_vkBindOpticalFlowSessionImageNV(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkBindOpticalFlowSessionImageNV\0");
+    let name = c"vkBindOpticalFlowSessionImageNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -3969,7 +3969,7 @@ unsafe extern "system" fn forward_vkBindTensorMemoryARM(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkBindTensorMemoryARM\0");
+    let name = c"vkBindTensorMemoryARM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -3987,7 +3987,7 @@ unsafe extern "system" fn forward_vkBindVideoSessionMemoryKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkBindVideoSessionMemoryKHR\0");
+    let name = c"vkBindVideoSessionMemoryKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -4010,7 +4010,7 @@ unsafe extern "system" fn forward_vkBuildAccelerationStructuresKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkBuildAccelerationStructuresKHR\0");
+    let name = c"vkBuildAccelerationStructuresKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -4033,7 +4033,7 @@ unsafe extern "system" fn forward_vkBuildMicromapsEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkBuildMicromapsEXT\0");
+    let name = c"vkBuildMicromapsEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -4045,7 +4045,7 @@ unsafe extern "system" fn forward_vkClearShaderInstrumentationMetricsARM(arg0: D
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkClearShaderInstrumentationMetricsARM\0");
+    let name = c"vkClearShaderInstrumentationMetricsARM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4060,7 +4060,7 @@ unsafe extern "system" fn forward_vkCmdBeginConditionalRendering2EXT(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBeginConditionalRendering2EXT\0");
+    let name = c"vkCmdBeginConditionalRendering2EXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4076,7 +4076,7 @@ unsafe extern "system" fn forward_vkCmdBeginConditionalRenderingEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBeginConditionalRenderingEXT\0");
+    let name = c"vkCmdBeginConditionalRenderingEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4091,7 +4091,7 @@ unsafe extern "system" fn forward_vkCmdBeginCustomResolveEXT(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBeginCustomResolveEXT\0");
+    let name = c"vkCmdBeginCustomResolveEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4107,7 +4107,7 @@ unsafe extern "system" fn forward_vkCmdBeginDebugUtilsLabelEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBeginDebugUtilsLabelEXT\0");
+    let name = c"vkCmdBeginDebugUtilsLabelEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4124,7 +4124,7 @@ unsafe extern "system" fn forward_vkCmdBeginGpaSampleAMD(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBeginGpaSampleAMD\0");
+    let name = c"vkCmdBeginGpaSampleAMD";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -4144,7 +4144,7 @@ unsafe extern "system" fn forward_vkCmdBeginGpaSessionAMD(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBeginGpaSessionAMD\0");
+    let name = c"vkCmdBeginGpaSessionAMD";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -4160,7 +4160,7 @@ unsafe extern "system" fn forward_vkCmdBeginPerTileExecutionQCOM(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBeginPerTileExecutionQCOM\0");
+    let name = c"vkCmdBeginPerTileExecutionQCOM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4178,7 +4178,7 @@ unsafe extern "system" fn forward_vkCmdBeginQuery(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBeginQuery\0");
+    let name = c"vkCmdBeginQuery";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4196,7 +4196,7 @@ unsafe extern "system" fn forward_vkCmdBeginQueryIndexedEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBeginQueryIndexedEXT\0");
+    let name = c"vkCmdBeginQueryIndexedEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4212,7 +4212,7 @@ unsafe extern "system" fn forward_vkCmdBeginRenderPass(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBeginRenderPass\0");
+    let name = c"vkCmdBeginRenderPass";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4228,7 +4228,7 @@ unsafe extern "system" fn forward_vkCmdBeginRenderPass2(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBeginRenderPass2\0");
+    let name = c"vkCmdBeginRenderPass2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4244,7 +4244,7 @@ unsafe extern "system" fn forward_vkCmdBeginRenderPass2KHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBeginRenderPass2KHR\0");
+    let name = c"vkCmdBeginRenderPass2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4259,7 +4259,7 @@ unsafe extern "system" fn forward_vkCmdBeginRendering(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBeginRendering\0");
+    let name = c"vkCmdBeginRendering";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4274,7 +4274,7 @@ unsafe extern "system" fn forward_vkCmdBeginRenderingKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBeginRenderingKHR\0");
+    let name = c"vkCmdBeginRenderingKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4289,7 +4289,7 @@ unsafe extern "system" fn forward_vkCmdBeginShaderInstrumentationARM(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBeginShaderInstrumentationARM\0");
+    let name = c"vkCmdBeginShaderInstrumentationARM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4306,7 +4306,7 @@ unsafe extern "system" fn forward_vkCmdBeginTransformFeedback2EXT(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBeginTransformFeedback2EXT\0");
+    let name = c"vkCmdBeginTransformFeedback2EXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4329,7 +4329,7 @@ unsafe extern "system" fn forward_vkCmdBeginTransformFeedbackEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBeginTransformFeedbackEXT\0");
+    let name = c"vkCmdBeginTransformFeedbackEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4350,7 +4350,7 @@ unsafe extern "system" fn forward_vkCmdBeginVideoCodingKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBeginVideoCodingKHR\0");
+    let name = c"vkCmdBeginVideoCodingKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4365,8 +4365,7 @@ unsafe extern "system" fn forward_vkCmdBindDescriptorBufferEmbeddedSamplers2EXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name =
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdBindDescriptorBufferEmbeddedSamplers2EXT\0");
+    let name = c"vkCmdBindDescriptorBufferEmbeddedSamplers2EXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4389,8 +4388,7 @@ unsafe extern "system" fn forward_vkCmdBindDescriptorBufferEmbeddedSamplersEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name =
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdBindDescriptorBufferEmbeddedSamplersEXT\0");
+    let name = c"vkCmdBindDescriptorBufferEmbeddedSamplersEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4409,7 +4407,7 @@ unsafe extern "system" fn forward_vkCmdBindDescriptorBuffersEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindDescriptorBuffersEXT\0");
+    let name = c"vkCmdBindDescriptorBuffersEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4430,7 +4428,7 @@ unsafe extern "system" fn forward_vkCmdBindDescriptorSets(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindDescriptorSets\0");
+    let name = c"vkCmdBindDescriptorSets";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4454,7 +4452,7 @@ unsafe extern "system" fn forward_vkCmdBindDescriptorSets2(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindDescriptorSets2\0");
+    let name = c"vkCmdBindDescriptorSets2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4470,7 +4468,7 @@ unsafe extern "system" fn forward_vkCmdBindDescriptorSets2KHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindDescriptorSets2KHR\0");
+    let name = c"vkCmdBindDescriptorSets2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4487,7 +4485,7 @@ unsafe extern "system" fn forward_vkCmdBindIndexBuffer(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindIndexBuffer\0");
+    let name = c"vkCmdBindIndexBuffer";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4505,7 +4503,7 @@ unsafe extern "system" fn forward_vkCmdBindIndexBuffer2(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindIndexBuffer2\0");
+    let name = c"vkCmdBindIndexBuffer2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4529,7 +4527,7 @@ unsafe extern "system" fn forward_vkCmdBindIndexBuffer2KHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindIndexBuffer2KHR\0");
+    let name = c"vkCmdBindIndexBuffer2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4544,7 +4542,7 @@ unsafe extern "system" fn forward_vkCmdBindIndexBuffer3KHR(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindIndexBuffer3KHR\0");
+    let name = c"vkCmdBindIndexBuffer3KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4561,7 +4559,7 @@ unsafe extern "system" fn forward_vkCmdBindInvocationMaskHUAWEI(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindInvocationMaskHUAWEI\0");
+    let name = c"vkCmdBindInvocationMaskHUAWEI";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4577,7 +4575,7 @@ unsafe extern "system" fn forward_vkCmdBindPipeline(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindPipeline\0");
+    let name = c"vkCmdBindPipeline";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4594,7 +4592,7 @@ unsafe extern "system" fn forward_vkCmdBindPipelineShaderGroupNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindPipelineShaderGroupNV\0");
+    let name = c"vkCmdBindPipelineShaderGroupNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4609,7 +4607,7 @@ unsafe extern "system" fn forward_vkCmdBindResourceHeapEXT(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindResourceHeapEXT\0");
+    let name = c"vkCmdBindResourceHeapEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4625,7 +4623,7 @@ unsafe extern "system" fn forward_vkCmdBindSamplerHeapEXT(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindSamplerHeapEXT\0");
+    let name = c"vkCmdBindSamplerHeapEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4643,7 +4641,7 @@ unsafe extern "system" fn forward_vkCmdBindShadersEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindShadersEXT\0");
+    let name = c"vkCmdBindShadersEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4659,7 +4657,7 @@ unsafe extern "system" fn forward_vkCmdBindShadingRateImageNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindShadingRateImageNV\0");
+    let name = c"vkCmdBindShadingRateImageNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4674,7 +4672,7 @@ unsafe extern "system" fn forward_vkCmdBindTileMemoryQCOM(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindTileMemoryQCOM\0");
+    let name = c"vkCmdBindTileMemoryQCOM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4692,7 +4690,7 @@ unsafe extern "system" fn forward_vkCmdBindTransformFeedbackBuffers2EXT(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindTransformFeedbackBuffers2EXT\0");
+    let name = c"vkCmdBindTransformFeedbackBuffers2EXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4716,7 +4714,7 @@ unsafe extern "system" fn forward_vkCmdBindTransformFeedbackBuffersEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindTransformFeedbackBuffersEXT\0");
+    let name = c"vkCmdBindTransformFeedbackBuffersEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4741,7 +4739,7 @@ unsafe extern "system" fn forward_vkCmdBindVertexBuffers(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindVertexBuffers\0");
+    let name = c"vkCmdBindVertexBuffers";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4767,7 +4765,7 @@ unsafe extern "system" fn forward_vkCmdBindVertexBuffers2(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindVertexBuffers2\0");
+    let name = c"vkCmdBindVertexBuffers2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4795,7 +4793,7 @@ unsafe extern "system" fn forward_vkCmdBindVertexBuffers2EXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindVertexBuffers2EXT\0");
+    let name = c"vkCmdBindVertexBuffers2EXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4820,7 +4818,7 @@ unsafe extern "system" fn forward_vkCmdBindVertexBuffers3KHR(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBindVertexBuffers3KHR\0");
+    let name = c"vkCmdBindVertexBuffers3KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4846,7 +4844,7 @@ unsafe extern "system" fn forward_vkCmdBlitImage(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBlitImage\0");
+    let name = c"vkCmdBlitImage";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4870,7 +4868,7 @@ unsafe extern "system" fn forward_vkCmdBlitImage2(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBlitImage2\0");
+    let name = c"vkCmdBlitImage2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4885,7 +4883,7 @@ unsafe extern "system" fn forward_vkCmdBlitImage2KHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBlitImage2KHR\0");
+    let name = c"vkCmdBlitImage2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4907,7 +4905,7 @@ unsafe extern "system" fn forward_vkCmdBuildAccelerationStructureNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBuildAccelerationStructureNV\0");
+    let name = c"vkCmdBuildAccelerationStructureNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4936,8 +4934,7 @@ unsafe extern "system" fn forward_vkCmdBuildAccelerationStructuresIndirectKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name =
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdBuildAccelerationStructuresIndirectKHR\0");
+    let name = c"vkCmdBuildAccelerationStructuresIndirectKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4964,7 +4961,7 @@ unsafe extern "system" fn forward_vkCmdBuildAccelerationStructuresKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBuildAccelerationStructuresKHR\0");
+    let name = c"vkCmdBuildAccelerationStructuresKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4979,8 +4976,7 @@ unsafe extern "system" fn forward_vkCmdBuildClusterAccelerationStructureIndirect
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name =
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdBuildClusterAccelerationStructureIndirectNV\0");
+    let name = c"vkCmdBuildClusterAccelerationStructureIndirectNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -4997,7 +4993,7 @@ unsafe extern "system" fn forward_vkCmdBuildMicromapsEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdBuildMicromapsEXT\0");
+    let name = c"vkCmdBuildMicromapsEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5012,8 +5008,7 @@ unsafe extern "system" fn forward_vkCmdBuildPartitionedAccelerationStructuresNV(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name =
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdBuildPartitionedAccelerationStructuresNV\0");
+    let name = c"vkCmdBuildPartitionedAccelerationStructuresNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5032,7 +5027,7 @@ unsafe extern "system" fn forward_vkCmdClearAttachments(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdClearAttachments\0");
+    let name = c"vkCmdClearAttachments";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5057,7 +5052,7 @@ unsafe extern "system" fn forward_vkCmdClearColorImage(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdClearColorImage\0");
+    let name = c"vkCmdClearColorImage";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5083,7 +5078,7 @@ unsafe extern "system" fn forward_vkCmdClearDepthStencilImage(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdClearDepthStencilImage\0");
+    let name = c"vkCmdClearDepthStencilImage";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5105,7 +5100,7 @@ unsafe extern "system" fn forward_vkCmdControlVideoCodingKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdControlVideoCodingKHR\0");
+    let name = c"vkCmdControlVideoCodingKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5121,7 +5116,7 @@ unsafe extern "system" fn forward_vkCmdConvertCooperativeVectorMatrixNV(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdConvertCooperativeVectorMatrixNV\0");
+    let name = c"vkCmdConvertCooperativeVectorMatrixNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5137,7 +5132,7 @@ unsafe extern "system" fn forward_vkCmdCopyAccelerationStructureKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyAccelerationStructureKHR\0");
+    let name = c"vkCmdCopyAccelerationStructureKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5154,7 +5149,7 @@ unsafe extern "system" fn forward_vkCmdCopyAccelerationStructureNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyAccelerationStructureNV\0");
+    let name = c"vkCmdCopyAccelerationStructureNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5169,7 +5164,7 @@ unsafe extern "system" fn forward_vkCmdCopyAccelerationStructureToMemoryKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyAccelerationStructureToMemoryKHR\0");
+    let name = c"vkCmdCopyAccelerationStructureToMemoryKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5187,7 +5182,7 @@ unsafe extern "system" fn forward_vkCmdCopyBuffer(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyBuffer\0");
+    let name = c"vkCmdCopyBuffer";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5208,7 +5203,7 @@ unsafe extern "system" fn forward_vkCmdCopyBuffer2(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyBuffer2\0");
+    let name = c"vkCmdCopyBuffer2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5223,7 +5218,7 @@ unsafe extern "system" fn forward_vkCmdCopyBuffer2KHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyBuffer2KHR\0");
+    let name = c"vkCmdCopyBuffer2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5242,7 +5237,7 @@ unsafe extern "system" fn forward_vkCmdCopyBufferToImage(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyBufferToImage\0");
+    let name = c"vkCmdCopyBufferToImage";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5264,7 +5259,7 @@ unsafe extern "system" fn forward_vkCmdCopyBufferToImage2(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyBufferToImage2\0");
+    let name = c"vkCmdCopyBufferToImage2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5279,7 +5274,7 @@ unsafe extern "system" fn forward_vkCmdCopyBufferToImage2KHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyBufferToImage2KHR\0");
+    let name = c"vkCmdCopyBufferToImage2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5291,7 +5286,7 @@ unsafe extern "system" fn forward_vkCmdCopyGpaSessionResultsAMD(arg0: CommandBuf
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyGpaSessionResultsAMD\0");
+    let name = c"vkCmdCopyGpaSessionResultsAMD";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5311,7 +5306,7 @@ unsafe extern "system" fn forward_vkCmdCopyImage(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyImage\0");
+    let name = c"vkCmdCopyImage";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5334,7 +5329,7 @@ unsafe extern "system" fn forward_vkCmdCopyImage2(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyImage2\0");
+    let name = c"vkCmdCopyImage2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5349,7 +5344,7 @@ unsafe extern "system" fn forward_vkCmdCopyImage2KHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyImage2KHR\0");
+    let name = c"vkCmdCopyImage2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5368,7 +5363,7 @@ unsafe extern "system" fn forward_vkCmdCopyImageToBuffer(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyImageToBuffer\0");
+    let name = c"vkCmdCopyImageToBuffer";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5390,7 +5385,7 @@ unsafe extern "system" fn forward_vkCmdCopyImageToBuffer2(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyImageToBuffer2\0");
+    let name = c"vkCmdCopyImageToBuffer2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5405,7 +5400,7 @@ unsafe extern "system" fn forward_vkCmdCopyImageToBuffer2KHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyImageToBuffer2KHR\0");
+    let name = c"vkCmdCopyImageToBuffer2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5420,7 +5415,7 @@ unsafe extern "system" fn forward_vkCmdCopyImageToMemoryKHR(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyImageToMemoryKHR\0");
+    let name = c"vkCmdCopyImageToMemoryKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5436,7 +5431,7 @@ unsafe extern "system" fn forward_vkCmdCopyMemoryIndirectKHR(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyMemoryIndirectKHR\0");
+    let name = c"vkCmdCopyMemoryIndirectKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5454,7 +5449,7 @@ unsafe extern "system" fn forward_vkCmdCopyMemoryIndirectNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyMemoryIndirectNV\0");
+    let name = c"vkCmdCopyMemoryIndirectNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5466,7 +5461,7 @@ unsafe extern "system" fn forward_vkCmdCopyMemoryKHR(arg0: CommandBuffer, arg1: 
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyMemoryKHR\0");
+    let name = c"vkCmdCopyMemoryKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5482,7 +5477,7 @@ unsafe extern "system" fn forward_vkCmdCopyMemoryToAccelerationStructureKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyMemoryToAccelerationStructureKHR\0");
+    let name = c"vkCmdCopyMemoryToAccelerationStructureKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5497,7 +5492,7 @@ unsafe extern "system" fn forward_vkCmdCopyMemoryToImageIndirectKHR(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyMemoryToImageIndirectKHR\0");
+    let name = c"vkCmdCopyMemoryToImageIndirectKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5518,7 +5513,7 @@ unsafe extern "system" fn forward_vkCmdCopyMemoryToImageIndirectNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyMemoryToImageIndirectNV\0");
+    let name = c"vkCmdCopyMemoryToImageIndirectNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5541,7 +5536,7 @@ unsafe extern "system" fn forward_vkCmdCopyMemoryToImageKHR(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyMemoryToImageKHR\0");
+    let name = c"vkCmdCopyMemoryToImageKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5557,7 +5552,7 @@ unsafe extern "system" fn forward_vkCmdCopyMemoryToMicromapEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyMemoryToMicromapEXT\0");
+    let name = c"vkCmdCopyMemoryToMicromapEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5572,7 +5567,7 @@ unsafe extern "system" fn forward_vkCmdCopyMicromapEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyMicromapEXT\0");
+    let name = c"vkCmdCopyMicromapEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5587,7 +5582,7 @@ unsafe extern "system" fn forward_vkCmdCopyMicromapToMemoryEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyMicromapToMemoryEXT\0");
+    let name = c"vkCmdCopyMicromapToMemoryEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5608,7 +5603,7 @@ unsafe extern "system" fn forward_vkCmdCopyQueryPoolResults(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyQueryPoolResults\0");
+    let name = c"vkCmdCopyQueryPoolResults";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5637,7 +5632,7 @@ unsafe extern "system" fn forward_vkCmdCopyQueryPoolResultsToMemoryKHR(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyQueryPoolResultsToMemoryKHR\0");
+    let name = c"vkCmdCopyQueryPoolResultsToMemoryKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5657,7 +5652,7 @@ unsafe extern "system" fn forward_vkCmdCopyTensorARM(arg0: CommandBuffer, arg1: 
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCopyTensorARM\0");
+    let name = c"vkCmdCopyTensorARM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5673,7 +5668,7 @@ unsafe extern "system" fn forward_vkCmdCuLaunchKernelNVX(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCuLaunchKernelNVX\0");
+    let name = c"vkCmdCuLaunchKernelNVX";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5688,7 +5683,7 @@ unsafe extern "system" fn forward_vkCmdCudaLaunchKernelNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdCudaLaunchKernelNV\0");
+    let name = c"vkCmdCudaLaunchKernelNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5703,7 +5698,7 @@ unsafe extern "system" fn forward_vkCmdDebugMarkerBeginEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDebugMarkerBeginEXT\0");
+    let name = c"vkCmdDebugMarkerBeginEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5715,7 +5710,7 @@ unsafe extern "system" fn forward_vkCmdDebugMarkerEndEXT(command_buffer: Command
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDebugMarkerEndEXT\0");
+    let name = c"vkCmdDebugMarkerEndEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5730,7 +5725,7 @@ unsafe extern "system" fn forward_vkCmdDebugMarkerInsertEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDebugMarkerInsertEXT\0");
+    let name = c"vkCmdDebugMarkerInsertEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5745,7 +5740,7 @@ unsafe extern "system" fn forward_vkCmdDecodeVideoKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDecodeVideoKHR\0");
+    let name = c"vkCmdDecodeVideoKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5760,7 +5755,7 @@ unsafe extern "system" fn forward_vkCmdDecompressMemoryEXT(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDecompressMemoryEXT\0");
+    let name = c"vkCmdDecompressMemoryEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5780,7 +5775,7 @@ unsafe extern "system" fn forward_vkCmdDecompressMemoryIndirectCountEXT(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDecompressMemoryIndirectCountEXT\0");
+    let name = c"vkCmdDecompressMemoryIndirectCountEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5804,7 +5799,7 @@ unsafe extern "system" fn forward_vkCmdDecompressMemoryIndirectCountNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDecompressMemoryIndirectCountNV\0");
+    let name = c"vkCmdDecompressMemoryIndirectCountNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5825,7 +5820,7 @@ unsafe extern "system" fn forward_vkCmdDecompressMemoryNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDecompressMemoryNV\0");
+    let name = c"vkCmdDecompressMemoryNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5846,7 +5841,7 @@ unsafe extern "system" fn forward_vkCmdDispatch(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDispatch\0");
+    let name = c"vkCmdDispatch";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5866,7 +5861,7 @@ unsafe extern "system" fn forward_vkCmdDispatchBase(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDispatchBase\0");
+    let name = c"vkCmdDispatchBase";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5894,7 +5889,7 @@ unsafe extern "system" fn forward_vkCmdDispatchBaseKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDispatchBaseKHR\0");
+    let name = c"vkCmdDispatchBaseKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5918,7 +5913,7 @@ unsafe extern "system" fn forward_vkCmdDispatchDataGraphARM(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDispatchDataGraphARM\0");
+    let name = c"vkCmdDispatchDataGraphARM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5935,7 +5930,7 @@ unsafe extern "system" fn forward_vkCmdDispatchGraphAMDX(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDispatchGraphAMDX\0");
+    let name = c"vkCmdDispatchGraphAMDX";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5951,7 +5946,7 @@ unsafe extern "system" fn forward_vkCmdDispatchGraphIndirectAMDX(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDispatchGraphIndirectAMDX\0");
+    let name = c"vkCmdDispatchGraphIndirectAMDX";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5967,7 +5962,7 @@ unsafe extern "system" fn forward_vkCmdDispatchGraphIndirectCountAMDX(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDispatchGraphIndirectCountAMDX\0");
+    let name = c"vkCmdDispatchGraphIndirectCountAMDX";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5983,7 +5978,7 @@ unsafe extern "system" fn forward_vkCmdDispatchIndirect(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDispatchIndirect\0");
+    let name = c"vkCmdDispatchIndirect";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -5998,7 +5993,7 @@ unsafe extern "system" fn forward_vkCmdDispatchIndirect2KHR(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDispatchIndirect2KHR\0");
+    let name = c"vkCmdDispatchIndirect2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6011,7 +6006,7 @@ unsafe extern "system" fn forward_vkCmdDispatchTileQCOM(arg0: CommandBuffer, arg
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDispatchTileQCOM\0");
+    let name = c"vkCmdDispatchTileQCOM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6030,7 +6025,7 @@ unsafe extern "system" fn forward_vkCmdDraw(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDraw\0");
+    let name = c"vkCmdDraw";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6053,7 +6048,7 @@ unsafe extern "system" fn forward_vkCmdDrawClusterHUAWEI(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawClusterHUAWEI\0");
+    let name = c"vkCmdDrawClusterHUAWEI";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6069,7 +6064,7 @@ unsafe extern "system" fn forward_vkCmdDrawClusterIndirectHUAWEI(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawClusterIndirectHUAWEI\0");
+    let name = c"vkCmdDrawClusterIndirectHUAWEI";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6088,7 +6083,7 @@ unsafe extern "system" fn forward_vkCmdDrawIndexed(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawIndexed\0");
+    let name = c"vkCmdDrawIndexed";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6113,7 +6108,7 @@ unsafe extern "system" fn forward_vkCmdDrawIndexedIndirect(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawIndexedIndirect\0");
+    let name = c"vkCmdDrawIndexedIndirect";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6128,7 +6123,7 @@ unsafe extern "system" fn forward_vkCmdDrawIndexedIndirect2KHR(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawIndexedIndirect2KHR\0");
+    let name = c"vkCmdDrawIndexedIndirect2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6149,7 +6144,7 @@ unsafe extern "system" fn forward_vkCmdDrawIndexedIndirectCount(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawIndexedIndirectCount\0");
+    let name = c"vkCmdDrawIndexedIndirectCount";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6172,7 +6167,7 @@ unsafe extern "system" fn forward_vkCmdDrawIndexedIndirectCount2KHR(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawIndexedIndirectCount2KHR\0");
+    let name = c"vkCmdDrawIndexedIndirectCount2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6193,7 +6188,7 @@ unsafe extern "system" fn forward_vkCmdDrawIndexedIndirectCountAMD(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawIndexedIndirectCountAMD\0");
+    let name = c"vkCmdDrawIndexedIndirectCountAMD";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6221,7 +6216,7 @@ unsafe extern "system" fn forward_vkCmdDrawIndexedIndirectCountKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawIndexedIndirectCountKHR\0");
+    let name = c"vkCmdDrawIndexedIndirectCountKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6247,7 +6242,7 @@ unsafe extern "system" fn forward_vkCmdDrawIndirect(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawIndirect\0");
+    let name = c"vkCmdDrawIndirect";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6259,7 +6254,7 @@ unsafe extern "system" fn forward_vkCmdDrawIndirect2KHR(arg0: CommandBuffer, arg
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawIndirect2KHR\0");
+    let name = c"vkCmdDrawIndirect2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6279,7 +6274,7 @@ unsafe extern "system" fn forward_vkCmdDrawIndirectByteCount2EXT(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawIndirectByteCount2EXT\0");
+    let name = c"vkCmdDrawIndirectByteCount2EXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6306,7 +6301,7 @@ unsafe extern "system" fn forward_vkCmdDrawIndirectByteCountEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawIndirectByteCountEXT\0");
+    let name = c"vkCmdDrawIndirectByteCountEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6334,7 +6329,7 @@ unsafe extern "system" fn forward_vkCmdDrawIndirectCount(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawIndirectCount\0");
+    let name = c"vkCmdDrawIndirectCount";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6357,7 +6352,7 @@ unsafe extern "system" fn forward_vkCmdDrawIndirectCount2KHR(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawIndirectCount2KHR\0");
+    let name = c"vkCmdDrawIndirectCount2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6378,7 +6373,7 @@ unsafe extern "system" fn forward_vkCmdDrawIndirectCountAMD(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawIndirectCountAMD\0");
+    let name = c"vkCmdDrawIndirectCountAMD";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6406,7 +6401,7 @@ unsafe extern "system" fn forward_vkCmdDrawIndirectCountKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawIndirectCountKHR\0");
+    let name = c"vkCmdDrawIndirectCountKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6431,7 +6426,7 @@ unsafe extern "system" fn forward_vkCmdDrawMeshTasksEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawMeshTasksEXT\0");
+    let name = c"vkCmdDrawMeshTasksEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6446,7 +6441,7 @@ unsafe extern "system" fn forward_vkCmdDrawMeshTasksIndirect2EXT(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawMeshTasksIndirect2EXT\0");
+    let name = c"vkCmdDrawMeshTasksIndirect2EXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6462,7 +6457,7 @@ unsafe extern "system" fn forward_vkCmdDrawMeshTasksIndirectCount2EXT(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawMeshTasksIndirectCount2EXT\0");
+    let name = c"vkCmdDrawMeshTasksIndirectCount2EXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6483,7 +6478,7 @@ unsafe extern "system" fn forward_vkCmdDrawMeshTasksIndirectCountEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawMeshTasksIndirectCountEXT\0");
+    let name = c"vkCmdDrawMeshTasksIndirectCountEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6511,7 +6506,7 @@ unsafe extern "system" fn forward_vkCmdDrawMeshTasksIndirectCountNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawMeshTasksIndirectCountNV\0");
+    let name = c"vkCmdDrawMeshTasksIndirectCountNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6537,7 +6532,7 @@ unsafe extern "system" fn forward_vkCmdDrawMeshTasksIndirectEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawMeshTasksIndirectEXT\0");
+    let name = c"vkCmdDrawMeshTasksIndirectEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6555,7 +6550,7 @@ unsafe extern "system" fn forward_vkCmdDrawMeshTasksIndirectNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawMeshTasksIndirectNV\0");
+    let name = c"vkCmdDrawMeshTasksIndirectNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6571,7 +6566,7 @@ unsafe extern "system" fn forward_vkCmdDrawMeshTasksNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawMeshTasksNV\0");
+    let name = c"vkCmdDrawMeshTasksNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6590,7 +6585,7 @@ unsafe extern "system" fn forward_vkCmdDrawMultiEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawMultiEXT\0");
+    let name = c"vkCmdDrawMultiEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6617,7 +6612,7 @@ unsafe extern "system" fn forward_vkCmdDrawMultiIndexedEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdDrawMultiIndexedEXT\0");
+    let name = c"vkCmdDrawMultiIndexedEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6640,7 +6635,7 @@ unsafe extern "system" fn forward_vkCmdEncodeVideoKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdEncodeVideoKHR\0");
+    let name = c"vkCmdEncodeVideoKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6652,7 +6647,7 @@ unsafe extern "system" fn forward_vkCmdEndConditionalRenderingEXT(command_buffer
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdEndConditionalRenderingEXT\0");
+    let name = c"vkCmdEndConditionalRenderingEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6664,7 +6659,7 @@ unsafe extern "system" fn forward_vkCmdEndDebugUtilsLabelEXT(command_buffer: Com
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdEndDebugUtilsLabelEXT\0");
+    let name = c"vkCmdEndDebugUtilsLabelEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6676,7 +6671,7 @@ unsafe extern "system" fn forward_vkCmdEndGpaSampleAMD(arg0: CommandBuffer, arg1
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdEndGpaSampleAMD\0");
+    let name = c"vkCmdEndGpaSampleAMD";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6689,7 +6684,7 @@ unsafe extern "system" fn forward_vkCmdEndGpaSessionAMD(arg0: CommandBuffer, arg
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdEndGpaSessionAMD\0");
+    let name = c"vkCmdEndGpaSessionAMD";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -6705,7 +6700,7 @@ unsafe extern "system" fn forward_vkCmdEndPerTileExecutionQCOM(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdEndPerTileExecutionQCOM\0");
+    let name = c"vkCmdEndPerTileExecutionQCOM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6722,7 +6717,7 @@ unsafe extern "system" fn forward_vkCmdEndQuery(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdEndQuery\0");
+    let name = c"vkCmdEndQuery";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6739,7 +6734,7 @@ unsafe extern "system" fn forward_vkCmdEndQueryIndexedEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdEndQueryIndexedEXT\0");
+    let name = c"vkCmdEndQueryIndexedEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6751,7 +6746,7 @@ unsafe extern "system" fn forward_vkCmdEndRenderPass(command_buffer: CommandBuff
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdEndRenderPass\0");
+    let name = c"vkCmdEndRenderPass";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6766,7 +6761,7 @@ unsafe extern "system" fn forward_vkCmdEndRenderPass2(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdEndRenderPass2\0");
+    let name = c"vkCmdEndRenderPass2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6781,7 +6776,7 @@ unsafe extern "system" fn forward_vkCmdEndRenderPass2KHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdEndRenderPass2KHR\0");
+    let name = c"vkCmdEndRenderPass2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6793,7 +6788,7 @@ unsafe extern "system" fn forward_vkCmdEndRendering(command_buffer: CommandBuffe
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdEndRendering\0");
+    let name = c"vkCmdEndRendering";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6805,7 +6800,7 @@ unsafe extern "system" fn forward_vkCmdEndRendering2EXT(arg0: CommandBuffer, arg
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdEndRendering2EXT\0");
+    let name = c"vkCmdEndRendering2EXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6818,7 +6813,7 @@ unsafe extern "system" fn forward_vkCmdEndRendering2KHR(arg0: CommandBuffer, arg
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdEndRendering2KHR\0");
+    let name = c"vkCmdEndRendering2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6831,7 +6826,7 @@ unsafe extern "system" fn forward_vkCmdEndRenderingKHR(command_buffer: CommandBu
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdEndRenderingKHR\0");
+    let name = c"vkCmdEndRenderingKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6843,7 +6838,7 @@ unsafe extern "system" fn forward_vkCmdEndShaderInstrumentationARM(arg0: Command
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdEndShaderInstrumentationARM\0");
+    let name = c"vkCmdEndShaderInstrumentationARM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6860,7 +6855,7 @@ unsafe extern "system" fn forward_vkCmdEndTransformFeedback2EXT(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdEndTransformFeedback2EXT\0");
+    let name = c"vkCmdEndTransformFeedback2EXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6883,7 +6878,7 @@ unsafe extern "system" fn forward_vkCmdEndTransformFeedbackEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdEndTransformFeedbackEXT\0");
+    let name = c"vkCmdEndTransformFeedbackEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6904,7 +6899,7 @@ unsafe extern "system" fn forward_vkCmdEndVideoCodingKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdEndVideoCodingKHR\0");
+    let name = c"vkCmdEndVideoCodingKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6920,7 +6915,7 @@ unsafe extern "system" fn forward_vkCmdExecuteCommands(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdExecuteCommands\0");
+    let name = c"vkCmdExecuteCommands";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6936,7 +6931,7 @@ unsafe extern "system" fn forward_vkCmdExecuteGeneratedCommandsEXT(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdExecuteGeneratedCommandsEXT\0");
+    let name = c"vkCmdExecuteGeneratedCommandsEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6953,7 +6948,7 @@ unsafe extern "system" fn forward_vkCmdExecuteGeneratedCommandsNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdExecuteGeneratedCommandsNV\0");
+    let name = c"vkCmdExecuteGeneratedCommandsNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6971,7 +6966,7 @@ unsafe extern "system" fn forward_vkCmdFillBuffer(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdFillBuffer\0");
+    let name = c"vkCmdFillBuffer";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -6988,7 +6983,7 @@ unsafe extern "system" fn forward_vkCmdFillMemoryKHR(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdFillMemoryKHR\0");
+    let name = c"vkCmdFillMemoryKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7008,7 +7003,7 @@ unsafe extern "system" fn forward_vkCmdInitializeGraphScratchMemoryAMDX(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdInitializeGraphScratchMemoryAMDX\0");
+    let name = c"vkCmdInitializeGraphScratchMemoryAMDX";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7023,7 +7018,7 @@ unsafe extern "system" fn forward_vkCmdInsertDebugUtilsLabelEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdInsertDebugUtilsLabelEXT\0");
+    let name = c"vkCmdInsertDebugUtilsLabelEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7038,7 +7033,7 @@ unsafe extern "system" fn forward_vkCmdNextSubpass(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdNextSubpass\0");
+    let name = c"vkCmdNextSubpass";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7054,7 +7049,7 @@ unsafe extern "system" fn forward_vkCmdNextSubpass2(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdNextSubpass2\0");
+    let name = c"vkCmdNextSubpass2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7070,7 +7065,7 @@ unsafe extern "system" fn forward_vkCmdNextSubpass2KHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdNextSubpass2KHR\0");
+    let name = c"vkCmdNextSubpass2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7086,7 +7081,7 @@ unsafe extern "system" fn forward_vkCmdOpticalFlowExecuteNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdOpticalFlowExecuteNV\0");
+    let name = c"vkCmdOpticalFlowExecuteNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7109,7 +7104,7 @@ unsafe extern "system" fn forward_vkCmdPipelineBarrier(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdPipelineBarrier\0");
+    let name = c"vkCmdPipelineBarrier";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7135,7 +7130,7 @@ unsafe extern "system" fn forward_vkCmdPipelineBarrier2(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdPipelineBarrier2\0");
+    let name = c"vkCmdPipelineBarrier2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7150,7 +7145,7 @@ unsafe extern "system" fn forward_vkCmdPipelineBarrier2KHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdPipelineBarrier2KHR\0");
+    let name = c"vkCmdPipelineBarrier2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7166,7 +7161,7 @@ unsafe extern "system" fn forward_vkCmdPreprocessGeneratedCommandsEXT(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdPreprocessGeneratedCommandsEXT\0");
+    let name = c"vkCmdPreprocessGeneratedCommandsEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7185,7 +7180,7 @@ unsafe extern "system" fn forward_vkCmdPreprocessGeneratedCommandsNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdPreprocessGeneratedCommandsNV\0");
+    let name = c"vkCmdPreprocessGeneratedCommandsNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7204,7 +7199,7 @@ unsafe extern "system" fn forward_vkCmdPushConstants(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdPushConstants\0");
+    let name = c"vkCmdPushConstants";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7216,7 +7211,7 @@ unsafe extern "system" fn forward_vkCmdPushConstants2(arg0: CommandBuffer, arg1:
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdPushConstants2\0");
+    let name = c"vkCmdPushConstants2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7232,7 +7227,7 @@ unsafe extern "system" fn forward_vkCmdPushConstants2KHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdPushConstants2KHR\0");
+    let name = c"vkCmdPushConstants2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7244,7 +7239,7 @@ unsafe extern "system" fn forward_vkCmdPushDataEXT(arg0: CommandBuffer, arg1: *c
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdPushDataEXT\0");
+    let name = c"vkCmdPushDataEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7264,7 +7259,7 @@ unsafe extern "system" fn forward_vkCmdPushDescriptorSet(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdPushDescriptorSet\0");
+    let name = c"vkCmdPushDescriptorSet";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7286,7 +7281,7 @@ unsafe extern "system" fn forward_vkCmdPushDescriptorSet2(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdPushDescriptorSet2\0");
+    let name = c"vkCmdPushDescriptorSet2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7302,7 +7297,7 @@ unsafe extern "system" fn forward_vkCmdPushDescriptorSet2KHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdPushDescriptorSet2KHR\0");
+    let name = c"vkCmdPushDescriptorSet2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7321,7 +7316,7 @@ unsafe extern "system" fn forward_vkCmdPushDescriptorSetKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdPushDescriptorSetKHR\0");
+    let name = c"vkCmdPushDescriptorSetKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7346,7 +7341,7 @@ unsafe extern "system" fn forward_vkCmdPushDescriptorSetWithTemplate(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdPushDescriptorSetWithTemplate\0");
+    let name = c"vkCmdPushDescriptorSetWithTemplate";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7367,7 +7362,7 @@ unsafe extern "system" fn forward_vkCmdPushDescriptorSetWithTemplate2(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdPushDescriptorSetWithTemplate2\0");
+    let name = c"vkCmdPushDescriptorSetWithTemplate2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7383,7 +7378,7 @@ unsafe extern "system" fn forward_vkCmdPushDescriptorSetWithTemplate2KHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdPushDescriptorSetWithTemplate2KHR\0");
+    let name = c"vkCmdPushDescriptorSetWithTemplate2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7401,7 +7396,7 @@ unsafe extern "system" fn forward_vkCmdPushDescriptorSetWithTemplateKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdPushDescriptorSetWithTemplateKHR\0");
+    let name = c"vkCmdPushDescriptorSetWithTemplateKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7419,7 +7414,7 @@ unsafe extern "system" fn forward_vkCmdRefreshObjectsKHR(arg0: CommandBuffer, ar
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdRefreshObjectsKHR\0");
+    let name = c"vkCmdRefreshObjectsKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7436,7 +7431,7 @@ unsafe extern "system" fn forward_vkCmdResetEvent(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdResetEvent\0");
+    let name = c"vkCmdResetEvent";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7452,7 +7447,7 @@ unsafe extern "system" fn forward_vkCmdResetEvent2(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdResetEvent2\0");
+    let name = c"vkCmdResetEvent2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7468,7 +7463,7 @@ unsafe extern "system" fn forward_vkCmdResetEvent2KHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdResetEvent2KHR\0");
+    let name = c"vkCmdResetEvent2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7485,7 +7480,7 @@ unsafe extern "system" fn forward_vkCmdResetQueryPool(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdResetQueryPool\0");
+    let name = c"vkCmdResetQueryPool";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7505,7 +7500,7 @@ unsafe extern "system" fn forward_vkCmdResolveImage(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdResolveImage\0");
+    let name = c"vkCmdResolveImage";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7528,7 +7523,7 @@ unsafe extern "system" fn forward_vkCmdResolveImage2(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdResolveImage2\0");
+    let name = c"vkCmdResolveImage2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7543,7 +7538,7 @@ unsafe extern "system" fn forward_vkCmdResolveImage2KHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdResolveImage2KHR\0");
+    let name = c"vkCmdResolveImage2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7558,7 +7553,7 @@ unsafe extern "system" fn forward_vkCmdSetAlphaToCoverageEnableEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetAlphaToCoverageEnableEXT\0");
+    let name = c"vkCmdSetAlphaToCoverageEnableEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7573,7 +7568,7 @@ unsafe extern "system" fn forward_vkCmdSetAlphaToOneEnableEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetAlphaToOneEnableEXT\0");
+    let name = c"vkCmdSetAlphaToOneEnableEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7588,7 +7583,7 @@ unsafe extern "system" fn forward_vkCmdSetAttachmentFeedbackLoopEnableEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetAttachmentFeedbackLoopEnableEXT\0");
+    let name = c"vkCmdSetAttachmentFeedbackLoopEnableEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7603,7 +7598,7 @@ unsafe extern "system" fn forward_vkCmdSetBlendConstants(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetBlendConstants\0");
+    let name = c"vkCmdSetBlendConstants";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7618,7 +7613,7 @@ unsafe extern "system" fn forward_vkCmdSetCheckpointNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetCheckpointNV\0");
+    let name = c"vkCmdSetCheckpointNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7635,7 +7630,7 @@ unsafe extern "system" fn forward_vkCmdSetCoarseSampleOrderNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetCoarseSampleOrderNV\0");
+    let name = c"vkCmdSetCoarseSampleOrderNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7657,7 +7652,7 @@ unsafe extern "system" fn forward_vkCmdSetColorBlendAdvancedEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetColorBlendAdvancedEXT\0");
+    let name = c"vkCmdSetColorBlendAdvancedEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7679,7 +7674,7 @@ unsafe extern "system" fn forward_vkCmdSetColorBlendEnableEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetColorBlendEnableEXT\0");
+    let name = c"vkCmdSetColorBlendEnableEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7701,7 +7696,7 @@ unsafe extern "system" fn forward_vkCmdSetColorBlendEquationEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetColorBlendEquationEXT\0");
+    let name = c"vkCmdSetColorBlendEquationEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7722,7 +7717,7 @@ unsafe extern "system" fn forward_vkCmdSetColorWriteEnableEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetColorWriteEnableEXT\0");
+    let name = c"vkCmdSetColorWriteEnableEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7739,7 +7734,7 @@ unsafe extern "system" fn forward_vkCmdSetColorWriteMaskEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetColorWriteMaskEXT\0");
+    let name = c"vkCmdSetColorWriteMaskEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7759,7 +7754,7 @@ unsafe extern "system" fn forward_vkCmdSetComputeOccupancyPriorityNV(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetComputeOccupancyPriorityNV\0");
+    let name = c"vkCmdSetComputeOccupancyPriorityNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7775,7 +7770,7 @@ unsafe extern "system" fn forward_vkCmdSetConservativeRasterizationModeEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetConservativeRasterizationModeEXT\0");
+    let name = c"vkCmdSetConservativeRasterizationModeEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7790,7 +7785,7 @@ unsafe extern "system" fn forward_vkCmdSetCoverageModulationModeNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetCoverageModulationModeNV\0");
+    let name = c"vkCmdSetCoverageModulationModeNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7805,7 +7800,7 @@ unsafe extern "system" fn forward_vkCmdSetCoverageModulationTableEnableNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetCoverageModulationTableEnableNV\0");
+    let name = c"vkCmdSetCoverageModulationTableEnableNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7821,7 +7816,7 @@ unsafe extern "system" fn forward_vkCmdSetCoverageModulationTableNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetCoverageModulationTableNV\0");
+    let name = c"vkCmdSetCoverageModulationTableNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7840,7 +7835,7 @@ unsafe extern "system" fn forward_vkCmdSetCoverageReductionModeNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetCoverageReductionModeNV\0");
+    let name = c"vkCmdSetCoverageReductionModeNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7855,7 +7850,7 @@ unsafe extern "system" fn forward_vkCmdSetCoverageToColorEnableNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetCoverageToColorEnableNV\0");
+    let name = c"vkCmdSetCoverageToColorEnableNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7870,7 +7865,7 @@ unsafe extern "system" fn forward_vkCmdSetCoverageToColorLocationNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetCoverageToColorLocationNV\0");
+    let name = c"vkCmdSetCoverageToColorLocationNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7885,7 +7880,7 @@ unsafe extern "system" fn forward_vkCmdSetCullMode(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetCullMode\0");
+    let name = c"vkCmdSetCullMode";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7900,7 +7895,7 @@ unsafe extern "system" fn forward_vkCmdSetCullModeEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetCullModeEXT\0");
+    let name = c"vkCmdSetCullModeEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7917,7 +7912,7 @@ unsafe extern "system" fn forward_vkCmdSetDepthBias(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDepthBias\0");
+    let name = c"vkCmdSetDepthBias";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7937,7 +7932,7 @@ unsafe extern "system" fn forward_vkCmdSetDepthBias2EXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDepthBias2EXT\0");
+    let name = c"vkCmdSetDepthBias2EXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7952,7 +7947,7 @@ unsafe extern "system" fn forward_vkCmdSetDepthBiasEnable(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDepthBiasEnable\0");
+    let name = c"vkCmdSetDepthBiasEnable";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7967,7 +7962,7 @@ unsafe extern "system" fn forward_vkCmdSetDepthBiasEnableEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDepthBiasEnableEXT\0");
+    let name = c"vkCmdSetDepthBiasEnableEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7983,7 +7978,7 @@ unsafe extern "system" fn forward_vkCmdSetDepthBounds(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDepthBounds\0");
+    let name = c"vkCmdSetDepthBounds";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -7998,7 +7993,7 @@ unsafe extern "system" fn forward_vkCmdSetDepthBoundsTestEnable(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDepthBoundsTestEnable\0");
+    let name = c"vkCmdSetDepthBoundsTestEnable";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8013,7 +8008,7 @@ unsafe extern "system" fn forward_vkCmdSetDepthBoundsTestEnableEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDepthBoundsTestEnableEXT\0");
+    let name = c"vkCmdSetDepthBoundsTestEnableEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8028,7 +8023,7 @@ unsafe extern "system" fn forward_vkCmdSetDepthClampEnableEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDepthClampEnableEXT\0");
+    let name = c"vkCmdSetDepthClampEnableEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8044,7 +8039,7 @@ unsafe extern "system" fn forward_vkCmdSetDepthClampRangeEXT(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDepthClampRangeEXT\0");
+    let name = c"vkCmdSetDepthClampRangeEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8060,7 +8055,7 @@ unsafe extern "system" fn forward_vkCmdSetDepthClipEnableEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDepthClipEnableEXT\0");
+    let name = c"vkCmdSetDepthClipEnableEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8075,7 +8070,7 @@ unsafe extern "system" fn forward_vkCmdSetDepthClipNegativeOneToOneEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDepthClipNegativeOneToOneEXT\0");
+    let name = c"vkCmdSetDepthClipNegativeOneToOneEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8090,7 +8085,7 @@ unsafe extern "system" fn forward_vkCmdSetDepthCompareOp(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDepthCompareOp\0");
+    let name = c"vkCmdSetDepthCompareOp";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8105,7 +8100,7 @@ unsafe extern "system" fn forward_vkCmdSetDepthCompareOpEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDepthCompareOpEXT\0");
+    let name = c"vkCmdSetDepthCompareOpEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8120,7 +8115,7 @@ unsafe extern "system" fn forward_vkCmdSetDepthTestEnable(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDepthTestEnable\0");
+    let name = c"vkCmdSetDepthTestEnable";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8135,7 +8130,7 @@ unsafe extern "system" fn forward_vkCmdSetDepthTestEnableEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDepthTestEnableEXT\0");
+    let name = c"vkCmdSetDepthTestEnableEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8150,7 +8145,7 @@ unsafe extern "system" fn forward_vkCmdSetDepthWriteEnable(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDepthWriteEnable\0");
+    let name = c"vkCmdSetDepthWriteEnable";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8165,7 +8160,7 @@ unsafe extern "system" fn forward_vkCmdSetDepthWriteEnableEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDepthWriteEnableEXT\0");
+    let name = c"vkCmdSetDepthWriteEnableEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8180,7 +8175,7 @@ unsafe extern "system" fn forward_vkCmdSetDescriptorBufferOffsets2EXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDescriptorBufferOffsets2EXT\0");
+    let name = c"vkCmdSetDescriptorBufferOffsets2EXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8200,7 +8195,7 @@ unsafe extern "system" fn forward_vkCmdSetDescriptorBufferOffsetsEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDescriptorBufferOffsetsEXT\0");
+    let name = c"vkCmdSetDescriptorBufferOffsetsEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8223,7 +8218,7 @@ unsafe extern "system" fn forward_vkCmdSetDeviceMask(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDeviceMask\0");
+    let name = c"vkCmdSetDeviceMask";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8238,7 +8233,7 @@ unsafe extern "system" fn forward_vkCmdSetDeviceMaskKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDeviceMaskKHR\0");
+    let name = c"vkCmdSetDeviceMaskKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8255,7 +8250,7 @@ unsafe extern "system" fn forward_vkCmdSetDiscardRectangleEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDiscardRectangleEXT\0");
+    let name = c"vkCmdSetDiscardRectangleEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8275,7 +8270,7 @@ unsafe extern "system" fn forward_vkCmdSetDiscardRectangleEnableEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDiscardRectangleEnableEXT\0");
+    let name = c"vkCmdSetDiscardRectangleEnableEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8290,7 +8285,7 @@ unsafe extern "system" fn forward_vkCmdSetDiscardRectangleModeEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDiscardRectangleModeEXT\0");
+    let name = c"vkCmdSetDiscardRectangleModeEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8305,7 +8300,7 @@ unsafe extern "system" fn forward_vkCmdSetDispatchParametersARM(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetDispatchParametersARM\0");
+    let name = c"vkCmdSetDispatchParametersARM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8322,7 +8317,7 @@ unsafe extern "system" fn forward_vkCmdSetEvent(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetEvent\0");
+    let name = c"vkCmdSetEvent";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8338,7 +8333,7 @@ unsafe extern "system" fn forward_vkCmdSetEvent2(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetEvent2\0");
+    let name = c"vkCmdSetEvent2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8354,7 +8349,7 @@ unsafe extern "system" fn forward_vkCmdSetEvent2KHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetEvent2KHR\0");
+    let name = c"vkCmdSetEvent2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8371,7 +8366,7 @@ unsafe extern "system" fn forward_vkCmdSetExclusiveScissorEnableNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetExclusiveScissorEnableNV\0");
+    let name = c"vkCmdSetExclusiveScissorEnableNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8393,7 +8388,7 @@ unsafe extern "system" fn forward_vkCmdSetExclusiveScissorNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetExclusiveScissorNV\0");
+    let name = c"vkCmdSetExclusiveScissorNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8413,8 +8408,7 @@ unsafe extern "system" fn forward_vkCmdSetExtraPrimitiveOverestimationSizeEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name =
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdSetExtraPrimitiveOverestimationSizeEXT\0");
+    let name = c"vkCmdSetExtraPrimitiveOverestimationSizeEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8433,7 +8427,7 @@ unsafe extern "system" fn forward_vkCmdSetFragmentShadingRateEnumNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetFragmentShadingRateEnumNV\0");
+    let name = c"vkCmdSetFragmentShadingRateEnumNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8449,7 +8443,7 @@ unsafe extern "system" fn forward_vkCmdSetFragmentShadingRateKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetFragmentShadingRateKHR\0");
+    let name = c"vkCmdSetFragmentShadingRateKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8464,7 +8458,7 @@ unsafe extern "system" fn forward_vkCmdSetFrontFace(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetFrontFace\0");
+    let name = c"vkCmdSetFrontFace";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8479,7 +8473,7 @@ unsafe extern "system" fn forward_vkCmdSetFrontFaceEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetFrontFaceEXT\0");
+    let name = c"vkCmdSetFrontFaceEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8494,7 +8488,7 @@ unsafe extern "system" fn forward_vkCmdSetLineRasterizationModeEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetLineRasterizationModeEXT\0");
+    let name = c"vkCmdSetLineRasterizationModeEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8506,7 +8500,7 @@ unsafe extern "system" fn forward_vkCmdSetLineStipple(arg0: CommandBuffer, arg1:
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetLineStipple\0");
+    let name = c"vkCmdSetLineStipple";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8523,7 +8517,7 @@ unsafe extern "system" fn forward_vkCmdSetLineStippleEXT(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetLineStippleEXT\0");
+    let name = c"vkCmdSetLineStippleEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8539,7 +8533,7 @@ unsafe extern "system" fn forward_vkCmdSetLineStippleEnableEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetLineStippleEnableEXT\0");
+    let name = c"vkCmdSetLineStippleEnableEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8555,7 +8549,7 @@ unsafe extern "system" fn forward_vkCmdSetLineStippleKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetLineStippleKHR\0");
+    let name = c"vkCmdSetLineStippleKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8570,7 +8564,7 @@ unsafe extern "system" fn forward_vkCmdSetLineWidth(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetLineWidth\0");
+    let name = c"vkCmdSetLineWidth";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8585,7 +8579,7 @@ unsafe extern "system" fn forward_vkCmdSetLogicOpEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetLogicOpEXT\0");
+    let name = c"vkCmdSetLogicOpEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8600,7 +8594,7 @@ unsafe extern "system" fn forward_vkCmdSetLogicOpEnableEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetLogicOpEnableEXT\0");
+    let name = c"vkCmdSetLogicOpEnableEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8615,7 +8609,7 @@ unsafe extern "system" fn forward_vkCmdSetPatchControlPointsEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetPatchControlPointsEXT\0");
+    let name = c"vkCmdSetPatchControlPointsEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8630,7 +8624,7 @@ unsafe extern "system" fn forward_vkCmdSetPerformanceMarkerINTEL(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetPerformanceMarkerINTEL\0");
+    let name = c"vkCmdSetPerformanceMarkerINTEL";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -8645,7 +8639,7 @@ unsafe extern "system" fn forward_vkCmdSetPerformanceOverrideINTEL(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetPerformanceOverrideINTEL\0");
+    let name = c"vkCmdSetPerformanceOverrideINTEL";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -8660,7 +8654,7 @@ unsafe extern "system" fn forward_vkCmdSetPerformanceStreamMarkerINTEL(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetPerformanceStreamMarkerINTEL\0");
+    let name = c"vkCmdSetPerformanceStreamMarkerINTEL";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -8675,7 +8669,7 @@ unsafe extern "system" fn forward_vkCmdSetPolygonModeEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetPolygonModeEXT\0");
+    let name = c"vkCmdSetPolygonModeEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8690,7 +8684,7 @@ unsafe extern "system" fn forward_vkCmdSetPrimitiveRestartEnable(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetPrimitiveRestartEnable\0");
+    let name = c"vkCmdSetPrimitiveRestartEnable";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8705,7 +8699,7 @@ unsafe extern "system" fn forward_vkCmdSetPrimitiveRestartEnableEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetPrimitiveRestartEnableEXT\0");
+    let name = c"vkCmdSetPrimitiveRestartEnableEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8717,7 +8711,7 @@ unsafe extern "system" fn forward_vkCmdSetPrimitiveRestartIndexEXT(arg0: Command
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetPrimitiveRestartIndexEXT\0");
+    let name = c"vkCmdSetPrimitiveRestartIndexEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8732,7 +8726,7 @@ unsafe extern "system" fn forward_vkCmdSetPrimitiveTopology(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetPrimitiveTopology\0");
+    let name = c"vkCmdSetPrimitiveTopology";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8747,7 +8741,7 @@ unsafe extern "system" fn forward_vkCmdSetPrimitiveTopologyEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetPrimitiveTopologyEXT\0");
+    let name = c"vkCmdSetPrimitiveTopologyEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8762,7 +8756,7 @@ unsafe extern "system" fn forward_vkCmdSetProvokingVertexModeEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetProvokingVertexModeEXT\0");
+    let name = c"vkCmdSetProvokingVertexModeEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8777,7 +8771,7 @@ unsafe extern "system" fn forward_vkCmdSetRasterizationSamplesEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetRasterizationSamplesEXT\0");
+    let name = c"vkCmdSetRasterizationSamplesEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8792,7 +8786,7 @@ unsafe extern "system" fn forward_vkCmdSetRasterizationStreamEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetRasterizationStreamEXT\0");
+    let name = c"vkCmdSetRasterizationStreamEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8807,7 +8801,7 @@ unsafe extern "system" fn forward_vkCmdSetRasterizerDiscardEnable(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetRasterizerDiscardEnable\0");
+    let name = c"vkCmdSetRasterizerDiscardEnable";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8822,7 +8816,7 @@ unsafe extern "system" fn forward_vkCmdSetRasterizerDiscardEnableEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetRasterizerDiscardEnableEXT\0");
+    let name = c"vkCmdSetRasterizerDiscardEnableEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8837,7 +8831,7 @@ unsafe extern "system" fn forward_vkCmdSetRayTracingPipelineStackSizeKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetRayTracingPipelineStackSizeKHR\0");
+    let name = c"vkCmdSetRayTracingPipelineStackSizeKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8852,7 +8846,7 @@ unsafe extern "system" fn forward_vkCmdSetRenderingAttachmentLocations(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetRenderingAttachmentLocations\0");
+    let name = c"vkCmdSetRenderingAttachmentLocations";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8868,7 +8862,7 @@ unsafe extern "system" fn forward_vkCmdSetRenderingAttachmentLocationsKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetRenderingAttachmentLocationsKHR\0");
+    let name = c"vkCmdSetRenderingAttachmentLocationsKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8883,7 +8877,7 @@ unsafe extern "system" fn forward_vkCmdSetRenderingInputAttachmentIndices(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetRenderingInputAttachmentIndices\0");
+    let name = c"vkCmdSetRenderingInputAttachmentIndices";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8899,7 +8893,7 @@ unsafe extern "system" fn forward_vkCmdSetRenderingInputAttachmentIndicesKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetRenderingInputAttachmentIndicesKHR\0");
+    let name = c"vkCmdSetRenderingInputAttachmentIndicesKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8917,7 +8911,7 @@ unsafe extern "system" fn forward_vkCmdSetRepresentativeFragmentTestEnableNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetRepresentativeFragmentTestEnableNV\0");
+    let name = c"vkCmdSetRepresentativeFragmentTestEnableNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8935,7 +8929,7 @@ unsafe extern "system" fn forward_vkCmdSetSampleLocationsEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetSampleLocationsEXT\0");
+    let name = c"vkCmdSetSampleLocationsEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8950,7 +8944,7 @@ unsafe extern "system" fn forward_vkCmdSetSampleLocationsEnableEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetSampleLocationsEnableEXT\0");
+    let name = c"vkCmdSetSampleLocationsEnableEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8966,7 +8960,7 @@ unsafe extern "system" fn forward_vkCmdSetSampleMaskEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetSampleMaskEXT\0");
+    let name = c"vkCmdSetSampleMaskEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8983,7 +8977,7 @@ unsafe extern "system" fn forward_vkCmdSetScissor(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetScissor\0");
+    let name = c"vkCmdSetScissor";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -8999,7 +8993,7 @@ unsafe extern "system" fn forward_vkCmdSetScissorWithCount(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetScissorWithCount\0");
+    let name = c"vkCmdSetScissorWithCount";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9015,7 +9009,7 @@ unsafe extern "system" fn forward_vkCmdSetScissorWithCountEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetScissorWithCountEXT\0");
+    let name = c"vkCmdSetScissorWithCountEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9030,7 +9024,7 @@ unsafe extern "system" fn forward_vkCmdSetShadingRateImageEnableNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetShadingRateImageEnableNV\0");
+    let name = c"vkCmdSetShadingRateImageEnableNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9046,7 +9040,7 @@ unsafe extern "system" fn forward_vkCmdSetStencilCompareMask(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetStencilCompareMask\0");
+    let name = c"vkCmdSetStencilCompareMask";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9065,7 +9059,7 @@ unsafe extern "system" fn forward_vkCmdSetStencilOp(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetStencilOp\0");
+    let name = c"vkCmdSetStencilOp";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9091,7 +9085,7 @@ unsafe extern "system" fn forward_vkCmdSetStencilOpEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetStencilOpEXT\0");
+    let name = c"vkCmdSetStencilOpEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9114,7 +9108,7 @@ unsafe extern "system" fn forward_vkCmdSetStencilReference(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetStencilReference\0");
+    let name = c"vkCmdSetStencilReference";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9129,7 +9123,7 @@ unsafe extern "system" fn forward_vkCmdSetStencilTestEnable(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetStencilTestEnable\0");
+    let name = c"vkCmdSetStencilTestEnable";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9144,7 +9138,7 @@ unsafe extern "system" fn forward_vkCmdSetStencilTestEnableEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetStencilTestEnableEXT\0");
+    let name = c"vkCmdSetStencilTestEnableEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9160,7 +9154,7 @@ unsafe extern "system" fn forward_vkCmdSetStencilWriteMask(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetStencilWriteMask\0");
+    let name = c"vkCmdSetStencilWriteMask";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9175,7 +9169,7 @@ unsafe extern "system" fn forward_vkCmdSetTessellationDomainOriginEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetTessellationDomainOriginEXT\0");
+    let name = c"vkCmdSetTessellationDomainOriginEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9193,7 +9187,7 @@ unsafe extern "system" fn forward_vkCmdSetVertexInputEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetVertexInputEXT\0");
+    let name = c"vkCmdSetVertexInputEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9216,7 +9210,7 @@ unsafe extern "system" fn forward_vkCmdSetViewport(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetViewport\0");
+    let name = c"vkCmdSetViewport";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9233,7 +9227,7 @@ unsafe extern "system" fn forward_vkCmdSetViewportShadingRatePaletteNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetViewportShadingRatePaletteNV\0");
+    let name = c"vkCmdSetViewportShadingRatePaletteNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9255,7 +9249,7 @@ unsafe extern "system" fn forward_vkCmdSetViewportSwizzleNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetViewportSwizzleNV\0");
+    let name = c"vkCmdSetViewportSwizzleNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9275,7 +9269,7 @@ unsafe extern "system" fn forward_vkCmdSetViewportWScalingEnableNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetViewportWScalingEnableNV\0");
+    let name = c"vkCmdSetViewportWScalingEnableNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9292,7 +9286,7 @@ unsafe extern "system" fn forward_vkCmdSetViewportWScalingNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetViewportWScalingNV\0");
+    let name = c"vkCmdSetViewportWScalingNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9313,7 +9307,7 @@ unsafe extern "system" fn forward_vkCmdSetViewportWithCount(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetViewportWithCount\0");
+    let name = c"vkCmdSetViewportWithCount";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9329,7 +9323,7 @@ unsafe extern "system" fn forward_vkCmdSetViewportWithCountEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSetViewportWithCountEXT\0");
+    let name = c"vkCmdSetViewportWithCountEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9341,7 +9335,7 @@ unsafe extern "system" fn forward_vkCmdSubpassShadingHUAWEI(command_buffer: Comm
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdSubpassShadingHUAWEI\0");
+    let name = c"vkCmdSubpassShadingHUAWEI";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9356,7 +9350,7 @@ unsafe extern "system" fn forward_vkCmdTraceRaysIndirect2KHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdTraceRaysIndirect2KHR\0");
+    let name = c"vkCmdTraceRaysIndirect2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9375,7 +9369,7 @@ unsafe extern "system" fn forward_vkCmdTraceRaysIndirectKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdTraceRaysIndirectKHR\0");
+    let name = c"vkCmdTraceRaysIndirectKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9403,7 +9397,7 @@ unsafe extern "system" fn forward_vkCmdTraceRaysKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdTraceRaysKHR\0");
+    let name = c"vkCmdTraceRaysKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9440,7 +9434,7 @@ unsafe extern "system" fn forward_vkCmdTraceRaysNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdTraceRaysNV\0");
+    let name = c"vkCmdTraceRaysNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9474,7 +9468,7 @@ unsafe extern "system" fn forward_vkCmdUpdateBuffer(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdUpdateBuffer\0");
+    let name = c"vkCmdUpdateBuffer";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9492,7 +9486,7 @@ unsafe extern "system" fn forward_vkCmdUpdateMemoryKHR(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdUpdateMemoryKHR\0");
+    let name = c"vkCmdUpdateMemoryKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9514,7 +9508,7 @@ unsafe extern "system" fn forward_vkCmdUpdatePipelineIndirectBufferNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdUpdatePipelineIndirectBufferNV\0");
+    let name = c"vkCmdUpdatePipelineIndirectBufferNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9538,7 +9532,7 @@ unsafe extern "system" fn forward_vkCmdWaitEvents(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdWaitEvents\0");
+    let name = c"vkCmdWaitEvents";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9567,7 +9561,7 @@ unsafe extern "system" fn forward_vkCmdWaitEvents2(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdWaitEvents2\0");
+    let name = c"vkCmdWaitEvents2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9584,7 +9578,7 @@ unsafe extern "system" fn forward_vkCmdWaitEvents2KHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdWaitEvents2KHR\0");
+    let name = c"vkCmdWaitEvents2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9603,8 +9597,7 @@ unsafe extern "system" fn forward_vkCmdWriteAccelerationStructuresPropertiesKHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name =
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdWriteAccelerationStructuresPropertiesKHR\0");
+    let name = c"vkCmdWriteAccelerationStructuresPropertiesKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9633,8 +9626,7 @@ unsafe extern "system" fn forward_vkCmdWriteAccelerationStructuresPropertiesNV(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name =
-        CStr::from_bytes_with_nul_unchecked(b"vkCmdWriteAccelerationStructuresPropertiesNV\0");
+    let name = c"vkCmdWriteAccelerationStructuresPropertiesNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9662,7 +9654,7 @@ unsafe extern "system" fn forward_vkCmdWriteBufferMarker2AMD(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdWriteBufferMarker2AMD\0");
+    let name = c"vkCmdWriteBufferMarker2AMD";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9680,7 +9672,7 @@ unsafe extern "system" fn forward_vkCmdWriteBufferMarkerAMD(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdWriteBufferMarkerAMD\0");
+    let name = c"vkCmdWriteBufferMarkerAMD";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9701,7 +9693,7 @@ unsafe extern "system" fn forward_vkCmdWriteMarkerToMemoryAMD(
     let Some(dispatch) = crate::command_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdWriteMarkerToMemoryAMD\0");
+    let name = c"vkCmdWriteMarkerToMemoryAMD";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9721,7 +9713,7 @@ unsafe extern "system" fn forward_vkCmdWriteMicromapsPropertiesEXT(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdWriteMicromapsPropertiesEXT\0");
+    let name = c"vkCmdWriteMicromapsPropertiesEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9745,7 +9737,7 @@ unsafe extern "system" fn forward_vkCmdWriteTimestamp(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdWriteTimestamp\0");
+    let name = c"vkCmdWriteTimestamp";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9762,7 +9754,7 @@ unsafe extern "system" fn forward_vkCmdWriteTimestamp2(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdWriteTimestamp2\0");
+    let name = c"vkCmdWriteTimestamp2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9779,7 +9771,7 @@ unsafe extern "system" fn forward_vkCmdWriteTimestamp2KHR(
     let Some(dispatch) = crate::command_dispatch(command_buffer) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCmdWriteTimestamp2KHR\0");
+    let name = c"vkCmdWriteTimestamp2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -9795,7 +9787,7 @@ unsafe extern "system" fn forward_vkCompileDeferredNV(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCompileDeferredNV\0");
+    let name = c"vkCompileDeferredNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -9810,7 +9802,7 @@ unsafe extern "system" fn forward_vkConvertCooperativeVectorMatrixNV(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkConvertCooperativeVectorMatrixNV\0");
+    let name = c"vkConvertCooperativeVectorMatrixNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -9827,7 +9819,7 @@ unsafe extern "system" fn forward_vkCopyAccelerationStructureKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCopyAccelerationStructureKHR\0");
+    let name = c"vkCopyAccelerationStructureKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -9843,7 +9835,7 @@ unsafe extern "system" fn forward_vkCopyAccelerationStructureToMemoryKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCopyAccelerationStructureToMemoryKHR\0");
+    let name = c"vkCopyAccelerationStructureToMemoryKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -9855,7 +9847,7 @@ unsafe extern "system" fn forward_vkCopyImageToImage(arg0: Device, arg1: *const 
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCopyImageToImage\0");
+    let name = c"vkCopyImageToImage";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -9871,7 +9863,7 @@ unsafe extern "system" fn forward_vkCopyImageToImageEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCopyImageToImageEXT\0");
+    let name = c"vkCopyImageToImageEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -9883,7 +9875,7 @@ unsafe extern "system" fn forward_vkCopyImageToMemory(arg0: Device, arg1: *const
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCopyImageToMemory\0");
+    let name = c"vkCopyImageToMemory";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -9899,7 +9891,7 @@ unsafe extern "system" fn forward_vkCopyImageToMemoryEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCopyImageToMemoryEXT\0");
+    let name = c"vkCopyImageToMemoryEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -9915,7 +9907,7 @@ unsafe extern "system" fn forward_vkCopyMemoryToAccelerationStructureKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCopyMemoryToAccelerationStructureKHR\0");
+    let name = c"vkCopyMemoryToAccelerationStructureKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -9927,7 +9919,7 @@ unsafe extern "system" fn forward_vkCopyMemoryToImage(arg0: Device, arg1: *const
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCopyMemoryToImage\0");
+    let name = c"vkCopyMemoryToImage";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -9943,7 +9935,7 @@ unsafe extern "system" fn forward_vkCopyMemoryToImageEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCopyMemoryToImageEXT\0");
+    let name = c"vkCopyMemoryToImageEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -9959,7 +9951,7 @@ unsafe extern "system" fn forward_vkCopyMemoryToMicromapEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCopyMemoryToMicromapEXT\0");
+    let name = c"vkCopyMemoryToMicromapEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -9975,7 +9967,7 @@ unsafe extern "system" fn forward_vkCopyMicromapEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCopyMicromapEXT\0");
+    let name = c"vkCopyMicromapEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -9991,7 +9983,7 @@ unsafe extern "system" fn forward_vkCopyMicromapToMemoryEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCopyMicromapToMemoryEXT\0");
+    let name = c"vkCopyMicromapToMemoryEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10008,7 +10000,7 @@ unsafe extern "system" fn forward_vkCreateAccelerationStructure2KHR(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateAccelerationStructure2KHR\0");
+    let name = c"vkCreateAccelerationStructure2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10030,7 +10022,7 @@ unsafe extern "system" fn forward_vkCreateAccelerationStructureKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateAccelerationStructureKHR\0");
+    let name = c"vkCreateAccelerationStructureKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10047,7 +10039,7 @@ unsafe extern "system" fn forward_vkCreateAccelerationStructureNV(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateAccelerationStructureNV\0");
+    let name = c"vkCreateAccelerationStructureNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10064,7 +10056,7 @@ unsafe extern "system" fn forward_vkCreateBuffer(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateBuffer\0");
+    let name = c"vkCreateBuffer";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10081,7 +10073,7 @@ unsafe extern "system" fn forward_vkCreateBufferCollectionFUCHSIA(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateBufferCollectionFUCHSIA\0");
+    let name = c"vkCreateBufferCollectionFUCHSIA";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10098,7 +10090,7 @@ unsafe extern "system" fn forward_vkCreateBufferView(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateBufferView\0");
+    let name = c"vkCreateBufferView";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10115,7 +10107,7 @@ unsafe extern "system" fn forward_vkCreateCommandPool(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateCommandPool\0");
+    let name = c"vkCreateCommandPool";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10134,7 +10126,7 @@ unsafe extern "system" fn forward_vkCreateComputePipelines(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateComputePipelines\0");
+    let name = c"vkCreateComputePipelines";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10158,7 +10150,7 @@ unsafe extern "system" fn forward_vkCreateCuFunctionNVX(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateCuFunctionNVX\0");
+    let name = c"vkCreateCuFunctionNVX";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10175,7 +10167,7 @@ unsafe extern "system" fn forward_vkCreateCuModuleNVX(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateCuModuleNVX\0");
+    let name = c"vkCreateCuModuleNVX";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10192,7 +10184,7 @@ unsafe extern "system" fn forward_vkCreateCudaFunctionNV(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateCudaFunctionNV\0");
+    let name = c"vkCreateCudaFunctionNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10209,7 +10201,7 @@ unsafe extern "system" fn forward_vkCreateCudaModuleNV(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateCudaModuleNV\0");
+    let name = c"vkCreateCudaModuleNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10226,7 +10218,7 @@ unsafe extern "system" fn forward_vkCreateDataGraphPipelineSessionARM(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateDataGraphPipelineSessionARM\0");
+    let name = c"vkCreateDataGraphPipelineSessionARM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10251,7 +10243,7 @@ unsafe extern "system" fn forward_vkCreateDataGraphPipelinesARM(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateDataGraphPipelinesARM\0");
+    let name = c"vkCreateDataGraphPipelinesARM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10275,7 +10267,7 @@ unsafe extern "system" fn forward_vkCreateDeferredOperationKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateDeferredOperationKHR\0");
+    let name = c"vkCreateDeferredOperationKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10292,7 +10284,7 @@ unsafe extern "system" fn forward_vkCreateDescriptorPool(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateDescriptorPool\0");
+    let name = c"vkCreateDescriptorPool";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10309,7 +10301,7 @@ unsafe extern "system" fn forward_vkCreateDescriptorSetLayout(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateDescriptorSetLayout\0");
+    let name = c"vkCreateDescriptorSetLayout";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10326,7 +10318,7 @@ unsafe extern "system" fn forward_vkCreateDescriptorUpdateTemplate(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateDescriptorUpdateTemplate\0");
+    let name = c"vkCreateDescriptorUpdateTemplate";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10348,7 +10340,7 @@ unsafe extern "system" fn forward_vkCreateDescriptorUpdateTemplateKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateDescriptorUpdateTemplateKHR\0");
+    let name = c"vkCreateDescriptorUpdateTemplateKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10370,7 +10362,7 @@ unsafe extern "system" fn forward_vkCreateEvent(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateEvent\0");
+    let name = c"vkCreateEvent";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10389,7 +10381,7 @@ unsafe extern "system" fn forward_vkCreateExecutionGraphPipelinesAMDX(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateExecutionGraphPipelinesAMDX\0");
+    let name = c"vkCreateExecutionGraphPipelinesAMDX";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10413,7 +10405,7 @@ unsafe extern "system" fn forward_vkCreateExternalComputeQueueNV(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateExternalComputeQueueNV\0");
+    let name = c"vkCreateExternalComputeQueueNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10435,7 +10427,7 @@ unsafe extern "system" fn forward_vkCreateFence(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateFence\0");
+    let name = c"vkCreateFence";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10452,7 +10444,7 @@ unsafe extern "system" fn forward_vkCreateFramebuffer(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateFramebuffer\0");
+    let name = c"vkCreateFramebuffer";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10469,7 +10461,7 @@ unsafe extern "system" fn forward_vkCreateGpaSessionAMD(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateGpaSessionAMD\0");
+    let name = c"vkCreateGpaSessionAMD";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10493,7 +10485,7 @@ unsafe extern "system" fn forward_vkCreateGraphicsPipelines(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateGraphicsPipelines\0");
+    let name = c"vkCreateGraphicsPipelines";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10517,7 +10509,7 @@ unsafe extern "system" fn forward_vkCreateImage(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateImage\0");
+    let name = c"vkCreateImage";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10534,7 +10526,7 @@ unsafe extern "system" fn forward_vkCreateImageView(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateImageView\0");
+    let name = c"vkCreateImageView";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10551,7 +10543,7 @@ unsafe extern "system" fn forward_vkCreateIndirectCommandsLayoutEXT(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateIndirectCommandsLayoutEXT\0");
+    let name = c"vkCreateIndirectCommandsLayoutEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10573,7 +10565,7 @@ unsafe extern "system" fn forward_vkCreateIndirectCommandsLayoutNV(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateIndirectCommandsLayoutNV\0");
+    let name = c"vkCreateIndirectCommandsLayoutNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10595,7 +10587,7 @@ unsafe extern "system" fn forward_vkCreateIndirectExecutionSetEXT(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateIndirectExecutionSetEXT\0");
+    let name = c"vkCreateIndirectExecutionSetEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10617,7 +10609,7 @@ unsafe extern "system" fn forward_vkCreateMicromapEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateMicromapEXT\0");
+    let name = c"vkCreateMicromapEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10634,7 +10626,7 @@ unsafe extern "system" fn forward_vkCreateOpticalFlowSessionNV(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateOpticalFlowSessionNV\0");
+    let name = c"vkCreateOpticalFlowSessionNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10651,7 +10643,7 @@ unsafe extern "system" fn forward_vkCreatePipelineBinariesKHR(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreatePipelineBinariesKHR\0");
+    let name = c"vkCreatePipelineBinariesKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10673,7 +10665,7 @@ unsafe extern "system" fn forward_vkCreatePipelineCache(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreatePipelineCache\0");
+    let name = c"vkCreatePipelineCache";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10690,7 +10682,7 @@ unsafe extern "system" fn forward_vkCreatePipelineLayout(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreatePipelineLayout\0");
+    let name = c"vkCreatePipelineLayout";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10707,7 +10699,7 @@ unsafe extern "system" fn forward_vkCreatePrivateDataSlot(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreatePrivateDataSlot\0");
+    let name = c"vkCreatePrivateDataSlot";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10724,7 +10716,7 @@ unsafe extern "system" fn forward_vkCreatePrivateDataSlotEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreatePrivateDataSlotEXT\0");
+    let name = c"vkCreatePrivateDataSlotEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10741,7 +10733,7 @@ unsafe extern "system" fn forward_vkCreateQueryPool(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateQueryPool\0");
+    let name = c"vkCreateQueryPool";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10761,7 +10753,7 @@ unsafe extern "system" fn forward_vkCreateRayTracingPipelinesKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateRayTracingPipelinesKHR\0");
+    let name = c"vkCreateRayTracingPipelinesKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10788,7 +10780,7 @@ unsafe extern "system" fn forward_vkCreateRayTracingPipelinesNV(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateRayTracingPipelinesNV\0");
+    let name = c"vkCreateRayTracingPipelinesNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10812,7 +10804,7 @@ unsafe extern "system" fn forward_vkCreateRenderPass(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateRenderPass\0");
+    let name = c"vkCreateRenderPass";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10829,7 +10821,7 @@ unsafe extern "system" fn forward_vkCreateRenderPass2(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateRenderPass2\0");
+    let name = c"vkCreateRenderPass2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10846,7 +10838,7 @@ unsafe extern "system" fn forward_vkCreateRenderPass2KHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateRenderPass2KHR\0");
+    let name = c"vkCreateRenderPass2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10863,7 +10855,7 @@ unsafe extern "system" fn forward_vkCreateSampler(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateSampler\0");
+    let name = c"vkCreateSampler";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10880,7 +10872,7 @@ unsafe extern "system" fn forward_vkCreateSamplerYcbcrConversion(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateSamplerYcbcrConversion\0");
+    let name = c"vkCreateSamplerYcbcrConversion";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10897,7 +10889,7 @@ unsafe extern "system" fn forward_vkCreateSamplerYcbcrConversionKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateSamplerYcbcrConversionKHR\0");
+    let name = c"vkCreateSamplerYcbcrConversionKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10914,7 +10906,7 @@ unsafe extern "system" fn forward_vkCreateSemaphore(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateSemaphore\0");
+    let name = c"vkCreateSemaphore";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10931,7 +10923,7 @@ unsafe extern "system" fn forward_vkCreateSemaphoreSciSyncPoolNV(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateSemaphoreSciSyncPoolNV\0");
+    let name = c"vkCreateSemaphoreSciSyncPoolNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10953,7 +10945,7 @@ unsafe extern "system" fn forward_vkCreateShaderInstrumentationARM(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateShaderInstrumentationARM\0");
+    let name = c"vkCreateShaderInstrumentationARM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10975,7 +10967,7 @@ unsafe extern "system" fn forward_vkCreateShaderModule(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateShaderModule\0");
+    let name = c"vkCreateShaderModule";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -10993,7 +10985,7 @@ unsafe extern "system" fn forward_vkCreateShadersEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateShadersEXT\0");
+    let name = c"vkCreateShadersEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -11017,7 +11009,7 @@ unsafe extern "system" fn forward_vkCreateSharedSwapchainsKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateSharedSwapchainsKHR\0");
+    let name = c"vkCreateSharedSwapchainsKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -11040,7 +11032,7 @@ unsafe extern "system" fn forward_vkCreateSwapchainKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateSwapchainKHR\0");
+    let name = c"vkCreateSwapchainKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -11057,7 +11049,7 @@ unsafe extern "system" fn forward_vkCreateTensorARM(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateTensorARM\0");
+    let name = c"vkCreateTensorARM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -11079,7 +11071,7 @@ unsafe extern "system" fn forward_vkCreateTensorViewARM(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateTensorViewARM\0");
+    let name = c"vkCreateTensorViewARM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -11101,7 +11093,7 @@ unsafe extern "system" fn forward_vkCreateValidationCacheEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateValidationCacheEXT\0");
+    let name = c"vkCreateValidationCacheEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -11118,7 +11110,7 @@ unsafe extern "system" fn forward_vkCreateVideoSessionKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateVideoSessionKHR\0");
+    let name = c"vkCreateVideoSessionKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -11135,7 +11127,7 @@ unsafe extern "system" fn forward_vkCreateVideoSessionParametersKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkCreateVideoSessionParametersKHR\0");
+    let name = c"vkCreateVideoSessionParametersKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -11155,7 +11147,7 @@ unsafe extern "system" fn forward_vkDebugMarkerSetObjectNameEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDebugMarkerSetObjectNameEXT\0");
+    let name = c"vkDebugMarkerSetObjectNameEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -11170,7 +11162,7 @@ unsafe extern "system" fn forward_vkDebugMarkerSetObjectTagEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDebugMarkerSetObjectTagEXT\0");
+    let name = c"vkDebugMarkerSetObjectTagEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -11185,7 +11177,7 @@ unsafe extern "system" fn forward_vkDeferredOperationJoinKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDeferredOperationJoinKHR\0");
+    let name = c"vkDeferredOperationJoinKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -11201,7 +11193,7 @@ unsafe extern "system" fn forward_vkDestroyAccelerationStructureKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyAccelerationStructureKHR\0");
+    let name = c"vkDestroyAccelerationStructureKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11217,7 +11209,7 @@ unsafe extern "system" fn forward_vkDestroyAccelerationStructureNV(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyAccelerationStructureNV\0");
+    let name = c"vkDestroyAccelerationStructureNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11233,7 +11225,7 @@ unsafe extern "system" fn forward_vkDestroyBuffer(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyBuffer\0");
+    let name = c"vkDestroyBuffer";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11249,7 +11241,7 @@ unsafe extern "system" fn forward_vkDestroyBufferCollectionFUCHSIA(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyBufferCollectionFUCHSIA\0");
+    let name = c"vkDestroyBufferCollectionFUCHSIA";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11265,7 +11257,7 @@ unsafe extern "system" fn forward_vkDestroyBufferView(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyBufferView\0");
+    let name = c"vkDestroyBufferView";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11281,7 +11273,7 @@ unsafe extern "system" fn forward_vkDestroyCommandPool(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyCommandPool\0");
+    let name = c"vkDestroyCommandPool";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11297,7 +11289,7 @@ unsafe extern "system" fn forward_vkDestroyCuFunctionNVX(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyCuFunctionNVX\0");
+    let name = c"vkDestroyCuFunctionNVX";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11313,7 +11305,7 @@ unsafe extern "system" fn forward_vkDestroyCuModuleNVX(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyCuModuleNVX\0");
+    let name = c"vkDestroyCuModuleNVX";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11329,7 +11321,7 @@ unsafe extern "system" fn forward_vkDestroyCudaFunctionNV(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyCudaFunctionNV\0");
+    let name = c"vkDestroyCudaFunctionNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11345,7 +11337,7 @@ unsafe extern "system" fn forward_vkDestroyCudaModuleNV(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyCudaModuleNV\0");
+    let name = c"vkDestroyCudaModuleNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11361,7 +11353,7 @@ unsafe extern "system" fn forward_vkDestroyDataGraphPipelineSessionARM(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyDataGraphPipelineSessionARM\0");
+    let name = c"vkDestroyDataGraphPipelineSessionARM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11378,7 +11370,7 @@ unsafe extern "system" fn forward_vkDestroyDeferredOperationKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyDeferredOperationKHR\0");
+    let name = c"vkDestroyDeferredOperationKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11394,7 +11386,7 @@ unsafe extern "system" fn forward_vkDestroyDescriptorPool(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyDescriptorPool\0");
+    let name = c"vkDestroyDescriptorPool";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11410,7 +11402,7 @@ unsafe extern "system" fn forward_vkDestroyDescriptorSetLayout(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyDescriptorSetLayout\0");
+    let name = c"vkDestroyDescriptorSetLayout";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11426,7 +11418,7 @@ unsafe extern "system" fn forward_vkDestroyDescriptorUpdateTemplate(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyDescriptorUpdateTemplate\0");
+    let name = c"vkDestroyDescriptorUpdateTemplate";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11442,7 +11434,7 @@ unsafe extern "system" fn forward_vkDestroyDescriptorUpdateTemplateKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyDescriptorUpdateTemplateKHR\0");
+    let name = c"vkDestroyDescriptorUpdateTemplateKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11457,7 +11449,7 @@ unsafe extern "system" fn forward_vkDestroyDevice(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyDevice\0");
+    let name = c"vkDestroyDevice";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11473,7 +11465,7 @@ unsafe extern "system" fn forward_vkDestroyEvent(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyEvent\0");
+    let name = c"vkDestroyEvent";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11489,7 +11481,7 @@ unsafe extern "system" fn forward_vkDestroyExternalComputeQueueNV(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyExternalComputeQueueNV\0");
+    let name = c"vkDestroyExternalComputeQueueNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11506,7 +11498,7 @@ unsafe extern "system" fn forward_vkDestroyFence(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyFence\0");
+    let name = c"vkDestroyFence";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11522,7 +11514,7 @@ unsafe extern "system" fn forward_vkDestroyFramebuffer(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyFramebuffer\0");
+    let name = c"vkDestroyFramebuffer";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11538,7 +11530,7 @@ unsafe extern "system" fn forward_vkDestroyGpaSessionAMD(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyGpaSessionAMD\0");
+    let name = c"vkDestroyGpaSessionAMD";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11555,7 +11547,7 @@ unsafe extern "system" fn forward_vkDestroyImage(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyImage\0");
+    let name = c"vkDestroyImage";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11571,7 +11563,7 @@ unsafe extern "system" fn forward_vkDestroyImageView(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyImageView\0");
+    let name = c"vkDestroyImageView";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11587,7 +11579,7 @@ unsafe extern "system" fn forward_vkDestroyIndirectCommandsLayoutEXT(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyIndirectCommandsLayoutEXT\0");
+    let name = c"vkDestroyIndirectCommandsLayoutEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11604,7 +11596,7 @@ unsafe extern "system" fn forward_vkDestroyIndirectCommandsLayoutNV(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyIndirectCommandsLayoutNV\0");
+    let name = c"vkDestroyIndirectCommandsLayoutNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11620,7 +11612,7 @@ unsafe extern "system" fn forward_vkDestroyIndirectExecutionSetEXT(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyIndirectExecutionSetEXT\0");
+    let name = c"vkDestroyIndirectExecutionSetEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11637,7 +11629,7 @@ unsafe extern "system" fn forward_vkDestroyMicromapEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyMicromapEXT\0");
+    let name = c"vkDestroyMicromapEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11653,7 +11645,7 @@ unsafe extern "system" fn forward_vkDestroyOpticalFlowSessionNV(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyOpticalFlowSessionNV\0");
+    let name = c"vkDestroyOpticalFlowSessionNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11669,7 +11661,7 @@ unsafe extern "system" fn forward_vkDestroyPipeline(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyPipeline\0");
+    let name = c"vkDestroyPipeline";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11685,7 +11677,7 @@ unsafe extern "system" fn forward_vkDestroyPipelineBinaryKHR(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyPipelineBinaryKHR\0");
+    let name = c"vkDestroyPipelineBinaryKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11702,7 +11694,7 @@ unsafe extern "system" fn forward_vkDestroyPipelineCache(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyPipelineCache\0");
+    let name = c"vkDestroyPipelineCache";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11718,7 +11710,7 @@ unsafe extern "system" fn forward_vkDestroyPipelineLayout(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyPipelineLayout\0");
+    let name = c"vkDestroyPipelineLayout";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11734,7 +11726,7 @@ unsafe extern "system" fn forward_vkDestroyPrivateDataSlot(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyPrivateDataSlot\0");
+    let name = c"vkDestroyPrivateDataSlot";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11750,7 +11742,7 @@ unsafe extern "system" fn forward_vkDestroyPrivateDataSlotEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyPrivateDataSlotEXT\0");
+    let name = c"vkDestroyPrivateDataSlotEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11766,7 +11758,7 @@ unsafe extern "system" fn forward_vkDestroyQueryPool(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyQueryPool\0");
+    let name = c"vkDestroyQueryPool";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11782,7 +11774,7 @@ unsafe extern "system" fn forward_vkDestroyRenderPass(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyRenderPass\0");
+    let name = c"vkDestroyRenderPass";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11798,7 +11790,7 @@ unsafe extern "system" fn forward_vkDestroySampler(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroySampler\0");
+    let name = c"vkDestroySampler";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11814,7 +11806,7 @@ unsafe extern "system" fn forward_vkDestroySamplerYcbcrConversion(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroySamplerYcbcrConversion\0");
+    let name = c"vkDestroySamplerYcbcrConversion";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11830,7 +11822,7 @@ unsafe extern "system" fn forward_vkDestroySamplerYcbcrConversionKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroySamplerYcbcrConversionKHR\0");
+    let name = c"vkDestroySamplerYcbcrConversionKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11846,7 +11838,7 @@ unsafe extern "system" fn forward_vkDestroySemaphore(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroySemaphore\0");
+    let name = c"vkDestroySemaphore";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11862,7 +11854,7 @@ unsafe extern "system" fn forward_vkDestroySemaphoreSciSyncPoolNV(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroySemaphoreSciSyncPoolNV\0");
+    let name = c"vkDestroySemaphoreSciSyncPoolNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11879,7 +11871,7 @@ unsafe extern "system" fn forward_vkDestroyShaderEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyShaderEXT\0");
+    let name = c"vkDestroyShaderEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11895,7 +11887,7 @@ unsafe extern "system" fn forward_vkDestroyShaderInstrumentationARM(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyShaderInstrumentationARM\0");
+    let name = c"vkDestroyShaderInstrumentationARM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11912,7 +11904,7 @@ unsafe extern "system" fn forward_vkDestroyShaderModule(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyShaderModule\0");
+    let name = c"vkDestroyShaderModule";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11928,7 +11920,7 @@ unsafe extern "system" fn forward_vkDestroySwapchainKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroySwapchainKHR\0");
+    let name = c"vkDestroySwapchainKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11940,7 +11932,7 @@ unsafe extern "system" fn forward_vkDestroyTensorARM(arg0: Device, arg1: u64, ar
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyTensorARM\0");
+    let name = c"vkDestroyTensorARM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11957,7 +11949,7 @@ unsafe extern "system" fn forward_vkDestroyTensorViewARM(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyTensorViewARM\0");
+    let name = c"vkDestroyTensorViewARM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11974,7 +11966,7 @@ unsafe extern "system" fn forward_vkDestroyValidationCacheEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyValidationCacheEXT\0");
+    let name = c"vkDestroyValidationCacheEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -11990,7 +11982,7 @@ unsafe extern "system" fn forward_vkDestroyVideoSessionKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyVideoSessionKHR\0");
+    let name = c"vkDestroyVideoSessionKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -12006,7 +11998,7 @@ unsafe extern "system" fn forward_vkDestroyVideoSessionParametersKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDestroyVideoSessionParametersKHR\0");
+    let name = c"vkDestroyVideoSessionParametersKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -12018,7 +12010,7 @@ unsafe extern "system" fn forward_vkDeviceWaitIdle(device: vk::Device) -> Result
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDeviceWaitIdle\0");
+    let name = c"vkDeviceWaitIdle";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12034,7 +12026,7 @@ unsafe extern "system" fn forward_vkDisplayPowerControlEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkDisplayPowerControlEXT\0");
+    let name = c"vkDisplayPowerControlEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12049,7 +12041,7 @@ unsafe extern "system" fn forward_vkExportMetalObjectsEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkExportMetalObjectsEXT\0");
+    let name = c"vkExportMetalObjectsEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -12065,7 +12057,7 @@ unsafe extern "system" fn forward_vkFlushMappedMemoryRanges(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkFlushMappedMemoryRanges\0");
+    let name = c"vkFlushMappedMemoryRanges";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12082,7 +12074,7 @@ unsafe extern "system" fn forward_vkFreeCommandBuffers(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkFreeCommandBuffers\0");
+    let name = c"vkFreeCommandBuffers";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -12104,7 +12096,7 @@ unsafe extern "system" fn forward_vkFreeDescriptorSets(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkFreeDescriptorSets\0");
+    let name = c"vkFreeDescriptorSets";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12125,7 +12117,7 @@ unsafe extern "system" fn forward_vkFreeMemory(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkFreeMemory\0");
+    let name = c"vkFreeMemory";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -12140,7 +12132,7 @@ unsafe extern "system" fn forward_vkImportFenceFdKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkImportFenceFdKHR\0");
+    let name = c"vkImportFenceFdKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12155,7 +12147,7 @@ unsafe extern "system" fn forward_vkImportFenceSciSyncFenceNV(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkImportFenceSciSyncFenceNV\0");
+    let name = c"vkImportFenceSciSyncFenceNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12171,7 +12163,7 @@ unsafe extern "system" fn forward_vkImportFenceSciSyncObjNV(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkImportFenceSciSyncObjNV\0");
+    let name = c"vkImportFenceSciSyncObjNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12187,7 +12179,7 @@ unsafe extern "system" fn forward_vkImportFenceWin32HandleKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkImportFenceWin32HandleKHR\0");
+    let name = c"vkImportFenceWin32HandleKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12202,7 +12194,7 @@ unsafe extern "system" fn forward_vkImportSemaphoreFdKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkImportSemaphoreFdKHR\0");
+    let name = c"vkImportSemaphoreFdKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12217,7 +12209,7 @@ unsafe extern "system" fn forward_vkImportSemaphoreSciSyncObjNV(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkImportSemaphoreSciSyncObjNV\0");
+    let name = c"vkImportSemaphoreSciSyncObjNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12233,7 +12225,7 @@ unsafe extern "system" fn forward_vkImportSemaphoreWin32HandleKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkImportSemaphoreWin32HandleKHR\0");
+    let name = c"vkImportSemaphoreWin32HandleKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12248,7 +12240,7 @@ unsafe extern "system" fn forward_vkImportSemaphoreZirconHandleFUCHSIA(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkImportSemaphoreZirconHandleFUCHSIA\0");
+    let name = c"vkImportSemaphoreZirconHandleFUCHSIA";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12263,7 +12255,7 @@ unsafe extern "system" fn forward_vkInitializePerformanceApiINTEL(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkInitializePerformanceApiINTEL\0");
+    let name = c"vkInitializePerformanceApiINTEL";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12279,7 +12271,7 @@ unsafe extern "system" fn forward_vkInvalidateMappedMemoryRanges(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkInvalidateMappedMemoryRanges\0");
+    let name = c"vkInvalidateMappedMemoryRanges";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12291,7 +12283,7 @@ unsafe extern "system" fn forward_vkLatencySleepLegacyNV(arg0: Device, arg1: u64
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkLatencySleepLegacyNV\0");
+    let name = c"vkLatencySleepLegacyNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -12308,7 +12300,7 @@ unsafe extern "system" fn forward_vkLatencySleepNV(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkLatencySleepNV\0");
+    let name = c"vkLatencySleepNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12327,7 +12319,7 @@ unsafe extern "system" fn forward_vkMapMemory(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkMapMemory\0");
+    let name = c"vkMapMemory";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12343,7 +12335,7 @@ unsafe extern "system" fn forward_vkMapMemory2(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkMapMemory2\0");
+    let name = c"vkMapMemory2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12363,7 +12355,7 @@ unsafe extern "system" fn forward_vkMapMemory2KHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkMapMemory2KHR\0");
+    let name = c"vkMapMemory2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12380,7 +12372,7 @@ unsafe extern "system" fn forward_vkMergePipelineCaches(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkMergePipelineCaches\0");
+    let name = c"vkMergePipelineCaches";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12397,7 +12389,7 @@ unsafe extern "system" fn forward_vkMergeValidationCachesEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkMergeValidationCachesEXT\0");
+    let name = c"vkMergeValidationCachesEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12412,7 +12404,7 @@ unsafe extern "system" fn forward_vkQueueBeginDebugUtilsLabelEXT(
     let Some(dispatch) = crate::queue_dispatch(queue) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkQueueBeginDebugUtilsLabelEXT\0");
+    let name = c"vkQueueBeginDebugUtilsLabelEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -12429,7 +12421,7 @@ unsafe extern "system" fn forward_vkQueueBindSparse(
     let Some(dispatch) = crate::queue_dispatch(queue) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkQueueBindSparse\0");
+    let name = c"vkQueueBindSparse";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12441,7 +12433,7 @@ unsafe extern "system" fn forward_vkQueueEndDebugUtilsLabelEXT(queue: Queue) {
     let Some(dispatch) = crate::queue_dispatch(queue) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkQueueEndDebugUtilsLabelEXT\0");
+    let name = c"vkQueueEndDebugUtilsLabelEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -12456,7 +12448,7 @@ unsafe extern "system" fn forward_vkQueueInsertDebugUtilsLabelEXT(
     let Some(dispatch) = crate::queue_dispatch(queue) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkQueueInsertDebugUtilsLabelEXT\0");
+    let name = c"vkQueueInsertDebugUtilsLabelEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -12468,7 +12460,7 @@ unsafe extern "system" fn forward_vkQueueNotifyOutOfBandLegacyNV(arg0: Queue, ar
     let Some(dispatch) = crate::queue_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkQueueNotifyOutOfBandLegacyNV\0");
+    let name = c"vkQueueNotifyOutOfBandLegacyNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -12483,7 +12475,7 @@ unsafe extern "system" fn forward_vkQueueNotifyOutOfBandNV(
     let Some(dispatch) = crate::queue_dispatch(queue) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkQueueNotifyOutOfBandNV\0");
+    let name = c"vkQueueNotifyOutOfBandNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -12498,7 +12490,7 @@ unsafe extern "system" fn forward_vkQueuePresentKHR(
     let Some(dispatch) = crate::queue_dispatch(queue) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkQueuePresentKHR\0");
+    let name = c"vkQueuePresentKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12513,7 +12505,7 @@ unsafe extern "system" fn forward_vkQueueSetPerfHintQCOM(
     let Some(dispatch) = crate::queue_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkQueueSetPerfHintQCOM\0");
+    let name = c"vkQueueSetPerfHintQCOM";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12529,7 +12521,7 @@ unsafe extern "system" fn forward_vkQueueSetPerformanceConfigurationINTEL(
     let Some(dispatch) = crate::queue_dispatch(queue) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkQueueSetPerformanceConfigurationINTEL\0");
+    let name = c"vkQueueSetPerformanceConfigurationINTEL";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12547,7 +12539,7 @@ unsafe extern "system" fn forward_vkQueueSignalReleaseImageANDROID(
     let Some(dispatch) = crate::queue_dispatch(queue) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkQueueSignalReleaseImageANDROID\0");
+    let name = c"vkQueueSignalReleaseImageANDROID";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12571,7 +12563,7 @@ unsafe extern "system" fn forward_vkQueueSignalReleaseImageOHOS(
     let Some(dispatch) = crate::queue_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkQueueSignalReleaseImageOHOS\0");
+    let name = c"vkQueueSignalReleaseImageOHOS";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12594,7 +12586,7 @@ unsafe extern "system" fn forward_vkQueueSubmit(
     let Some(dispatch) = crate::queue_dispatch(queue) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkQueueSubmit\0");
+    let name = c"vkQueueSubmit";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12611,7 +12603,7 @@ unsafe extern "system" fn forward_vkQueueSubmit2(
     let Some(dispatch) = crate::queue_dispatch(queue) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkQueueSubmit2\0");
+    let name = c"vkQueueSubmit2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12628,7 +12620,7 @@ unsafe extern "system" fn forward_vkQueueSubmit2KHR(
     let Some(dispatch) = crate::queue_dispatch(queue) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkQueueSubmit2KHR\0");
+    let name = c"vkQueueSubmit2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12640,7 +12632,7 @@ unsafe extern "system" fn forward_vkQueueWaitIdle(queue: Queue) -> Result {
     let Some(dispatch) = crate::queue_dispatch(queue) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkQueueWaitIdle\0");
+    let name = c"vkQueueWaitIdle";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12657,7 +12649,7 @@ unsafe extern "system" fn forward_vkRegisterCustomBorderColorEXT(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkRegisterCustomBorderColorEXT\0");
+    let name = c"vkRegisterCustomBorderColorEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12679,7 +12671,7 @@ unsafe extern "system" fn forward_vkRegisterDeviceEventEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkRegisterDeviceEventEXT\0");
+    let name = c"vkRegisterDeviceEventEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12697,7 +12689,7 @@ unsafe extern "system" fn forward_vkRegisterDisplayEventEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkRegisterDisplayEventEXT\0");
+    let name = c"vkRegisterDisplayEventEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12713,7 +12705,7 @@ unsafe extern "system" fn forward_vkReleaseCapturedPipelineDataKHR(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkReleaseCapturedPipelineDataKHR\0");
+    let name = c"vkReleaseCapturedPipelineDataKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12732,7 +12724,7 @@ unsafe extern "system" fn forward_vkReleaseFullScreenExclusiveModeEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkReleaseFullScreenExclusiveModeEXT\0");
+    let name = c"vkReleaseFullScreenExclusiveModeEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12747,7 +12739,7 @@ unsafe extern "system" fn forward_vkReleasePerformanceConfigurationINTEL(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkReleasePerformanceConfigurationINTEL\0");
+    let name = c"vkReleasePerformanceConfigurationINTEL";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12759,7 +12751,7 @@ unsafe extern "system" fn forward_vkReleaseProfilingLockKHR(device: vk::Device) 
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkReleaseProfilingLockKHR\0");
+    let name = c"vkReleaseProfilingLockKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -12774,7 +12766,7 @@ unsafe extern "system" fn forward_vkReleaseSwapchainImagesEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkReleaseSwapchainImagesEXT\0");
+    let name = c"vkReleaseSwapchainImagesEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12789,7 +12781,7 @@ unsafe extern "system" fn forward_vkReleaseSwapchainImagesKHR(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkReleaseSwapchainImagesKHR\0");
+    let name = c"vkReleaseSwapchainImagesKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12806,7 +12798,7 @@ unsafe extern "system" fn forward_vkResetCommandPool(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkResetCommandPool\0");
+    let name = c"vkResetCommandPool";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12822,7 +12814,7 @@ unsafe extern "system" fn forward_vkResetDescriptorPool(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkResetDescriptorPool\0");
+    let name = c"vkResetDescriptorPool";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12834,7 +12826,7 @@ unsafe extern "system" fn forward_vkResetEvent(device: vk::Device, event: Event)
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkResetEvent\0");
+    let name = c"vkResetEvent";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12850,7 +12842,7 @@ unsafe extern "system" fn forward_vkResetFences(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkResetFences\0");
+    let name = c"vkResetFences";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12862,7 +12854,7 @@ unsafe extern "system" fn forward_vkResetGpaSessionAMD(arg0: Device, arg1: u64) 
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkResetGpaSessionAMD\0");
+    let name = c"vkResetGpaSessionAMD";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12880,7 +12872,7 @@ unsafe extern "system" fn forward_vkResetQueryPool(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkResetQueryPool\0");
+    let name = c"vkResetQueryPool";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -12897,7 +12889,7 @@ unsafe extern "system" fn forward_vkResetQueryPoolEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkResetQueryPoolEXT\0");
+    let name = c"vkResetQueryPoolEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -12913,8 +12905,7 @@ unsafe extern "system" fn forward_vkSetBufferCollectionBufferConstraintsFUCHSIA(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name =
-        CStr::from_bytes_with_nul_unchecked(b"vkSetBufferCollectionBufferConstraintsFUCHSIA\0");
+    let name = c"vkSetBufferCollectionBufferConstraintsFUCHSIA";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12930,8 +12921,7 @@ unsafe extern "system" fn forward_vkSetBufferCollectionImageConstraintsFUCHSIA(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name =
-        CStr::from_bytes_with_nul_unchecked(b"vkSetBufferCollectionImageConstraintsFUCHSIA\0");
+    let name = c"vkSetBufferCollectionImageConstraintsFUCHSIA";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12946,7 +12936,7 @@ unsafe extern "system" fn forward_vkSetDebugUtilsObjectNameEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkSetDebugUtilsObjectNameEXT\0");
+    let name = c"vkSetDebugUtilsObjectNameEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12961,7 +12951,7 @@ unsafe extern "system" fn forward_vkSetDebugUtilsObjectTagEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkSetDebugUtilsObjectTagEXT\0");
+    let name = c"vkSetDebugUtilsObjectTagEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -12977,7 +12967,7 @@ unsafe extern "system" fn forward_vkSetDeviceMemoryPriorityEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkSetDeviceMemoryPriorityEXT\0");
+    let name = c"vkSetDeviceMemoryPriorityEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -12989,7 +12979,7 @@ unsafe extern "system" fn forward_vkSetEvent(device: vk::Device, event: Event) -
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkSetEvent\0");
+    let name = c"vkSetEvent";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13004,7 +12994,7 @@ unsafe extern "system" fn forward_vkSetGpaDeviceClockModeAMD(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkSetGpaDeviceClockModeAMD\0");
+    let name = c"vkSetGpaDeviceClockModeAMD";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13022,7 +13012,7 @@ unsafe extern "system" fn forward_vkSetHdrMetadataEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkSetHdrMetadataEXT\0");
+    let name = c"vkSetHdrMetadataEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -13034,7 +13024,7 @@ unsafe extern "system" fn forward_vkSetLatencyMarkerLegacyNV(arg0: Device, arg1:
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkSetLatencyMarkerLegacyNV\0");
+    let name = c"vkSetLatencyMarkerLegacyNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -13051,7 +13041,7 @@ unsafe extern "system" fn forward_vkSetLatencyMarkerNV(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkSetLatencyMarkerNV\0");
+    let name = c"vkSetLatencyMarkerNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -13068,7 +13058,7 @@ unsafe extern "system" fn forward_vkSetLatencySleepModeLegacyNV(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkSetLatencySleepModeLegacyNV\0");
+    let name = c"vkSetLatencySleepModeLegacyNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -13085,7 +13075,7 @@ unsafe extern "system" fn forward_vkSetLatencySleepModeNV(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkSetLatencySleepModeNV\0");
+    let name = c"vkSetLatencySleepModeNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13101,7 +13091,7 @@ unsafe extern "system" fn forward_vkSetLocalDimmingAMD(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkSetLocalDimmingAMD\0");
+    let name = c"vkSetLocalDimmingAMD";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -13119,7 +13109,7 @@ unsafe extern "system" fn forward_vkSetPrivateData(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkSetPrivateData\0");
+    let name = c"vkSetPrivateData";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13137,7 +13127,7 @@ unsafe extern "system" fn forward_vkSetPrivateDataEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkSetPrivateDataEXT\0");
+    let name = c"vkSetPrivateDataEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13153,7 +13143,7 @@ unsafe extern "system" fn forward_vkSetSwapchainPresentTimingQueueSizeEXT(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkSetSwapchainPresentTimingQueueSizeEXT\0");
+    let name = c"vkSetSwapchainPresentTimingQueueSizeEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13166,7 +13156,7 @@ unsafe extern "system" fn forward_vkShutdownLatencyDeviceLegacyNV(arg0: Device) 
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkShutdownLatencyDeviceLegacyNV\0");
+    let name = c"vkShutdownLatencyDeviceLegacyNV";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -13181,7 +13171,7 @@ unsafe extern "system" fn forward_vkSignalSemaphore(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkSignalSemaphore\0");
+    let name = c"vkSignalSemaphore";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13196,7 +13186,7 @@ unsafe extern "system" fn forward_vkSignalSemaphoreKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkSignalSemaphoreKHR\0");
+    let name = c"vkSignalSemaphoreKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13212,7 +13202,7 @@ unsafe extern "system" fn forward_vkTransitionImageLayout(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkTransitionImageLayout\0");
+    let name = c"vkTransitionImageLayout";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13229,7 +13219,7 @@ unsafe extern "system" fn forward_vkTransitionImageLayoutEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkTransitionImageLayoutEXT\0");
+    let name = c"vkTransitionImageLayoutEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13245,7 +13235,7 @@ unsafe extern "system" fn forward_vkTrimCommandPool(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkTrimCommandPool\0");
+    let name = c"vkTrimCommandPool";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -13261,7 +13251,7 @@ unsafe extern "system" fn forward_vkTrimCommandPoolKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkTrimCommandPoolKHR\0");
+    let name = c"vkTrimCommandPoolKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -13273,7 +13263,7 @@ unsafe extern "system" fn forward_vkUninitializePerformanceApiINTEL(device: vk::
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkUninitializePerformanceApiINTEL\0");
+    let name = c"vkUninitializePerformanceApiINTEL";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -13285,7 +13275,7 @@ unsafe extern "system" fn forward_vkUnmapMemory(device: vk::Device, memory: Devi
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkUnmapMemory\0");
+    let name = c"vkUnmapMemory";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -13297,7 +13287,7 @@ unsafe extern "system" fn forward_vkUnmapMemory2(arg0: Device, arg1: *const c_vo
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkUnmapMemory2\0");
+    let name = c"vkUnmapMemory2";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13313,7 +13303,7 @@ unsafe extern "system" fn forward_vkUnmapMemory2KHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkUnmapMemory2KHR\0");
+    let name = c"vkUnmapMemory2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13325,7 +13315,7 @@ unsafe extern "system" fn forward_vkUnregisterCustomBorderColorEXT(arg0: Device,
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkUnregisterCustomBorderColorEXT\0");
+    let name = c"vkUnregisterCustomBorderColorEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -13342,7 +13332,7 @@ unsafe extern "system" fn forward_vkUpdateDescriptorSetWithTemplate(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkUpdateDescriptorSetWithTemplate\0");
+    let name = c"vkUpdateDescriptorSetWithTemplate";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -13359,7 +13349,7 @@ unsafe extern "system" fn forward_vkUpdateDescriptorSetWithTemplateKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkUpdateDescriptorSetWithTemplateKHR\0");
+    let name = c"vkUpdateDescriptorSetWithTemplateKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -13377,7 +13367,7 @@ unsafe extern "system" fn forward_vkUpdateDescriptorSets(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkUpdateDescriptorSets\0");
+    let name = c"vkUpdateDescriptorSets";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -13400,7 +13390,7 @@ unsafe extern "system" fn forward_vkUpdateIndirectExecutionSetPipelineEXT(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkUpdateIndirectExecutionSetPipelineEXT\0");
+    let name = c"vkUpdateIndirectExecutionSetPipelineEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -13418,7 +13408,7 @@ unsafe extern "system" fn forward_vkUpdateIndirectExecutionSetShaderEXT(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkUpdateIndirectExecutionSetShaderEXT\0");
+    let name = c"vkUpdateIndirectExecutionSetShaderEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return;
     };
@@ -13435,7 +13425,7 @@ unsafe extern "system" fn forward_vkUpdateVideoSessionParametersKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkUpdateVideoSessionParametersKHR\0");
+    let name = c"vkUpdateVideoSessionParametersKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13453,7 +13443,7 @@ unsafe extern "system" fn forward_vkWaitForFences(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkWaitForFences\0");
+    let name = c"vkWaitForFences";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13469,7 +13459,7 @@ unsafe extern "system" fn forward_vkWaitForPresent2KHR(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkWaitForPresent2KHR\0");
+    let name = c"vkWaitForPresent2KHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13487,7 +13477,7 @@ unsafe extern "system" fn forward_vkWaitForPresentKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkWaitForPresentKHR\0");
+    let name = c"vkWaitForPresentKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13503,7 +13493,7 @@ unsafe extern "system" fn forward_vkWaitSemaphores(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkWaitSemaphores\0");
+    let name = c"vkWaitSemaphores";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13519,7 +13509,7 @@ unsafe extern "system" fn forward_vkWaitSemaphoresKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkWaitSemaphoresKHR\0");
+    let name = c"vkWaitSemaphoresKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13539,7 +13529,7 @@ unsafe extern "system" fn forward_vkWriteAccelerationStructuresPropertiesKHR(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkWriteAccelerationStructuresPropertiesKHR\0");
+    let name = c"vkWriteAccelerationStructuresPropertiesKHR";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13567,7 +13557,7 @@ unsafe extern "system" fn forward_vkWriteMicromapsPropertiesEXT(
     let Some(dispatch) = crate::device_dispatch(device) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkWriteMicromapsPropertiesEXT\0");
+    let name = c"vkWriteMicromapsPropertiesEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13592,7 +13582,7 @@ unsafe extern "system" fn forward_vkWriteResourceDescriptorsEXT(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkWriteResourceDescriptorsEXT\0");
+    let name = c"vkWriteResourceDescriptorsEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -13614,7 +13604,7 @@ unsafe extern "system" fn forward_vkWriteSamplerDescriptorsEXT(
     let Some(dispatch) = crate::device_dispatch(arg0) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let name = CStr::from_bytes_with_nul_unchecked(b"vkWriteSamplerDescriptorsEXT\0");
+    let name = c"vkWriteSamplerDescriptorsEXT";
     let Some(next) = crate::next_device_proc(dispatch.table.handle(), name) else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };

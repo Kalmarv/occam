@@ -139,7 +139,7 @@ enum StreamMsg {
         pid: u32,
         launch_qpc: i64,
     },
-    NvmlSample(NvmlSample),
+    NvmlSample(Box<NvmlSample>),
     CuptiRows(Vec<PmuSampleRow>),
     CpuSamples(Vec<occam_profile::SampleRecord>),
     Finish,
@@ -332,7 +332,7 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                     let _ = store.set_meta("target_pid", pid);
                     let _ = store.set_meta("start_qpc", launch_qpc);
                 }
-                Ok(StreamMsg::NvmlSample(s)) => pending_nvml.push(s),
+                Ok(StreamMsg::NvmlSample(s)) => pending_nvml.push(*s),
                 Ok(StreamMsg::CuptiRows(rows)) => pending_cupti.extend(rows),
                 Ok(StreamMsg::CpuSamples(samples)) => pending_cpu.extend(samples),
                 Ok(StreamMsg::Finish) | Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -607,7 +607,7 @@ pub fn run(args: RecordArgs, out: &mut impl Write) -> Result<()> {
                     &opts,
                     Some(stop),
                     Some(move |s: &NvmlSample| {
-                        let _ = tx_nvml.send(StreamMsg::NvmlSample(s.clone()));
+                        let _ = tx_nvml.send(StreamMsg::NvmlSample(Box::new(s.clone())));
                     }),
                 )
             })

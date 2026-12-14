@@ -1009,11 +1009,10 @@ pub fn format_stats_text(r: &ShaderStatsReport, show_sass: bool) -> String {
                 "    IR '{}' ({} bytes, text={})",
                 ir.name, ir.byte_size, ir.is_text
             );
-            if show_sass {
-                if let Some(txt) = &ir.text {
+            if show_sass
+                && let Some(txt) = &ir.text {
                     let _ = writeln!(out, "{txt}");
                 }
-            }
         }
     }
     out

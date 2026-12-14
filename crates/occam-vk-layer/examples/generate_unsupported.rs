@@ -110,10 +110,10 @@ fn main() {
     for file in ["features.rs", "extensions.rs"] {
         let src = std::fs::read_to_string(Path::new(&args[1]).join("vk").join(file)).unwrap();
         for item in syn::parse_file(&src).unwrap().items {
-            if let syn::Item::Type(t) = item {
-                if let syn::Type::BareFn(f) = *t.ty {
-                    signatures.insert(t.ident.to_string(), f);
-                }
+            if let syn::Item::Type(t) = item
+                && let syn::Type::BareFn(f) = *t.ty
+            {
+                signatures.insert(t.ident.to_string(), f);
             }
         }
     }
@@ -218,14 +218,11 @@ fn main() {
                 continue;
             }
         };
-        let c_name = syn::LitByteStr::new(
-            format!("{name}\0").as_bytes(),
-            proc_macro2::Span::call_site(),
-        );
+        let c_name = proc_macro2::Literal::c_string(&std::ffi::CString::new(name.as_str()).unwrap());
         wrappers.push(
             quote! {unsafe extern "system" fn #wrapper(#inputs) #output {
                 let Some(dispatch)=crate::#lookup(#first)else{#fail;};
-                let name=CStr::from_bytes_with_nul_unchecked(#c_name);
+                let name=#c_name;
                 let Some(next)=crate::next_device_proc(dispatch.table.handle(),name)else{#fail;};
                 crate::unsupported_events::#gap(#first,#name);
                 let next:#fn_type=std::mem::transmute(next);next(#(#arg_names),*)

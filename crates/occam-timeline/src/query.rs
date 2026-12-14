@@ -130,7 +130,7 @@ pub fn query_bounded(db: &Connection, sql: &str, limit: usize, offset: usize) ->
         stmt.readonly(),
         "occam sql only allows read-only statements (SELECT / WITH / PRAGMA / EXPLAIN)"
     );
-    let columns: Vec<String> = stmt.column_names().into_iter().map(str::to_owned).collect();
+    let columns: Vec<String> = stmt.column_names().map(str::to_owned).collect();
     let mut cursor = stmt.query([])?;
 
     let mut skipped = 0usize;

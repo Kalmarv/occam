@@ -102,11 +102,10 @@ pub fn build_memory_map(pid: u32, opts: &MapOptions) -> Result<MemoryMapReport, 
             if r.size < opts.min_bytes {
                 return false;
             }
-            if let Some(ref tf) = type_filter {
-                if r.mem_type.as_str() != tf {
+            if let Some(ref tf) = type_filter
+                && r.mem_type.as_str() != tf {
                     return false;
                 }
-            }
             true
         })
         .map(|r| MappedRegionRow {
@@ -186,8 +185,8 @@ pub fn format_memory_map_text(rep: &MemoryMapReport) -> String {
     );
     let _ = writeln!(
         &mut s,
-        "{:<18} {:>10} {:>10} {:>10} {:<7} {:<7} {:<8} {}",
-        "BASE", "SIZE_KB", "RES_KB", "PRIV_KB", "STATE", "TYPE", "PROT", "MAPPED_FILE"
+        "{:<18} {:>10} {:>10} {:>10} {:<7} {:<7} {:<8} MAPPED_FILE",
+        "BASE", "SIZE_KB", "RES_KB", "PRIV_KB", "STATE", "TYPE", "PROT"
     );
     for r in &rep.regions {
         let _ = writeln!(
@@ -278,15 +277,15 @@ fn decode_bytes(bytes: &[u8], fmt: &str) -> serde_json::Value {
     match fmt {
         "u32" => serde_json::json!(
             bytes
-                .chunks_exact(4)
-                .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+                .as_chunks::<4>().0.iter()
+                .map(|c| u32::from_le_bytes(*c))
                 .collect::<Vec<_>>()
         ),
         "u64" | "ptr" => serde_json::json!(
             bytes
-                .chunks_exact(8)
+                .as_chunks::<8>().0.iter()
                 .map(|c| {
-                    let v = u64::from_le_bytes(c.try_into().unwrap());
+                    let v = u64::from_le_bytes(*c);
                     if fmt == "ptr" {
                         serde_json::Value::String(format!("0x{v:016x}"))
                     } else {
@@ -297,14 +296,14 @@ fn decode_bytes(bytes: &[u8], fmt: &str) -> serde_json::Value {
         ),
         "f32" => serde_json::json!(
             bytes
-                .chunks_exact(4)
-                .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+                .as_chunks::<4>().0.iter()
+                .map(|c| f32::from_le_bytes(*c))
                 .collect::<Vec<_>>()
         ),
         "f64" => serde_json::json!(
             bytes
-                .chunks_exact(8)
-                .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+                .as_chunks::<8>().0.iter()
+                .map(|c| f64::from_le_bytes(*c))
                 .collect::<Vec<_>>()
         ),
         "utf8" => {
@@ -313,7 +312,7 @@ fn decode_bytes(bytes: &[u8], fmt: &str) -> serde_json::Value {
         }
         "utf16" => {
             let mut units = Vec::new();
-            for c in bytes.chunks_exact(2) {
+            for c in bytes.as_chunks::<2>().0.iter() {
                 let u = u16::from_le_bytes([c[0], c[1]]);
                 if u == 0 {
                     break;
