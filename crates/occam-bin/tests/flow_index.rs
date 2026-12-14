@@ -222,7 +222,8 @@ std::arch::global_asm!(
     "ret",
     // impact: a cut init that sets a flag to 1, a pointer, a shared global and (through a
     // helper only it calls) a fourth global; outside, a waiter sleeps until the flag is 1 and
-    // then dereferences the pointer, and a reset writes the flag and the shared global 0.
+    // then dereferences the pointer, and a reset writes the flag, the pointer and the shared
+    // global 0.
     ".globl occam_flow_cut_init",
     ".p2align 4",
     "occam_flow_cut_init:",
@@ -260,6 +261,7 @@ std::arch::global_asm!(
     "occam_flow_cut_reset:",
     "mov byte ptr [rip + OCCAM_FLOW_READY], 0",
     "mov dword ptr [rip + OCCAM_FLOW_SHARED], 0",
+    "mov qword ptr [rip + OCCAM_FLOW_PTR], 0",
     "ret",
     // Two readers of the pointer that check it for null: through a copy, and before the load.
     ".globl occam_flow_ptr_copy_checked",
@@ -1042,8 +1044,9 @@ fn impact_lists_what_only_the_cut_sets() {
         (Some(1), &["Sleep".to_string()][..])
     );
 
-    let ptr = global(&r, "OCCAM_FLOW_PTR").expect("the pointer only the cut sets");
-    assert!(ptr.exclusive);
+    // Reset zeroes the pointer, which leaves it as null as before.
+    let ptr = global(&r, "OCCAM_FLOW_PTR").expect("the pointer only the cut sets nonzero");
+    assert!(!ptr.exclusive && ptr.zeroed_outside, "{ptr:?}");
     assert!(has(&ptr.reads[0].flags, "null_pointer"), "{:?}", ptr.reads);
     // The readers that check it for null, through a copy or before the load, are not flagged.
     for f in ["occam_flow_ptr_copy_checked", "occam_flow_ptr_pre_checked"] {

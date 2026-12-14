@@ -723,7 +723,7 @@ pub enum BinCommand {
     /// set through `&g` matches a read of `[g+8]`.
     ///
     /// `--json` (`occam.bin.impact`): `cut[] {rva, va, name, given, depth, paths}`, `mode`, `truncated`,
-    /// `skipped[] {rva, va, name, references}`, `globals[] {rva, va, name, size, initial, exclusive, writes[], only_cut_values[], reads[]
+    /// `skipped[] {rva, va, name, references}`, `globals[] {rva, va, name, size, initial, exclusive, zeroed_outside, writes[], only_cut_values[], reads[]
     /// {rva, va, func_rva, at, field?, via?, insn, flags[], waits[], compared?}, total_reads,
     /// depth, paths, references}`,
     /// `total_globals`, `shared` and `unread`.
@@ -2357,6 +2357,8 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 };
                 let why = if g.exclusive {
                     "only the cut sets it".to_string()
+                } else if g.only_cut_values.is_empty() {
+                    "only the cut sets it nonzero (the rest writes 0)".to_string()
                 } else {
                     let v: Vec<String> = g
                         .only_cut_values

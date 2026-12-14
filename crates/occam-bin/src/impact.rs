@@ -1,6 +1,7 @@
 //! What removing functions leaves unset (`occam bin impact`): the globals that only the cut
-//! functions write (or take the address of), or that only they set to a value code outside
-//! waits for, and how code outside reads them: inside a loop, inside a loop that waits
+//! functions write (or take the address of), that only they set to a value code outside
+//! waits for, or that only they set nonzero while code outside dereferences them unchecked,
+//! and how code outside reads them: inside a loop, inside a loop that waits
 //! (`Sleep`, `WaitFor...`, `pause`), loaded and dereferenced as a pointer, called through, or
 //! compared with a constant.
 //!
@@ -111,6 +112,8 @@ pub struct ImpactGlobal {
     pub initial: Option<u64>,
     /// Nothing outside the cut writes it or takes its address.
     pub exclusive: bool,
+    /// Code outside writes it, but only zeros (a shutdown clearing a pointer).
+    pub zeroed_outside: bool,
     /// The cut's writes (`write F+0x.. = 0x1`, `write F+0x..` for a non-constant, `address
     /// F+0x..` for an address it lets go), up to 8; ` [+0x8]` for one past the start, and
     /// ` (pointer from G+0x..)` for one through a pointer computed there.
@@ -143,7 +146,7 @@ pub struct ImpactReport {
     /// Globals the cut leaves unset that code outside it reads, riskiest first.
     pub globals: Vec<ImpactGlobal>,
     /// Globals the cut writes that code outside it also writes, with no value only the cut
-    /// sets that an outside read compares with.
+    /// sets that an outside read compares with, and no outside read left a null pointer.
     pub shared: usize,
     /// Globals the cut leaves unset that nothing outside it reads.
     pub unread: usize,
@@ -498,8 +501,13 @@ impl BinDb {
                 .iter()
                 .filter(|(a, u)| overlaps(*a, u.width, s, e - s))
                 .collect();
-            let written_outside =
-                |a: u32, w: u32| outside.iter().any(|&(o, ow, _)| overlaps(a, w, o, ow));
+            // Zeros written outside leave a pointer as null as the file does.
+            let set_outside = |a: u32, w: u32| {
+                outside
+                    .iter()
+                    .any(|&(o, ow, ov)| ov != Some(0) && overlaps(a, w, o, ow))
+            };
+            let zeroed_outside = !outside.is_empty() && outside.iter().all(|x| x.2 == Some(0));
             // Constants only the cut stores: nothing outside may store anything else over them,
             // or the same constant, and the file doesn't start with it.
             let mut only_cut: Vec<(u32, u32, u64)> = Vec::new();
@@ -535,7 +543,7 @@ impl BinDb {
                     r.flags.push("needs_cut_value".into());
                 }
                 let has = |f: &str| r.flags.iter().any(|x| x == f);
-                if !written_outside(ra, rw)
+                if !set_outside(ra, rw)
                     && file_value(ra, rw) == 0
                     && (has("pointer") || has("call"))
                     && !has("null_checked")
@@ -544,9 +552,11 @@ impl BinDb {
                 }
                 reads.push(r);
             }
-            let needed = reads
-                .iter()
-                .any(|r| r.flags.iter().any(|f| f == "needs_cut_value"));
+            let needed = reads.iter().any(|r| {
+                r.flags
+                    .iter()
+                    .any(|f| f == "needs_cut_value" || f == "null_pointer")
+            });
             if !outside.is_empty() && !needed {
                 rep.shared += 1;
                 continue;
@@ -601,6 +611,7 @@ impl BinDb {
                     .filter(|b| b.len() == 8)
                     .map(|b| u64::from_le_bytes(b.try_into().unwrap())),
                 exclusive: outside.is_empty(),
+                zeroed_outside,
                 writes,
                 only_cut_values,
                 reads,
