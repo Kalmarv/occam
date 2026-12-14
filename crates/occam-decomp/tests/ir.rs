@@ -411,7 +411,7 @@ fn check_schema(f: &IrFunction) {
         sha.len() == 64 && sha.bytes().all(|c| c.is_ascii_hexdigit()),
         "{sha}"
     );
-    assert_eq!(v["schema_version"], 2);
+    assert_eq!(v["schema_version"], 3);
     let ty_ok = |t: &Value| {
         let t = t.as_str().unwrap();
         matches!(t, "mem" | "f16" | "f32" | "f64")
@@ -460,6 +460,7 @@ fn check_schema(f: &IrFunction) {
                 "return",
                 "tail_call",
                 "indirect",
+                "switch",
                 "noreturn",
                 "unsupported",
                 "loop_bound_exceeded"

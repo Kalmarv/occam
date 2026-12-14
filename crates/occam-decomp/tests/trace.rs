@@ -87,6 +87,34 @@ std::arch::global_asm!(
     "call qword ptr [rax + 8]",
     "add rsp, 0x38",
     "ret",
+    // A table-relative switch with a bounds check: 3 cases and a default.
+    ".globl occam_tr_switch",
+    ".p2align 4",
+    "occam_tr_switch:",
+    "cmp ecx, 2",
+    "ja .Ltr_s_def",
+    "mov eax, ecx",
+    "lea rdx, [rip + .Ltr_s_table]",
+    "movsxd rax, dword ptr [rdx + 4*rax]",
+    "add rax, rdx",
+    "jmp rax",
+    ".Ltr_s_c0:",
+    "mov eax, 10",
+    "ret",
+    ".Ltr_s_c1:",
+    "mov eax, 11",
+    "ret",
+    ".Ltr_s_c2:",
+    "mov eax, 12",
+    "ret",
+    ".Ltr_s_def:",
+    "xor eax, eax",
+    "ret",
+    ".p2align 2",
+    ".Ltr_s_table:",
+    ".long .Ltr_s_c0 - .Ltr_s_table",
+    ".long .Ltr_s_c1 - .Ltr_s_table",
+    ".long .Ltr_s_c2 - .Ltr_s_table",
     ".section .rdata,\"dr\"",
     ".p2align 3",
     ".globl occam_tr_vtbl",
@@ -106,6 +134,7 @@ unsafe extern "C" {
     fn occam_tr_read() -> f32;
     fn occam_tr_caller(_: usize, settings: *const u8, overwrite: u32) -> u32;
     fn occam_tr_vuser() -> u32;
+    fn occam_tr_switch(k: u32) -> u32;
 }
 
 fn tmp() -> PathBuf {
@@ -120,6 +149,7 @@ fn db() -> BinDb {
     black_box(occam_tr_read as unsafe extern "C" fn() -> f32);
     black_box(occam_tr_caller as unsafe extern "C" fn(usize, *const u8, u32) -> u32);
     black_box(occam_tr_vuser as unsafe extern "C" fn() -> u32);
+    black_box(occam_tr_switch as unsafe extern "C" fn(u32) -> u32);
     let opts = OpenOptions {
         db: Some(tmp()),
         ..Default::default()
@@ -172,6 +202,8 @@ fn fixtures_behave() {
         assert_eq!(occam_tr_caller(0, settings.as_ptr(), 1), 800);
         assert_eq!(occam_tr_vuser(), 1280);
         assert_eq!(occam_tr_read(), 1.0);
+        let got: Vec<u32> = (0..4).map(|k| occam_tr_switch(k)).collect();
+        assert_eq!(got, [10, 11, 12, 0]);
     }
 }
 
@@ -311,4 +343,42 @@ fn a_global_traces_forward_to_its_readers() {
         .find(|c| c.kind == "writers")
         .expect("writers listed");
     assert_eq!(writers.notes.len(), 2);
+}
+
+#[test]
+fn a_switch_is_followed_into_its_cases() {
+    use occam_decomp::ir::{IrOptions, Term, lift_indexed};
+    let db = db();
+    let sw = db.resolve("occam_tr_switch").unwrap();
+    let Some(l) = common::lifter() else {
+        return;
+    };
+    let f = lift_indexed(l, &db, sw, &IrOptions::default()).unwrap();
+    let cases: Vec<_> = f
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.term {
+            Term::Switch { cases, .. } => Some(cases),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cases.len(), 1);
+    assert_eq!(cases[0].len(), 3);
+    assert!(f.unsupported.iter().all(|u| u.kind != "indirect_jump"));
+    // Each case's return value names the case that produces it.
+    let Some(r) = run(&db, Start::Ret(sw, false), false) else {
+        return;
+    };
+    assert!(r.complete, "{:#?}", r.lost);
+    for (k, v) in [(0, "0xa"), (1, "0xb"), (2, "0xc")] {
+        let c = leaf(&r, |l| l.kind == "constant" && l.text.starts_with(v));
+        assert!(
+            c.conditions
+                .iter()
+                .any(|x| x.contains(&format!("takes case {k}"))),
+            "{:?}",
+            c.conditions
+        );
+    }
+    leaf(&r, |l| l.kind == "constant" && l.text.starts_with("0 (xor"));
 }
