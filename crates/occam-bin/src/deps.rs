@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use anyhow::Result;
 use iced_x86::{
-    Decoder, DecoderOptions, FlowControl, Formatter, Instruction, Mnemonic, OpKind, Register,
+    Decoder, DecoderOptions, FlowControl, Formatter, Instruction, InstructionInfoFactory,
+    InstructionInfoOptions, Mnemonic, OpAccess, OpKind, Register,
 };
 use serde::{Deserialize, Serialize};
 
@@ -213,6 +214,7 @@ impl BinDb {
         fmt.options_mut().set_hex_prefix("0x");
         fmt.options_mut().set_hex_suffix("");
         fmt.options_mut().set_space_after_operand_separator(true);
+        let mut info = InstructionInfoFactory::new();
         while let Some(f) = queue.pop_front() {
             let fi = index[&f];
             let depth = funcs[fi].depth;
@@ -349,12 +351,21 @@ impl BinDb {
                                     &mut fmt,
                                 ));
                             }
-                            let write = ins.op_count() > 0
-                                && ins.op0_kind() == OpKind::Memory
-                                && !matches!(
-                                    ins.mnemonic(),
-                                    Mnemonic::Cmp | Mnemonic::Test | Mnemonic::Bt | Mnemonic::Push
-                                );
+                            // What the instruction does to the memory operand (`div [g]` and
+                            // `cmp [g], 0` only read it).
+                            let opts = InstructionInfoOptions::NO_REGISTER_USAGE
+                                | InstructionInfoOptions::NO_MEMORY_USAGE;
+                            let write = (0..ins.op_count())
+                                .find(|&i| ins.op_kind(i) == OpKind::Memory)
+                                .is_some_and(|op| {
+                                    matches!(
+                                        info.info_options(&ins, opts).op_access(op),
+                                        OpAccess::Write
+                                            | OpAccess::CondWrite
+                                            | OpAccess::ReadWrite
+                                            | OpAccess::ReadCondWrite
+                                    )
+                                });
                             let g = globals.entry(t).or_insert_with(|| GlobalUse {
                                 rva: t,
                                 va: self.va(t),

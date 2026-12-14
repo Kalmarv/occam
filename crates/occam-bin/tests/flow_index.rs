@@ -655,6 +655,16 @@ fn xrefs_tell_one_operand_reads_from_writes() {
 }
 
 #[test]
+fn deps_tell_global_reads_from_writes_by_operand_access() {
+    let db = db();
+    let f = db.resolve("occam_flow_rw").unwrap();
+    let g = db.resolve("OCCAM_FLOW_STATE").unwrap();
+    let r = db.deps(f, &DepsOptions::default()).unwrap();
+    let u = r.globals.iter().find(|x| x.rva == g).expect("the global");
+    assert_eq!((u.reads, u.writes), (1, 1), "div reads, inc writes: {u:?}");
+}
+
+#[test]
 fn deps_filters_imports_by_dll() {
     let db = db();
     let root = db.resolve("occam_flow_deps_root").unwrap();
