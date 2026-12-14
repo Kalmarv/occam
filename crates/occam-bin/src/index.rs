@@ -517,7 +517,13 @@ fn leaf_bounds(pe: &PeBinary, start: u32, limit: u32) -> Option<(u32, Option<u32
                 if next > reach =>
             {
                 if ins.mnemonic() == Mnemonic::Int3 && first {
-                    return None;
+                    // Padding, unless code follows: `int3; ret` is a `__debugbreak()` stub
+                    // (vtable slots point at them).
+                    if bytes.get(1).is_none_or(|&b| b == 0xcc) {
+                        return None;
+                    }
+                    first = false;
+                    continue;
                 }
                 return Some((next, None));
             }

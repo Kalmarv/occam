@@ -632,7 +632,8 @@ pub enum BinCommand {
         /// One or more RVAs or VAs (hex like `0x1234` or decimal).
         addrs: Vec<String>,
     },
-    /// Inspect PE headers, sections, CodeView PDB GUID, `.pdata` count, exports, and imports.
+    /// Inspect PE headers, sections, data directories (TLS, load config, ...), CodeView PDB GUID,
+    /// `.pdata` count, exports, and imports.
     Pe {
         /// Path to PE binary (`.exe`/`.dll`).
         binary: PathBuf,
@@ -2154,6 +2155,20 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                         s.raw_offset,
                         s.raw_size,
                         s.flags
+                    )?;
+                }
+                writeln!(out, "\nDATA DIRECTORIES:")?;
+                for d in &sum.data_directories {
+                    // SECURITY holds a file offset, not an RVA.
+                    let at = if d.index == 4 { "file" } else { "rva" };
+                    writeln!(
+                        out,
+                        "  [{:>2}] {:<14} {at}=0x{:08x} size=0x{:08x} {}",
+                        d.index,
+                        d.name,
+                        d.rva,
+                        d.size,
+                        d.section.as_deref().unwrap_or("")
                     )?;
                 }
                 if exports || filter.is_some() {

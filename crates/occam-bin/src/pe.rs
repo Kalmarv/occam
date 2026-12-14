@@ -82,6 +82,40 @@ pub struct PdbInfo {
     pub path: String,
 }
 
+/// One non-empty entry of the optional header's data directory table.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DataDirectoryInfo {
+    /// `IMAGE_DIRECTORY_ENTRY_*` index.
+    pub index: u8,
+    /// `IMAGE_DIRECTORY_ENTRY_*` name without the prefix (`TLS`, `LOAD_CONFIG`, ...).
+    pub name: String,
+    /// An RVA, except for `SECURITY`, whose value is a file offset.
+    pub rva: u32,
+    pub size: u32,
+    /// The section holding `rva` (none for `SECURITY` or an address outside every section).
+    pub section: Option<String>,
+}
+
+/// `IMAGE_DIRECTORY_ENTRY_*` names by index.
+const DATA_DIRECTORY_NAMES: [&str; 16] = [
+    "EXPORT",
+    "IMPORT",
+    "RESOURCE",
+    "EXCEPTION",
+    "SECURITY",
+    "BASERELOC",
+    "DEBUG",
+    "ARCHITECTURE",
+    "GLOBALPTR",
+    "TLS",
+    "LOAD_CONFIG",
+    "BOUND_IMPORT",
+    "IAT",
+    "DELAY_IMPORT",
+    "COM_DESCRIPTOR",
+    "RESERVED",
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RuntimeFunction {
     pub begin_rva: u32,
@@ -101,6 +135,7 @@ pub struct PeSummary {
     pub pdb: Option<PdbInfo>,
     pub pdata_count: usize,
     pub sections: Vec<SectionInfo>,
+    pub data_directories: Vec<DataDirectoryInfo>,
     pub export_count: usize,
     pub import_count: usize,
     pub exports: Vec<ExportEntry>,
@@ -123,6 +158,7 @@ pub struct PeBinary {
     pub timestamp: u32,
     pub pdb: Option<PdbInfo>,
     pub sections: Vec<SectionInfo>,
+    pub data_directories: Vec<DataDirectoryInfo>,
     pub exports: Vec<ExportEntry>,
     pub imports: Vec<ImportEntry>,
     pub iat_by_rva: BTreeMap<u32, String>,
@@ -237,6 +273,38 @@ impl PeBinary {
             });
         }
 
+        let data_directories: Vec<DataDirectoryInfo> = pe
+            .header
+            .optional_header
+            .map(|o| o.data_directories.data_directories)
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter_map(|(i, d)| {
+                let (_, d) = d?;
+                if d.virtual_address == 0 && d.size == 0 {
+                    return None;
+                }
+                let section = (i != 4)
+                    .then(|| {
+                        sections.iter().find(|s| {
+                            d.virtual_address >= s.virtual_address
+                                && d.virtual_address - s.virtual_address
+                                    < s.virtual_size.max(s.raw_size)
+                        })
+                    })
+                    .flatten()
+                    .map(|s| s.name.clone());
+                Some(DataDirectoryInfo {
+                    index: i as u8,
+                    name: DATA_DIRECTORY_NAMES[i].to_string(),
+                    rva: d.virtual_address,
+                    size: d.size,
+                    section,
+                })
+            })
+            .collect();
+
         let pdata = parse_pdata(&pe, &data, &sections);
 
         let mut bin = Self {
@@ -252,6 +320,7 @@ impl PeBinary {
             timestamp,
             pdb,
             sections,
+            data_directories,
             exports,
             imports,
             iat_by_rva,
@@ -367,6 +436,7 @@ impl PeBinary {
             pdb: self.pdb.clone(),
             pdata_count: self.pdata.len(),
             sections: self.sections.clone(),
+            data_directories: self.data_directories.clone(),
             export_count: self.exports.len(),
             import_count: self.imports.len(),
             exports: if include_tables {

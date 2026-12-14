@@ -577,7 +577,22 @@ impl Decompiler {
                         .close(ELEM_HOLE);
                     return Ok(Self::reply_packed(e));
                 }
-                let mapped = program.mapped(va);
+                let mut mapped = program.mapped(va);
+                // `decompileAt` needs a function starting at its address; where the index has
+                // none (code it never reached), decompile from there anyway.
+                if va == self.current && !matches!(&mapped, Mapped::Function(f) if f.entry == va) {
+                    let name = match &mapped {
+                        Mapped::Data(d) => d.name.clone(),
+                        _ => format!("FUN_{va:08x}"),
+                    };
+                    mapped = Mapped::Function(FuncInfo {
+                        entry: va,
+                        size: 1,
+                        name,
+                        prototype: None,
+                        noreturn: false,
+                    });
+                }
                 let e = self.encode_mapped(&mapped, va, program);
                 Ok(Self::reply_packed(e))
             }
