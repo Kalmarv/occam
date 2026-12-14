@@ -524,9 +524,14 @@ Ids are not renumbered. `slice` is `{criterion, store_va?, range?, kept_ops, rem
 
 - **Start.** The value read or written by the instruction at `rva` (default), register `R` at `rva`, the return value of the function at `rva`, or `BYTES` bytes of the global at `rva`.
 - **Backward.** The trace walks to every source the value can come from: phis, memory (stores, conditional overwrites, whole-record copies), callee returns, virtual calls (through `occam bin icall` evidence), parameters into callers, and writers of globals. Each choice carries the branch or switch case under which it wins.
-- **Forward.** The trace walks to every place the value ends up: stores, readers of stored-to memory, call arguments into callees, returns into callers, branches and call targets.
+- **Forward.** The trace walks to every place the value ends up: stores, readers of stored-to memory, call arguments into callees (and tail calls), returns into callers, branches and call targets.
 
-Callers, callees and global writers are followed up to `--depth` calls (default 3).
+Callers, callees and global writers are followed up to `--depth` calls (default 3). Where the walk crosses functions:
+
+- **Calling context.** A function entered through a call returns to that call. A parameter of a callee comes from that call's argument, and a value a callee returns continues after that call, not in the callee's other callers. Only a function the trace starts in, or climbs out of, is followed into all of its callers.
+- **Virtual callers.** A function that sits in vtables is also followed into the `call [vptr+slot*8]` sites through its slots. Each site's `icall` evidence decides what happens to it. A site whose `certain` or `traced` evidence names the method is followed as proven, and one whose `family` or `partial` evidence names it is followed as a candidate. A site traced to other methods is ruled out (a note says how many). The rest are listed in one `lost` node.
+- **Globals.** A global's writers are the stores to its address, plus writes through pointers formed at or up to 4 KiB below it (`lea`). Those cover stores through the pointer, callees given the pointer, and indexed stores. A callee is followed when struct-access shows that it reaches the global's offset through the pointer. Copies of a pointer to the global itself (stored, returned, or passed to a tail call) are `lost`. For a pointer to an object below the global, such copies are a stated assumption. The forward trace finds readers the same way.
+- **Objects from callees.** A field of an object some call returned, which the caller does not write after the call, is followed into that callee at each of its returns. If the object is fresh memory from an allocator import, the result is a `fresh` node.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -544,7 +549,8 @@ Backward node kinds:
 
 - `load`, `stored`, `copy`, `field`, `merge`, `compute`, `transform`: a step inside a function.
 - `constant`, `image`, `initial`: a source. `image` is an address in the image, and `initial` is a global's value in the file.
-- `global`, `param`, `return`, `callee`, `virtual`, `external`, `pointer`: a step across functions. `pointer` is a value read through a pointer.
+- `global`, `param`, `return`, `callee`, `virtual`, `external`, `pointer`, `created`: a step across functions. `pointer` is a value read through a pointer. `created` is a field of an object returned by a call, followed into that callee.
+- `fresh`: a field of memory returned by an allocator import that nothing writes before the read (uninitialized unless the allocator zeroes it).
 - `lost`: the trace stopped here. `seen` repeats an earlier node, `loop` marks a value carried around a loop, and `unchanged` marks memory a callee does not write.
 
 Forward node kinds: `flows`, `stored_to`, `read_by`, `arg`, `returned`, `branch`, `call_target`, `address`, `writers`, `overwritten`, `unused`.
