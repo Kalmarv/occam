@@ -159,6 +159,72 @@ std::arch::global_asm!(
     "occam_tr_tail_dst:",
     "mov dword ptr [rip + OCCAM_TR_OUT2], ecx",
     "ret",
+    // A virtual method with no direct callers reading a field of `this`; its caller builds
+    // the object, sets the field and calls it through slot 1.
+    ".globl occam_tr_vwidth",
+    ".p2align 4",
+    "occam_tr_vwidth:",
+    "mov eax, dword ptr [rcx + 0x10]",
+    "ret",
+    ".globl occam_tr_ctor2",
+    ".p2align 4",
+    "occam_tr_ctor2:",
+    "lea rax, [rip + occam_tr_vtbl2]",
+    "mov qword ptr [rcx], rax",
+    "ret",
+    ".globl occam_tr_vcaller",
+    ".p2align 4",
+    "occam_tr_vcaller:",
+    "sub rsp, 0x48",
+    "lea rcx, [rsp + 0x20]",
+    "call occam_tr_ctor2",
+    "mov dword ptr [rsp + 0x30], 3840",
+    "lea rcx, [rsp + 0x20]",
+    "mov rax, qword ptr [rcx]",
+    "call qword ptr [rax + 8]",
+    "add rsp, 0x48",
+    "ret",
+    // An object made by a factory from fresh heap memory: one field set inside the factory,
+    // one never written.
+    ".globl occam_tr_alloc",
+    ".p2align 4",
+    "occam_tr_alloc:",
+    "sub rsp, 0x28",
+    "call qword ptr [rip + __imp_GetProcessHeap]",
+    "mov rcx, rax",
+    "xor edx, edx",
+    "mov r8d, 0x40",
+    "call qword ptr [rip + __imp_HeapAlloc]",
+    "add rsp, 0x28",
+    "ret",
+    ".globl occam_tr_factory",
+    ".p2align 4",
+    "occam_tr_factory:",
+    "sub rsp, 0x28",
+    "call occam_tr_alloc",
+    "mov dword ptr [rax + 0x18], 640",
+    "add rsp, 0x28",
+    "ret",
+    ".globl occam_tr_use_a",
+    ".p2align 4",
+    "occam_tr_use_a:",
+    "sub rsp, 0x28",
+    "call occam_tr_factory",
+    ".globl occam_tr_use_a_read",
+    "occam_tr_use_a_read:",
+    "mov eax, dword ptr [rax + 0x18]",
+    "add rsp, 0x28",
+    "ret",
+    ".globl occam_tr_use_b",
+    ".p2align 4",
+    "occam_tr_use_b:",
+    "sub rsp, 0x28",
+    "call occam_tr_factory",
+    ".globl occam_tr_use_b_read",
+    "occam_tr_use_b_read:",
+    "mov eax, dword ptr [rax + 0x20]",
+    "add rsp, 0x28",
+    "ret",
     // A table-relative switch with a bounds check: 3 cases and a default.
     ".globl occam_tr_switch",
     ".p2align 4",
@@ -194,6 +260,12 @@ std::arch::global_asm!(
     ".quad occam_tr_vother",
     ".quad occam_tr_vget",
     ".quad 0",
+    ".p2align 3",
+    ".globl occam_tr_vtbl2",
+    "occam_tr_vtbl2:",
+    ".quad occam_tr_vother",
+    ".quad occam_tr_vwidth",
+    ".quad 0",
     ".text",
 );
 
@@ -224,6 +296,9 @@ unsafe extern "C" {
     fn occam_tr_ctx_a() -> u32;
     fn occam_tr_ctx_b() -> u32;
     fn occam_tr_fwd_src();
+    fn occam_tr_vcaller() -> u32;
+    fn occam_tr_use_a() -> u32;
+    fn occam_tr_use_b() -> u32;
 }
 
 fn tmp() -> PathBuf {
@@ -246,6 +321,9 @@ fn db() -> BinDb {
     black_box(occam_tr_ctx_a as unsafe extern "C" fn() -> u32);
     black_box(occam_tr_ctx_b as unsafe extern "C" fn() -> u32);
     black_box(occam_tr_fwd_src as unsafe extern "C" fn());
+    black_box(occam_tr_vcaller as unsafe extern "C" fn() -> u32);
+    black_box(occam_tr_use_a as unsafe extern "C" fn() -> u32);
+    black_box(occam_tr_use_b as unsafe extern "C" fn() -> u32);
     let opts = OpenOptions {
         db: Some(tmp()),
         ..Default::default()
@@ -307,6 +385,8 @@ fn fixtures_behave() {
         assert_eq!((occam_tr_ctx_a(), occam_tr_ctx_b()), (5, 9));
         occam_tr_fwd_src();
         assert_eq!((OCCAM_TR_OUT, OCCAM_TR_OUT2), (77, 77));
+        assert_eq!(occam_tr_vcaller(), 3840);
+        assert_eq!(occam_tr_use_a(), 640);
     }
 }
 
@@ -578,4 +658,58 @@ fn a_value_is_followed_forward_through_a_call_s_return_and_a_tail_call() {
         "{:#?}",
         r.lost
     );
+}
+
+#[test]
+fn a_virtual_method_s_parameter_is_followed_into_its_virtual_callers() {
+    let db = db();
+    let m = db.resolve("occam_tr_vwidth").unwrap();
+    let Some(r) = run(&db, Start::Site(m), false) else {
+        return;
+    };
+    let c = leaf(&r, |l| l.kind == "constant" && l.text.starts_with("0xf00"));
+    assert!(
+        c.conditions
+            .iter()
+            .any(|x| x.contains("called virtually from occam_tr_vcaller") && x.contains("certain")),
+        "{:?}",
+        c.conditions
+    );
+    // The other call through slot 1 dispatches to occam_tr_vget: ruled out.
+    let user = db.resolve("occam_tr_vuser").unwrap();
+    assert!(!touches(&r.root, user), "{:#?}", r.root);
+    // This binary's other slot-1 calls (the standard library's `dyn` calls) cannot be
+    // resolved: listed once, not followed.
+    assert_eq!(r.lost.len(), 1, "{:#?}", r.lost);
+    assert!(
+        r.lost[0].text.contains("could not be resolved"),
+        "{:#?}",
+        r.lost
+    );
+}
+
+#[test]
+fn a_field_of_an_object_made_by_a_factory_is_followed_into_it() {
+    let db = db();
+    let a = db.resolve("occam_tr_use_a_read").unwrap();
+    let Some(r) = run(&db, Start::Site(a), false) else {
+        return;
+    };
+    assert!(r.complete, "{:#?}", r.lost);
+    let c = leaf(&r, |l| l.kind == "constant" && l.text.starts_with("0x280"));
+    assert!(
+        c.conditions
+            .iter()
+            .any(|x| x.contains("occam_tr_factory returns at")),
+        "{:?}",
+        c.conditions
+    );
+    // A field nothing writes: fresh memory from the allocator the factory calls.
+    let b = db.resolve("occam_tr_use_b_read").unwrap();
+    let Some(r) = run(&db, Start::Site(b), false) else {
+        return;
+    };
+    assert!(r.complete, "{:#?}", r.lost);
+    let f = leaf(&r, |l| l.kind == "fresh");
+    assert!(f.text.contains("HeapAlloc"), "{f:?}");
 }

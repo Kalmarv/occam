@@ -320,13 +320,24 @@ impl Key {
     }
     /// Replace the entry register `reg` by `(to, off)`.
     fn subst(&self, reg: &str, to: &Key, off: i64) -> Option<(Key, i64)> {
+        self.replace(&Key::Input(reg.into()), to, off)
+    }
+    /// Replace the innermost key `from` by `(to, off)`.
+    fn replace(&self, from: &Key, to: &Key, off: i64) -> Option<(Key, i64)> {
         match self {
-            Key::Input(l) if l == reg => Some((to.clone(), off)),
+            k if k == from => Some((to.clone(), off)),
             Key::Load(k, o, n) => {
-                let (k2, base) = k.subst(reg, to, off)?;
+                let (k2, base) = k.replace(from, to, off)?;
                 Some((Key::Load(Box::new(k2), o + base, *n), 0))
             }
             _ => None,
+        }
+    }
+    /// The innermost key.
+    fn root(&self) -> &Key {
+        match self {
+            Key::Load(k, _, _) => k.root(),
+            k => k,
         }
     }
 }
@@ -441,6 +452,10 @@ struct Tracer<'t, 'a> {
     /// The calls the trace descended through, innermost last, each with the hash of the stack
     /// up to it: a parameter of a function entered through a call comes from that call only.
     ctx: Vec<(Ctx, u64)>,
+    /// Evidence side traces in progress (they do not search virtual callers themselves).
+    in_evidence: u32,
+    /// Evidence already computed, per calling context, call site and depth.
+    evidence_memo: HashMap<(u64, u64, u32), IcallEvidence>,
     ret_keys: HashMap<u32, Option<(Key, i64)>>,
     /// Struct accesses through a parameter register of a function (`None`: not complete).
     accesses: HashMap<(u32, &'static str), Option<Rc<occam_bin::StructAccess>>>,
@@ -501,6 +516,8 @@ impl<'t, 'a> Tracer<'t, 'a> {
             active: HashSet::new(),
             active_mem: HashSet::new(),
             ctx: Vec::new(),
+            in_evidence: 0,
+            evidence_memo: HashMap::new(),
             ret_keys: HashMap::new(),
             accesses: HashMap::new(),
             assumptions: BTreeSet::new(),
@@ -1333,24 +1350,6 @@ impl<'t, 'a> Tracer<'t, 'a> {
             return;
         }
         let virt = self.db.vtable_slots_of(fx.rva).unwrap_or_default();
-        if !virt.is_empty() {
-            let slots: BTreeSet<u32> = virt.iter().map(|s| s.slot).collect();
-            let l = self.lost(
-                Some(fx),
-                None,
-                format!(
-                    "{} is slot {} of {} vtable(s): virtual callers are not traced",
-                    fx.name,
-                    slots
-                        .iter()
-                        .map(|s| s.to_string())
-                        .collect::<Vec<_>>()
-                        .join("/"),
-                    virt.len()
-                ),
-            );
-            n.children.push(l);
-        }
         if depth == 0 {
             let l = self.lost(Some(fx), None, "callers not followed (depth limit)");
             n.children.push(l);
@@ -1415,6 +1414,157 @@ impl<'t, 'a> Tracer<'t, 'a> {
                 None => cond,
             });
             n.children.push(c);
+        }
+        let slots: BTreeSet<u32> = virt.iter().map(|s| s.slot).collect();
+        if !slots.is_empty() {
+            self.virtual_callers(fx, &slots, depth, n, each);
+        }
+    }
+
+    /// Callers of `fx` through the vtable `slots` that hold it: every `call [vptr+slot*8]`
+    /// whose evidence does not rule `fx` out, labelled with how sure the dispatch is.
+    fn virtual_callers(
+        &mut self,
+        fx: &Rc<Lifted>,
+        slots: &BTreeSet<u32>,
+        depth: u32,
+        n: &mut Node,
+        each: &mut dyn FnMut(&mut Self, &Rc<Lifted>, &HashMap<String, u32>, u64, u32) -> Node,
+    ) {
+        if self.in_evidence > 0 {
+            let l = self.lost(
+                Some(fx),
+                None,
+                format!("{} is a virtual method: its virtual callers are not searched while tracing a vtable pointer", fx.name),
+            );
+            n.children.push(l);
+            return;
+        }
+        self.assumptions.insert(
+            "virtual calls load the method from the vtable in the call (`call [vptr+slot*8]`); ones that load it into a register first are not found".into(),
+        );
+        let mut sites = Vec::new();
+        for &slot in slots {
+            let (found, _) = self
+                .db
+                .icall_sites(slot as i64 * 8, 4096)
+                .unwrap_or_default();
+            sites.extend(found.into_iter().map(|s| (slot, s)));
+        }
+        // Evidence is computed for up to `search` sites; up to `cap` of them are followed.
+        let cap = self.opts.max_callers;
+        let search = cap * 4;
+        let (mut followed, mut searched) = (0usize, 0usize);
+        let (mut ruled_out, mut inferred) = (0usize, 0usize);
+        let mut unresolved: Vec<String> = Vec::new();
+        let mut not_searched = 0usize;
+        for (slot, site) in sites {
+            if followed >= cap || searched >= search {
+                not_searched += 1;
+                continue;
+            }
+            searched += 1;
+            if site.kind != "call" {
+                unresolved.push(format!("{} (tail jump, slot {slot})", site.at));
+                continue;
+            }
+            let Ok(caller) = self.lift(site.func_rva) else {
+                unresolved.push(format!("{} (cannot lift, slot {slot})", site.at));
+                continue;
+            };
+            let call = caller
+                .f
+                .blocks
+                .iter()
+                .flat_map(|b| b.ops.iter())
+                .find(|o| o.va == site.va && o.op == "call_indirect")
+                .cloned();
+            let (Some(call), Some(args)) = (call, call_args(&caller, site.va, false)) else {
+                unresolved.push(format!("{} (not in the lifted code, slot {slot})", site.at));
+                continue;
+            };
+            let ev = self.evidence(
+                &caller,
+                &Site {
+                    va: site.va,
+                    target: call.args[1],
+                    call: Some(call.id),
+                },
+                depth.min(2),
+            );
+            let hit = ev.targets.iter().any(|t| t.func_rva == fx.rva);
+            // Evidence lists every target it found (only the public report is cut).
+            let total = ev.targets.len();
+            let cond = match (ev.certainty, hit) {
+                ("certain" | "traced", true) => format!(
+                    "called virtually from {} at 0x{:x} (slot {slot}; {}, {total} target(s))",
+                    caller.name, site.va, ev.certainty
+                ),
+                ("certain" | "traced", false) => {
+                    ruled_out += 1;
+                    continue;
+                }
+                ("family", false) => {
+                    inferred += 1;
+                    continue;
+                }
+                ("family" | "partial", true) => format!(
+                    "if the virtual call in {} at 0x{:x} (slot {slot}) dispatches to {}: {}, one of {total} candidate target(s)",
+                    caller.name, site.va, fx.name, ev.certainty
+                ),
+                _ => {
+                    unresolved.push(format!("{} ({}, slot {slot})", site.at, ev.certainty));
+                    continue;
+                }
+            };
+            followed += 1;
+            let mut c = each(self, &caller, &args, site.va, depth - 1);
+            c.condition = Some(match c.condition.take() {
+                Some(prev) => format!("{cond}; {prev}"),
+                None => cond,
+            });
+            n.children.push(c);
+        }
+        let slot_text = slots
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>()
+            .join("/");
+        if !unresolved.is_empty() {
+            let mut l = self.lost(
+                Some(fx),
+                None,
+                format!(
+                    "{} virtual call site(s) through slot {slot_text} could not be resolved and may call {}",
+                    unresolved.len(),
+                    fx.name
+                ),
+            );
+            l.notes = unresolved.iter().take(8).cloned().collect();
+            if unresolved.len() > 8 {
+                l.notes.push(format!("... {} more", unresolved.len() - 8));
+            }
+            n.children.push(l);
+        }
+        if not_searched > 0 {
+            let l = self.lost(
+                Some(fx),
+                None,
+                format!(
+                    "{not_searched} more virtual call site(s) through slot {slot_text} not searched (raise --max-callers)"
+                ),
+            );
+            n.children.push(l);
+        }
+        if ruled_out > 0 {
+            n.notes.push(format!(
+                "{ruled_out} virtual call site(s) through slot {slot_text} were traced to other targets"
+            ));
+        }
+        if inferred > 0 {
+            n.notes.push(format!(
+                "{inferred} virtual call site(s) through slot {slot_text} call a method of an unrelated class (inferred from the calling method's vtables)"
+            ));
         }
     }
 
@@ -1522,8 +1672,16 @@ impl<'t, 'a> Tracer<'t, 'a> {
     }
 
     fn loc_text(&self, fx: &Lifted, l: &Loc) -> String {
-        let _ = fx;
-        key_text(self.db, &l.key, l.off)
+        self.key_in(fx, &l.key, l.off)
+    }
+
+    /// [`key_text`], naming a value root by what defines it in `fx` (`RAX(make)`).
+    fn key_in(&self, fx: &Lifted, k: &Key, off: i64) -> String {
+        let t = key_text(self.db, k, off);
+        match k.root() {
+            Key::Val(v) => t.replace(&format!("%{v}"), &self.render(fx, *v, 1)),
+            _ => t,
+        }
     }
 
     fn relate(&self, fx: &Lifted, l: &Loc, k2: &Key, off2: i64, n2: i64) -> Rel {
@@ -1605,7 +1763,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
                                 Rel::Covers => {
                                     let mut s = self.node(
                                         "stored",
-                                        format!("stored to {}", key_text(self.db, &k2, off2)),
+                                        format!("stored to {}", self.key_in(fx, &k2, off2)),
                                         Some(fx),
                                         Some(o.va),
                                     );
@@ -1622,7 +1780,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
                                         Some(o.va),
                                         format!(
                                             "partly overwritten by a {n2}-byte store to {}",
-                                            key_text(self.db, &k2, off2)
+                                            self.key_in(fx, &k2, off2)
                                         ),
                                     );
                                     out.push(l);
@@ -1634,7 +1792,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
                                         Some(o.va),
                                         format!(
                                             "may be overwritten by the store to {} (same object, address not constant)",
-                                            key_text(self.db, &k2, off2)
+                                            self.key_in(fx, &k2, off2)
                                         ),
                                     );
                                     out.push(l);
@@ -1651,7 +1809,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
                                         if unrelated <= 3 {
                                             notes.push(format!(
                                                 "assumed not to alias: store to {} at 0x{:x}",
-                                                key_text(self.db, &k2, off2),
+                                                self.key_in(fx, &k2, off2),
                                                 o.va
                                             ));
                                         }
@@ -1662,6 +1820,11 @@ impl<'t, 'a> Tracer<'t, 'a> {
                                     m = o.args[0];
                                 }
                             }
+                        }
+                        "call" | "call_indirect" if self.creator(fx, loc) == Some(o.id) => {
+                            let n = self.created(fx, &o, loc, depth);
+                            out.push(n);
+                            break;
                         }
                         "call" | "call_indirect" => {
                             let key = (self.cx(fx), o.id, loc.clone(), summary);
@@ -1726,6 +1889,174 @@ impl<'t, 'a> Tracer<'t, 'a> {
             notes.push(format!("... and {} more such stores", unrelated - 3));
         }
         (out, notes)
+    }
+
+    /// The call whose returned pointer `loc` hangs off, when it is one.
+    fn creator(&self, fx: &Lifted, loc: &Loc) -> Option<u32> {
+        let Key::Val(v) = loc.key.root() else {
+            return None;
+        };
+        let o = fx.op(*v)?;
+        (o.op == "call_def" && o.loc.as_deref() == Some("RAX")).then(|| o.args[0])
+    }
+
+    /// `loc` hangs off the pointer call `o` returns, and nothing in `fx` writes it after the
+    /// call: its value as the callee leaves it (fresh memory for an import).
+    fn created(&mut self, fx: &Rc<Lifted>, o: &crate::ir::Op, loc: &Loc, depth: u32) -> Node {
+        let Key::Val(root) = loc.key.root().clone() else {
+            return self.lost(Some(fx), Some(o.va), "no object root");
+        };
+        let target = o.target.clone();
+        let name = target
+            .as_ref()
+            .and_then(|t| t.name.clone())
+            .or_else(|| {
+                target
+                    .as_ref()
+                    .and_then(|t| t.va)
+                    .and_then(|v| self.db.pe.ptr_to_rva(v))
+                    .map(|r| self.db.func_label(r))
+            })
+            .unwrap_or_else(|| "an indirect target".into());
+        let field = self.key_in(fx, &loc.key, loc.off);
+        if target.as_ref().is_some_and(|t| t.kind == "import") {
+            return if loc.key == Key::Val(root) {
+                self.node(
+                    "fresh",
+                    format!(
+                        "{field}: memory returned by import {name}, not written before this point (uninitialized unless {name} zeroes it)"
+                    ),
+                    Some(fx),
+                    Some(o.va),
+                )
+            } else {
+                self.lost(
+                    Some(fx),
+                    Some(o.va),
+                    format!("{field} is read through a pointer loaded from memory returned by import {name}, which nothing writes first"),
+                )
+            };
+        }
+        let candidates: Vec<(u32, Option<String>)> = if o.op == "call" {
+            match target
+                .as_ref()
+                .filter(|t| t.kind == "direct")
+                .and_then(|t| t.va)
+                .and_then(|v| self.db.pe.ptr_to_rva(v))
+            {
+                Some(r) => vec![(r, None)],
+                None => Vec::new(),
+            }
+        } else {
+            let site = Site {
+                va: o.va,
+                target: o.args[1],
+                call: Some(o.id),
+            };
+            let ev = self.evidence(fx, &site, depth.min(2));
+            if matches!(ev.certainty, "certain" | "traced" | "family" | "partial")
+                && ev.targets.len() <= 4
+            {
+                ev.targets
+                    .iter()
+                    .map(|t| {
+                        (
+                            t.func_rva,
+                            Some(format!(
+                                "if the call dispatches to {} ({})",
+                                t.func, ev.certainty
+                            )),
+                        )
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            }
+        };
+        if candidates.is_empty() {
+            return self.lost(
+                Some(fx),
+                Some(o.va),
+                format!("{field} hangs off the pointer {name} returns; the callee is not known"),
+            );
+        }
+        let mut n = self.node(
+            "created",
+            format!("{field}: the object comes from {name}; its value as {name} returns it"),
+            Some(fx),
+            Some(o.va),
+        );
+        if depth == 0 {
+            let l = self.lost(
+                Some(fx),
+                Some(o.va),
+                format!("{name} not followed (depth limit)"),
+            );
+            n.children.push(l);
+            return n;
+        }
+        for (crva, cond) in candidates {
+            let callee = match self.lift(crva) {
+                Ok(c) => c,
+                Err(e) => {
+                    let l = self.lost(Some(fx), Some(o.va), format!("cannot lift {name}: {e}"));
+                    n.children.push(l);
+                    continue;
+                }
+            };
+            let exits: Vec<(u64, Option<u32>, Option<u32>, bool)> = callee
+                .f
+                .blocks
+                .iter()
+                .filter_map(|b| match &b.term {
+                    Term::Return { va, state } => Some((
+                        *va,
+                        state.get("RAX").copied(),
+                        state.get("mem").copied(),
+                        true,
+                    )),
+                    Term::TailCall { va, .. } | Term::Indirect { va, .. } => {
+                        Some((*va, None, None, false))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let mut c = self.node("return", format!("in {}", callee.name), Some(&callee), None);
+            c.condition = cond;
+            for (va, rax, mem, ret) in exits {
+                let (Some(rax), Some(mem)) = (rax, mem) else {
+                    let why = if ret {
+                        "no return value or memory state"
+                    } else {
+                        "leaves through a tail call or unresolved jump (not followed)"
+                    };
+                    let l = self.lost(Some(&callee), Some(va), why);
+                    c.children.push(l);
+                    continue;
+                };
+                let (rk, roff) = self.norm(&callee, rax, depth - 1);
+                let Some((k2, base)) = loc.key.replace(&Key::Val(root), &rk, roff) else {
+                    continue;
+                };
+                let inner = Loc {
+                    key: k2,
+                    off: loc.off + base,
+                    bytes: loc.bytes,
+                };
+                let (children, notes) = self.within(Ctx::Call(fx.clone(), o.va, false), |t| {
+                    t.mem(&callee, mem, &inner, depth - 1, false)
+                });
+                let mut g = group(self, &callee, children, notes);
+                let at = format!("{} returns at 0x{va:x}", callee.name);
+                g.condition = Some(match g.condition.take() {
+                    Some(prev) => format!("{at}; {prev}"),
+                    None => at,
+                });
+                c.children.push(g);
+            }
+            n.children.push(c);
+        }
+        n
     }
 
     fn mem_phi(
@@ -2294,7 +2625,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
                     None,
                     format!(
                         "{} is not written in {} before the read; the object comes from inside the function",
-                        key_text(db, &loc.key, loc.off),
+                        self.key_in(fx, &loc.key, loc.off),
                         fx.name
                     ),
                 );
@@ -2387,14 +2718,13 @@ impl<'t, 'a> Tracer<'t, 'a> {
         loc: &Loc,
         depth: u32,
     ) -> Option<Node> {
-        let db = self.db;
         let (k, off) = self.norm(wf, s.args[1], depth);
         let n2 = s.bytes.unwrap_or(0) as i64;
         let mut c = match self.relate(wf, loc, &k, off, n2) {
             Rel::Covers => {
                 let mut c = self.node(
                     "stored",
-                    format!("stored to {}", key_text(db, &k, off)),
+                    format!("stored to {}", self.key_in(wf, &k, off)),
                     Some(wf),
                     Some(s.va),
                 );
@@ -3049,6 +3379,18 @@ impl<'t, 'a> Tracer<'t, 'a> {
     }
 
     fn evidence(&mut self, fx: &Rc<Lifted>, site: &Site, depth: u32) -> IcallEvidence {
+        let key = (self.cx(fx).0, site.va, depth);
+        if let Some(ev) = self.evidence_memo.get(&key) {
+            return ev.clone();
+        }
+        self.in_evidence += 1;
+        let ev = self.evidence_inner(fx, site, depth);
+        self.in_evidence -= 1;
+        self.evidence_memo.insert(key, ev.clone());
+        ev
+    }
+
+    fn evidence_inner(&mut self, fx: &Rc<Lifted>, site: &Site, depth: u32) -> IcallEvidence {
         let db = self.db;
         let rva = db.pe.ptr_to_rva(site.va).unwrap_or(0);
         let insn = fx.insn_at(site.va).unwrap_or_default();
@@ -3354,7 +3696,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
                         "stored_to",
                         format!(
                             "stored to {} at 0x{va:x}",
-                            key_text(self.db, &loc.key, loc.off)
+                            self.key_in(&fx, &loc.key, loc.off)
                         ),
                         Some(&fx),
                         Some(va),
@@ -3460,7 +3802,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
                             };
                             let mut n = self.node(
                                 "stored_to",
-                                format!("stored to {}", key_text(self.db, &loc.key, loc.off)),
+                                format!("stored to {}", self.key_in(fx, &loc.key, loc.off)),
                                 Some(fx),
                                 Some(o.va),
                             );
@@ -3876,7 +4218,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
                                 {
                                     let mut n = self.node(
                                         "read_by",
-                                        format!("read back from {}", key_text(self.db, &k2, off2)),
+                                        format!("read back from {}", self.key_in(fx, &k2, off2)),
                                         Some(fx),
                                         Some(o.va),
                                     );
@@ -4014,7 +4356,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
                         None,
                         format!(
                             "{} outlives {}; later readers are not traced",
-                            key_text(self.db, &loc.key, loc.off),
+                            self.key_in(fx, &loc.key, loc.off),
                             fx.name
                         ),
                     );
