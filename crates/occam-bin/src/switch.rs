@@ -20,6 +20,7 @@ use std::collections::HashMap;
 
 use iced_x86::{Instruction, Mnemonic, OpKind, Register};
 
+use crate::db::BinDb;
 use crate::pe::PeBinary;
 
 /// Instructions looked at before each indirect jump.
@@ -254,6 +255,25 @@ impl<'a> Back<'a> {
             }
         }
         None
+    }
+}
+
+impl BinDb {
+    /// The case targets, in table order, of the switch jump at `jmp`, when the index knows its
+    /// bound (an unbounded table may miss cases).
+    pub fn switch_targets(&self, jmp: u32) -> Option<Vec<u32>> {
+        let (table, n, size, base): (u32, u32, u8, String) = self
+            .conn
+            .prepare_cached(
+                "SELECT table_rva, entries, entry_size, base FROM jump_tables WHERE jmp_rva=?1 AND bounded",
+            )
+            .ok()?
+            .query_row([jmp], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .ok()?;
+        let base = Base::parse(&base)?;
+        (0..n)
+            .map(|k| entry(&self.pe, table, size, base, k))
+            .collect()
     }
 }
 

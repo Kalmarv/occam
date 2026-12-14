@@ -903,6 +903,37 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
         decoded.installs.dedup_by_key(|i| (i.table, i.rva));
         decoded.switches.sort_by_key(|s| s.jmp);
         decoded.switches.dedup_by_key(|s| s.jmp);
+        // A table ends where the next one starts, and before the first case that lands in
+        // another function: past it, a guessed bound (or none) reads unrelated data. A cut
+        // table's bound was wrong, so it is no longer `bounded`.
+        let mut starts: Vec<u32> = decoded
+            .switches
+            .iter()
+            .flat_map(|s| std::iter::once(s.table).chain(s.index_table))
+            .collect();
+        starts.sort_unstable();
+        starts.dedup();
+        let owner = |rva: u32| {
+            let i = ranges.partition_point(|r| r.begin <= rva);
+            (i > 0 && rva < ranges[i - 1].end).then(|| ranges[i - 1].func)
+        };
+        for sw in &mut decoded.switches {
+            let next = starts[starts.partition_point(|&s| s <= sw.table)..]
+                .first()
+                .map(|&s| ((s - sw.table) / sw.entry_size as u32) as usize);
+            let mut keep = sw.targets.len().min(next.unwrap_or(usize::MAX));
+            if let Some(k) = sw.targets[..keep]
+                .iter()
+                .position(|&t| owner(t).is_some_and(|f| f != sw.func))
+            {
+                keep = k;
+            }
+            if keep < sw.targets.len() {
+                sw.targets.truncate(keep);
+                sw.bounded = false;
+            }
+        }
+        decoded.switches.retain(|s| !s.targets.is_empty());
         for sw in &decoded.switches {
             let mut seen = HashSet::new();
             for &t in &sw.targets {

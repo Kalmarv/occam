@@ -13,7 +13,11 @@ These `--json` outputs are versioned for tools that pin them, such as fact extra
 | `occam bin sql --json` | `occam.bin.sql` | 1 |
 | `occam bin struct-access --json` | `occam.bin.struct-access` | 1 |
 | `occam bin struct-layout --json` | `occam.bin.struct-layout` | 1 |
-| `occam bin ir --json` | `occam.bin.ir` | 2 |
+| `occam bin ir --json` | `occam.bin.ir` | 3 |
+| `occam bin trace --json` | `occam.bin.trace` | 1 |
+| `occam bin icall --json` | `occam.bin.icall` | 1 |
+| `occam bin vcalls --json` | `occam.bin.vcalls` | 1 |
+| `occam bin deps --json` | `occam.bin.deps` | 1 |
 | `occam spv census --json` | `occam.spv.census` | 1 |
 
 ## The `binary` object (all `occam.bin.*` reports)
@@ -80,7 +84,15 @@ This is the bounded page of a read-only query over the index tables, with these 
 - `has_more`
 - `next_offset` (present when `has_more` is true)
 
-The result is complete only when `has_more` is false. Table definitions are in `occam bin sql <bin> "SELECT sql FROM sqlite_master"`. The tables used for facts are `functions`, `ranges`, `xrefs`, `symbols`, `exports`, `imports`, `vtables`, `vtable_slots`, `rtti_types`, `rtti_cols` and `rtti_bases`.
+The result is complete only when `has_more` is false. Table definitions are in `occam bin sql <bin> "SELECT sql FROM sqlite_master"`. The tables used for facts are `functions`, `ranges`, `xrefs`, `symbols`, `exports`, `imports`, `vtables`, `vtable_slots`, `vtable_installs`, `icalls`, `jump_tables`, `rtti_types`, `rtti_cols` and `rtti_bases`.
+
+Index schema 4 added these:
+
+- `vtables.source` is `rtti` (found through an RTTI complete-object locator) or `stripped`. A stripped vtable is a read-only table of function entries whose address a function loads with `lea` and then stores into an object (`mov [base+disp], reg`) within 8 instructions. It ends at the next install target, RTTI vtable or code reference. Stripped vtables get `vftable_<va>` symbols.
+- `vtable_installs(vtable_rva, rva, func_rva, base, disp)` lists each such store: the instruction, its function, and the object operand.
+- `icalls(rva, func_rva, kind, form, base, idx, scale, disp)` lists each `call`/`jmp` through a register or memory operand. `kind` is `call` or `jmp`, and `form` is `mem` or `reg`.
+- `jump_tables(jmp_rva, func_rva, table_rva, entries, entry_size, base, bounded, index_table_rva)` lists each decoded switch. `base` is `image` (entries are RVAs), `table` (entries are relative to the table) or `absolute`. `bounded` is 1 when a bounds check fixed `entries`. An unbounded table ends at the first entry that is not code in its function, at the next table, or after 512 entries, so it may miss cases. A bounded table whose entries run into another table or function is cut there and counts as unbounded. `index_table_rva` is MSVC's byte index table if there is one. Each case is also an `xrefs` row with kind `case` from the jump.
+- `strings` skips 4-byte float constants that are read as floats, and text inside switch tables.
 
 ## `occam.bin.struct-access`
 
@@ -186,6 +198,8 @@ Each `fields[]` entry:
 ## `occam.bin.ir`
 
 `occam bin ir --json [--inline-depth N] [--unroll-loops N] [--slice-ret | --slice-store ADDR[:BYTES]] <bin> <fn>` exports one function as typed SSA over its CFG: bit vectors, IEEE-754 floats and memory. The output includes the `binary` object described above.
+
+Version 3 added the `switch` terminator. A `jmp reg` whose table is in the index's `jump_tables` with a known bound (`bounded`) now continues into its cases instead of ending in `indirect`, which remains for unresolved jumps.
 
 Version 2 changed these meanings from version 1:
 
@@ -407,6 +421,7 @@ Each block is `{id, ctx, start_va, instructions[] {va, len, text}, preds[], phis
 | `choice` | `va`, `then`, `else` | Only in slices: a branch whose condition cannot affect the criterion. Either successor. |
 | `return` | `va`, `state` | |
 | `tail_call` | `va`, `target`, `state` | A jump to another function, including conditional ones through a stub block. |
+| `switch` | `va`, `target`, `text`, `cases[] {va, block}` | A `jmp reg` through a decoded switch table. Control goes to the case whose `va` equals `target`. There is one case per table entry, in table order, and several cases may share a block. The bounds check before it is an ordinary `branch`. |
 | `indirect` | `va`, `target`, `text`, `state` | An unresolved `jmp reg/[mem]` (switch table or tail call). It is listed in `unsupported`. |
 | `noreturn` | `va`, `call` | The block ends in a call that does not return. |
 | `unsupported` | `va`, `text`, `reason` | The instruction could not be decoded or lifted. Nothing after it is modeled. |
@@ -502,6 +517,79 @@ The slice follows data dependences, memory through loads, stores, calls and phis
 - A branch whose condition cannot affect the criterion becomes `choice`. Every path of the original is a path of the slice that computes the same criterion values, so a property proved for every path of the slice holds for the function.
 
 Ids are not renumbered. `slice` is `{criterion, store_va?, range?, kept_ops, removed_ops, removed_phis, choices, control_dependence}`. `criterion` is `ret` or `store`; `range` is `[lo, hi)` for an address criterion. `control_dependence` is false when some block cannot reach an exit; every branch condition is then kept.
+
+## `occam.bin.trace`
+
+`occam bin trace [--forward] [--reg R | --ret [--float] | --global BYTES] [--depth N] <bin> <rva>` follows one value across function boundaries.
+
+- **Start.** The value read or written by the instruction at `rva` (default), register `R` at `rva`, the return value of the function at `rva`, or `BYTES` bytes of the global at `rva`.
+- **Backward.** The trace walks to every source the value can come from: phis, memory (stores, conditional overwrites, whole-record copies), callee returns, virtual calls (through `occam bin icall` evidence), parameters into callers, and writers of globals. Each choice carries the branch or switch case under which it wins.
+- **Forward.** The trace walks to every place the value ends up: stores, readers of stored-to memory, call arguments into callees, returns into callers, branches and call targets.
+
+Callers, callees and global writers are followed up to `--depth` calls (default 3).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `direction` | `"backward"` \| `"forward"` | |
+| `start`, `start_rva`, `depth` | | The start as text, its RVA and the call depth. |
+| `root` | node | The tree. Each node is `{id, kind, text, condition?, func?, func_rva?, va?, insn?, notes[]?, children[]?}`. `condition` says when this node, rather than its siblings, supplies (backward) or receives (forward) the parent's value. |
+| `leaves[]` | `{node, kind, text, func?, va?, conditions[]}` | Backward: every source. Forward: every destination. Each has the conditions on its path from the root. |
+| `lost[]` | same | Where the trace stopped without an answer, and why. |
+| `assumptions[]` | string | Aliasing and other assumptions the trace made, such as two pointers from different roots not overlapping. |
+| `functions[]` | string | Functions lifted. |
+| `truncated` | bool | The node budget (`--max-nodes`) ran out. |
+| `complete` | bool | `lost` is empty and `truncated` is false. |
+
+Backward node kinds:
+
+- `load`, `stored`, `copy`, `field`, `merge`, `compute`, `transform`: a step inside a function.
+- `constant`, `image`, `initial`: a source. `image` is an address in the image, and `initial` is a global's value in the file.
+- `global`, `param`, `return`, `callee`, `virtual`, `external`, `pointer`: a step across functions. `pointer` is a value read through a pointer.
+- `lost`: the trace stopped here. `seen` repeats an earlier node, `loop` marks a value carried around a loop, and `unchanged` marks memory a callee does not write.
+
+Forward node kinds: `flows`, `stored_to`, `read_by`, `arg`, `returned`, `branch`, `call_target`, `address`, `writers`, `overwritten`, `unused`.
+
+## `occam.bin.icall`
+
+`occam bin icall <bin> <rva>` reports the evidence for the targets of an indirect call.
+
+| Field | Meaning |
+|---|---|
+| `rva`, `va`, `func`, `func_rva`, `insn` | The call site. |
+| `shape` | `vtable` (`call [[obj+o]+slot*8]`), `pointer` (a code pointer from memory or a register) or `import`. |
+| `slot`, `slot_offset`, `object` | The vtable slot and the object expression (`vtable` only). |
+| `certainty` | `certain`: one target, proven by a trace of the vtable or pointer. `traced`: several targets, each proven on some path. `partial`: some paths proven and others lost. `family`: the object is `this` of the calling method, so the targets are the slot in every vtable holding that method (an inference). `any`: the slot in every indexed vtable. `unknown`: nothing names a target. |
+| `targets[]` | `{func_rva, func, vtables[] {rva, name, source, installed_by[]}, conditions[]}`. `installed_by` lists the stores of that vtable into objects (`{rva, va, func_rva, at, object, ...}`), usually constructors and destructors. |
+| `total_targets` | Distinct targets, since `targets` may be cut at `--limit`. |
+| `reason` | Why `certainty` is what it is. |
+| `trace` | The backward trace node of the vtable or code pointer (absent with `--no-trace`). |
+
+## `occam.bin.vcalls`
+
+`occam bin vcalls <bin> <offset> | --slot N` lists the call sites through one vtable slot, and every function that sits in that slot of some vtable.
+
+- `offset`, `slot`
+- `total_sites`, `sites[] {rva, va, func_rva, at, kind, form, base, idx?, disp?}`: the indirect calls with that displacement off a non-stack base.
+- `total_vtables`, `total_targets`, `targets[] {func_rva, va, func, vtables[] {rva, name, source}}`
+
+## `occam.bin.deps`
+
+`occam bin deps <bin> <rva>` reports the transitive footprint of a function over its direct calls, up to `--depth` (default 16) and `--max-functions` (default 4096).
+
+| Field | Meaning |
+|---|---|
+| `root`, `root_rva`, `depth` | |
+| `functions[] {rva, va, name, depth, caller?}` | The closure. `caller` is the function that first called it. |
+| `tls[]` | `gs:`/`fs:` accesses (TEB, TLS array, PEB). |
+| `imports[]` | Calls, jumps and pointer loads through import slots. |
+| `indirect[]` | `call reg`, `call [reg+d]`, `jmp [reg+d]` and calls through writable globals. Switch jumps with a decoded table are left out. |
+| `globals[] {rva, va, name, reads, writes, sites[]}` | Writable globals used by address. `sites` holds up to 8 entries. |
+| `syscalls[]`, `allocators[]` | `syscall`/`int`/`sysenter` instructions, and calls to allocators (`--allocator`, or names such as `malloc`, `operator new` and `HeapAlloc`). |
+| `stopped[]` | Calls not walked: `--stop` functions, or calls past `--depth` or `--max-functions`. |
+| `truncated` | |
+| `self_contained` | Every category except `globals` reads is empty. |
+
+Each finding is `{rva, va, func_rva, at, insn, detail, path[]}`, where `path` is the call chain from the root.
 
 ## `occam.spv.census`
 

@@ -22,7 +22,7 @@ mod slice;
 pub use slice::{Criterion, slice};
 
 pub const SCHEMA: &str = "occam.bin.ir";
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// Ghidra `OpCode` numbers of raw p-code.
 mod pc {
@@ -535,6 +535,14 @@ pub enum Term {
         target: CallTarget,
         state: BTreeMap<String, u32>,
     },
+    /// A switch jump through a decoded table: control goes to the case whose `va` equals
+    /// `target` (the jump address). One case per table entry, in table order.
+    Switch {
+        va: u64,
+        target: u32,
+        text: String,
+        cases: Vec<SwitchCase>,
+    },
     /// `jmp reg/[mem]`: unresolved (switch or tail call).
     Indirect {
         va: u64,
@@ -560,6 +568,12 @@ pub enum Term {
         text: String,
         reason: String,
     },
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct SwitchCase {
+    pub va: u64,
+    pub block: u32,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -786,6 +800,13 @@ enum PreTerm {
         target: Arg,
         text: String,
     },
+    /// Cases in table order: (case address, block).
+    Switch {
+        va: u64,
+        target: Arg,
+        text: String,
+        cases: Vec<(u64, usize)>,
+    },
     Noreturn {
         va: u64,
         call: u32,
@@ -894,6 +915,8 @@ pub struct Builder<'a> {
     fmt: IntelFormatter,
     regs: RegTable,
     calls: std::cell::RefCell<HashMap<u64, CallTarget>>,
+    /// Switch jumps met by `discover`, with their case targets.
+    switches: HashMap<u64, Vec<u64>>,
 }
 
 impl<'a> Builder<'a> {
@@ -919,6 +942,7 @@ impl<'a> Builder<'a> {
             fmt,
             regs: RegTable::new(lifter, reg_space),
             calls: Default::default(),
+            switches: HashMap::new(),
         })
     }
 
@@ -1451,6 +1475,22 @@ impl<'a> Builder<'a> {
                 work.push(va + d.len as u64);
             }
             work.extend(targets.into_iter().filter(|&t| inside(t)));
+            // A switch jump with a known table continues at its cases (which may lie past
+            // the function's recorded end, but never in another function).
+            let indirect = d
+                .ops
+                .as_ref()
+                .is_ok_and(|o| o.last().is_some_and(|op| op.opc == pc::BRANCHIND));
+            if indirect {
+                if let Some(cases) = self.program.switch_targets(va).filter(|c| {
+                    !c.is_empty()
+                        && c.iter()
+                            .all(|&t| inside(t) || self.program.function_at(t).is_none())
+                }) {
+                    work.extend(cases.iter().copied());
+                    self.switches.insert(va, cases);
+                }
+            }
             insns.insert(va, d);
         }
         Ok(Some(insns.into_values().collect()))
@@ -1653,7 +1693,17 @@ impl<'a> Builder<'a> {
                         }
                         true
                     }
-                    pc::BRANCHIND | pc::RETURN => true,
+                    pc::BRANCHIND => {
+                        if let Some(cases) = self.switches.get(&d.va) {
+                            for t in cases {
+                                if let Some(&j) = index.get(&(d.ctx, *t)) {
+                                    leaders.insert((j, 0));
+                                }
+                            }
+                        }
+                        true
+                    }
+                    pc::RETURN => true,
                     pc::CALL => {
                         op.ins[0].space == self.ram
                             && (self.call_info(op.ins[0].offset).noreturn || inlined(d).is_some())
@@ -1826,6 +1876,19 @@ impl<'a> Builder<'a> {
                                 els,
                             });
                         }
+                        pc::BRANCHIND if self.switches.contains_key(&d.va) => {
+                            let target = lw.read(&op.ins[0], d.va);
+                            let cases = self.switches[&d.va]
+                                .iter()
+                                .map(|&t| (t, block_of[&(index[&(ctx, t)], 0)]))
+                                .collect();
+                            t = Some(PreTerm::Switch {
+                                va: d.va,
+                                target,
+                                text: d.text.clone(),
+                                cases,
+                            });
+                        }
                         pc::BRANCHIND => {
                             let target = lw.read(&op.ins[0], d.va);
                             lw.unsupported.push(Unsupported {
@@ -1949,6 +2012,7 @@ impl<'a> Builder<'a> {
                 PreTerm::Jump(t) => vec![*t],
                 PreTerm::Branch { then, els, .. } if then == els => vec![*then],
                 PreTerm::Branch { then, els, .. } => vec![*then, *els],
+                PreTerm::Switch { cases, .. } => switch_succs(cases),
                 _ => Vec::new(),
             };
         }
@@ -1983,6 +2047,7 @@ impl<'a> Builder<'a> {
                     fix(then);
                     fix(els);
                 }
+                PreTerm::Switch { cases, .. } => cases.iter_mut().for_each(|c| fix(&mut c.1)),
                 _ => {}
             }
             blk.succs.iter_mut().for_each(fix);
@@ -1998,6 +2063,7 @@ impl<'a> Builder<'a> {
                         fix(then);
                         fix(els);
                     }
+                    PreTerm::Switch { cases, .. } => cases.iter_mut().for_each(|c| fix(&mut c.1)),
                     _ => {}
                 }
                 blk.succs.iter_mut().for_each(fix);
@@ -2895,9 +2961,9 @@ impl Ssa {
                 }
             }
             match &blk.term {
-                PreTerm::Branch { cond: a, .. } | PreTerm::Indirect { target: a, .. } => {
-                    use_arg(a, &killed, &mut global)
-                }
+                PreTerm::Branch { cond: a, .. }
+                | PreTerm::Indirect { target: a, .. }
+                | PreTerm::Switch { target: a, .. } => use_arg(a, &killed, &mut global),
                 _ => {}
             }
             // Exits read the state locations.
@@ -3006,7 +3072,9 @@ impl Ssa {
             }
             let mut term_arg = None;
             match &mut blocks[b].term {
-                PreTerm::Branch { cond: a, .. } | PreTerm::Indirect { target: a, .. } => {
+                PreTerm::Branch { cond: a, .. }
+                | PreTerm::Indirect { target: a, .. }
+                | PreTerm::Switch { target: a, .. } => {
                     if let Arg::Loc(l) = *a {
                         *a = Arg::Val(top(l, &stacks, lw, &mut ssa.inputs));
                     }
@@ -3473,6 +3541,20 @@ impl Ssa {
                     target: map(self.term_args[&b]),
                     text: text.clone(),
                     state: state_map(&self.states[&b]),
+                },
+                PreTerm::Switch {
+                    va, text, cases, ..
+                } => Term::Switch {
+                    va: *va,
+                    target: map(self.term_args[&b]),
+                    text: text.clone(),
+                    cases: cases
+                        .iter()
+                        .map(|&(cva, blk)| SwitchCase {
+                            va: cva,
+                            block: block_id[blk],
+                        })
+                        .collect(),
                 },
                 PreTerm::Noreturn { va, call } => Term::Noreturn {
                     va: *va,
@@ -4031,6 +4113,20 @@ fn unroll(
                 target: arg(*target),
                 text: text.clone(),
             },
+            PreTerm::Switch {
+                va,
+                target: t,
+                text,
+                cases,
+            } => PreTerm::Switch {
+                va: *va,
+                target: arg(*t),
+                text: text.clone(),
+                cases: cases
+                    .iter()
+                    .map(|&(cva, blk)| (cva, target(blk, &mut out, &mut work)))
+                    .collect(),
+            },
             &PreTerm::Noreturn { va, call } => PreTerm::Noreturn {
                 va,
                 call: ids.get(&call).copied().unwrap_or(call),
@@ -4047,11 +4143,23 @@ fn unroll(
             PreTerm::Jump(t) => vec![*t],
             PreTerm::Branch { then, els, .. } if then == els => vec![*then],
             PreTerm::Branch { then, els, .. } => vec![*then, *els],
+            PreTerm::Switch { cases, .. } => switch_succs(cases),
             _ => Vec::new(),
         };
         blk.preds.clear();
     }
     Ok((out, Unrolling { exits, ..info }))
+}
+
+/// Distinct case blocks in first-seen order.
+fn switch_succs(cases: &[(u64, usize)]) -> Vec<usize> {
+    let mut out = Vec::new();
+    for &(_, b) in cases {
+        if !out.contains(&b) {
+            out.push(b);
+        }
+    }
+    out
 }
 
 fn exit_params(t: &PreTerm) -> Option<bool> {
@@ -4280,6 +4388,20 @@ pub fn to_text(f: &IrFunction) -> String {
                 state(st)
             ),
             Term::Indirect { target, text, .. } => format!("indirect {} ({text})", n(*target)),
+            Term::Switch {
+                target,
+                text,
+                cases,
+                ..
+            } => format!(
+                "switch {} ({text}): {}",
+                n(*target),
+                cases
+                    .iter()
+                    .map(|c| format!("0x{:x}->b{}", c.va, c.block))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
             Term::Noreturn { call, .. } => format!("noreturn after %{call}"),
             Term::LoopBoundExceeded {
                 header_va, bound, ..
@@ -4491,6 +4613,12 @@ pub fn validate(f: &IrFunction) -> Result<()> {
                 check_use(*target, b.id, end)?;
                 for &v in state.values() {
                     check_use(v, b.id, end)?;
+                }
+            }
+            Term::Switch { target, cases, .. } => {
+                check_use(*target, b.id, end)?;
+                if cases.is_empty() || cases.iter().any(|c| c.block >= nb) {
+                    bail!("switch case out of range");
                 }
             }
             Term::Noreturn { call, .. } => check_use(*call, b.id, end)?,

@@ -431,6 +431,19 @@ struct Tracer<'t, 'a> {
     assumptions: BTreeSet<String>,
 }
 
+/// Whether `a` and `b` are the same value: equal, or the same bits extracted from one value.
+fn same_value(fx: &Lifted, a: u32, b: u32) -> bool {
+    if a == b {
+        return true;
+    }
+    match (fx.op(a), fx.op(b)) {
+        (Some(x), Some(y)) if x.op == "extract" && y.op == "extract" => {
+            x.lo == y.lo && x.ty == y.ty && same_value(fx, x.args[0], y.args[0])
+        }
+        _ => false,
+    }
+}
+
 /// `+0x10` or `-0x28`.
 fn signed_hex(v: i64) -> String {
     if v < 0 {
@@ -894,6 +907,12 @@ impl<'t, 'a> Tracer<'t, 'a> {
                     n
                 }
             }
+            "xor" | "sub" if same_value(fx, o.args[0], o.args[1]) => self.node(
+                "constant",
+                format!("0 ({} of a value with itself)", o.op),
+                Some(fx),
+                Some(o.va),
+            ),
             "lshr" | "shl" if a(1).and_then(|x| fx.konst(x)).is_some() => {
                 let k = fx.konst(o.args[1]).unwrap() as u32;
                 let ws = fx.width(o.args[0]);
@@ -1121,10 +1140,18 @@ impl<'t, 'a> Tracer<'t, 'a> {
         for b in &fx.f.blocks {
             match &b.term {
                 Term::Return { va, state } => match state.get(loc) {
-                    Some(&v) => match by_value.iter_mut().find(|(x, _)| *x == v) {
-                        Some((_, vs)) => vs.push(format!("returning at 0x{va:x}")),
-                        None => by_value.push((v, vec![format!("returning at 0x{va:x}")])),
-                    },
+                    Some(&v) => {
+                        let mut at = format!("returning at 0x{va:x}");
+                        if let [p] = b.preds[..]
+                            && let Some(c) = self.edge_condition(fx, p, b.id)
+                        {
+                            at = format!("{at}, {c}");
+                        }
+                        match by_value.iter_mut().find(|(x, _)| *x == v) {
+                            Some((_, vs)) => vs.push(at),
+                            None => by_value.push((v, vec![at])),
+                        }
+                    }
                     None => out.push(self.lost(
                         Some(fx),
                         Some(*va),
@@ -1392,6 +1419,7 @@ impl<'t, 'a> Tracer<'t, 'a> {
                 Term::Noreturn { .. }
                 | Term::Jump { .. }
                 | Term::Branch { .. }
+                | Term::Switch { .. }
                 | Term::Choice { .. } => {}
                 _ => {
                     ok = false;
@@ -2413,6 +2441,23 @@ impl<'t, 'a> Tracer<'t, 'a> {
                     };
                     return Some(format!("if {c} (0x{va:x})"));
                 }
+                Term::Switch { va, cases, .. } => {
+                    let ks: Vec<String> = cases
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| c.block == child)
+                        .map(|(k, _)| k.to_string())
+                        .collect();
+                    if ks.is_empty() {
+                        return None;
+                    }
+                    let which = if ks.len() == 1 {
+                        format!("case {}", ks[0])
+                    } else {
+                        format!("cases {}", ks.join(", "))
+                    };
+                    return Some(format!("if the switch at 0x{va:x} takes {which}"));
+                }
                 _ if b.preds.len() == 1 => {
                     child = cur;
                     cur = b.preds[0];
@@ -3093,6 +3138,18 @@ impl<'t, 'a> Tracer<'t, 'a> {
                         );
                         out.push(n);
                     }
+                    Term::Switch { va, cases, .. } => {
+                        let n = self.node(
+                            "branch",
+                            format!(
+                                "selects the case of the switch at 0x{va:x} ({} cases)",
+                                cases.len()
+                            ),
+                            Some(fx),
+                            Some(*va),
+                        );
+                        out.push(n);
+                    }
                     Term::Return { va, state } => {
                         let locs: Vec<&String> = state
                             .iter()
@@ -3646,7 +3703,7 @@ fn users_of(fx: &Lifted, v: u32) -> Vec<(usize, Use, usize)> {
             }
         }
         let used = match &b.term {
-            Term::Branch { cond, .. } => *cond == v,
+            Term::Branch { cond, .. } | Term::Switch { target: cond, .. } => *cond == v,
             Term::Return { state, .. } | Term::TailCall { state, .. } => {
                 state.values().any(|&x| x == v)
             }

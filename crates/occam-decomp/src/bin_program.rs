@@ -270,6 +270,17 @@ impl Program for BinProgram<'_> {
         self.db.function_at(rva).map(|f| self.func_info(&f))
     }
 
+    fn switch_targets(&self, va: u64) -> Option<Vec<u64>> {
+        let rva = self.rva(va)?;
+        Some(
+            self.db
+                .switch_targets(rva)?
+                .into_iter()
+                .map(|t| self.db.va(t))
+                .collect(),
+        )
+    }
+
     fn function_ranges(&self, entry: u64) -> Vec<(u64, u64)> {
         let Some(f) = self.rva(entry).and_then(|r| self.db.function_at(r)) else {
             return Vec::new();

@@ -221,9 +221,11 @@ impl Slicer<'_> {
                     }
                 }
                 Work::Branch(y) => {
-                    if let Term::Branch { cond, .. } = self.f.blocks[y].term
-                        && self.conds.insert(y)
-                    {
+                    let cond = match self.f.blocks[y].term {
+                        Term::Branch { cond, .. } | Term::Switch { target: cond, .. } => cond,
+                        _ => continue,
+                    };
+                    if self.conds.insert(y) {
                         self.work.push(Work::Val(cond));
                         self.work.push(Work::Control(y));
                     }
@@ -480,6 +482,11 @@ pub fn slice(f: &IrFunction, crit: &Criterion) -> Result<IrFunction> {
                 s.val(*target);
                 (Some(state), true)
             }
+            // A switch has no `choice` form: its target is always kept.
+            Term::Switch { target, .. } => {
+                s.val(*target);
+                (None, false)
+            }
             // The call stays with its register arguments; it never returns, so the memory it
             // reads cannot reach an exit and is not needed (indirect calls are kept whole below).
             Term::Noreturn { call, .. } => {
@@ -600,6 +607,7 @@ pub fn slice(f: &IrFunction, crit: &Criterion) -> Result<IrFunction> {
                     *v = fix(*v);
                 }
             }
+            Term::Switch { target, .. } => *target = fix(*target),
             _ => {}
         }
     }

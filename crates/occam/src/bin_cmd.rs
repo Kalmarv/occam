@@ -1,6 +1,7 @@
 //! `occam bin` CLI: binary reverse engineering over a persistent SQLite index (`index`, `xrefs`,
 //! `strings`, `rtti`, `const`, `graph`, `path`, `struct-access`, `data`, `disasm`, `decompile`,
-//! `ir`, `annotate`, `rename`, `struct`, `sql`) plus index-free `sym`, `pe` and `scan`.
+//! `ir`, `trace`, `icall`, `vcalls`, `deps`, `annotate`, `rename`, `struct`, `sql`) plus
+//! index-free `sym`, `pe` and `scan`.
 
 use std::io::Write;
 use std::path::PathBuf;

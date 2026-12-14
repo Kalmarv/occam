@@ -60,4 +60,10 @@ pub trait Program {
     fn comments(&self, entry: u64) -> Vec<(u64, String, bool)>;
     /// A named type the decompiler asks for by name.
     fn type_named(&self, name: &str) -> Option<CType>;
+    /// The case targets, in table order, of the switch jump (`jmp reg`) at `va`, when its
+    /// table and bound are known (the list is every case the jump can take).
+    fn switch_targets(&self, va: u64) -> Option<Vec<u64>> {
+        let _ = va;
+        None
+    }
 }
