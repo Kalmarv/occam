@@ -49,7 +49,7 @@ pub use pe::{
 };
 pub use query::{
     ConstFunction, ConstHit, Direction, EdgeOptions, FuncRow, Graph, GraphEdge, GraphNode, Reach,
-    RttiClass, StringHit, UserSymbol, XrefHit,
+    RttiClass, RttiLookup, StringHit, UserSymbol, VtableLookup, XrefHit,
 };
 pub use scan::{AobPattern, ScanHit, scan_aob};
 pub use sources::{SourceOptions, SourceReport};

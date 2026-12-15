@@ -23,6 +23,8 @@ These `--json` outputs are versioned for tools that pin them, such as fact extra
 | `occam bin reachable --json` | `occam.bin.reachable` | 1 |
 | `occam bin field-scan --json` | `occam.bin.field-scan` | 1 |
 | `occam bin vcall-sources --json` | `occam.bin.vcall-sources` | 1 |
+| `occam bin rtti <addr> --json` | `occam.bin.rtti-at` | 1 |
+| `occam bin ptrs --json` | `occam.bin.ptrs` | 1 |
 | `occam spv census --json` | `occam.spv.census` | 1 |
 
 ## The `binary` object (all `occam.bin.*` reports)
@@ -653,6 +655,27 @@ Not followed: pointers passed in stack arguments or through memory (a heap field
 | `calls[] {rva, va, func_rva, at, insn, object, vptr, slot, from?}` | Up to `--limit`. `object` is the object's path from its source: `FUN_x()` (a return value), `[DAT_x]` (the object stored in a global), `&DAT_x` (the global itself), `[tls+0x10]`, with field loads around it (`[[DAT_x]+0x40]`). `vptr` is the vtable pointer's offset in the object and `slot` the offset in the vtable. `from` is the function the source was followed from, when the call is in a callee. |
 
 Objects are followed through registers, copies, added constants and field loads, into callees through register arguments (`--depth` calls) and back through their returns. Not followed: stack slots, values stored to memory and loaded elsewhere, stack-passed arguments.
+
+## `occam.bin.rtti-at`
+
+`occam bin rtti <bin> <addr>` says what an address in vtable or RTTI data is.
+
+| Field | Meaning |
+|---|---|
+| `rva`, `va`, `kind` | `kind` is `vtable` (its start), `slot` (inside a vtable), `col_pointer` (the 8 bytes before a vtable), `col` (a complete object locator) or `type_descriptor`. |
+| `slot?` | The slot the address is in. |
+| `class?` | The RTTI class `{name, mangled, td_rva, bases[], vtables[]}`; absent for a stripped vtable. |
+| `vtables[] {source, vtable, installs[]}` | The vtable holding the address (or every vtable of the class, for a locator or type descriptor): `source` `rtti` or `stripped`, `vtable {rva, va, name, offset, slot_count, slots[] {slot, rva, name}}`, and `installs[] {vtable_rva, rva, va, func_rva, at, base, disp, object}`, the stores of it into objects (its constructors). |
+
+## `occam.bin.ptrs`
+
+`occam bin ptrs <bin> <addr> --count N` reads pointer-sized values.
+
+| Field | Meaning |
+|---|---|
+| `rva`, `va`, `width` | Where reading started; `width` is 8 (or 4 in a 32-bit image). |
+| `pointers[] {index, rva, value, target_rva?, what?}` | `what` names the target: `fn NAME`, `import DLL!NAME`, `vtable NAME`, a string literal, `&LABEL (Class object)`, a label, or `null`. |
+| `stopped?` | Why fewer than `--count` values were read (the end of mapped data). |
 
 ### `occam.bin.deps-batch`
 

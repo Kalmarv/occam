@@ -51,7 +51,9 @@ occam bin xrefs game.exe Player::Tick --from               # what a function ref
 occam bin xrefs game.exe "failed to load"                  # string literal -> referencing code
 occam bin strings game.exe "shader" --with-xrefs           # substring (or --regex) search
 occam bin rtti game.exe --filter Weapon --vtables --slots  # classes, bases, vtables, slot methods
-occam bin const game.exe 0x9E3779B9                        # immediates (32-bit sign/zero extensions too)
+occam bin const game.exe 0x9E3779B9                        # immediates by function (32-bit sign/zero extensions too)
+occam bin rtti game.exe 61ceed0                            # what a vtable/slot/RTTI address is: class, slots, constructors
+occam bin ptrs game.exe 61ceea0 --count 34                 # qwords with what each points to (functions, vtables, strings)
 occam bin graph game.exe Player::Tick --depth 2 --dir both --collapse-thunks
 occam bin path game.exe WinMain Player::Tick               # shortest call path
 occam bin path game.exe 0x81b270 0x43ad8b0 --include-vtables --include-data-refs --stop 0x1662430 --max-depth 16

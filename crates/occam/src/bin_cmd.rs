@@ -275,9 +275,19 @@ pub enum BinCommand {
         json: bool,
     },
     /// MSVC RTTI classes with base classes, and with `--vtables` their vtables (`--slots` for slot methods).
+    ///
+    /// With an address: what it is (a vtable, a slot inside one, the locator pointer before a
+    /// vtable, a complete object locator, or a type descriptor), its class, each vtable's slot
+    /// functions, and the functions that install the vtable (its constructors). `--json`
+    /// (`occam.bin.rtti-at`): `rva`, `va`, `kind`, `slot?`, `class?`, `vtables[] {source,
+    /// vtable {rva, va, name, offset, slot_count, slots[]}, installs[]}` (installs as in
+    /// `icall --json`).
     Rtti {
         #[command(flatten)]
         db: DbArgs,
+        /// An address in a vtable or RTTI record (RVA/VA or symbol).
+        #[arg(conflicts_with = "filter")]
+        at: Option<String>,
         #[arg(long)]
         filter: Option<String>,
         #[arg(long)]
@@ -404,6 +414,21 @@ pub enum BinCommand {
         /// Functions one walk may visit before the pointer counts as escaped.
         #[arg(long, default_value_t = 256)]
         max_functions: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Pointer-sized values from an address (vtable slots, function tables, object fields),
+    /// each with what it points to: function, import, vtable, string, object or label.
+    ///
+    /// `--json` (`occam.bin.ptrs`): `rva`, `va`, `width`, `pointers[] {index, rva, value,
+    /// target_rva?, what?}`, `stopped?` (why fewer than `--count` were read).
+    Ptrs {
+        #[command(flatten)]
+        db: DbArgs,
+        /// Address to read from (RVA/VA or symbol).
+        target: String,
+        #[arg(long, default_value_t = 16)]
+        count: u32,
         #[arg(long)]
         json: bool,
     },
@@ -1442,11 +1467,71 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
         }
         BinCommand::Rtti {
             db,
+            at: Some(at),
+            json,
+            ..
+        } => {
+            let db = db.open(false)?;
+            let rva = db.resolve(&at)?;
+            let Some(l) = db.rtti_at(rva)? else {
+                bail!(
+                    "0x{rva:x} ({}) is not in an indexed vtable or RTTI record",
+                    db.label(rva)
+                );
+            };
+            if json {
+                return json_out(out, &report(&db, "rtti-at", 1, json!(l)));
+            }
+            let class = l
+                .class
+                .as_ref()
+                .map(|c| {
+                    let bases: Vec<&str> = c.bases.iter().map(|b| b.name.as_str()).collect();
+                    if bases.is_empty() {
+                        c.name.clone()
+                    } else {
+                        format!("{} : {}", c.name, bases.join(", "))
+                    }
+                })
+                .unwrap_or_else(|| "no RTTI class".into());
+            let what = match (l.kind.as_str(), l.slot) {
+                ("slot", Some(s)) => format!("slot {s}"),
+                ("vtable", _) => "vtable start".into(),
+                ("col_pointer", _) => "locator pointer before the vtable".into(),
+                ("col", _) => "complete object locator".into(),
+                (k, _) => k.replace('_', " "),
+            };
+            writeln!(out, "RTTI 0x{:x}: {what} of {class}", l.rva)?;
+            for v in &l.vtables {
+                writeln!(
+                    out,
+                    "  vtable 0x{:x} {} ({}, offset 0x{:x}, {} slots)",
+                    v.vtable.rva, v.vtable.name, v.source, v.vtable.offset, v.vtable.slot_count
+                )?;
+                if v.installs.is_empty() {
+                    writeln!(out, "    installed by: none indexed")?;
+                }
+                for i in &v.installs {
+                    writeln!(out, "    installed by {} into {}", i.at, i.object)?;
+                }
+                for s in &v.vtable.slots {
+                    let mark = if l.slot == Some(s.slot) && v.vtable.rva <= l.rva {
+                        ">"
+                    } else {
+                        " "
+                    };
+                    writeln!(out, "   {mark}[{:>3}] 0x{:<8x} {}", s.slot, s.rva, s.name)?;
+                }
+            }
+        }
+        BinCommand::Rtti {
+            db,
             filter,
             vtables,
             slots,
             limit,
             json,
+            ..
         } => {
             let db = db.open(false)?;
             let (classes, total) = db.rtti(filter.as_deref(), vtables || slots, slots, limit)?;
@@ -2513,6 +2598,66 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             }
             for u in &l.unresolved {
                 writeln!(out, "  UNRESOLVED {} {}: {}", u.kind, u.at, u.detail)?;
+            }
+        }
+        BinCommand::Ptrs {
+            db,
+            target,
+            count,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let rva = db.resolve(&target)?;
+            let width: u32 = if db.pe.is_64 { 8 } else { 4 };
+            let mut ptrs = Vec::new();
+            let mut stopped = None;
+            for i in 0..count.min(100_000) {
+                let at = rva + i * width;
+                let value = if width == 8 {
+                    db.pe.read_u64(at)
+                } else {
+                    db.pe.read_u32(at).map(u64::from)
+                };
+                let Some(value) = value else {
+                    stopped = Some(
+                        db.pe
+                            .unbacked_reason(at)
+                            .unwrap_or_else(|| format!("0x{at:x} is not mapped")),
+                    );
+                    break;
+                };
+                ptrs.push(json!({
+                    "index": i,
+                    "rva": at,
+                    "value": value,
+                    "target_rva": db.pe.ptr_to_rva(value),
+                    "what": db.describe_pointer(value),
+                }));
+            }
+            if json {
+                return json_out(
+                    out,
+                    &report(
+                        &db,
+                        "ptrs",
+                        1,
+                        json!({ "rva": rva, "va": db.va(rva), "width": width, "pointers": ptrs, "stopped": stopped }),
+                    ),
+                );
+            }
+            writeln!(out, "PTRS {} (0x{rva:x}) x{}", db.label(rva), ptrs.len())?;
+            for p in &ptrs {
+                writeln!(
+                    out,
+                    "  [{:>3}] 0x{:<8x} 0x{:<16x} {}",
+                    p["index"].as_u64().unwrap_or(0),
+                    p["rva"].as_u64().unwrap_or(0),
+                    p["value"].as_u64().unwrap_or(0),
+                    p["what"].as_str().unwrap_or("-")
+                )?;
+            }
+            if let Some(why) = &stopped {
+                writeln!(out, "  stopped after {} of {count}: {why}", ptrs.len())?;
             }
         }
         BinCommand::Data {

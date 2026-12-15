@@ -114,6 +114,32 @@ pub struct RttiClass {
     pub vtables: Vec<VtableInfo>,
 }
 
+/// What an address in RTTI or vtable data is: [`BinDb::rtti_at`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RttiLookup {
+    pub rva: u32,
+    pub va: u64,
+    /// `vtable` (its start), `slot` (inside a vtable), `col_pointer` (the locator pointer just
+    /// before a vtable), `col` (a complete object locator) or `type_descriptor`.
+    pub kind: String,
+    /// The slot the address is in (`kind` `vtable` or `slot`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slot: Option<u32>,
+    /// The class, when RTTI names it (a stripped vtable has none).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub class: Option<RttiClass>,
+    pub vtables: Vec<VtableLookup>,
+}
+
+/// One vtable with its slot functions and the code that installs it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VtableLookup {
+    /// `rtti` or `stripped`.
+    pub source: String,
+    pub vtable: VtableInfo,
+    pub installs: Vec<crate::VtableInstall>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Direction {
@@ -748,6 +774,20 @@ impl BinDb {
         let total = all.len();
         let mut out = Vec::new();
         for (td, mangled, name) in all.into_iter().take(limit) {
+            out.push(self.class_record(td, mangled, name, vtables, slots)?);
+        }
+        Ok((out, total))
+    }
+
+    fn class_record(
+        &self,
+        td: u32,
+        mangled: String,
+        name: String,
+        vtables: bool,
+        slots: bool,
+    ) -> Result<RttiClass> {
+        {
             let mut bst = self.conn.prepare_cached(
                 "SELECT b.base_td_rva, coalesce(t.name, printf('td_%x', b.base_td_rva)), b.mdisp, b.pdisp, b.vdisp, b.attributes FROM rtti_bases b LEFT JOIN rtti_types t ON t.td_rva=b.base_td_rva WHERE b.td_rva=?1 AND b.idx>0 ORDER BY b.idx",
             )?;
@@ -768,15 +808,100 @@ impl BinDb {
             } else {
                 Vec::new()
             };
-            out.push(RttiClass {
+            Ok(RttiClass {
                 name,
                 mangled,
                 td_rva: td,
                 bases,
                 vtables: vts,
-            });
+            })
         }
-        Ok((out, total))
+    }
+
+    /// What `rva` is in RTTI or vtable data: a vtable or a slot inside one (with its class,
+    /// when RTTI names it), the locator pointer before a vtable, a complete object locator or a
+    /// type descriptor (with the class's vtables). Each vtable comes with its slot functions
+    /// and where code installs it.
+    pub fn rtti_at(&self, rva: u32) -> Result<Option<RttiLookup>> {
+        let vt: Option<(u32, Option<u32>, u32, u32, String)> = self
+            .conn
+            .prepare_cached(
+                "SELECT rva, td_rva, offset, slots, source FROM vtables WHERE rva<=?1+8 ORDER BY rva DESC LIMIT 2",
+            )?
+            .query_map([rva], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect::<rusqlite::Result<Vec<(u32, Option<u32>, u32, u32, String)>>>()?
+            .into_iter()
+            .find(|&(v, _, _, n, _)| {
+                rva + 8 == v || (rva >= v && rva < v + 8 * n.max(1))
+            });
+        let lookup = |td: Option<u32>| -> Result<Option<RttiClass>> {
+            let Some(td) = td else { return Ok(None) };
+            let row: Option<(String, String)> = self
+                .conn
+                .prepare_cached("SELECT mangled, name FROM rtti_types WHERE td_rva=?1")?
+                .query_row([td], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
+            row.map(|(m, n)| self.class_record(td, m, n, true, false))
+                .transpose()
+        };
+        let entry = |v: u32, o: u32, n: u32, source: String| -> Result<VtableLookup> {
+            Ok(VtableLookup {
+                source,
+                vtable: self.vtable_info(v, o, n, true)?,
+                installs: self.vtable_installs(v)?,
+            })
+        };
+        if let Some((v, td, o, n, source)) = vt {
+            let (kind, slot) = if rva + 8 == v {
+                ("col_pointer", None)
+            } else if rva == v {
+                ("vtable", Some(0))
+            } else {
+                ("slot", Some((rva - v) / 8))
+            };
+            return Ok(Some(RttiLookup {
+                rva,
+                va: self.va(rva),
+                kind: kind.into(),
+                slot,
+                class: lookup(td)?,
+                vtables: vec![entry(v, o, n, source)?],
+            }));
+        }
+        let td: Option<(u32, &str)> = self
+            .conn
+            .prepare_cached(
+                "SELECT td_rva, 'type_descriptor' FROM rtti_types WHERE td_rva=?1 UNION ALL SELECT td_rva, 'col' FROM rtti_cols WHERE col_rva=?1",
+            )?
+            .query_row([rva], |r| {
+                Ok((r.get(0)?, if r.get::<_, String>(1)? == "col" { "col" } else { "type_descriptor" }))
+            })
+            .optional()?;
+        let Some((td, kind)) = td else {
+            return Ok(None);
+        };
+        let class = lookup(Some(td))?;
+        let mut vtables = Vec::new();
+        let rows: Vec<(u32, u32, u32, String)> = self
+            .conn
+            .prepare_cached(
+                "SELECT rva, offset, slots, source FROM vtables WHERE td_rva=?1 ORDER BY offset, rva",
+            )?
+            .query_map([td], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (v, o, n, source) in rows {
+            vtables.push(entry(v, o, n, source)?);
+        }
+        Ok(Some(RttiLookup {
+            rva,
+            va: self.va(rva),
+            kind: kind.into(),
+            slot: None,
+            class,
+            vtables,
+        }))
     }
 
     pub fn vtables_of(&self, td: u32, slots: bool) -> Result<Vec<VtableInfo>> {
