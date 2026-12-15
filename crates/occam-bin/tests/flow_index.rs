@@ -1296,3 +1296,42 @@ fn xrefs_via_base_find_field_accesses_through_a_register() {
     let hits = db.xrefs_via_base(obj + 24, 0x100).unwrap();
     assert!(hits.iter().all(|h| h.func_rva != Some(cut)), "{hits:?}");
 }
+
+#[test]
+fn reads_judge_every_reader_of_one_global() {
+    let db = db();
+    let ptr = db.resolve("OCCAM_FLOW_PTR").unwrap();
+    let f = |n: &str| db.resolve(n).unwrap();
+    let r = db.reads(ptr, 8, 50).unwrap();
+    let writers: Vec<(u32, Option<u64>)> = r.writes.iter().map(|w| (w.func_rva, w.value)).collect();
+    assert!(
+        writers.contains(&(f("occam_flow_cut_init"), None)),
+        "{writers:?}"
+    );
+    assert!(
+        writers.contains(&(f("occam_flow_cut_reset"), Some(0))),
+        "{writers:?}"
+    );
+    let flags = |func: u32| -> Vec<String> {
+        r.reads
+            .iter()
+            .filter(|x| x.func_rva == func)
+            .flat_map(|x| x.flags.clone())
+            .collect()
+    };
+    let waiter = flags(f("occam_flow_cut_waiter"));
+    assert!(
+        waiter.contains(&"pointer".into()) && waiter.contains(&"null_pointer".into()),
+        "{waiter:?}"
+    );
+    for checked in ["occam_flow_ptr_copy_checked", "occam_flow_ptr_pre_checked"] {
+        let fl = flags(f(checked));
+        assert!(
+            fl.contains(&"null_checked".into()) && !fl.contains(&"null_pointer".into()),
+            "{checked}: {fl:?}"
+        );
+    }
+    assert_eq!(r.total_reads, r.reads.len());
+    // The riskiest read comes first.
+    assert!(r.reads[0].flags.contains(&"null_pointer".into()));
+}

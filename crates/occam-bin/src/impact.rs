@@ -152,6 +152,42 @@ pub struct ImpactReport {
     pub unread: usize,
 }
 
+/// Every read and write of one global: [`BinDb::reads`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReadsReport {
+    pub rva: u32,
+    pub va: u64,
+    pub name: String,
+    pub size: u32,
+    /// Its first 8 bytes in the file, or `None` for zero-initialized memory.
+    pub initial: Option<u64>,
+    /// Writes, directly or through a pointer to it, in address order.
+    pub writes: Vec<ReadsWrite>,
+    /// Where its address is let go so that later accesses can't be followed (stored, passed
+    /// to an import or an indirect call, indexed).
+    pub escapes: Vec<String>,
+    /// Reads, the riskiest first (cut at `limit`), flagged as in [`ImpactRead`]; `null_pointer`
+    /// here means dereferenced or called unchecked where the file holds 0.
+    pub reads: Vec<ImpactRead>,
+    pub total_reads: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReadsWrite {
+    pub rva: u32,
+    pub va: u64,
+    pub func_rva: u32,
+    pub at: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub field: u32,
+    pub width: u32,
+    /// The constant written, if one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+}
+
 fn is_zero(v: &u32) -> bool {
     *v == 0
 }
@@ -631,6 +667,133 @@ impl BinDb {
             )
         });
         Ok(rep)
+    }
+
+    /// Every access to the `size` bytes at `rva`: made directly or through a pointer to it
+    /// (computed from an address up to [`FIELD_REACH`] below, passed to a callee, or returned
+    /// by a getter), with each read judged as `impact` judges reads outside a cut. Up to `limit`
+    /// reads, the riskiest first.
+    pub fn reads(&self, rva: u32, size: u32, limit: usize) -> Result<ReadsReport> {
+        let size = size.max(1);
+        let pe = &self.pe;
+        let file_value = |addr: u32, width: u32| -> u64 {
+            pe.slice_at_rva(addr, width.min(8) as usize)
+                .map(|b| {
+                    let mut v = [0u8; 8];
+                    v[..b.len()].copy_from_slice(b);
+                    u64::from_le_bytes(v)
+                })
+                .unwrap_or(0)
+        };
+        let mut funcs: Vec<u32> = self
+            .conn
+            .prepare_cached(
+                "SELECT DISTINCT from_func FROM xrefs WHERE to_rva BETWEEN ?1 AND ?2 \
+                 AND from_func IS NOT NULL AND kind IN ('read','write','lea','imm')",
+            )?
+            .query_map(
+                [
+                    rva.saturating_sub(FIELD_REACH),
+                    rva.saturating_add(size - 1),
+                ],
+                |r| r.get(0),
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut seen: HashSet<u32> = funcs.iter().copied().collect();
+        let mut callers = self.conn.prepare_cached(
+            "SELECT DISTINCT from_func FROM xrefs WHERE to_rva=?1 AND kind IN ('call','jmp') \
+             AND from_func IS NOT NULL",
+        )?;
+        let mut px = Pointers::new(self);
+        let mut info = InstructionInfoFactory::new();
+        let mut fmt = crate::disasm::formatter();
+        let mut writes = Vec::new();
+        let mut escapes = Vec::new();
+        let mut read_uses: Vec<(u32, MemUse)> = Vec::new();
+        let mut i = 0;
+        while i < funcs.len() {
+            let f = funcs[i];
+            i += 1;
+            let a = px.analyze(f);
+            if a.returns_global().is_some() {
+                for c in callers
+                    .query_map([f], |r| r.get::<_, u32>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+                {
+                    if seen.insert(c) {
+                        funcs.push(c);
+                    }
+                }
+            }
+            for u in &a.uses {
+                let Some(addr) = global_addr(u.base, u.off) else {
+                    continue;
+                };
+                if !overlaps(addr, u.width, rva, size) {
+                    continue;
+                }
+                if u.write {
+                    writes.push(ReadsWrite {
+                        rva: u.site,
+                        va: self.va(u.site),
+                        func_rva: u.func,
+                        at: self.site_label(u.func, u.site),
+                        field: addr.saturating_sub(rva),
+                        width: u.width,
+                        value: u.value,
+                        via: u.via.map(|(vf, vs)| self.site_label(vf, vs)),
+                    });
+                }
+                if u.read {
+                    read_uses.push((addr, u.clone()));
+                }
+            }
+            for x in &a.escapes {
+                if let Some(addr) = global_addr(x.base, x.off)
+                    && overlaps(addr, 1, rva, size)
+                {
+                    escapes.push((x.site, self.site_label(x.func, x.site)));
+                }
+            }
+        }
+        writes.sort_by_key(|w| w.rva);
+        writes.dedup_by_key(|w| w.rva);
+        escapes.sort();
+        escapes.dedup();
+        read_uses.sort_by_key(|(_, u)| u.site);
+        read_uses.dedup_by_key(|(_, u)| u.site);
+        let mut reads = Vec::new();
+        for (ra, u) in &read_uses {
+            let body = px.body(u.func);
+            let mut r = self.judge(&body, u.func, u.site, &mut info, &mut fmt);
+            r.field = ra.saturating_sub(rva);
+            r.via = u.via.map(|(vf, vs)| self.site_label(vf, vs));
+            let has = |f: &str| r.flags.iter().any(|x| x == f);
+            if file_value(*ra, u.width) == 0
+                && (has("pointer") || has("call"))
+                && !has("null_checked")
+            {
+                r.flags.push("null_pointer".into());
+            }
+            reads.push(r);
+        }
+        reads.sort_by_key(|r| (std::cmp::Reverse(rank(r)), r.rva));
+        let total_reads = reads.len();
+        reads.truncate(limit);
+        Ok(ReadsReport {
+            rva,
+            va: self.va(rva),
+            name: self.data_label(rva),
+            size,
+            initial: pe
+                .slice_at_rva(rva, 8)
+                .filter(|b| b.len() == 8)
+                .map(|b| u64::from_le_bytes(b.try_into().unwrap())),
+            writes,
+            escapes: escapes.into_iter().map(|e| e.1).collect(),
+            reads,
+            total_reads,
+        })
     }
 
     /// Add everything the cut reaches to `depth` (calls, vtables it installs, function

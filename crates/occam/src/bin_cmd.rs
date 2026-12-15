@@ -790,6 +790,30 @@ pub enum BinCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Every read of one global, judged as `impact` judges reads outside a cut: in a loop, in
+    /// a loop that waits, dereferenced (`pointer`), called through (`call`), compared, tested
+    /// for null first (`null_checked`), or dereferenced or called unchecked where the file
+    /// holds 0 (`null_pointer`). Also its writers and where its address escapes. Accesses are
+    /// direct or through a pointer to it (a `lea` of it or of an address up to 0x400 below, a
+    /// copy, an added offset, an argument passed to a callee, a getter's return).
+    ///
+    /// `--json` (`occam.bin.reads`): `rva`, `va`, `name`, `size`, `initial`, `writes[] {rva,
+    /// va, func_rva, at, field?, width, value?, via?}`, `escapes[]`, `reads[]` (as in
+    /// `impact`), `total_reads`.
+    Reads {
+        #[command(flatten)]
+        db: DbArgs,
+        /// The global: RVA/VA or symbol.
+        target: String,
+        /// Bytes of it to cover (8: a pointer or qword).
+        #[arg(long, default_value_t = 8, value_parser = parse_u64)]
+        size: u64,
+        /// Reads listed, the riskiest first.
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
     /// Record a name, C signature and/or comment at an address (persisted in the index's overlay).
     Annotate {
         #[command(flatten)]
@@ -1070,6 +1094,35 @@ fn read_targets_file(path: &Path) -> Result<Vec<String>> {
         .filter(|t| !t.is_empty())
         .map(String::from)
         .collect())
+}
+
+/// An `impact`/`reads` read: site, instruction and what it does with the value.
+fn read_text(rd: &occam_bin::impact::ImpactRead) -> String {
+    let mut why = rd
+        .flags
+        .iter()
+        .map(|f| match (f.as_str(), rd.compared) {
+            ("compare", Some(c)) => format!("compare with 0x{c:x}"),
+            _ => f.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    if !rd.waits.is_empty() {
+        why.push_str(&format!(" ({})", rd.waits.join(", ")));
+    }
+    let field = if rd.field > 0 {
+        format!(" [+0x{:x}]", rd.field)
+    } else {
+        String::new()
+    };
+    let via = rd
+        .via
+        .as_ref()
+        .map(|v| format!(" (pointer from {v})"))
+        .unwrap_or_default();
+    format!("{:<36} [{}]{field}  {why}{via}", rd.at, rd.insn)
+        .trim_end()
+        .to_string()
 }
 
 fn path_text(nodes: &[occam_bin::GraphNode]) -> String {
@@ -2502,19 +2555,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     g.depth, g.paths, g.references
                 )?;
                 for rd in &g.reads {
-                    let mut why = rd
-                        .flags
-                        .iter()
-                        .map(|f| match (f.as_str(), rd.compared) {
-                            ("compare", Some(c)) => format!("compare with 0x{c:x}"),
-                            _ => f.clone(),
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    if !rd.waits.is_empty() {
-                        why.push_str(&format!(" ({})", rd.waits.join(", ")));
-                    }
-                    writeln!(out, "      read {:<36} [{}]  {why}", rd.at, rd.insn)?;
+                    writeln!(out, "      read {}", read_text(rd))?;
                 }
                 if g.total_reads > g.reads.len() {
                     writeln!(
@@ -2525,6 +2566,54 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 }
             }
             more(out, r.globals.len(), total)?;
+        }
+        BinCommand::Reads {
+            db,
+            target,
+            size,
+            limit,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let rva = db.resolve(&target)?;
+            let r = db.reads(rva, size as u32, limit)?;
+            if json {
+                return json_out(out, &report(&db, "reads", 1, json!(r)));
+            }
+            let init = match r.initial {
+                Some(v) => format!("file 0x{v:x}"),
+                None => "file zero".into(),
+            };
+            writeln!(
+                out,
+                "READS {} (0x{:x}, {} bytes, {init}): {} read(s), {} write(s)",
+                r.name,
+                r.rva,
+                r.size,
+                r.total_reads,
+                r.writes.len()
+            )?;
+            for w in &r.writes {
+                let field = if w.field > 0 {
+                    format!(" [+0x{:x}]", w.field)
+                } else {
+                    String::new()
+                };
+                let value = w.value.map(|v| format!(" = 0x{v:x}")).unwrap_or_default();
+                let via = w
+                    .via
+                    .as_ref()
+                    .map(|v| format!(" (pointer from {v})"))
+                    .unwrap_or_default();
+                writeln!(out, "  write {}{field}{value}{via}", w.at)?;
+            }
+            for e in &r.escapes {
+                writeln!(out, "  address escapes at {e}")?;
+            }
+            for rd in &r.reads {
+                writeln!(out, "  read {}", read_text(rd))?;
+            }
+            more(out, r.reads.len(), r.total_reads)?;
         }
         BinCommand::StructLayout {
             db,

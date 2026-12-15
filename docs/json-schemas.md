@@ -25,6 +25,7 @@ These `--json` outputs are versioned for tools that pin them, such as fact extra
 | `occam bin vcall-sources --json` | `occam.bin.vcall-sources` | 1 |
 | `occam bin rtti <addr> --json` | `occam.bin.rtti-at` | 1 |
 | `occam bin ptrs --json` | `occam.bin.ptrs` | 1 |
+| `occam bin reads --json` | `occam.bin.reads` | 1 |
 | `occam spv census --json` | `occam.spv.census` | 1 |
 
 ## The `binary` object (all `occam.bin.*` reports)
@@ -667,6 +668,17 @@ Objects are followed through registers, copies, added constants and field loads,
 | `slot?` | The slot the address is in. |
 | `class?` | The RTTI class `{name, mangled, td_rva, bases[], vtables[]}`; absent for a stripped vtable. |
 | `vtables[] {source, vtable, installs[]}` | The vtable holding the address (or every vtable of the class, for a locator or type descriptor): `source` `rtti` or `stripped`, `vtable {rva, va, name, offset, slot_count, slots[] {slot, rva, name}}`, and `installs[] {vtable_rva, rva, va, func_rva, at, base, disp, object}`, the stores of it into objects (its constructors). |
+
+## `occam.bin.reads`
+
+`occam bin reads <bin> <global> [--size N]` lists every access to `N` bytes (default 8) at a global, directly or through a pointer to it (a `lea` of it or of an address up to 0x400 below, a copy, an added offset, an argument passed to a callee, a getter's return).
+
+| Field | Meaning |
+|---|---|
+| `rva`, `va`, `name`, `size`, `initial` | The global; `initial` is its first 8 bytes in the file (`null` for zero-initialized memory). |
+| `writes[] {rva, va, func_rva, at, field?, width, value?, via?}` | Its writers in address order: `field` is the offset into the global, `value` the constant written, `via` where the pointer written through was computed. |
+| `escapes[]` | Sites (`function+0xoff`) where its address is let go so later accesses can't be followed. |
+| `reads[]`, `total_reads` | Reads, the riskiest first, cut at `--limit`, as `impact`'s `reads[]`. Flags: `loop`, `wait_loop`, `pointer`, `call`, `compare`, `null_checked`, and `null_pointer` (dereferenced or called unchecked where the file holds 0). |
 
 ## `occam.bin.ptrs`
 
