@@ -358,7 +358,7 @@ pub enum MemCommand {
     Peek {
         /// Target process ID.
         pid: u32,
-        /// Virtual address to read (hex like `0x7ff6...` or decimal).
+        /// Virtual address to read, hex with or without `0x`.
         address: String,
         /// Number of bytes to read (default 64).
         #[arg(default_value_t = 64)]
@@ -939,7 +939,7 @@ pub fn run(cmd: MemCommand) -> Result<(), String> {
             format,
             json,
         } => {
-            let va = occam_bin::parse_hex_or_dec_u64(&address).map_err(|e| e.to_string())?;
+            let va = occam_bin::parse_address(&address).map_err(|e| e.to_string())?;
             let res = peek_process_memory(pid, va, len, &format)?;
             if json {
                 let s = serde_json::to_string_pretty(&res)

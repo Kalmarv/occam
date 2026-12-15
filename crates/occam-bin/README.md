@@ -36,11 +36,11 @@ Names resolve in this order: user overlay > PDB > RTTI/vtable > exports > import
 
 Anywhere a target is expected, you can use any of these forms:
 
-- `0x…` (VA or RVA), or a decimal number
+- a hex address, VA or RVA, with or without `0x` (`5543660` is `0x5543660`)
 - `FUN_<va>`
 - an exact name
 - a `Class::method` suffix
-- any of the above with `+0xoff` appended
+- any of the above with `+off` (hex) appended
 
 ## Commands
 

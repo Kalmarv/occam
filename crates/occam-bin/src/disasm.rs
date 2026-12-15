@@ -55,11 +55,11 @@ pub struct DisasmResult {
     pub signature: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
-    /// [`disassemble_around`]: the address asked for.
+    /// [`disassemble_around`], or [`disassemble`] from inside an instruction: the address asked
+    /// for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub site_rva: Option<u32>,
-    /// [`disassemble_around`]: the instruction holding the site (its start, unless the site is
-    /// inside it).
+    /// The instruction holding the site (its start, unless the site is inside it).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub site_insn_rva: Option<u32>,
     pub instructions: Vec<DisasmInstruction>,
@@ -144,7 +144,52 @@ pub fn formatter() -> IntelFormatter {
     formatter
 }
 
+/// Disassemble from `start_rva`. An address inside an instruction of a known function starts
+/// at that instruction instead (`site_rva` is the address asked for, `site_insn_rva` the
+/// instruction holding it), so a mid-instruction address never decodes garbage.
 pub fn disassemble(db: &BinDb, start_rva: u32, opts: &DisasmOptions) -> Result<DisasmResult> {
+    match instruction_containing(db, start_rva) {
+        Some(at) if at != start_rva => {
+            let mut r = disassemble_at(db, at, opts)?;
+            r.site_rva = Some(start_rva);
+            r.site_insn_rva = Some(at);
+            Ok(r)
+        }
+        _ => disassemble_at(db, start_rva, opts),
+    }
+}
+
+/// Starts of the instructions of the code range of a known function holding `rva`, decoded
+/// from the range's start, and the index of the one holding `rva`.
+fn range_instructions(db: &BinDb, rva: u32) -> Option<(Vec<u32>, usize)> {
+    let func = db.function_containing(rva)?.rva;
+    let (begin, end) = db
+        .function_ranges(func)
+        .into_iter()
+        .find(|&(b, e)| rva >= b && rva < e)?;
+    let pe = &db.pe;
+    let bytes = pe.slice_at_rva(begin, (end - begin) as usize)?;
+    let bitness = if pe.is_64 { 64 } else { 32 };
+    let mut dec = Decoder::with_ip(bitness, bytes, db.va(begin), DecoderOptions::NONE);
+    let mut starts = Vec::new();
+    let mut ins = Instruction::default();
+    while dec.can_decode() {
+        dec.decode_out(&mut ins);
+        let at = (ins.ip() - pe.image_base) as u32;
+        starts.push(at);
+        if rva < at + ins.len() as u32 {
+            let i = starts.len() - 1;
+            return Some((starts, i));
+        }
+    }
+    None
+}
+
+fn instruction_containing(db: &BinDb, rva: u32) -> Option<u32> {
+    range_instructions(db, rva).map(|(s, i)| s[i])
+}
+
+fn disassemble_at(db: &BinDb, start_rva: u32, opts: &DisasmOptions) -> Result<DisasmResult> {
     let pe = &db.pe;
     let func = db.function_containing(start_rva).map(|f| f.rva);
     let range = db
@@ -242,14 +287,8 @@ pub fn disassemble(db: &BinDb, start_rva: u32, opts: &DisasmOptions) -> Result<D
 /// its code range from the start (so an address inside an instruction never starts a bogus
 /// decode). Outside known code, decoding starts at `site`.
 pub fn disassemble_around(db: &BinDb, site: u32, context: usize) -> Result<DisasmResult> {
-    let func = db.function_containing(site).map(|f| f.rva);
-    let range = func.and_then(|f| {
-        db.function_ranges(f)
-            .into_iter()
-            .find(|&(b, e)| site >= b && site < e)
-    });
-    let Some((begin, end)) = range else {
-        let mut r = disassemble(
+    let Some((starts, i)) = range_instructions(db, site) else {
+        let mut r = disassemble_at(
             db,
             site,
             &DisasmOptions {
@@ -261,31 +300,8 @@ pub fn disassemble_around(db: &BinDb, site: u32, context: usize) -> Result<Disas
         r.site_insn_rva = Some(site);
         return Ok(r);
     };
-    let pe = &db.pe;
-    let Some(bytes) = pe.slice_at_rva(begin, (end - begin) as usize) else {
-        bail!("RVA 0x{begin:x} does not map to raw bytes");
-    };
-    let bitness = if pe.is_64 { 64 } else { 32 };
-    let mut dec = Decoder::with_ip(bitness, bytes, db.va(begin), DecoderOptions::NONE);
-    let mut starts: Vec<u32> = Vec::new();
-    let mut at = None;
-    let mut ins = Instruction::default();
-    while dec.can_decode() {
-        dec.decode_out(&mut ins);
-        let rva = (ins.ip() - pe.image_base) as u32;
-        starts.push(rva);
-        if at.is_none() && site < rva + ins.len() as u32 {
-            at = Some(starts.len() - 1);
-        }
-        if let Some(i) = at
-            && starts.len() > i + context
-        {
-            break;
-        }
-    }
-    let i = at.unwrap_or(starts.len().saturating_sub(1));
     let first = i.saturating_sub(context);
-    let mut r = disassemble(
+    let mut r = disassemble_at(
         db,
         starts[first],
         &DisasmOptions {

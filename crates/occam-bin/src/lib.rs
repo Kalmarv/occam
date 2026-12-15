@@ -48,8 +48,8 @@ pub use pe::{
     SectionInfo,
 };
 pub use query::{
-    Direction, EdgeOptions, FuncRow, Graph, GraphEdge, GraphNode, Reach, RttiClass, StringHit,
-    UserSymbol, XrefHit,
+    ConstFunction, ConstHit, Direction, EdgeOptions, FuncRow, Graph, GraphEdge, GraphNode, Reach,
+    RttiClass, StringHit, UserSymbol, XrefHit,
 };
 pub use scan::{AobPattern, ScanHit, scan_aob};
 pub use sources::{SourceOptions, SourceReport};
@@ -57,7 +57,18 @@ pub use struct_access::{Escape, StructAccess, StructAccessOptions};
 pub use sym::{ResolvedSymbol, SymbolEntry, SymbolIndex, SymbolSource, demangle_name};
 pub use vtables::{IcallSite, SlotTarget, VtableInstall};
 
-/// Parse a hex (`0x...`) or decimal `u64` address/RVA string.
+/// Parse an address or offset: hex, with or without `0x` (`0x5543660` and `5543660` are the
+/// same address).
+pub fn parse_address(input: &str) -> anyhow::Result<u64> {
+    let s = input.trim().replace('_', "");
+    let hex = s
+        .strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .unwrap_or(&s);
+    u64::from_str_radix(hex, 16).map_err(|e| anyhow::anyhow!("invalid hex address '{input}': {e}"))
+}
+
+/// Parse a hex (`0x...`) or decimal `u64` count or size.
 pub fn parse_hex_or_dec_u64(input: &str) -> anyhow::Result<u64> {
     let s = input.trim().replace('_', "");
     if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {

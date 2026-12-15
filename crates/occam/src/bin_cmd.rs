@@ -289,12 +289,14 @@ pub enum BinCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Instructions using an immediate value, attributed to functions.
+    /// Instructions using an immediate value, grouped by function (`--json`: `value`, `total`,
+    /// `function_count`, `functions[] {rva, va, name, outside?, hits[] {value, rva, va, width}}`).
     Const {
         #[command(flatten)]
         db: DbArgs,
         /// Value (hex `0x...` or decimal, negative allowed).
         value: String,
+        /// Functions to list (each with all its uses).
         #[arg(long, default_value_t = 100)]
         limit: usize,
         #[arg(long)]
@@ -420,8 +422,9 @@ pub enum BinCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Index-annotated disassembly of a function (or from an address); `--around` shows the
-    /// instructions around one or more sites, aligned to instruction starts.
+    /// Index-annotated disassembly of a function (or from an address: one inside an
+    /// instruction starts at that instruction); `--around` shows the instructions around one
+    /// or more sites, aligned to instruction starts.
     Disasm {
         #[command(flatten)]
         db: DbArgs,
@@ -845,7 +848,7 @@ pub enum BinCommand {
         /// Emit structured JSON.
         #[arg(long)]
         json: bool,
-        /// One or more RVAs or VAs (hex like `0x1234` or decimal).
+        /// One or more RVAs or VAs, hex with or without `0x`.
         addrs: Vec<String>,
     },
     /// Inspect PE headers, sections, data directories (TLS, load config, ...), CodeView PDB GUID,
@@ -1495,15 +1498,38 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
         } => {
             let db = db.open(false)?;
             let v = parse_value(&value)?;
-            let (hits, total) = db.consts(v, limit)?;
+            let (funcs, total, count) = db.consts(v, limit)?;
             if json {
-                return json_out(out, &json!({ "value": v, "total": total, "hits": hits }));
+                return json_out(
+                    out,
+                    &json!({ "value": v, "total": total, "function_count": count, "functions": funcs }),
+                );
             }
-            writeln!(out, "CONST 0x{v:x}: {total}")?;
-            for h in &hits {
-                writeln!(out, "  0x{:<8x} w={} {}", h.rva, h.width, h.func)?;
+            writeln!(out, "CONST 0x{v:x}: {total} use(s) in {count} function(s)")?;
+            for f in &funcs {
+                let sites: Vec<String> = f
+                    .hits
+                    .iter()
+                    .map(|h| {
+                        let w = if h.width == f.hits[0].width {
+                            String::new()
+                        } else {
+                            format!(" w={}", h.width)
+                        };
+                        format!("+0x{:x}{w}", h.rva - f.rva)
+                    })
+                    .collect();
+                writeln!(
+                    out,
+                    "  0x{:<8x} {} ({}, w={}): {}",
+                    f.rva,
+                    f.name,
+                    f.hits.len(),
+                    f.hits[0].width,
+                    sites.join(" ")
+                )?;
             }
-            more(out, hits.len(), total)?;
+            more(out, funcs.len(), count)?;
         }
         BinCommand::Graph {
             db,
@@ -2563,7 +2589,19 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             // `<site> --around N`: N instructions of context around each target.
             let count_form = around_file.is_none();
             if let Some(path) = around_file {
-                around.extend(read_targets_file(&path)?);
+                let sites = read_targets_file(&path)?;
+                if sites.is_empty() {
+                    bail!(
+                        "--around-file {}: no sites read{}",
+                        path.display(),
+                        if path.as_os_str() == "-" {
+                            " from stdin (pass the RVAs as the process input)"
+                        } else {
+                            ""
+                        }
+                    );
+                }
+                around.extend(sites);
             }
             let (targets, around, insns) = match around.as_slice() {
                 [n] if count_form
@@ -2921,7 +2959,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
 
             let mut rvas = Vec::with_capacity(addrs.len());
             for a in &addrs {
-                let raw = parse_hex_or_dec_u64(a)?;
+                let raw = occam_bin::parse_address(a)?;
                 let rva = if let Some(ref pe) = pe_opt {
                     pe.normalize_to_rva(raw)?
                 } else {

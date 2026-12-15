@@ -54,13 +54,25 @@ pub struct StringHit {
     pub xrefs: Vec<XrefHit>,
 }
 
+/// One instruction using the constant.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ConstHit {
     pub value: u64,
     pub rva: u32,
     pub va: u64,
     pub width: u8,
-    pub func: String,
+}
+
+/// The uses of a constant inside one function (or at one address outside any).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ConstFunction {
+    pub rva: u32,
+    pub va: u64,
+    pub name: String,
+    /// The address is not inside an indexed function.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub outside: bool,
+    pub hits: Vec<ConstHit>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -295,21 +307,24 @@ impl BinDb {
             .unwrap_or_else(|| format!("FUN_{:x}", self.va(rva)))
     }
 
-    /// Resolve an address or name: `0x...`/decimal (VA or RVA), `FUN_/sub_/DAT_/LAB_<hex>`,
-    /// `name`, `Class::name`, `::suffix` matches, `entry` (the entry point), optionally `+0xoff`.
+    /// Resolve an address or name: hex with or without `0x` (VA or RVA),
+    /// `FUN_/sub_/DAT_/LAB_<hex>`, `name`, `Class::name`, `::suffix` matches, `entry` (the entry
+    /// point), optionally `+off` (hex).
     pub fn resolve(&self, spec: &str) -> Result<u32> {
         let spec = spec.trim();
         if let Some((base, off)) = spec.rsplit_once('+')
-            && let Ok(o) = crate::parse_hex_or_dec_u64(off)
+            && let Ok(o) = crate::parse_address(off)
             && !base.is_empty()
         {
             return Ok(self.resolve(base)?.wrapping_add(o as u32));
         }
+        // A bare hex number with a digit in it is an address; all letters (`face`) may be a name.
         let numeric = spec.starts_with("0x")
             || spec.starts_with("0X")
-            || spec.chars().all(|c| c.is_ascii_digit());
+            || (spec.chars().all(|c| c.is_ascii_hexdigit())
+                && spec.chars().any(|c| c.is_ascii_digit()));
         if numeric {
-            return self.pe.normalize_to_rva(crate::parse_hex_or_dec_u64(spec)?);
+            return self.pe.normalize_to_rva(crate::parse_address(spec)?);
         }
         for p in ["FUN_", "sub_", "DAT_", "LAB_", "fn_", "vt_"] {
             if let Some(h) = spec.strip_prefix(p)
@@ -362,7 +377,7 @@ impl BinDb {
             bail!("'{spec}' is ambiguous: {}", names.join(", "));
         }
         if spec.chars().all(|c| c.is_ascii_hexdigit()) {
-            return self.pe.normalize_to_rva(u64::from_str_radix(spec, 16)?);
+            return self.pe.normalize_to_rva(crate::parse_address(spec)?);
         }
         if spec == "entry" {
             return Ok(self.pe.entry_rva);
@@ -647,8 +662,10 @@ impl BinDb {
         Ok((out, total))
     }
 
-    /// Instructions using `value` as an immediate (also matching its 32-bit sign/zero extensions).
-    pub fn consts(&self, value: u64, limit: usize) -> Result<(Vec<ConstHit>, usize)> {
+    /// Instructions using `value` as an immediate (also matching its 32-bit sign/zero
+    /// extensions), grouped by function in address order: the first `limit` functions, the
+    /// total hit count and the total function count.
+    pub fn consts(&self, value: u64, limit: usize) -> Result<(Vec<ConstFunction>, usize, usize)> {
         let mut vals = vec![value];
         if value <= u32::MAX as u64 {
             vals.push(value as u32 as i32 as i64 as u64);
@@ -663,7 +680,7 @@ impl BinDb {
         }
         vals.sort_unstable();
         vals.dedup();
-        let mut out = Vec::new();
+        let mut groups: BTreeMap<(u32, bool), Vec<ConstHit>> = BTreeMap::new();
         let mut total = 0;
         let mut st = self.conn.prepare_cached(
             "SELECT value, rva, func_rva, width FROM consts WHERE value=?1 ORDER BY rva",
@@ -680,27 +697,37 @@ impl BinDb {
                     continue;
                 }
                 total += 1;
-                if out.len() < limit {
-                    let f = func.map(|f| {
-                        let n = self.func_label(f);
-                        if f == rva {
-                            n
-                        } else {
-                            format!("{n}+0x{:x}", rva - f)
-                        }
-                    });
-                    out.push(ConstHit {
+                groups
+                    .entry((func.unwrap_or(rva), func.is_none()))
+                    .or_default()
+                    .push(ConstHit {
                         value: val as u64,
                         rva,
                         va: self.va(rva),
                         width,
-                        func: f.unwrap_or_else(|| self.label(rva)),
                     });
-                }
             }
         }
-        out.sort_by_key(|c| c.rva);
-        Ok((out, total))
+        let count = groups.len();
+        let out = groups
+            .into_iter()
+            .take(limit)
+            .map(|((f, outside), mut hits)| {
+                hits.sort_by_key(|h| h.rva);
+                ConstFunction {
+                    rva: f,
+                    va: self.va(f),
+                    name: if outside {
+                        self.label(f)
+                    } else {
+                        self.func_label(f)
+                    },
+                    outside,
+                    hits,
+                }
+            })
+            .collect();
+        Ok((out, total, count))
     }
 
     /// RTTI classes whose demangled or mangled name contains `filter` (case-insensitive).

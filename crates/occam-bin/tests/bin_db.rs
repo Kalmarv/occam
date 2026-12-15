@@ -603,12 +603,11 @@ fn strings_link_to_code() {
 fn constants_are_attributed() {
     let db = self_db();
     let callee = db.resolve("occam_test_callee").unwrap();
-    let (hits, _) = db.consts(0x5EED_1234_ABCD, 20).unwrap();
-    assert!(
-        hits.iter()
-            .any(|h| h.func.contains("occam_test_callee+") && h.rva > callee),
-        "{hits:?}"
-    );
+    let (funcs, total, count) = db.consts(0x5EED_1234_ABCD, 20).unwrap();
+    let f = funcs.iter().find(|f| f.rva == callee).expect("callee");
+    assert!(f.name.contains("occam_test_callee") && f.hits.iter().all(|h| h.rva > callee));
+    assert_eq!(total, funcs.iter().map(|f| f.hits.len()).sum::<usize>());
+    assert_eq!(count, funcs.len());
 }
 
 #[test]

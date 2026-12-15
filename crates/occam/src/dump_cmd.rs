@@ -279,12 +279,12 @@ pub fn run(cmd: DumpCommand, out: &mut impl Write) -> Result<()> {
     Ok(())
 }
 
-/// `PATH@BASE` for `--extra-pe` (the base in hex with `0x`, or decimal).
+/// `PATH@BASE` for `--extra-pe` (the base in hex, with or without `0x`).
 fn parse_extra_pe(s: &str) -> Result<occam_dump::ExtraImage, String> {
     let (path, base) = s
         .rsplit_once('@')
         .ok_or_else(|| format!("expected PATH@BASE, got {s:?}"))?;
-    let base = occam_bin::parse_hex_or_dec_u64(base).map_err(|e| e.to_string())?;
+    let base = occam_bin::parse_address(base).map_err(|e| e.to_string())?;
     Ok(occam_dump::ExtraImage {
         path: PathBuf::from(path),
         base,
