@@ -12,6 +12,9 @@ Standalone driver for Ghidra's native decompiler (`decompile.exe`). It needs no 
 |---|---|
 | Functions | `.pdata`, leaf and thunk bounds, named by priority: user > PDB > RTTI > exports/imports. |
 | Imports | IAT slots appear as external functions, so both `call [iat_slot]` and thunks print the import's name. Known noreturn functions (CRT exit/abort/fastfail, `_CxxThrowException`, Rust panic and unwrap-failure helpers, and thunks to them) end control flow. |
+| Register arguments | For callees without a signature, reads before writes supply Win64 integer argument widths. Possible forwarding leaves the argument list open. Recognized stack probes preserve RAX and the argument registers. |
+| Control flow | Direct tail jumps to other function entries become calls followed by returns. If native switch recovery fails, Occam retries with indexed destinations and warns when the length is estimated. |
+| Evidence | Text and JSON include the inferred register widths, tail sites and switch destinations by default. `--no-evidence` omits these details and keeps warnings. |
 | Signatures | A user `--sig` becomes a locked prototype (Win64 `__fastcall` storage). `noreturn` in the signature is honored. A signature without parentheses on a data address becomes the global's type. |
 | Types | `user_structs` become decompiler structs, so field names appear as `p->field`. Unknown names used behind a pointer become opaque structs. |
 | Comments | User comments inside the function. A comment at the entry point becomes the header comment. |

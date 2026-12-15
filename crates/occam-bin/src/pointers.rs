@@ -48,6 +48,8 @@ pub(crate) type Origin = Option<(u32, u32)>;
 #[derive(Clone, Copy, Debug)]
 enum Val {
     Ptr { base: Base, off: i64, via: Origin },
+    // The contents of a global, distinct from a pointer to its storage.
+    Loaded(u32),
     Const(u64),
 }
 
@@ -60,6 +62,7 @@ impl PartialEq for Val {
                     base: b2, off: o2, ..
                 },
             ) => base == b2 && off == o2,
+            (Val::Loaded(a), Val::Loaded(b)) => a == b,
             (Val::Const(a), Val::Const(b)) => a == b,
             _ => false,
         }
@@ -105,6 +108,14 @@ pub(crate) struct Analysis {
 }
 
 impl Analysis {
+    pub fn returns_loaded(&self) -> Option<u32> {
+        if let Some(Val::Loaded(addr)) = self.returns {
+            Some(addr)
+        } else {
+            None
+        }
+    }
+
     /// The global address the function returns, if it always returns the same one.
     pub fn returns_global(&self) -> Option<u32> {
         match self.returns {
@@ -328,6 +339,13 @@ impl<'a> Pointers<'a> {
             } else {
                 None
             };
+            if mnem == Mnemonic::Mov
+                && n == 1
+                && let Some(d) = dest64
+                && let Some((Base::Global(g), off, _)) = target
+            {
+                defined = Some((d, u32::try_from(g as i64 + off).ok().map(Val::Loaded)));
+            }
             if mnem == Mnemonic::Lea {
                 if let Some(d) = dest64 {
                     defined = Some((
@@ -443,7 +461,9 @@ impl<'a> Pointers<'a> {
                                 allowed[s] = true;
                             }
                             match (s.and_then(|s| st[s]), size) {
-                                (Some(v @ Val::Ptr { .. }), 8) if ins.op1_register().is_gpr64() => {
+                                (Some(v @ (Val::Ptr { .. } | Val::Loaded(_))), 8)
+                                    if ins.op1_register().is_gpr64() =>
+                                {
                                     Some(v)
                                 }
                                 (Some(Val::Const(c)), 4 | 8) => Some(Val::Const(mask(c, size))),

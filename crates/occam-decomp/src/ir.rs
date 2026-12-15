@@ -1001,6 +1001,21 @@ impl<'a> Builder<'a> {
                 size,
             })
         };
+        if self.program.is_dispatch(ins) {
+            let mut ops = ops;
+            let flow = ops
+                .iter_mut()
+                .rev()
+                .find(|op| matches!(op.opc, pc::CALL | pc::CALLIND | pc::BRANCH | pc::BRANCHIND))
+                .ok_or("missing guard dispatch transfer")?;
+            flow.opc = if ins.mnemonic() == M::Call {
+                pc::CALLIND
+            } else {
+                pc::BRANCHIND
+            };
+            flow.ins[0] = flag("RAX").ok_or("missing dispatch register")?;
+            return Ok(ops);
+        }
         let reg = |r: iced_x86::Register| flag(&format!("{r:?}"));
         let part = |v: Varnode, at: u32, size: u32| Varnode {
             offset: v.offset + at as u64,

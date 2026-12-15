@@ -263,6 +263,25 @@ std::arch::global_asm!(
     "mov dword ptr [rip + OCCAM_FLOW_SHARED], 0",
     "mov qword ptr [rip + OCCAM_FLOW_PTR], 0",
     "ret",
+    ".globl occam_flow_get_ptr",
+    ".p2align 4",
+    "occam_flow_get_ptr:",
+    "mov rax, qword ptr [rip + OCCAM_FLOW_PTR]",
+    "ret",
+    ".globl occam_flow_use_ptr",
+    ".p2align 4",
+    "occam_flow_use_ptr:",
+    "sub rsp, 0x28",
+    "call occam_flow_get_ptr",
+    "mov rcx, rax",
+    "mov eax, dword ptr [rcx]",
+    "call occam_flow_get_ptr",
+    "test rax, rax",
+    "je .Lget_out",
+    "mov eax, dword ptr [rax]",
+    ".Lget_out:",
+    "add rsp, 0x28",
+    "ret",
     // Two readers of the pointer that check it for null: through a copy, and before the load.
     ".globl occam_flow_ptr_copy_checked",
     ".p2align 4",
@@ -543,6 +562,7 @@ unsafe extern "C" {
     fn occam_flow_cut_init(p: usize);
     fn occam_flow_cut_waiter() -> u32;
     fn occam_flow_cut_reset();
+    fn occam_flow_use_ptr() -> u32;
     fn occam_flow_ptr_copy_checked() -> u32;
     fn occam_flow_ptr_pre_checked() -> u32;
     fn occam_flow_cut_obj(v: u64);
@@ -586,6 +606,7 @@ fn db() -> BinDb {
     black_box(occam_flow_cut_init as unsafe extern "C" fn(usize));
     black_box(occam_flow_cut_waiter as unsafe extern "C" fn() -> u32);
     black_box(occam_flow_cut_reset as unsafe extern "C" fn());
+    black_box(occam_flow_use_ptr as unsafe extern "C" fn() -> u32);
     black_box(occam_flow_ptr_copy_checked as unsafe extern "C" fn() -> u32);
     black_box(occam_flow_ptr_pre_checked as unsafe extern "C" fn() -> u32);
     black_box(occam_flow_cut_obj as unsafe extern "C" fn(u64));
@@ -1372,6 +1393,16 @@ fn reads_judge_every_reader_of_one_global() {
             .flat_map(|x| x.flags.clone())
             .collect()
     };
+    let calls: Vec<_> = r
+        .reads
+        .iter()
+        .filter(|x| x.func_rva == f("occam_flow_use_ptr"))
+        .collect();
+    assert_eq!(calls.len(), 2);
+    assert!(calls.iter().all(|x| x.via.is_some()));
+    assert!(calls[0].flags.contains(&"null_pointer".into()));
+    assert!(calls[1].flags.contains(&"null_checked".into()));
+    assert!(!calls[1].flags.contains(&"null_pointer".into()));
     let waiter = flags(f("occam_flow_cut_waiter"));
     assert!(
         waiter.contains(&"pointer".into()) && waiter.contains(&"null_pointer".into()),

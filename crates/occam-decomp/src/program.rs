@@ -16,9 +16,8 @@ pub struct FuncInfo {
     /// Without a prototype: the bytes of `rax` its callers read after the call, so the
     /// decompiler keeps a return value it cannot see the source of (a call's result).
     pub returns: Option<u32>,
-    /// Without a prototype: the register arguments it reads, when known (0-3). Locked, so a
-    /// call passes exactly these and a value it fills through one isn't taken as unchanged.
-    pub args: Option<u8>,
+    /// Without a prototype: the register arguments it reads, including open prefixes.
+    pub args: Option<occam_bin::ArgCount>,
     /// A stack probe (`__chkstk`): it keeps `rax` and the argument registers.
     pub stack_probe: bool,
 }
@@ -56,6 +55,10 @@ pub enum Mapped {
 pub trait Program {
     /// Fill `buf` with bytes at `va`; returns how many bytes were available.
     fn read(&self, va: u64, buf: &mut [u8]) -> usize;
+    /// A Windows x64 guard dispatch whose logical target is in RAX.
+    fn is_dispatch(&self, _ins: &iced_x86::Instruction) -> bool {
+        false
+    }
     /// What lives at `va`.
     fn mapped(&self, va: u64) -> Mapped;
     /// The function whose entry is exactly `va`.
@@ -75,6 +78,10 @@ pub trait Program {
     fn switch_targets(&self, va: u64) -> Option<Vec<u64>> {
         let _ = va;
         None
+    }
+    /// Direct tail jumps into distinct indexed function entries.
+    fn tail_calls(&self, _entry: u64) -> Vec<u64> {
+        Vec::new()
     }
     /// Every switch jump in the function starting at `entry`, with its case targets, for
     /// tables the decompiler cannot bound itself.

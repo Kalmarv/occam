@@ -710,11 +710,39 @@ impl BinDb {
         let mut writes = Vec::new();
         let mut escapes = Vec::new();
         let mut read_uses: Vec<(u32, MemUse)> = Vec::new();
+        let mut getter_calls = self.conn.prepare_cached(
+            "SELECT from_func, from_rva FROM xrefs WHERE to_rva=?1 AND kind='call' AND from_func IS NOT NULL",
+        )?;
         let mut i = 0;
         while i < funcs.len() {
             let f = funcs[i];
             i += 1;
             let a = px.analyze(f);
+            if let Some(addr) = a.returns_loaded().filter(|&g| overlaps(g, 8, rva, size)) {
+                // Judge the caller's use of RAX, retaining the actual read in the getter too.
+                for row in getter_calls
+                    .query_map([f], |r| Ok((r.get::<_, u32>(0)?, r.get::<_, u32>(1)?)))?
+                {
+                    let (caller, site) = row?;
+                    read_uses.push((
+                        addr,
+                        MemUse {
+                            func: caller,
+                            site,
+                            base: Base::Global(addr),
+                            off: 0,
+                            width: 8,
+                            read: true,
+                            write: false,
+                            value: None,
+                            via: Some((f, f)),
+                        },
+                    ));
+                    if seen.insert(caller) {
+                        funcs.push(caller);
+                    }
+                }
+            }
             if a.returns_global().is_some() {
                 for c in callers
                     .query_map([f], |r| r.get::<_, u32>(0))?
@@ -1108,6 +1136,8 @@ impl BinDb {
                     break;
                 }
             }
+        }
+        if is_load(ins) || ins.flow_control() == FlowControl::Call {
             let (flag, c, _) = follow(&body.insns, at, info);
             if let Some(flag) = flag
                 && !r.flags.iter().any(|x| x == flag)
@@ -1184,7 +1214,11 @@ fn follow(
     at: usize,
     info: &mut InstructionInfoFactory,
 ) -> (Option<&'static str>, Option<u64>, usize) {
-    let mut holders = vec![insns[at].op0_register().full_register()];
+    let mut holders = vec![if insns[at].flow_control() == FlowControl::Call {
+        Register::RAX
+    } else {
+        insns[at].op0_register().full_register()
+    }];
     let mut cmp = None;
     for (k, next) in insns.iter().enumerate().skip(at + 1).take(24) {
         let held = |n: u32| {

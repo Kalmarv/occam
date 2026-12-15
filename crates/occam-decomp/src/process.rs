@@ -34,6 +34,8 @@ pub struct Decompiled {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// Inferences used to supplement the native decompiler.
+    pub evidence: Vec<String>,
     pub ms: f64,
 }
 
@@ -52,6 +54,7 @@ pub struct Decompiler {
     lock_return: bool,
     /// Give the function being decompiled its switch tables from the index.
     jump_overrides: bool,
+    evidence: Vec<String>,
     warnings: Vec<String>,
 }
 
@@ -154,6 +157,7 @@ impl Decompiler {
             current: 0,
             lock_return: false,
             jump_overrides: false,
+            evidence: Vec::new(),
             warnings: Vec::new(),
         };
         let none = NoProgram;
@@ -216,32 +220,61 @@ impl Decompiler {
                 .map(str::trim_start)
                 .find(|l| !l.is_empty() && !l.starts_with("//") && !l.starts_with("/*"))
                 .is_some_and(|l| l.starts_with("void "));
-        if void
+        let retry_return = void
             && program
                 .function_at(entry)
-                .is_some_and(|f| f.returns.is_some())
+                .is_some_and(|f| f.returns.is_some());
+        let tables = if d.c.contains("Could not recover jumptable")
+            || d.c.contains("UNRECOVERED_JUMPTABLE")
         {
-            self.lock_return = true;
+            program.jump_tables(entry)
+        } else {
+            Vec::new()
+        };
+        if retry_return || !tables.is_empty() {
+            self.lock_return = retry_return;
+            self.jump_overrides = !tables.is_empty();
             let again = self.decompile_once(program, entry);
             self.lock_return = false;
-            if let Ok(r) = again
-                && r.error.is_none()
-            {
-                d = r;
+            self.jump_overrides = false;
+            match again {
+                Ok(mut r) if r.error.is_none() && !r.c.trim().is_empty() => {
+                    for warning in d.warnings {
+                        if !r.warnings.contains(&warning) {
+                            r.warnings.push(warning);
+                        }
+                    }
+                    d = r;
+                }
+                Ok(r) => {
+                    d.warnings.extend(r.warnings);
+                    d.warnings.push(format!(
+                        "decompiler retry failed: {}",
+                        r.error.unwrap_or_else(|| "empty response".into())
+                    ));
+                }
+                Err(e) => d.warnings.push(format!("decompiler retry failed: {e:#}")),
+            }
+            for (jmp, targets) in tables {
+                let bound = if program.switch_targets(jmp).is_some() {
+                    "bounded"
+                } else {
+                    "estimated length, cases may be incomplete"
+                };
+                d.warnings.push(format!("native switch recovery failed at 0x{jmp:x}, retried with indexed targets ({bound})"));
+                let entries = targets
+                    .iter()
+                    .map(|t| format!("0x{t:x}"))
+                    .collect::<Vec<_>>();
+                d.evidence.push(format!(
+                    "switch 0x{jmp:x} indexed destinations [{}]",
+                    entries.join(", ")
+                ));
             }
         }
-        // A switch the decompiler couldn't bound: again with the index's tables.
-        if (d.c.contains("Could not recover jumptable") || d.c.contains("UNRECOVERED_JUMPTABLE"))
-            && !program.jump_tables(entry).is_empty()
-        {
-            self.jump_overrides = true;
-            let again = self.decompile_once(program, entry);
-            self.jump_overrides = false;
-            if let Ok(r) = again
-                && r.error.is_none()
-            {
-                d = r;
-            }
+        let removed = d.c.matches("Removing unreachable block").count();
+        if removed > 0 {
+            d.warnings.push(format!("Ghidra removed {removed} block(s). Check the listed addresses against disassembly before relying on this output."));
         }
         d.ms = t0.elapsed().as_secs_f64() * 1000.0;
         Ok(d)
@@ -251,6 +284,7 @@ impl Decompiler {
         let t0 = std::time::Instant::now();
         self.current = entry;
         self.warnings.clear();
+        self.evidence.clear();
         let name = program
             .function_at(entry)
             .map(|f| f.name)
@@ -276,6 +310,7 @@ impl Decompiler {
             c,
             error: resp.error.filter(|e| !e.is_empty()),
             warnings: std::mem::take(&mut self.warnings),
+            evidence: std::mem::take(&mut self.evidence),
             ms: t0.elapsed().as_secs_f64() * 1000.0,
         })
     }
@@ -643,6 +678,27 @@ impl Decompiler {
                         args: None,
                         stack_probe: false,
                     });
+                }
+                if let Mapped::Function(f) = &mapped {
+                    if f.stack_probe {
+                        self.evidence.push(format!(
+                            "{} treated as a stack probe preserving RAX and argument registers",
+                            f.name
+                        ));
+                    } else if f.entry != self.current
+                        && let Some(n) = f.args
+                    {
+                        let widths = &n.widths[..n.count as usize];
+                        let extra = if n.open {
+                            ", additional arguments possible"
+                        } else {
+                            ""
+                        };
+                        self.evidence.push(format!(
+                            "{} inferred register widths in bytes {widths:?}{extra}",
+                            f.name
+                        ));
+                    }
                 }
                 let e = self.encode_mapped(&mapped, va, program);
                 Ok(Self::reply_packed(e))
@@ -1021,6 +1077,9 @@ impl Decompiler {
         let returns = f
             .returns
             .filter(|_| self.lock_return && !f.noreturn && f.entry == self.current);
+        // A caller needs a lower bound on the callee's inputs. Let Ghidra infer
+        // types and storage of the current function's locals from its own body.
+        let args = f.args.filter(|_| f.entry != self.current);
         if let Some(proto) = &f.prototype {
             let mut defined = HashSet::new();
             let params: Vec<(String, CType)> = proto
@@ -1087,18 +1146,27 @@ impl Decompiler {
             }
             e.close(ELEM_UNAFFECTED);
             e.close(ELEM_PROTOTYPE);
-        } else if f.noreturn || returns.is_some() || f.args.is_some() {
-            if let Some(n) = f.args {
-                let ty = CType::base("undefined8").unwrap_or(CType::Void);
-                let params: Vec<(String, CType)> = (1..=n)
-                    .map(|i| (format!("param_{i}"), ty.clone()))
+        } else if f.noreturn || returns.is_some() || args.is_some() {
+            if let Some(n) = args {
+                let params: Vec<_> = n.widths[..n.count as usize]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, width)| {
+                        (
+                            format!("param_{}", i + 1),
+                            CType::base(&format!("undefined{width}")).unwrap(),
+                        )
+                    })
                     .collect();
                 self.encode_params(e, f, &params);
             }
             e.open(ELEM_PROTOTYPE)
                 .str(ATTRIB_MODEL, "__fastcall")
                 .sint(ATTRIB_EXTRAPOP, 8);
-            if f.args == Some(0) {
+            if args.is_some_and(|n| n.open) {
+                e.bool(ATTRIB_DOTDOTDOT, true);
+            }
+            if args.is_some_and(|n| n.count == 0) {
                 e.bool(ATTRIB_VOIDLOCK, true);
             }
             if f.noreturn {
@@ -1128,6 +1196,21 @@ impl Decompiler {
                 }
             }
             e.close(ELEM_PROTOTYPE);
+        }
+        if f.entry == self.current {
+            let tails = program.tail_calls(f.entry);
+            if !tails.is_empty() {
+                e.open(ELEM_OVERRIDE);
+                for va in tails {
+                    e.open(ELEM_FLOW).str(ATTRIB_TYPE, "callreturn");
+                    e.open(ELEM_ADDR)
+                        .space(ATTRIB_SPACE, self.ram as u64)
+                        .uint(ATTRIB_OFFSET, va)
+                        .close(ELEM_ADDR);
+                    e.close(ELEM_FLOW);
+                }
+                e.close(ELEM_OVERRIDE);
+            }
         }
         if self.jump_overrides && f.entry == self.current {
             self.encode_jump_tables(e, program, f.entry);

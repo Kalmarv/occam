@@ -99,7 +99,7 @@ Index schema 4 added these:
 
 - `vtables.source` is `rtti` (found through an RTTI complete-object locator) or `stripped`. A stripped vtable is a read-only table of function entries whose address a function loads with `lea` and then stores into an object (`mov [base+disp], reg`) within 8 instructions. It ends at the next install target, RTTI vtable or code reference. Stripped vtables get `vftable_<va>` symbols.
 - `vtable_installs(vtable_rva, rva, func_rva, base, disp)` lists each such store: the instruction, its function, and the object operand.
-- `icalls(rva, func_rva, kind, form, base, idx, scale, disp)` lists each `call`/`jmp` through a register or memory operand. `kind` is `call` or `jmp`, and `form` is `mem` or `reg`.
+- `icalls(rva, func_rva, kind, form, base, idx, scale, disp)` lists each `call`/`jmp` through a register or memory operand. `kind` is `call` or `jmp`, and `form` is `mem` or `reg`. Windows x64 guard dispatch adds `dispatch_mem` for a traced slot load and `dispatch_reg` for an unresolved RAX target. The original transfer remains in `xrefs`.
 - `jump_tables(jmp_rva, func_rva, table_rva, entries, entry_size, base, bounded, index_table_rva)` lists each decoded switch. `base` is `image` (entries are RVAs), `table` (entries are relative to the table) or `absolute`. `bounded` is 1 when a bounds check fixed `entries`. An unbounded table ends at the first entry that is not code in its function, at the next table, or after 512 entries, so it may miss cases. A bounded table whose entries run into another table or function is cut there and counts as unbounded. `index_table_rva` is MSVC's byte index table if there is one. Each case is also an `xrefs` row with kind `case` from the jump.
 - `strings` skips 4-byte float constants that are read as floats, and text inside switch tables.
 
@@ -582,7 +582,7 @@ Forward node kinds: `flows`, `stored_to`, `read_by`, `arg`, `returned`, `branch`
 
 ## `occam.bin.vcalls`
 
-`occam bin vcalls <bin> <offset> | --slot N` lists the call sites through one vtable slot, and every function that sits in that slot of some vtable.
+`occam bin vcalls <bin> <offset> | --slot N` lists the call sites through one vtable slot (including `dispatch_mem` sites), and every function that sits in that slot of some vtable.
 
 - `offset`, `slot`
 - `total_sites`, `sites[] {rva, va, func_rva, at, kind, form, base, idx?, disp?}`: the indirect calls with that displacement off a non-stack base.

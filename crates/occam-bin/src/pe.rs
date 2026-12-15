@@ -163,6 +163,8 @@ pub struct PeBinary {
     pub imports: Vec<ImportEntry>,
     pub iat_by_rva: BTreeMap<u32, String>,
     pub pdata: Vec<RuntimeFunction>,
+    /// VA of the Windows x64 guard dispatch pointer in the load configuration.
+    pub dispatch_slot: Option<u64>,
 }
 
 impl PeBinary {
@@ -325,6 +327,7 @@ impl PeBinary {
             imports,
             iat_by_rva,
             pdata,
+            dispatch_slot: None,
         };
         if opts.image_base.is_none()
             && (opts.rebased || layout == Layout::Virtual)
@@ -332,7 +335,49 @@ impl PeBinary {
         {
             bin.image_base = base;
         }
+        if bin.machine == 0x8664
+            && let Some(d) = bin
+                .data_directories
+                .iter()
+                .find(|d| d.index == 10 && d.size >= 0x80)
+            && bin.read_u32(d.rva).is_some_and(|n| n >= 0x80)
+            && let Some(slot) = d.rva.checked_add(0x78).and_then(|at| bin.read_u64(at))
+            && let Some(rva) = bin.ptr_to_rva(slot)
+            && rva != 0
+        {
+            bin.dispatch_slot = Some(bin.va(rva));
+        }
         Ok(bin)
+    }
+
+    /// A transfer via GuardCFDispatchFunctionPointer, directly or through a linker's jump thunk.
+    pub fn is_dispatch(&self, ins: &iced_x86::Instruction) -> bool {
+        use iced_x86::{FlowControl, OpKind};
+        let Some(slot) = self.dispatch_slot else {
+            return false;
+        };
+        match ins.flow_control() {
+            FlowControl::IndirectCall | FlowControl::IndirectBranch => {
+                ins.is_ip_rel_memory_operand() && ins.ip_rel_memory_address() == slot
+            }
+            FlowControl::Call | FlowControl::UnconditionalBranch
+                if ins.op0_kind() == OpKind::NearBranch64 =>
+            {
+                let dest = ins.near_branch_target();
+                let Some(bytes) = self.ptr_to_rva(dest).and_then(|r| self.slice_at_rva(r, 6))
+                else {
+                    return false;
+                };
+                if let [0xff, 0x25, a, b, c, d] = *bytes {
+                    dest.wrapping_add(6)
+                        .wrapping_add_signed(i32::from_le_bytes([a, b, c, d]) as i64)
+                        == slot
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
     }
 
     pub fn is_exec(sec: &SectionInfo) -> bool {

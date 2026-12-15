@@ -182,6 +182,16 @@ impl<'a> BinProgram<'a> {
                 let resolve = |n: &str| self.user_type(n);
                 parse_signature(sig, &resolve).ok().map(|(_, p)| p)
             });
+        let prototype = prototype.or_else(|| {
+            // Import thunks have no body from which to infer the CRT argument registers.
+            let import = self.db.pe.iat_by_rva.get(&self.db.thunk_final(f.rva))?;
+            let sig = match import.rsplit('!').next()? {
+                "memcpy" | "memmove" => "void *copy(void *dest, void *src, ulonglong count)",
+                "memset" => "void *fill(void *dest, int value, ulonglong count)",
+                _ => return None,
+            };
+            parse_signature(sig, &|_| None).ok().map(|(_, p)| p)
+        });
         let mut noreturn = is_noreturn_name(&name);
         if f.kind == "thunk" {
             let fin = self.db.thunk_final(f.rva);
@@ -246,6 +256,10 @@ impl Program for BinProgram<'_> {
             }
             None => 0,
         }
+    }
+
+    fn is_dispatch(&self, ins: &iced_x86::Instruction) -> bool {
+        self.db.pe.is_dispatch(ins)
     }
 
     fn mapped(&self, va: u64) -> Mapped {
@@ -360,6 +374,17 @@ impl Program for BinProgram<'_> {
         self.user_type(name)
     }
 
+    fn tail_calls(&self, entry: u64) -> Vec<u64> {
+        let Some(f) = self.rva(entry) else {
+            return Vec::new();
+        };
+        self.db
+            .tail_calls(f)
+            .into_iter()
+            .map(|site| self.db.va(site))
+            .collect()
+    }
+
     fn jump_tables(&self, entry: u64) -> Vec<(u64, Vec<u64>)> {
         let Some(rva) = self.rva(entry) else {
             return Vec::new();
@@ -392,6 +417,8 @@ pub struct DecompiledFunction {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<String>,
     pub ms: f64,
     /// The C text was cut to fit the budget.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -458,7 +485,21 @@ pub fn decompile_set(
                 .extend(order[i..].iter().map(|&(r, _)| db.func_label(r)));
             break;
         }
-        let r = dec.decompile(&program, db.va(f))?;
+        let mut r = dec.decompile(&program, db.va(f))?;
+        for site in db.tail_calls(f) {
+            r.evidence
+                .push(format!("tail call at RVA 0x{site:x} ends this function"));
+        }
+        if r.c.contains("Removing unreachable block") {
+            for x in db.xrefs_from(f, usize::MAX)?.0 {
+                if matches!(x.kind.as_str(), "call" | "icall") && !r.c.contains(&x.to) {
+                    r.warnings.push(format!(
+                        "indexed call at 0x{:x} to {} not found by name in C",
+                        x.from_rva, x.to
+                    ));
+                }
+            }
+        }
         let mut c = r.c;
         let mut truncated = false;
         let room = budget.saturating_sub(out.chars);
@@ -485,6 +526,7 @@ pub fn decompile_set(
             c,
             error: r.error,
             warnings: r.warnings,
+            evidence: r.evidence,
             ms: r.ms,
             truncated,
         });

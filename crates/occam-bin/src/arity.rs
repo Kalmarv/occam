@@ -1,13 +1,10 @@
 //! How many register arguments a function reads (`rcx`, `rdx`, `r8`, `r9`, Win64): the ones
-//! live on entry, by a backward liveness pass over its blocks. A call reads as many as its
-//! callee does (counted the same way), a call to something unknown (an import, a register, a
-//! cycle) may read all four, and switch cases are successors of their jump. The count is only
-//! given when it is sure: no `xmm0`-`xmm3` argument is live, and fewer than four registers are
-//! (with four, arguments may also be on the stack).
+//! live on entry, by a backward liveness pass over its blocks. A later call may forward
+//! unused registers. Keep possible forwarding separate from observed argument reads. Switch cases are successors of their jump. Skip mixed SIMD signatures.
 //!
 //! Also: which functions are stack probes (`__chkstk`), which keep every argument register.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use iced_x86::{FlowControl, InstructionInfoFactory, Mnemonic, OpAccess, OpKind, Register};
 
@@ -16,23 +13,96 @@ use crate::db::BinDb;
 
 /// `rcx`, `rdx`, `r8`, `r9` as general register numbers.
 const ARG_REGS: [usize; 4] = [1, 2, 8, 9];
-const ARGS: u32 = (1 << 1) | (1 << 2) | (1 << 8) | (1 << 9);
-/// `xmm0`-`xmm3` in bits 16-19 of a liveness mask.
-const XMM_ARGS: u32 = 0xf << 16;
-/// What a call may overwrite: `rax`, `rcx`, `rdx`, `r8`-`r11`, `xmm0`-`xmm3`.
-const VOLATILE: u32 = 1 | ARGS | (1 << 10) | (1 << 11) | XMM_ARGS;
-/// How deep counting follows callees before calling one unknown.
-const MAX_DEPTH: u32 = 6;
+// One bit per byte of each argument GPR. The upper half holds possible
+// forwarding through unknown calls. Partial writes kill only the bytes written.
+const UNKNOWN: u128 = (u32::MAX as u128) << 64;
+const XMM_ARGS: u128 = 0xf << 32;
+const VOLATILE: u128 = u32::MAX as u128 | XMM_ARGS;
 
-fn first(n: u8) -> u32 {
-    ARG_REGS[..n as usize].iter().fold(0, |m, &r| m | (1 << r))
+fn bytes(index: usize, width: usize) -> u128 {
+    ((1 << width) - 1) << (index * 8)
+}
+
+fn reg_mask(r: Register) -> u128 {
+    if (r.is_xmm() || r.is_ymm() || r.is_zmm()) && r.number() < 4 {
+        return 1 << (32 + r.number());
+    }
+    if !r.full_register().is_gpr64() {
+        return 0;
+    }
+    let Some(i) = ARG_REGS
+        .iter()
+        .position(|&n| n == r.full_register().number())
+    else {
+        return 0;
+    };
+    bytes(i, r.size()) << usize::from(matches!(r, Register::CH | Register::DH))
+}
+
+/// Register arguments observed on entry. An open prefix can have more arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArgCount {
+    pub count: u8,
+    pub widths: [u8; 4],
+    pub open: bool,
+}
+
+impl ArgCount {
+    fn from_live(live: u128) -> Option<Self> {
+        if live & XMM_ARGS != 0 {
+            return None;
+        }
+        let count = (0..4)
+            .rfind(|&i| live & bytes(i, 8) != 0)
+            .map_or(0, |i| i + 1);
+        let open = count == 4 || (live >> (64 + count * 8)) != 0;
+        if count == 0 && open {
+            return None;
+        }
+        let widths = std::array::from_fn(|i| {
+            let used = live & bytes(i, 8);
+            if used == 0 {
+                return 8;
+            }
+            [1, 2, 4, 8]
+                .into_iter()
+                .find(|&w| used & !bytes(i, w) == 0)
+                .unwrap() as u8
+        });
+        Some(Self {
+            count: count as u8,
+            widths,
+            open,
+        })
+    }
+}
+
+impl BinDb {
+    /// Only unconditional jumps to a different function entry. A conditional branch
+    /// or a jump within a multi-range function must retain its original control flow.
+    pub fn tail_calls(&self, f: u32) -> Vec<u32> {
+        self.body(f)
+            .insns
+            .iter()
+            .filter_map(|ins| {
+                if ins.flow_control() != FlowControl::UnconditionalBranch
+                    || ins.op0_kind() != OpKind::NearBranch64
+                {
+                    return None;
+                }
+                let dest = self.pe.ptr_to_rva(ins.near_branch_target())?;
+                (dest != f && self.function_at(dest).is_some() && !self.pe.is_dispatch(ins))
+                    .then(|| self.pe.ptr_to_rva(ins.ip()))
+                    .flatten()
+            })
+            .collect()
+    }
 }
 
 /// Counts register arguments, remembering each function's count.
 pub struct ArgCounter<'a> {
     db: &'a BinDb,
-    memo: HashMap<u32, Option<u8>>,
-    busy: HashSet<u32>,
+    memo: HashMap<u32, Option<ArgCount>>,
     probes: HashMap<u32, bool>,
     info: InstructionInfoFactory,
 }
@@ -42,15 +112,23 @@ impl<'a> ArgCounter<'a> {
         Self {
             db,
             memo: HashMap::new(),
-            busy: HashSet::new(),
             probes: HashMap::new(),
             info: InstructionInfoFactory::new(),
         }
     }
 
-    /// The register arguments `f` reads (0 to 3), or `None` when unsure.
-    pub fn count(&mut self, f: u32) -> Option<u8> {
-        self.count_at(self.db.thunk_final(f), 0)
+    /// The register arguments `f` reads or `None` without usable evidence.
+    pub fn count(&mut self, f: u32) -> Option<ArgCount> {
+        let f = self.db.thunk_final(f);
+        if let Some(&n) = self.memo.get(&f) {
+            return n;
+        }
+        if self.db.pe.iat_by_rva.contains_key(&f) || self.db.function_at(f).is_none() {
+            return None;
+        }
+        let n = self.live_in(f).and_then(ArgCount::from_live);
+        self.memo.insert(f, n);
+        n
     }
 
     /// `f` probes the stack for a large frame (`__chkstk`): it reads `rax` and keeps every
@@ -69,58 +147,27 @@ impl<'a> ArgCounter<'a> {
             row.end_rva.saturating_sub(row.rva) <= 0x100 && {
                 let body = self.db.body(f);
                 // Reads the thread's stack limit (`gs:[0x10]`), calls nothing.
-                body.insns.iter().any(|i| {
-                    i.segment_prefix() == Register::GS
-                        && i.memory_base() == Register::None
-                        && i.memory_displacement64() == 0x10
-                }) && !body.insns.iter().any(|i| {
-                    matches!(
-                        i.flow_control(),
-                        FlowControl::Call | FlowControl::IndirectCall
-                    )
-                })
+                body.insns
+                    .iter()
+                    .any(|i| i.mnemonic() == Mnemonic::Sub && i.op1_register() == Register::RAX)
+                    && body.insns.iter().any(|i| {
+                        i.segment_prefix() == Register::GS
+                            && i.memory_base() == Register::None
+                            && i.memory_displacement64() == 0x10
+                    })
+                    && !body.insns.iter().any(|i| {
+                        matches!(
+                            i.flow_control(),
+                            FlowControl::Call | FlowControl::IndirectCall
+                        )
+                    })
             }
         });
         self.probes.insert(f, p);
         p
     }
 
-    fn count_at(&mut self, f: u32, depth: u32) -> Option<u8> {
-        if let Some(&n) = self.memo.get(&f) {
-            return n;
-        }
-        if depth > MAX_DEPTH
-            || self.db.pe.iat_by_rva.contains_key(&f)
-            || self.db.function_at(f).is_none()
-            || !self.busy.insert(f)
-        {
-            return None;
-        }
-        let n = self.live_in(f, depth).and_then(|live| {
-            if live & XMM_ARGS != 0 {
-                return None;
-            }
-            let n = ARG_REGS
-                .iter()
-                .rposition(|&r| live & (1 << r) != 0)
-                .map_or(0, |i| i as u8 + 1);
-            (n < 4).then_some(n)
-        });
-        self.busy.remove(&f);
-        self.memo.insert(f, n);
-        n
-    }
-
-    /// What a call or tail jump to `target` reads: its arguments, or all four when unknown.
-    fn call_uses(&mut self, target: Option<u32>, depth: u32) -> u32 {
-        match target.map(|t| self.db.thunk_final(t)) {
-            Some(t) if self.is_stack_probe(t) => 0,
-            Some(t) => self.count_at(t, depth + 1).map_or(ARGS, first),
-            None => ARGS,
-        }
-    }
-
-    fn live_in(&mut self, f: u32, depth: u32) -> Option<u32> {
+    fn live_in(&mut self, f: u32) -> Option<u128> {
         let body = self.db.body(f);
         let insns = &body.insns;
         if insns.is_empty() {
@@ -148,43 +195,22 @@ impl<'a> ArgCounter<'a> {
                 }
             }
         }
-        // Each instruction's (uses, defs), xmm argument registers in bits 16-19.
+        // iced-x86 reports zero idioms as writes and 32-bit GPR writes as
+        // full-register definitions. A conditional write cannot kill a live input.
         let mut effects = Vec::with_capacity(insns.len());
         for (i, ins) in insns.iter().enumerate() {
-            let (mut rd, mut wr) = (cfg.regs[i].0 as u32, cfg.regs[i].1 as u32);
+            let (mut rd, mut wr) = (0, 0);
             for u in self.info.info(ins).used_registers() {
-                let r = u.register();
-                if (r.is_xmm() || r.is_ymm() || r.is_zmm()) && r.number() < 4 {
-                    let bit = 1 << (16 + r.number());
-                    match u.access() {
-                        OpAccess::Read | OpAccess::CondRead => rd |= bit,
-                        OpAccess::Write | OpAccess::CondWrite => wr |= bit,
-                        OpAccess::ReadWrite | OpAccess::ReadCondWrite => {
-                            rd |= bit;
-                            wr |= bit;
-                        }
-                        _ => {}
+                let mask = reg_mask(u.register());
+                match u.access() {
+                    OpAccess::Read | OpAccess::CondRead | OpAccess::ReadCondWrite => rd |= mask,
+                    OpAccess::Write => wr |= mask,
+                    OpAccess::ReadWrite => {
+                        rd |= mask;
+                        wr |= mask;
                     }
+                    _ => {}
                 }
-            }
-            // `xor ecx, ecx` and friends only write.
-            if matches!(
-                ins.mnemonic(),
-                Mnemonic::Xor
-                    | Mnemonic::Sub
-                    | Mnemonic::Pxor
-                    | Mnemonic::Xorps
-                    | Mnemonic::Xorpd
-                    | Mnemonic::Vxorps
-                    | Mnemonic::Vxorpd
-                    | Mnemonic::Vpxor
-            ) && ins.op_count() >= 2
-                && ins.op0_kind() == OpKind::Register
-                && (1..ins.op_count()).all(|k| {
-                    ins.op_kind(k) == OpKind::Register && ins.op_register(k) == ins.op0_register()
-                })
-            {
-                rd = 0;
             }
             let direct = || {
                 matches!(ins.op0_kind(), OpKind::NearBranch64 | OpKind::NearBranch32)
@@ -197,27 +223,25 @@ impl<'a> ArgCounter<'a> {
                     if t.is_some_and(|t| self.is_stack_probe(t)) {
                         (rd, 0)
                     } else {
-                        (rd | self.call_uses(t, depth), wr | VOLATILE)
+                        (rd | UNKNOWN, wr | VOLATILE)
                     }
                 }
-                FlowControl::IndirectCall => (rd | ARGS, wr | VOLATILE),
-                FlowControl::UnconditionalBranch if cfg.tail[i] => {
-                    (rd | self.call_uses(direct(), depth), wr)
-                }
+                FlowControl::IndirectCall => (rd | UNKNOWN, wr | VOLATILE),
+                FlowControl::UnconditionalBranch if cfg.tail[i] => (rd | UNKNOWN, wr),
                 FlowControl::IndirectBranch
                     if !pe
                         .ptr_to_rva(ins.ip())
                         .is_some_and(|r| tables.contains_key(&r)) =>
                 {
-                    (rd | ARGS, wr)
+                    (rd | UNKNOWN, wr)
                 }
                 _ => (rd, wr),
             };
-            effects.push(e);
+            effects.push((e.0, e.1 | ((e.1 & VOLATILE) << 64)));
         }
         // Backward to a fixed point.
         let n = cfg.blocks.len();
-        let mut live_in = vec![0u32; n];
+        let mut live_in = vec![0u128; n];
         loop {
             let mut changed = false;
             for b in (0..n).rev() {
@@ -235,6 +259,6 @@ impl<'a> ArgCounter<'a> {
                 break;
             }
         }
-        Some(live_in[cfg.entry] & (ARGS | XMM_ARGS))
+        Some(live_in[cfg.entry])
     }
 }

@@ -17,7 +17,7 @@ use crate::index::{self, IndexStats};
 use crate::pe::{Layout, LoadOptions, PeBinary};
 
 /// Bump when the index schema or its contents change; older databases are rebuilt.
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 /// Name priority (lower wins): user overlay, PDB, RTTI/vtable, exports, imports, thunks,
 /// stripped vtables (`vftable_<va>`).
@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS vtables(rva INTEGER PRIMARY KEY, col_rva INTEGER, td_
 CREATE TABLE IF NOT EXISTS vtable_slots(vtable_rva INTEGER NOT NULL, slot INTEGER NOT NULL, func_rva INTEGER NOT NULL, PRIMARY KEY(vtable_rva, slot));
 -- Code that stores a vtable's address into an object (`lea r, [rip+vtable]` then `mov [base+disp], r`, at most 8 instructions apart): constructors and destructors. base is the object register, or `rip` for a global object whose RVA is disp.
 CREATE TABLE IF NOT EXISTS vtable_installs(vtable_rva INTEGER NOT NULL, rva INTEGER NOT NULL, func_rva INTEGER NOT NULL, base TEXT NOT NULL, disp INTEGER NOT NULL);
--- Indirect calls and jumps not through a RIP-relative slot. form: mem (`call [base+idx*scale+disp]`; a virtual call is `call [vptr+slot*8]`) | reg (`call base`). kind: call | jmp.
+-- Indirect calls and jumps not through a RIP-relative slot. form: mem (`call [base+idx*scale+disp]`; a virtual call is `call [vptr+slot*8]`) | reg (`call base`). dispatch_mem / dispatch_reg for the corresponding guard-dispatched target in RAX. kind: call | jmp.
 CREATE TABLE IF NOT EXISTS icalls(rva INTEGER PRIMARY KEY, func_rva INTEGER NOT NULL, kind TEXT NOT NULL, form TEXT NOT NULL, base TEXT NOT NULL, idx TEXT, scale INTEGER, disp INTEGER);
 -- Switch jump tables: the jmp at jmp_rva dispatches through `entries` entries of entry_size bytes at table_rva. base: image (entries are RVAs) | table (signed offsets from the table) | absolute (VAs). bounded: the count comes from the bounds check (else entries were read while they land in the jump's code range). index_table_rva: MSVC's byte table mapping case values to entries. The targets are `case` xrefs from jmp_rva.
 CREATE TABLE IF NOT EXISTS jump_tables(jmp_rva INTEGER PRIMARY KEY, func_rva INTEGER NOT NULL, table_rva INTEGER NOT NULL, entries INTEGER NOT NULL, entry_size INTEGER NOT NULL, base TEXT NOT NULL, bounded INTEGER NOT NULL, index_table_rva INTEGER);

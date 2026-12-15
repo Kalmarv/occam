@@ -46,6 +46,29 @@ pub extern "C" fn occam_decomp_test_sink(p: *const u8) -> u32 {
 // `call [__imp_GetTickCount]` (no thunk) and a string passed by address (a local label, so it
 // has no symbol and prints as a constant).
 std::arch::global_asm!(
+    // A zero-initialized out parameter must stay live across a callee that
+    // reads RDX but also forwards registers to an unknown call.
+    ".globl occam_decomp_test_out",
+    ".p2align 4",
+    "occam_decomp_test_out:",
+    "sub rsp, 0x38",
+    "mov qword ptr [rsp+0x28], 0",
+    "lea rdx, [rsp+0x28]",
+    "call occam_decomp_test_fill",
+    "cmp qword ptr [rsp+0x28], 0",
+    "je .Lout_done",
+    "call occam_decomp_test_iat",
+    ".Lout_done:",
+    "add rsp, 0x38",
+    "ret",
+    ".globl occam_decomp_test_fill",
+    ".p2align 4",
+    "occam_decomp_test_fill:",
+    "sub rsp, 0x28",
+    "mov [rdx], rcx",
+    "call qword ptr [rip + __imp_GetTickCount]",
+    "add rsp, 0x28",
+    "ret",
     ".globl occam_decomp_test_iat",
     ".p2align 4",
     "occam_decomp_test_iat:",
@@ -79,6 +102,7 @@ std::arch::global_asm!(
 );
 
 unsafe extern "C" {
+    fn occam_decomp_test_out(x: usize) -> u32;
     fn occam_decomp_test_iat() -> u32;
     fn occam_decomp_test_pass_user() -> bool;
 }
@@ -96,6 +120,7 @@ fn decompiles_with_user_symbols_and_structs() {
         return;
     };
     black_box(occam_decomp_test_round as unsafe extern "C" fn(*mut Player) -> u64);
+    black_box(occam_decomp_test_out as unsafe extern "C" fn(usize) -> u32);
     black_box(occam_decomp_test_iat as unsafe extern "C" fn() -> u32);
     black_box(occam_decomp_test_pass_user as unsafe extern "C" fn() -> bool);
     black_box(GetTickCount as unsafe extern "system" fn() -> u32);
@@ -189,6 +214,19 @@ fn decompiles_with_user_symbols_and_structs() {
     eprintln!("--- pass\n{c}");
     assert!(!c.contains("void occam_decomp_test_pass"), "{c}");
     assert!(c.contains("return "), "{c}");
+
+    let out = db.resolve("occam_decomp_test_out").unwrap();
+    let fill = db.resolve("occam_decomp_test_fill").unwrap();
+    let args = occam_bin::ArgCounter::new(&db).count(fill).unwrap();
+    assert_eq!(args.count, 2);
+    assert!(args.open);
+    let set = decompile_set(&mut d, &db, &[out], 0, None).unwrap();
+    let c = &set.functions[0].c;
+    assert!(
+        c.contains("occam_decomp_test_fill(") && c.contains("occam_decomp_test_iat("),
+        "{c}"
+    );
+    assert!(!c.contains("Removing unreachable block"), "{c}");
 
     // Budgeting: a tiny budget keeps the root, truncated, and lists the rest as skipped.
     let small = decompile_set(&mut d, &db, &[round], 1, Some(40)).unwrap();

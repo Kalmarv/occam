@@ -497,6 +497,9 @@ pub enum BinCommand {
         /// Also decompile callees up to this depth.
         #[arg(long, default_value_t = 0)]
         depth: u32,
+        /// Omit inference details (argument widths, switch targets, tail calls). Keep warnings.
+        #[arg(long)]
+        no_evidence: bool,
         /// Stop after this many characters of C.
         #[arg(long)]
         max_chars: Option<usize>,
@@ -607,7 +610,7 @@ pub enum BinCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Indirect call sites through one vtable slot (`call [reg+OFFSET]`), and the functions
+    /// Indirect call sites through one vtable slot (`call [reg+OFFSET]` or through guard dispatch), and the functions
     /// every indexed vtable (RTTI or stripped) holds in that slot.
     Vcalls {
         #[command(flatten)]
@@ -802,6 +805,7 @@ pub enum BinCommand {
     /// holds 0 (`null_pointer`). Also its writers and where its address escapes. Accesses are
     /// direct or through a pointer to it (a `lea` of it or of an address up to 0x400 below, a
     /// copy, an added offset, an argument passed to a callee, a getter's return).
+    /// Also judges the use of a global pointer returned by a getter at each direct call.
     ///
     /// `--json` (`occam.bin.reads`): `rva`, `va`, `name`, `size`, `initial`, `writes[] {rva,
     /// va, func_rva, at, field?, width, value?, via?}`, `escapes[]`, `reads[]` (as in
@@ -2112,12 +2116,17 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             for s in &sites {
                 writeln!(
                     out,
-                    "  0x{:<8x} {:<4} [{}+0x{:x}]  {}",
+                    "  0x{:<8x} {:<4} [{}+0x{:x}]  {}{}",
                     s.rva,
                     s.kind,
                     s.base,
                     s.disp.unwrap_or(0),
-                    s.at
+                    s.at,
+                    if s.form == "dispatch_mem" {
+                        " via guard dispatch"
+                    } else {
+                        ""
+                    }
                 )?;
             }
             more(out, sites.len(), total_sites)?;
@@ -2898,6 +2907,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             db,
             targets,
             depth,
+            no_evidence,
             max_chars,
             max_tokens,
             ghidra_dir,
@@ -2912,13 +2922,18 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             let t = std::time::Instant::now();
             let mut dec = Decompiler::start(&g)?;
             let start_ms = t.elapsed().as_secs_f64() * 1e3;
-            let set = decompile_set(
+            let mut set = decompile_set(
                 &mut dec,
                 &db,
                 &roots,
                 depth,
                 max_chars.or(max_tokens.map(|n| n * 4)),
             )?;
+            if no_evidence {
+                for f in &mut set.functions {
+                    f.evidence.clear();
+                }
+            }
             if json {
                 return json_out(
                     out,
@@ -2936,6 +2951,9 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 }
                 for w in &f.warnings {
                     writeln!(out, "// warning: {w}")?;
+                }
+                for detail in &f.evidence {
+                    writeln!(out, "// {detail}")?;
                 }
                 writeln!(out, "{}", f.c.trim_end())?;
                 writeln!(out)?;

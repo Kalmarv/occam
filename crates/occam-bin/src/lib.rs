@@ -35,7 +35,7 @@ pub mod switch;
 pub mod sym;
 pub mod vtables;
 
-pub use arity::ArgCounter;
+pub use arity::{ArgCount, ArgCounter};
 pub use data::{DataField, DataRecord, Schema};
 pub use db::{BinDb, BinaryMeta, IndexInfo, OpenOptions, TableDoc, schema_tables};
 pub use deps::{DepsOptions, DepsReport};

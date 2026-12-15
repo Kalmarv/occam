@@ -43,7 +43,7 @@ pub struct IcallSite {
     pub at: String,
     /// `call` or `jmp`.
     pub kind: String,
-    /// `mem` (`call [base+idx*scale+disp]`) or `reg` (`call base`).
+    /// `mem` (`call [base+idx*scale+disp]`) or `reg` (`call base`), prefixed with `dispatch_` for guard dispatch.
     pub form: String,
     pub base: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -178,12 +178,12 @@ impl BinDb {
     /// Indirect call and jump sites `[base+disp]` with this displacement. Returns `(sites, total)`.
     pub fn icall_sites(&self, disp: i64, limit: usize) -> Result<(Vec<IcallSite>, usize)> {
         let total: i64 = self.conn.query_row(
-            "SELECT count(*) FROM icalls WHERE disp=?1 AND form='mem' AND idx IS NULL AND base<>'rsp'",
+            "SELECT count(*) FROM icalls WHERE disp=?1 AND form IN ('mem','dispatch_mem') AND idx IS NULL AND base<>'rsp'",
             [disp],
             |r| r.get(0),
         )?;
         let mut st = self.conn.prepare_cached(
-            "SELECT rva FROM icalls WHERE disp=?1 AND form='mem' AND idx IS NULL AND base<>'rsp' ORDER BY rva LIMIT ?2",
+            "SELECT rva FROM icalls WHERE disp=?1 AND form IN ('mem','dispatch_mem') AND idx IS NULL AND base<>'rsp' ORDER BY rva LIMIT ?2",
         )?;
         let rvas: Vec<u32> = st
             .query_map(rusqlite::params![disp, limit as i64], |r| r.get(0))?

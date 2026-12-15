@@ -130,6 +130,7 @@ struct ICall {
     jmp: bool,
     /// `call [base+index*scale+disp]` (else `call base`).
     mem: bool,
+    dispatch: bool,
     base: Register,
     index: Register,
     scale: u32,
@@ -201,12 +202,60 @@ fn decode_range(pe: &PeBinary, r: Range, out: &mut Decoded) {
         code.push(ins);
     }
     for (j, ins) in code.iter().enumerate() {
+        if pe.is_dispatch(ins) {
+            // Keep the physical xref. The logical target is RAX, sometimes loaded from
+            // a vtable slot. Stop at the first definition or control-flow boundary.
+            let load = dispatch_load(&code[..j], &mut info);
+            out.icalls.push(ICall {
+                rva: (ins.ip() - base) as u32,
+                func: r.func,
+                jmp: ins.mnemonic() == Mnemonic::Jmp,
+                dispatch: true,
+                mem: load.is_some(),
+                base: load.map_or(Register::RAX, Instruction::memory_base),
+                index: load.map_or(Register::None, Instruction::memory_index),
+                scale: load.map_or(1, Instruction::memory_index_scale),
+                disp: load.map_or(0, |i| i.memory_displacement64() as i64),
+            });
+        }
         if ins.flow_control() == FlowControl::IndirectBranch
             && let Some(sw) = switch::detect(pe, &code, j, r.func, (r.begin, r.end))
         {
             out.switches.push(sw);
         }
     }
+}
+
+fn dispatch_load<'a>(
+    before: &'a [Instruction],
+    info: &mut InstructionInfoFactory,
+) -> Option<&'a Instruction> {
+    let mut target = Register::RAX;
+    for i in before.iter().rev() {
+        if i.flow_control() != FlowControl::Next {
+            break;
+        }
+        if i.mnemonic() == Mnemonic::Mov && i.op0_register() == target {
+            if i.op1_kind() == OpKind::Register {
+                target = i.op1_register();
+                continue;
+            }
+            return (i.op1_kind() == OpKind::Memory && i.memory_base().is_gpr64()).then_some(i);
+        }
+        if info.info(i).used_registers().iter().any(|r| {
+            r.register().full_register() == target
+                && matches!(
+                    r.access(),
+                    OpAccess::Write
+                        | OpAccess::CondWrite
+                        | OpAccess::ReadWrite
+                        | OpAccess::ReadCondWrite
+                )
+        }) {
+            break;
+        }
+    }
+    None
 }
 
 fn gpr_slot(r: Register) -> Option<usize> {
@@ -350,6 +399,7 @@ fn scan_insn(
                 func: r.func,
                 jmp: fc == FlowControl::IndirectBranch,
                 mem,
+                dispatch: false,
                 base: if mem {
                     ins.memory_base()
                 } else {
@@ -1330,7 +1380,12 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
                     c.rva,
                     c.func,
                     if c.jmp { "jmp" } else { "call" },
-                    if c.mem { "mem" } else { "reg" },
+                    match (c.dispatch, c.mem) {
+                        (true, true) => "dispatch_mem",
+                        (true, false) => "dispatch_reg",
+                        (false, true) => "mem",
+                        (false, false) => "reg",
+                    },
                     reg_name(c.base),
                     (c.index != Register::None).then(|| reg_name(c.index)),
                     c.mem.then_some(c.scale),
@@ -1372,4 +1427,28 @@ fn decoded_merge(into: &mut Decoded, mut d: Decoded) {
     into.installs.append(&mut d.installs);
     into.icalls.append(&mut d.icalls);
     into.switches.append(&mut d.switches);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dispatch_requires_a_live_slot_load() {
+        let slot = |bytes: &[u8]| {
+            let code: Vec<_> = Decoder::new(64, bytes, DecoderOptions::NONE)
+                .into_iter()
+                .collect();
+            dispatch_load(&code, &mut InstructionInfoFactory::new())
+                .map(Instruction::memory_displacement64)
+        };
+        assert_eq!(slot(&[0x48, 0x8b, 0x40, 0x20]), Some(0x20));
+        // Copy the target from RDX. A later EAX write or a call kills it.
+        assert_eq!(
+            slot(&[0x48, 0x8b, 0x50, 0x20, 0x48, 0x89, 0xd0]),
+            Some(0x20)
+        );
+        assert_eq!(slot(&[0x48, 0x8b, 0x40, 0x20, 0x31, 0xc0]), None);
+        assert_eq!(slot(&[0x48, 0x8b, 0x40, 0x20, 0xff, 0xd1]), None);
+    }
 }

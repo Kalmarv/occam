@@ -270,7 +270,7 @@ impl<'a> Back<'a> {
 }
 
 impl BinDb {
-    /// Every jump table of `func`: the jump and its distinct case targets. An unbounded
+    /// Every jump table of `func`: the jump and its targets in table order, including duplicates. An unbounded
     /// table's entries end before the next address code refers to (the next table).
     pub fn jump_tables_in(&self, func: u32) -> Vec<(u32, Vec<u32>)> {
         type Row = (u32, u32, u32, u8, String, bool);
@@ -304,11 +304,9 @@ impl BinDb {
                     n = n.min((next - table) / size as u32);
                 }
             }
-            let mut targets: Vec<u32> = (0..n)
+            let targets: Vec<u32> = (0..n)
                 .filter_map(|k| entry(&self.pe, table, size, base, k))
                 .collect();
-            targets.sort_unstable();
-            targets.dedup();
             if !targets.is_empty() {
                 out.push((jmp, targets));
             }
