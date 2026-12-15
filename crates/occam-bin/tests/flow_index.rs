@@ -1277,3 +1277,22 @@ fn reachable_tells_direct_calls_from_vtables_and_callbacks() {
         Some("lea")
     );
 }
+
+#[test]
+fn xrefs_via_base_find_field_accesses_through_a_register() {
+    let db = db();
+    let obj = db.resolve("OCCAM_FLOW_OBJ").unwrap();
+    let cut = db.resolve("occam_flow_cut_obj").unwrap();
+    let (plain, _) = db.xrefs_to(obj + 8, 100).unwrap();
+    assert!(plain.iter().all(|h| h.func_rva != Some(cut)), "{plain:?}");
+    let hits = db.xrefs_via_base(obj + 8, 0x100).unwrap();
+    let h = hits
+        .iter()
+        .find(|h| h.func_rva == Some(cut))
+        .unwrap_or_else(|| panic!("{hits:?}"));
+    assert_eq!(h.kind, "write");
+    assert_eq!(h.base.as_deref(), Some("&OCCAM_FLOW_OBJ+0x8"));
+    // The direct write of +24 is an indexed reference, not repeated.
+    let hits = db.xrefs_via_base(obj + 24, 0x100).unwrap();
+    assert!(hits.iter().all(|h| h.func_rva != Some(cut)), "{hits:?}");
+}

@@ -251,6 +251,11 @@ pub enum BinCommand {
         /// References made by the function containing the target instead of references to it.
         #[arg(long)]
         from: bool,
+        /// Also reads and writes through a register holding the address of a global up to
+        /// BYTES (default 0x100) below the target (`lea rcx, [g]` then `mov [rcx+8], eax`),
+        /// here or in a callee it is passed to, and wider direct accesses covering it.
+        #[arg(long, value_name = "BYTES", num_args = 0..=1, default_missing_value = "0x100", value_parser = parse_u64, conflicts_with = "from")]
+        via_base: Option<u64>,
         #[arg(long, default_value_t = 50)]
         limit: usize,
         #[arg(long)]
@@ -1325,6 +1330,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             target,
             string,
             from,
+            via_base,
             limit,
             json,
         } => {
@@ -1336,11 +1342,17 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             };
             match resolved {
                 Some(rva) => {
-                    let (hits, total) = if from {
+                    let (mut hits, mut total) = if from {
                         db.xrefs_from(rva, limit)?
                     } else {
                         db.xrefs_to(rva, limit)?
                     };
+                    if let Some(reach) = via_base {
+                        let extra = db.xrefs_via_base(rva, reach as u32)?;
+                        total += extra.len();
+                        let room = limit.saturating_sub(hits.len());
+                        hits.extend(extra.into_iter().take(room));
+                    }
                     if json {
                         // Distinct functions holding the listed references (code refs only).
                         let mut callers: Vec<(String, u32)> = hits
@@ -1383,12 +1395,16 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     )?;
                     for h in &hits {
                         let what = if from { &h.to } else { &h.from };
+                        let base = h
+                            .base
+                            .as_ref()
+                            .map(|b| format!(" (via {b})"))
+                            .unwrap_or_default();
                         writeln!(
                             out,
-                            "  0x{:<8x} {:<6} {}",
+                            "  0x{:<8x} {:<6} {what}{base}",
                             if from { h.to_rva } else { h.from_rva },
                             h.kind,
-                            what
                         )?;
                     }
                     more(out, hits.len(), total)?;

@@ -17,9 +17,12 @@ use iced_x86::{
     InstructionInfoOptions, Mnemonic, OpAccess, OpKind, Register,
 };
 
+use anyhow::Result;
+
 use crate::cfg::{Cfg, gpr};
 use crate::db::BinDb;
 use crate::deps::writable;
+use crate::query::XrefHit;
 
 /// How deep callee summaries go; past it, a pointer passed to a call escapes.
 const MAX_DEPTH: u32 = 4;
@@ -656,5 +659,62 @@ impl BinDb {
             .map(|i| (i.near_branch_target(), i.ip()))
             .collect();
         Body { insns, loops }
+    }
+}
+
+impl BinDb {
+    /// Reads and writes of `rva` the index has no reference for: through a register holding the
+    /// address of a global at most `reach` bytes below it (`lea rcx, [g]` then `mov [rcx+8],
+    /// eax`), in the function that takes the address or in a callee it passes it to, and direct
+    /// accesses that start below `rva` and cover it. In address order.
+    pub fn xrefs_via_base(&self, rva: u32, reach: u32) -> Result<Vec<XrefHit>> {
+        let funcs: Vec<u32> = self
+            .conn
+            .prepare_cached(
+                "SELECT DISTINCT from_func FROM xrefs WHERE to_rva BETWEEN ?1 AND ?2 AND from_func IS NOT NULL ORDER BY from_func",
+            )?
+            .query_map([rva.saturating_sub(reach), rva], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let known: HashSet<u32> = self
+            .conn
+            .prepare_cached("SELECT from_rva FROM xrefs WHERE to_rva=?1")?
+            .query_map([rva], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut pointers = Pointers::new(self);
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for f in funcs {
+            let a = pointers.analyze(f);
+            for u in &a.uses {
+                let Base::Global(g) = u.base else { continue };
+                let Ok(at) = u32::try_from(g as i64 + u.off) else {
+                    continue;
+                };
+                if at > rva
+                    || rva - at >= u.width.max(1)
+                    || (at == rva && u.via.is_none())
+                    || known.contains(&u.site)
+                    || !seen.insert(u.site)
+                {
+                    continue;
+                }
+                let kind = match (u.read, u.write) {
+                    (true, true) => "read_write",
+                    (false, true) => "write",
+                    _ => "read",
+                };
+                let mut h = self.xref_hit(u.site, rva, kind.into(), Some(u.func));
+                let label = self.data_label(g);
+                h.base = Some(match (u.via.is_some(), u.off) {
+                    (true, 0) => format!("&{label}"),
+                    (true, off) if off > 0 => format!("&{label}+0x{off:x}"),
+                    (true, off) => format!("&{label}-0x{:x}", off.unsigned_abs()),
+                    (false, _) => format!("[{}]", self.data_label(at)),
+                });
+                out.push(h);
+            }
+        }
+        out.sort_by_key(|h| h.from_rva);
+        Ok(out)
     }
 }

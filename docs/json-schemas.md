@@ -69,6 +69,7 @@ Each `xrefs[]` entry has these fields:
 - `func_rva`, the enclosing function. It is absent for data references.
 - `from`, the site as `function+0xoff` (for data, the nearest symbol).
 - `to`, the target label.
+- `base`, only with `--via-base`, on references the index does not hold (listed after the others, also `read`, `write` or `read_write`): the address the instruction's base register held (`&DAT_x+0x8` after `lea rcx, [DAT_x]`, in the function or a callee it passed the address to), or `[label]` for a wider direct access that starts below the target.
 
 References to the target also include references to thunks that jump to it.
 

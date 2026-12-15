@@ -48,6 +48,7 @@ Anywhere a target is expected, you can use any of these forms:
 occam bin index game.exe                                   # build or report (counts, timings, DB path)
 occam bin xrefs game.exe 0x140123450                       # refs to an address/symbol (incl. via thunks)
 occam bin xrefs game.exe Player::Tick --from               # what a function references
+occam bin xrefs game.exe 0x7c21ad0 --via-base              # plus [rcx+8] after lea rcx,[0x7c21ac8] (base up to 0x100 below)
 occam bin xrefs game.exe "failed to load"                  # string literal -> referencing code
 occam bin strings game.exe "shader" --with-xrefs           # substring (or --regex) search
 occam bin rtti game.exe --filter Weapon --vtables --slots  # classes, bases, vtables, slot methods

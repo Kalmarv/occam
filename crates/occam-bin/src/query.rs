@@ -41,6 +41,10 @@ pub struct XrefHit {
     pub from: String,
     /// Target label.
     pub to: String,
+    /// [`BinDb::xrefs_via_base`]: the address the instruction's base register held
+    /// (`&DAT_x+0x8`), or the start of a direct access that covers the target.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -543,7 +547,7 @@ impl BinDb {
         (width > 0).then_some(width)
     }
 
-    fn xref_hit(&self, from: u32, to: u32, kind: String, func: Option<u32>) -> XrefHit {
+    pub(crate) fn xref_hit(&self, from: u32, to: u32, kind: String, func: Option<u32>) -> XrefHit {
         let from_label = match func {
             Some(f) => {
                 let n = self.func_label(f);
@@ -563,6 +567,7 @@ impl BinDb {
             func_rva: func,
             from: from_label,
             to: self.label(to),
+            base: None,
         }
     }
 
