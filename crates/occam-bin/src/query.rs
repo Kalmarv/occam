@@ -157,7 +157,7 @@ pub struct GraphNode {
     pub rva: u32,
     pub va: u64,
     pub name: String,
-    /// function | thunk | import
+    /// function | thunk | import | data (a global a path ends at)
     pub kind: String,
     pub depth: u32,
     /// On a path: how the previous node reaches this one (an edge `kind`, plus the vtable
@@ -1227,7 +1227,9 @@ impl BinDb {
     }
 
     /// Shortest path `from -> ... -> to` over callees (thunks collapsed) and the edges `eo`
-    /// adds, up to `max_depth` hops, never leaving an `eo.stop` function.
+    /// adds, up to `max_depth` hops, never leaving an `eo.stop` function. A `to` outside every
+    /// function is data: the path ends at the nearest function that reads, writes or takes the
+    /// address of it, then one more hop to it (`via` `read`/`write`/`lea`/`imm` and the site).
     pub fn path(
         &self,
         from: u32,
@@ -1238,9 +1240,57 @@ impl BinDb {
     ) -> Result<Option<Vec<GraphNode>>> {
         let _snapshot = self.read_snapshot()?;
         let from = self.thunk_final(from);
-        let to = self.thunk_final(to);
-        let prev = self.reach_tree(from, max_depth, max_visit, eo, Some(to))?;
-        Ok(self.tree_path(&prev, from, to))
+        if self.function_containing(to).is_some() || self.pe.iat_by_rva.contains_key(&to) {
+            let to = self.thunk_final(to);
+            let prev = self.reach_tree(from, max_depth, max_visit, eo, &|f| f == to)?;
+            return Ok(self.tree_path(&prev, from, to));
+        }
+        // The functions touching the data, by their first site.
+        let mut access: HashMap<u32, (u32, String)> = HashMap::new();
+        let rows: Vec<(u32, String, u32)> = self
+            .conn
+            .prepare_cached(
+                "SELECT from_rva, kind, from_func FROM xrefs WHERE to_rva=?1 AND from_func IS NOT NULL \
+                 AND kind IN ('read','write','lea','imm') ORDER BY from_rva",
+            )?
+            .query_map([to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (site, kind, f) in rows {
+            access.entry(self.thunk_final(f)).or_insert((site, kind));
+        }
+        if access.is_empty() || max_depth == 0 {
+            return Ok(None);
+        }
+        let prev = self.reach_tree(from, max_depth - 1, max_visit, eo, &|f| {
+            access.contains_key(&f)
+        })?;
+        // The accessor reached first is the one breadth-first stopped at.
+        let Some(&last) = access
+            .keys()
+            .filter(|f| prev.contains_key(f))
+            .min_by_key(|&&f| {
+                (
+                    self.tree_path(&prev, from, f)
+                        .map_or(usize::MAX, |p| p.len()),
+                    f,
+                )
+            })
+        else {
+            return Ok(None);
+        };
+        let Some(mut nodes) = self.tree_path(&prev, from, last) else {
+            return Ok(None);
+        };
+        let (site, kind) = &access[&last];
+        nodes.push(GraphNode {
+            rva: to,
+            va: self.va(to),
+            name: self.data_label(to),
+            kind: "data".into(),
+            depth: nodes.len() as u32,
+            via: Some(format!("{kind} at {}", self.site_label(last, *site))),
+        });
+        Ok(Some(nodes))
     }
 
     /// Breadth-first from `from` over `edges_out` (thunks collapsed): every function reached,
@@ -1251,14 +1301,14 @@ impl BinDb {
         max_depth: u32,
         max_visit: usize,
         eo: &EdgeOptions,
-        until: Option<u32>,
+        until: &dyn Fn(u32) -> bool,
     ) -> Result<HashMap<u32, (u32, String)>> {
         let mut prev: HashMap<u32, (u32, String)> = HashMap::new();
         let mut q = VecDeque::new();
         q.push_back((from, 0u32));
         prev.insert(from, (from, String::new()));
         while let Some((n, d)) = q.pop_front() {
-            if Some(n) == until {
+            if until(n) {
                 break;
             }
             if d >= max_depth || prev.len() > max_visit || (n != from && eo.stop.contains(&n)) {
@@ -1342,7 +1392,7 @@ impl BinDb {
                 data_refs,
                 stop: stop.clone(),
             };
-            let prev = self.reach_tree(from, max_depth, max_visit, &eo, None)?;
+            let prev = self.reach_tree(from, max_depth, max_visit, &eo, &|_| false)?;
             for (i, &t) in targets.iter().enumerate() {
                 if found[i].is_some() {
                     continue;

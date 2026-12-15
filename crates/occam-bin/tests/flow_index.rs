@@ -1335,3 +1335,22 @@ fn reads_judge_every_reader_of_one_global() {
     // The riskiest read comes first.
     assert!(r.reads[0].flags.contains(&"null_pointer".into()));
 }
+
+#[test]
+fn path_ends_at_a_global_through_its_accessor() {
+    let db = db();
+    let init = db.resolve("occam_flow_cut_init").unwrap();
+    let helper = db.resolve("occam_flow_cut_helper").unwrap();
+    let g = db.resolve("OCCAM_FLOW_HELPER").unwrap();
+    let eo = EdgeOptions::default();
+    let p = db.path(init, g, 5, 10_000, &eo).unwrap().expect("path");
+    let rvas: Vec<u32> = p.iter().map(|n| n.rva).collect();
+    assert_eq!(rvas, [init, helper, g]);
+    assert_eq!(p[2].kind, "data");
+    assert!(
+        p[2].via.as_deref().unwrap().starts_with("write at "),
+        "{p:?}"
+    );
+    // One hop short of the global.
+    assert!(db.path(init, g, 1, 10_000, &eo).unwrap().is_none());
+}

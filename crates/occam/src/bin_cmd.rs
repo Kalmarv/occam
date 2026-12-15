@@ -337,7 +337,10 @@ pub enum BinCommand {
         json: bool,
     },
     /// Shortest call path between two functions (with `--include-vtables` /
-    /// `--include-data-refs`, also through vtable installs and taken function addresses).
+    /// `--include-data-refs`, also through vtable installs and taken function addresses). A
+    /// data target (a global) ends the path at the nearest function reading, writing or taking
+    /// the address of it, then `=[read at F+0x..]=>` the global, the same edges `deps` walks
+    /// to list it.
     Path {
         #[command(flatten)]
         db: DbArgs,
