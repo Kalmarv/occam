@@ -645,7 +645,7 @@ Not followed: pointers passed in stack arguments or through memory (a heap field
 |---|---|
 | `disps[]`, `functions_scanned`, `total`, `truncated` | The displacements asked for, functions scanned (`--in` limits them), matches found, and whether `--limit` cut `matches` short of them. |
 | `matches[] {func_rva, func, base, accesses[]}` | Up to `--limit`, by function. `base` is the shared register. |
-| `accesses[] {rva, va, disp, insn, width, access, mask?, deref}` | `access` is `read`, `write`, `read_write` or `address` (`lea`); `mask` the constant an `and` applies to a loaded value; `deref` when a loaded value is used as an address before it changes. |
+| `accesses[] {rva, va, disp, insn, width, access, mask?, deref, index?}` | `access` is `read`, `write`, `read_write` or `address` (`lea`); `mask` the constant an `and` applies to a loaded value; `deref` when a loaded value is used as an address before it changes; `index` the other register of an indexed access (`rax` in `[rcx+rax+0xb0]`, `rax*4` when scaled), an array element in the object. An unscaled index can be the object too, so the access counts under both registers. |
 
 ## `occam.bin.vcall-sources`
 

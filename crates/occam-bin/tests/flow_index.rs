@@ -377,6 +377,17 @@ std::arch::global_asm!(
     ".Lff_join:",
     "add eax, dword ptr [rcx + 0x18]",
     "ret",
+    // field-scan: an element of an array in the object, indexed both ways round, and scaled.
+    ".globl occam_flow_fields_indexed",
+    ".p2align 4",
+    "occam_flow_fields_indexed:",
+    "mov eax, edx",
+    "mov r8d, dword ptr [rcx + rax + 0xb0]",
+    "add r8d, dword ptr [rax + rcx + 0xb4]",
+    "add r8d, dword ptr [rcx + rax*4 + 0xc0]",
+    "add r8d, dword ptr [rcx + 0x8]",
+    "mov eax, r8d",
+    "ret",
     // vcall-sources: calls on the object in a global, directly, on a field of it a getter
     // returns, and on a field of it passed to a callee.
     ".globl occam_flow_vs_use",
@@ -541,6 +552,7 @@ unsafe extern "C" {
     fn occam_flow_gcb_install();
     fn occam_flow_gcb_call();
     fn occam_flow_fields(p: usize) -> u32;
+    fn occam_flow_fields_indexed(p: usize, i: u32) -> u32;
     fn occam_flow_vs_use();
     fn occam_flow_vs_caller();
     fn occam_flow_alloc_root();
@@ -583,6 +595,7 @@ fn db() -> BinDb {
     black_box(occam_flow_gcb_install as unsafe extern "C" fn());
     black_box(occam_flow_gcb_call as unsafe extern "C" fn());
     black_box(occam_flow_fields as unsafe extern "C" fn(usize) -> u32);
+    black_box(occam_flow_fields_indexed as unsafe extern "C" fn(usize, u32) -> u32);
     black_box(occam_flow_vs_use as unsafe extern "C" fn());
     black_box(occam_flow_vs_caller as unsafe extern "C" fn());
     black_box(occam_flow_alloc_root as unsafe extern "C" fn());
@@ -1189,6 +1202,46 @@ fn field_scan_finds_one_base_with_every_displacement() {
     // A limit below the total says so.
     let r = scan(vec![(0xc, Some(2)), (0x18, Some(8))], 0);
     assert_eq!((r.total, r.truncated, r.matches.len()), (1, true, 0));
+}
+
+#[test]
+fn field_scan_counts_indexed_accesses() {
+    let db = db();
+    let f = db.resolve("occam_flow_fields_indexed").unwrap();
+    let scan = |disps| {
+        db.field_scan(&FieldScanOptions {
+            disps,
+            base: None,
+            funcs: vec![f],
+            limit: 10,
+        })
+        .unwrap()
+    };
+    let r = scan(vec![(0xb0, None), (0xb4, None), (0xc0, None), (0x8, None)]);
+    let m = r
+        .matches
+        .iter()
+        .find(|m| m.base == "rcx")
+        .unwrap_or_else(|| panic!("{r:?}"));
+    let index = |d: i64| {
+        m.accesses
+            .iter()
+            .find(|a| a.disp == d)
+            .unwrap()
+            .index
+            .clone()
+    };
+    assert_eq!(index(0xb0).as_deref(), Some("rax"));
+    assert_eq!(index(0xb4).as_deref(), Some("rax"));
+    assert_eq!(index(0xc0).as_deref(), Some("rax*4"));
+    assert_eq!(index(0x8), None);
+    // A scaled index register is no object.
+    assert!(
+        scan(vec![(0xc0, None)])
+            .matches
+            .iter()
+            .all(|m| m.base == "rcx")
+    );
 }
 
 #[test]

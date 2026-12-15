@@ -43,6 +43,10 @@ pub struct FieldAccess {
     pub mask: Option<u64>,
     /// The loaded value is used as an address (dereferenced) before it changes.
     pub deref: bool,
+    /// The other register of an indexed access (`rax` in `[rcx+rax+0xb0]`, `rax*8` scaled):
+    /// an element of an array in the object.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -210,16 +214,14 @@ fn scan_part(
             }
         }
         let states: Vec<[u32; 16]> = (0..n).map(|blk| input(blk, &outs)).collect();
-        // Accesses by (base register, its value).
-        let mut groups: HashMap<(usize, u32), Vec<(usize, usize)>> = HashMap::new();
+        // Accesses by (base register, its value), with the index register of an indexed one.
+        type Hit = (usize, usize, Option<Register>);
+        let mut groups: HashMap<(usize, u32), Vec<Hit>> = HashMap::new();
         for (blk, mut st) in states.into_iter().enumerate() {
             let (lo, hi) = cfg.blocks[blk];
             for (i, ins) in insns.iter().enumerate().take(hi).skip(lo) {
                 if (0..ins.op_count()).any(|n| ins.op_kind(n) == OpKind::Memory)
-                    && ins.memory_index() == Register::None
-                    && let Some(b) = gpr(ins.memory_base())
-                    && b != 4
-                    && opts.base.is_none_or(|r| gpr(r) == Some(b))
+                    && let Some(b) = gpr(ins.memory_base()).filter(|&b| b != 4)
                 {
                     let d = ins.memory_displacement64() as i64;
                     let width = ins.memory_size().size() as u32;
@@ -228,7 +230,20 @@ fn scan_part(
                         .iter()
                         .position(|&(w, wd)| w == d && wd.is_none_or(|wd| wd == width))
                     {
-                        groups.entry((b, st[b])).or_default().push((k, i));
+                        // `[b+x+d]`: either register may hold the object; a scaled index can't.
+                        let x = ins.memory_index();
+                        let mut objects = vec![(b, (x != Register::None).then_some(x))];
+                        if let Some(xn) = gpr(x)
+                            && xn != 4
+                            && ins.memory_index_scale() == 1
+                        {
+                            objects.push((xn, Some(ins.memory_base())));
+                        }
+                        for (r, other) in objects {
+                            if opts.base.is_none_or(|o| gpr(o) == Some(r)) {
+                                groups.entry((r, st[r])).or_default().push((k, i, other));
+                            }
+                        }
                     }
                 }
                 set(&mut st, i, ins);
@@ -243,7 +258,17 @@ fn scan_part(
             }
             let accesses = hits
                 .iter()
-                .map(|&(k, i)| describe(&insns, i, opts.disps[k].0, &mut info, &mut fmt, pe))
+                .map(|&(k, i, other)| {
+                    let mut a = describe(&insns, i, opts.disps[k].0, &mut info, &mut fmt, pe);
+                    a.index = other.map(|o| {
+                        let name = format!("{:?}", o.full_register()).to_lowercase();
+                        match insns[i].memory_index_scale() {
+                            s if s > 1 && o == insns[i].memory_index() => format!("{name}*{s}"),
+                            _ => name,
+                        }
+                    });
+                    a
+                })
                 .collect();
             out.push((*f, gpr_register(key.0), accesses));
         }
@@ -371,5 +396,6 @@ fn describe(
         access: access.into(),
         mask,
         deref,
+        index: None,
     }
 }

@@ -681,10 +681,13 @@ pub enum BinCommand {
     /// word at +0xc and a qword at +0x18 of one object. One `--disp` lists every access to it.
     /// Each access shows its width, `read`/`write`/`read_write`/`address`, the mask an `and`
     /// applies to a loaded value, and `deref` when a loaded value is used as an address.
+    /// Indexed accesses count (`[rcx+rax+0xb0]`, an array element in the object, under either
+    /// register unless the index is scaled) and name the other register.
     ///
     /// `--json` (`occam.bin.field-scan`): `disps[]`, `functions_scanned`, `total`, `truncated`
     /// (`--limit` cut `matches` short), `matches[]
-    /// {func_rva, func, base, accesses[] {rva, va, disp, insn, width, access, mask?, deref}}`.
+    /// {func_rva, func, base, accesses[] {rva, va, disp, insn, width, access, mask?, deref,
+    /// index?}}`.
     FieldScan {
         #[command(flatten)]
         db: DbArgs,
@@ -2417,6 +2420,9 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     }
                     if a.deref {
                         extra.push_str("  deref");
+                    }
+                    if let Some(x) = &a.index {
+                        extra.push_str(&format!("  indexed by {x}"));
                     }
                     writeln!(
                         out,
