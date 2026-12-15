@@ -16,6 +16,11 @@ pub struct FuncInfo {
     /// Without a prototype: the bytes of `rax` its callers read after the call, so the
     /// decompiler keeps a return value it cannot see the source of (a call's result).
     pub returns: Option<u32>,
+    /// Without a prototype: the register arguments it reads, when known (0-3). Locked, so a
+    /// call passes exactly these and a value it fills through one isn't taken as unchanged.
+    pub args: Option<u8>,
+    /// A stack probe (`__chkstk`): it keeps `rax` and the argument registers.
+    pub stack_probe: bool,
 }
 
 /// A named non-function address (global, vtable, string, RTTI record, ...).
@@ -70,6 +75,12 @@ pub trait Program {
     fn switch_targets(&self, va: u64) -> Option<Vec<u64>> {
         let _ = va;
         None
+    }
+    /// Every switch jump in the function starting at `entry`, with its case targets, for
+    /// tables the decompiler cannot bound itself.
+    fn jump_tables(&self, entry: u64) -> Vec<(u64, Vec<u64>)> {
+        let _ = entry;
+        Vec::new()
     }
     /// The string literal starting at `va`, quoted as C, to show beside a constant that
     /// points at it.

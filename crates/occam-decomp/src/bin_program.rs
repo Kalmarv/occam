@@ -6,7 +6,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use anyhow::Result;
-use occam_bin::{BinDb, FuncRow};
+use occam_bin::{ArgCounter, BinDb, FuncRow};
 use serde::{Deserialize, Serialize};
 
 use crate::process::Decompiler;
@@ -87,6 +87,7 @@ pub struct BinProgram<'a> {
     types: RefCell<HashMap<String, Option<CType>>>,
     /// `BinDb::return_width` per function or import slot.
     returns: RefCell<HashMap<u32, Option<u32>>>,
+    args: RefCell<ArgCounter<'a>>,
 }
 
 impl<'a> BinProgram<'a> {
@@ -95,6 +96,7 @@ impl<'a> BinProgram<'a> {
             db,
             types: RefCell::new(HashMap::new()),
             returns: RefCell::new(HashMap::new()),
+            args: RefCell::new(ArgCounter::new(db)),
         }
     }
 
@@ -194,6 +196,13 @@ impl<'a> BinProgram<'a> {
         } else {
             None
         };
+        let mut counter = self.args.borrow_mut();
+        let stack_probe = prototype.is_none() && counter.is_stack_probe(f.rva);
+        let args = if prototype.is_none() && !stack_probe {
+            counter.count(f.rva)
+        } else {
+            None
+        };
         FuncInfo {
             entry: self.db.va(f.rva),
             size: (f.end_rva - f.rva).max(1) as u64,
@@ -201,6 +210,8 @@ impl<'a> BinProgram<'a> {
             prototype,
             noreturn,
             returns,
+            args,
+            stack_probe,
         }
     }
 
@@ -347,6 +358,22 @@ impl Program for BinProgram<'_> {
 
     fn type_named(&self, name: &str) -> Option<CType> {
         self.user_type(name)
+    }
+
+    fn jump_tables(&self, entry: u64) -> Vec<(u64, Vec<u64>)> {
+        let Some(rva) = self.rva(entry) else {
+            return Vec::new();
+        };
+        self.db
+            .jump_tables_in(rva)
+            .into_iter()
+            .map(|(j, ts)| {
+                (
+                    self.db.va(j),
+                    ts.into_iter().map(|t| self.db.va(t)).collect(),
+                )
+            })
+            .collect()
     }
 
     fn string_preview(&self, va: u64) -> Option<String> {

@@ -63,6 +63,8 @@ impl Program for Raw {
             prototype: None,
             noreturn,
             returns: None,
+            args: None,
+            stack_probe: false,
         })
     }
     fn comments(&self, _: u64) -> Vec<(u64, String, bool)> {

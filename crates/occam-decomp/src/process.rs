@@ -50,6 +50,8 @@ pub struct Decompiler {
     current: u64,
     /// Lock the output of the function being decompiled to its callers' return width.
     lock_return: bool,
+    /// Give the function being decompiled its switch tables from the index.
+    jump_overrides: bool,
     warnings: Vec<String>,
 }
 
@@ -151,6 +153,7 @@ impl Decompiler {
             unique,
             current: 0,
             lock_return: false,
+            jump_overrides: false,
             warnings: Vec::new(),
         };
         let none = NoProgram;
@@ -221,6 +224,19 @@ impl Decompiler {
             self.lock_return = true;
             let again = self.decompile_once(program, entry);
             self.lock_return = false;
+            if let Ok(r) = again
+                && r.error.is_none()
+            {
+                d = r;
+            }
+        }
+        // A switch the decompiler couldn't bound: again with the index's tables.
+        if (d.c.contains("Could not recover jumptable") || d.c.contains("UNRECOVERED_JUMPTABLE"))
+            && !program.jump_tables(entry).is_empty()
+        {
+            self.jump_overrides = true;
+            let again = self.decompile_once(program, entry);
+            self.jump_overrides = false;
             if let Ok(r) = again
                 && r.error.is_none()
             {
@@ -624,6 +640,8 @@ impl Decompiler {
                         prototype: None,
                         noreturn: false,
                         returns: None,
+                        args: None,
+                        stack_probe: false,
                     });
                 }
                 let e = self.encode_mapped(&mapped, va, program);
@@ -651,6 +669,8 @@ impl Decompiler {
                         prototype: None,
                         noreturn,
                         returns,
+                        args: None,
+                        stack_probe: false,
                     };
                     self.encode_function(&mut e, &f, program);
                     self.encode_entry(&mut e, va, 1);
@@ -912,7 +932,82 @@ impl Decompiler {
         self.lifter.sla.registers.get(name).copied()
     }
 
-    fn encode_function(&self, e: &mut Encoder, f: &FuncInfo, _program: &dyn Program) {
+    /// A `<localdb>` holding `params` as locked parameter symbols in Win64 order.
+    fn encode_params(&self, e: &mut Encoder, f: &FuncInfo, params: &[(String, CType)]) {
+        let mut defined = HashSet::new();
+        e.open(ELEM_LOCALDB)
+            .bool(ATTRIB_LOCK, false)
+            .special_space(ATTRIB_MAIN, SPECIAL_STACK);
+        e.open(ELEM_SCOPE)
+            .str(ATTRIB_NAME, &f.name)
+            .uint(ATTRIB_ID, symbol_id(f.entry));
+        e.open(ELEM_PARENT).uint(ATTRIB_ID, 0).close(ELEM_PARENT);
+        e.open(ELEM_RANGELIST).close(ELEM_RANGELIST);
+        e.open(ELEM_SYMBOLLIST);
+        for (i, (name, ty)) in params.iter().enumerate() {
+            e.open(ELEM_MAPSYM);
+            e.open(ELEM_SYMBOL)
+                .str(ATTRIB_NAME, name)
+                .bool(ATTRIB_TYPELOCK, true)
+                .bool(ATTRIB_NAMELOCK, true)
+                .sint(ATTRIB_CAT, 0)
+                .uint(ATTRIB_INDEX, i as u64);
+            ty.encode(e, &mut defined);
+            e.close(ELEM_SYMBOL);
+            let size = ty.size().min(8) as i64;
+            match win64_param_storage(i, ty) {
+                ParamStorage::Register(r) => {
+                    let (s, o, sz) = self.reg(r).unwrap_or((self.register, 0, 8));
+                    e.open(ELEM_ADDR)
+                        .space(ATTRIB_SPACE, s as u64)
+                        .uint(ATTRIB_OFFSET, o)
+                        .sint(ATTRIB_SIZE, size.min(sz as i64))
+                        .close(ELEM_ADDR);
+                }
+                ParamStorage::Stack(off) => {
+                    e.open(ELEM_ADDR)
+                        .special_space(ATTRIB_SPACE, SPECIAL_STACK)
+                        .uint(ATTRIB_OFFSET, off as u64)
+                        .sint(ATTRIB_SIZE, size)
+                        .close(ELEM_ADDR);
+                }
+            }
+            e.open(ELEM_RANGELIST).close(ELEM_RANGELIST);
+            e.close(ELEM_MAPSYM);
+        }
+        e.close(ELEM_SYMBOLLIST);
+        e.close(ELEM_SCOPE);
+        e.close(ELEM_LOCALDB);
+    }
+
+    /// The index's switch tables as overrides: `<jumptablelist>` of `<jumptable>` with the
+    /// jump's address and a `<basicoverride>` listing every case target.
+    fn encode_jump_tables(&self, e: &mut Encoder, program: &dyn Program, entry: u64) {
+        let tables = program.jump_tables(entry);
+        if tables.is_empty() {
+            return;
+        }
+        e.open(ELEM_JUMPTABLELIST);
+        for (jmp, targets) in tables {
+            e.open(ELEM_JUMPTABLE);
+            e.open(ELEM_ADDR)
+                .space(ATTRIB_SPACE, self.ram as u64)
+                .uint(ATTRIB_OFFSET, jmp)
+                .close(ELEM_ADDR);
+            e.open(ELEM_BASICOVERRIDE);
+            for t in targets {
+                e.open(ELEM_DEST)
+                    .space(ATTRIB_SPACE, self.ram as u64)
+                    .uint(ATTRIB_OFFSET, t)
+                    .close(ELEM_DEST);
+            }
+            e.close(ELEM_BASICOVERRIDE);
+            e.close(ELEM_JUMPTABLE);
+        }
+        e.close(ELEM_JUMPTABLELIST);
+    }
+
+    fn encode_function(&self, e: &mut Encoder, f: &FuncInfo, program: &dyn Program) {
         e.open(ELEM_FUNCTION)
             .str(ATTRIB_NAME, &f.name)
             .uint(ATTRIB_ID, symbol_id(f.entry))
@@ -928,50 +1023,12 @@ impl Decompiler {
             .filter(|_| self.lock_return && !f.noreturn && f.entry == self.current);
         if let Some(proto) = &f.prototype {
             let mut defined = HashSet::new();
-            // <localdb> with locked parameter symbols.
-            e.open(ELEM_LOCALDB)
-                .bool(ATTRIB_LOCK, false)
-                .special_space(ATTRIB_MAIN, SPECIAL_STACK);
-            e.open(ELEM_SCOPE)
-                .str(ATTRIB_NAME, &f.name)
-                .uint(ATTRIB_ID, symbol_id(f.entry));
-            e.open(ELEM_PARENT).uint(ATTRIB_ID, 0).close(ELEM_PARENT);
-            e.open(ELEM_RANGELIST).close(ELEM_RANGELIST);
-            e.open(ELEM_SYMBOLLIST);
-            for (i, p) in proto.params.iter().enumerate() {
-                e.open(ELEM_MAPSYM);
-                e.open(ELEM_SYMBOL)
-                    .str(ATTRIB_NAME, &p.name)
-                    .bool(ATTRIB_TYPELOCK, true)
-                    .bool(ATTRIB_NAMELOCK, true)
-                    .sint(ATTRIB_CAT, 0)
-                    .uint(ATTRIB_INDEX, i as u64);
-                p.ty.encode(e, &mut defined);
-                e.close(ELEM_SYMBOL);
-                let size = p.ty.size().min(8) as i64;
-                match win64_param_storage(i, &p.ty) {
-                    ParamStorage::Register(r) => {
-                        let (s, o, sz) = self.reg(r).unwrap_or((self.register, 0, 8));
-                        e.open(ELEM_ADDR)
-                            .space(ATTRIB_SPACE, s as u64)
-                            .uint(ATTRIB_OFFSET, o)
-                            .sint(ATTRIB_SIZE, size.min(sz as i64))
-                            .close(ELEM_ADDR);
-                    }
-                    ParamStorage::Stack(off) => {
-                        e.open(ELEM_ADDR)
-                            .special_space(ATTRIB_SPACE, SPECIAL_STACK)
-                            .uint(ATTRIB_OFFSET, off as u64)
-                            .sint(ATTRIB_SIZE, size)
-                            .close(ELEM_ADDR);
-                    }
-                }
-                e.open(ELEM_RANGELIST).close(ELEM_RANGELIST);
-                e.close(ELEM_MAPSYM);
-            }
-            e.close(ELEM_SYMBOLLIST);
-            e.close(ELEM_SCOPE);
-            e.close(ELEM_LOCALDB);
+            let params: Vec<(String, CType)> = proto
+                .params
+                .iter()
+                .map(|p| (p.name.clone(), p.ty.clone()))
+                .collect();
+            self.encode_params(e, f, &params);
 
             e.open(ELEM_PROTOTYPE)
                 .str(ATTRIB_MODEL, "__fastcall")
@@ -1008,10 +1065,42 @@ impl Decompiler {
             proto.ret.encode(e, &mut defined);
             e.close(ELEM_RETURNSYM);
             e.close(ELEM_PROTOTYPE);
-        } else if f.noreturn || returns.is_some() {
+        } else if f.stack_probe {
+            // No arguments, no result, and `rax`, `rcx`, `rdx`, `r8`, `r9` kept.
+            e.open(ELEM_PROTOTYPE)
+                .str(ATTRIB_MODEL, "__fastcall")
+                .sint(ATTRIB_EXTRAPOP, 8)
+                .bool(ATTRIB_VOIDLOCK, true);
+            e.open(ELEM_RETURNSYM).bool(ATTRIB_TYPELOCK, true);
+            e.open(ELEM_ADDR).close(ELEM_ADDR);
+            CType::Void.encode(e, &mut HashSet::new());
+            e.close(ELEM_RETURNSYM);
+            e.open(ELEM_UNAFFECTED);
+            for r in ["RAX", "RCX", "RDX", "R8", "R9"] {
+                if let Some((s, o, sz)) = self.reg(r) {
+                    e.open(ELEM_ADDR)
+                        .space(ATTRIB_SPACE, s as u64)
+                        .uint(ATTRIB_OFFSET, o)
+                        .sint(ATTRIB_SIZE, sz as i64)
+                        .close(ELEM_ADDR);
+                }
+            }
+            e.close(ELEM_UNAFFECTED);
+            e.close(ELEM_PROTOTYPE);
+        } else if f.noreturn || returns.is_some() || f.args.is_some() {
+            if let Some(n) = f.args {
+                let ty = CType::base("undefined8").unwrap_or(CType::Void);
+                let params: Vec<(String, CType)> = (1..=n)
+                    .map(|i| (format!("param_{i}"), ty.clone()))
+                    .collect();
+                self.encode_params(e, f, &params);
+            }
             e.open(ELEM_PROTOTYPE)
                 .str(ATTRIB_MODEL, "__fastcall")
                 .sint(ATTRIB_EXTRAPOP, 8);
+            if f.args == Some(0) {
+                e.bool(ATTRIB_VOIDLOCK, true);
+            }
             if f.noreturn {
                 e.bool(ATTRIB_NORETURN, true);
             }
@@ -1039,6 +1128,9 @@ impl Decompiler {
                 }
             }
             e.close(ELEM_PROTOTYPE);
+        }
+        if self.jump_overrides && f.entry == self.current {
+            self.encode_jump_tables(e, program, f.entry);
         }
         e.close(ELEM_FUNCTION);
         let _ = self.unique;

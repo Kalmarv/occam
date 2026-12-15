@@ -270,6 +270,52 @@ impl<'a> Back<'a> {
 }
 
 impl BinDb {
+    /// Every jump table of `func`: the jump and its distinct case targets. An unbounded
+    /// table's entries end before the next address code refers to (the next table).
+    pub fn jump_tables_in(&self, func: u32) -> Vec<(u32, Vec<u32>)> {
+        type Row = (u32, u32, u32, u8, String, bool);
+        let rows: Vec<Row> = self
+            .conn
+            .prepare_cached(
+                "SELECT jmp_rva, table_rva, entries, entry_size, base, bounded FROM jump_tables WHERE func_rva=?1 ORDER BY jmp_rva",
+            )
+            .and_then(|mut st| {
+                st.query_map([func], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+                })
+                .map(|it| it.flatten().collect())
+            })
+            .unwrap_or_default();
+        let mut out = Vec::new();
+        for (jmp, table, n, size, base, bounded) in rows {
+            let Some(base) = Base::parse(&base) else {
+                continue;
+            };
+            let mut n = n;
+            if !bounded {
+                let end = table.saturating_add(n * size as u32);
+                let next: Option<u32> = self
+                    .conn
+                    .prepare_cached("SELECT min(to_rva) FROM xrefs WHERE to_rva>?1 AND to_rva<?2")
+                    .and_then(|mut st| st.query_row([table, end], |r| r.get(0)))
+                    .ok()
+                    .flatten();
+                if let Some(next) = next {
+                    n = n.min((next - table) / size as u32);
+                }
+            }
+            let mut targets: Vec<u32> = (0..n)
+                .filter_map(|k| entry(&self.pe, table, size, base, k))
+                .collect();
+            targets.sort_unstable();
+            targets.dedup();
+            if !targets.is_empty() {
+                out.push((jmp, targets));
+            }
+        }
+        out
+    }
+
     /// The case targets, in table order and without zero entries, of the switch jump at `jmp`,
     /// when the index knows its bound (an unbounded table may miss cases).
     pub fn switch_targets(&self, jmp: u32) -> Option<Vec<u32>> {

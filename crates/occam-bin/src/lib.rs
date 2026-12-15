@@ -11,6 +11,7 @@
 //! - [`impact`]: the globals only a set of functions writes, and how the rest reads them.
 //! - [`switch`]: switch jump tables; [`vtables`]: vtable slots, installs and indirect call sites.
 
+pub mod arity;
 mod cfg;
 pub mod data;
 pub mod db;
@@ -34,6 +35,7 @@ pub mod switch;
 pub mod sym;
 pub mod vtables;
 
+pub use arity::ArgCounter;
 pub use data::{DataField, DataRecord, Schema};
 pub use db::{BinDb, BinaryMeta, IndexInfo, OpenOptions, TableDoc, schema_tables};
 pub use deps::{DepsOptions, DepsReport};
