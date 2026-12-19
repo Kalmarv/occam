@@ -73,8 +73,10 @@ occam bin struct-layout game.exe --rtti Player             # ... every vtable me
 occam bin struct-layout game.exe --root-fn Player::Tick:rcx  # ... one function argument
 occam bin data game.exe 0x1402A0000 --schema "id:u32,name:ptr,fn:ptr" --count 16
 occam bin data game.exe g_Player --schema @Player          # read with a user struct
-occam bin disasm game.exe Player::Tick                     # annotated with names, strings, vtables, comments
-occam bin disasm game.exe 0x1662454 --count 12             # 12 instructions from an address
+occam bin disasm game.exe Player::Tick                     # the whole function, annotated with names, strings, vtables, comments
+occam bin disasm game.exe 0x1662454 --count 12             # 12 instructions from an address, never past the function end
+occam bin disasm game.exe 0x1662454 --count 40 --past-end  # ... continuing into what follows the function
+occam bin disasm game.exe 0x1662454 --len 0x5a0            # every instruction in 0x5a0 bytes, ignoring function bounds
 occam bin disasm game.exe --around-file sites.txt --insns 4  # context around thousands of sites (`-` = stdin)
 occam bin deps game.exe 0x221edc0 --only imports,indirect --exclude-dll api-ms-win-crt,VCRUNTIME140
 occam bin deps game.exe --targets-file callbacks.txt --depth 5 --only strings   # one summary line per root
@@ -114,6 +116,7 @@ occam bin sql game.exe --schema                            # tables, columns and
   - Runs the struct-access walk from every place an object is reached: each `mov r64, [rip+G]` of a global pointer (`--global`), each vtable method of an RTTI class with `this` adjusted for secondary vtables (`--rtti`), or one function argument (`--root-fn fn:reg`).
   - Merges them into one field map keyed by offset and width, listing the functions that load, store, modify or take the address of each field, int/float hints, constants written and compared, and virtual-call slots.
   - Also lists merged escapes, code that may reach the object unwalked (virtual dispatch, address-taken globals or functions), and global writers and direct callers. `complete` is true only with no escapes and nothing unresolved.
+- **`disasm` bounds.** A target inside a function is listed to the end of its code extent: the range holding it plus any chained chunks right behind it (other chunks are not followed). `--count N` stops at N instructions or the function end, whichever comes first; `--past-end` lets it run on. `--len` lists every instruction starting in the bytes asked for (the last one whole), ignoring the function. Outside any function, without `--count` or `--len`, the listing stops after 256 instructions. A listing that ends before what it covers (its function or `--len` bytes) or at that cap ends with a `TRUNCATED at ...` line. JSON gives `stop_reason` (`function_end`, `length`, `count`, `window` for a finished `--around` window, `cap`, `end_of_data`), `truncated`, and `function_end_rva` when the start is inside a function.
 - **`data` schemas.** A schema is `name:type` fields separated by commas, where `@0x10` pins a field's offset. Supported types are `u8`–`u64`, `i8`–`i64`, `f32`, `f64`, `ptr`, `rva`, `char[N]`, `bytes[N]` and `T *`.
 - **`data` pointers.** Pointers resolve to imports, functions, vtables, strings, objects whose first field is a vtable, or labels.
 - **`data` and `.bss`.** An address without file bytes (a section's zero-initialized tail, or outside the image) is an error that says so; read a memory dump for runtime values. A read that runs into such memory stops and reports why.

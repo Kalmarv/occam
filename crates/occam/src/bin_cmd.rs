@@ -11,9 +11,9 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use occam_bin::{
     Annotation, AobPattern, BinDb, Direction, DisasmOptions, EdgeOptions, FieldScanOptions, Layout,
-    LayoutOptions, LayoutRoot, LoadOptions, OpenOptions, PeBinary, SourceOptions,
-    StructAccessOptions, SymbolIndex, disassemble, disassemble_around, parse_field_spec,
-    parse_hex_or_dec_u64, scan_aob,
+    LayoutOptions, LayoutRoot, LoadOptions, OpenOptions, PeBinary, SourceOptions, StopReason,
+    StructAccessOptions, SymbolIndex, UNBOUNDED_CAP, disassemble, disassemble_around,
+    parse_field_spec, parse_hex_or_dec_u64, scan_aob,
 };
 use occam_decomp::trace::{Start, TraceOptions};
 use occam_decomp::{
@@ -461,9 +461,10 @@ pub enum BinCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Index-annotated disassembly of a function (or from an address: one inside an
+    /// Index-annotated disassembly of a function to its end (or from an address: one inside an
     /// instruction starts at that instruction); `--around` shows the instructions around one
-    /// or more sites, aligned to instruction starts.
+    /// or more sites, aligned to instruction starts. A listing cut short says so
+    /// (`TRUNCATED` line; JSON `truncated`, `stop_reason`).
     Disasm {
         #[command(flatten)]
         db: DbArgs,
@@ -482,13 +483,18 @@ pub enum BinCommand {
         /// Context instructions on each side for `--around`.
         #[arg(long, default_value_t = 8)]
         insns: usize,
-        /// Bytes to disassemble from each target, ignoring function bounds.
+        /// Bytes to disassemble from each target, all of them (the last instruction whole),
+        /// ignoring function bounds.
         #[arg(long, value_parser = parse_u64)]
         len: Option<u64>,
-        /// Instructions to show from each target, ignoring function bounds (default: to the
-        /// end of the function, at most 256).
+        /// At most this many instructions from each target; inside a function, also stops at
+        /// its end unless `--past-end`. Without `--count` or `--len`: the whole function, or
+        /// 256 instructions from an address outside any function.
         #[arg(long)]
         count: Option<usize>,
+        /// With `--count`: keep going past the end of the function.
+        #[arg(long, requires = "count", conflicts_with = "len")]
+        past_end: bool,
         /// One target without `--around` prints one object; otherwise an array.
         #[arg(long)]
         json: bool,
@@ -1193,6 +1199,31 @@ fn print_disasm(out: &mut impl Write, res: &occam_bin::DisasmResult) -> Result<(
                 ins.rva, ins.bytes, ins.text
             )?,
         }
+    }
+    if res.truncated {
+        let why = match res.stop_reason {
+            StopReason::Count => "--count reached".to_string(),
+            StopReason::Cap => format!(
+                "{UNBOUNDED_CAP}-instruction cap outside any known function (pass --count or --len)"
+            ),
+            StopReason::EndOfData => "section bytes ended".to_string(),
+            r => r.as_str().to_string(),
+        };
+        let rest = match res.function_end_rva {
+            Some(end) if end > res.end_rva => format!(", function continues to 0x{end:x}"),
+            _ => String::new(),
+        };
+        writeln!(
+            out,
+            "  TRUNCATED at 0x{:x} after {} instructions: {why}{rest}",
+            res.end_rva,
+            res.instructions.len()
+        )?;
+    } else if !res.bounded_by_function
+        && let Some(end) = res.function_end_rva
+        && res.end_rva > end
+    {
+        writeln!(out, "  // ran past the function end 0x{end:x}")?;
     }
     Ok(())
 }
@@ -3680,13 +3711,14 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             insns,
             len,
             count,
+            past_end,
             json,
         } => {
             let db = db.open(false)?;
             let opts = DisasmOptions {
-                // x86 instructions are at most 15 bytes.
-                max_bytes: len.map(|l| l as usize).or(count.map(|n| n * 15)),
-                max_instructions: count.unwrap_or(256),
+                max_bytes: len.map(|l| l as usize),
+                max_instructions: count,
+                past_end,
             };
             // `<site> --around N`: N instructions of context around each target.
             let count_form = around_file.is_none();

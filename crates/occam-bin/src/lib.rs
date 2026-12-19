@@ -57,7 +57,10 @@ pub use completeness::{Completeness, IndirectSite, IndirectSites};
 pub use data::{DataField, DataRecord, Schema};
 pub use db::{BinDb, BinaryMeta, IndexInfo, OpenOptions, TableDoc, schema_tables};
 pub use deps::{DepsOptions, DepsReport};
-pub use disasm::{DisasmInstruction, DisasmOptions, DisasmResult, disassemble, disassemble_around};
+pub use disasm::{
+    DisasmInstruction, DisasmOptions, DisasmResult, StopReason, UNBOUNDED_CAP, disassemble,
+    disassemble_around,
+};
 pub use field_scan::{FieldScanOptions, FieldScanReport};
 pub use flow::{FlowNode, FlowOptions, FlowReport, FlowSite};
 pub use getters::{Getter, GetterCaller};

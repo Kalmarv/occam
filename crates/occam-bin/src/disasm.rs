@@ -16,19 +16,47 @@ use crate::index::is_float_element;
 use crate::pe::PeBinary;
 use crate::switch::{self, Base};
 
-#[derive(Clone, Debug)]
+/// Instructions shown from an address outside any known function when no count or length is
+/// given. Hitting it is reported as [`StopReason::Cap`].
+pub const UNBOUNDED_CAP: usize = 256;
+
+#[derive(Clone, Debug, Default)]
 pub struct DisasmOptions {
-    /// Override byte length instead of using the indexed function end.
+    /// Decode exactly this many bytes from the start, ignoring function bounds.
     pub max_bytes: Option<usize>,
-    /// Maximum number of instructions to emit.
-    pub max_instructions: usize,
+    /// Stop after this many instructions (also inside a function or byte range).
+    pub max_instructions: Option<usize>,
+    /// With `max_instructions` and no `max_bytes`: keep decoding past the function end.
+    pub past_end: bool,
 }
 
-impl Default for DisasmOptions {
-    fn default() -> Self {
-        Self {
-            max_bytes: None,
-            max_instructions: 512,
+/// Why a listing ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    /// Reached the end of the function's contiguous code extent.
+    FunctionEnd,
+    /// Decoded every byte of the requested length.
+    Length,
+    /// Reached the requested instruction count.
+    Count,
+    /// `--around`: the context window after the site is complete.
+    Window,
+    /// Hit [`UNBOUNDED_CAP`] outside any known function, with no count or length given.
+    Cap,
+    /// The section's raw bytes ended before the requested range did.
+    EndOfData,
+}
+
+impl StopReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StopReason::FunctionEnd => "function_end",
+            StopReason::Length => "length",
+            StopReason::Count => "count",
+            StopReason::Window => "window",
+            StopReason::Cap => "cap",
+            StopReason::EndOfData => "end_of_data",
         }
     }
 }
@@ -50,6 +78,14 @@ pub struct DisasmResult {
     pub end_rva: u32,
     /// The range came from the index (function or chunk bounds).
     pub bounded_by_function: bool,
+    /// End of the function's contiguous code extent holding the start, when known (also when
+    /// the listing stopped before it or ran past it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub function_end_rva: Option<u32>,
+    pub stop_reason: StopReason,
+    /// The listing stopped before the end of the requested range (function, `--len` bytes) or
+    /// at the safety cap: more code follows that is not shown.
+    pub truncated: bool,
     pub symbol: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
@@ -192,19 +228,24 @@ fn instruction_containing(db: &BinDb, rva: u32) -> Option<u32> {
 fn disassemble_at(db: &BinDb, start_rva: u32, opts: &DisasmOptions) -> Result<DisasmResult> {
     let pe = &db.pe;
     let func = db.function_containing(start_rva).map(|f| f.rva);
-    let range = db
-        .function_ranges(func.unwrap_or(start_rva))
-        .into_iter()
-        .find(|&(b, e)| start_rva >= b && start_rva < e);
-    let (byte_len, bounded) = if let Some(max_b) = opts.max_bytes {
-        (max_b, false)
-    } else if let Some((_, end)) = range {
-        ((end - start_rva).clamp(1, 256 * 1024) as usize, true)
-    } else {
-        (256, false)
+    let function_end = func.and_then(|f| contiguous_end(db, f, start_rva));
+    // What the listing covers when nothing cuts it short.
+    let (byte_len, extent) = match (opts.max_bytes, function_end) {
+        (Some(n), _) => (n, Extent::Length),
+        (None, Some(end)) if !opts.past_end => ((end - start_rva) as usize, Extent::Function),
+        // x86 instructions are at most 15 bytes.
+        (None, _) => (
+            opts.max_instructions.unwrap_or(UNBOUNDED_CAP) * 15,
+            Extent::Open,
+        ),
+    };
+    let limit = match extent {
+        Extent::Open => Some(opts.max_instructions.unwrap_or(UNBOUNDED_CAP)),
+        _ => opts.max_instructions,
     };
 
-    let Some(bytes) = pe.slice_at_rva(start_rva, byte_len) else {
+    // Up to 14 bytes past the range, so the last instruction starting inside it decodes whole.
+    let Some(bytes) = pe.slice_at_rva(start_rva, byte_len.saturating_add(14)) else {
         bail!(
             "RVA 0x{start_rva:x} does not map to raw bytes in {}",
             pe.path.display()
@@ -217,7 +258,8 @@ fn disassemble_at(db: &BinDb, start_rva: u32, opts: &DisasmOptions) -> Result<Di
     let switches = Switches::load(db, func);
 
     // User comments on instructions after the start (the start's own comment is the header).
-    let end_bound = start_rva.saturating_add(byte_len as u32);
+    let in_range = bytes.len().min(byte_len);
+    let end_bound = start_rva.saturating_add(bytes.len() as u32);
     let comments: HashMap<u32, String> = db
         .conn
         .prepare_cached(
@@ -233,7 +275,8 @@ fn disassemble_at(db: &BinDb, start_rva: u32, opts: &DisasmOptions) -> Result<Di
     let mut text = String::new();
     let mut cur_off = 0usize;
 
-    while decoder.can_decode() && instructions.len() < opts.max_instructions {
+    while cur_off < in_range && decoder.can_decode() && limit.is_none_or(|n| instructions.len() < n)
+    {
         let instr = decoder.decode();
         let len = instr.len();
         let instr_va = instr.ip();
@@ -267,13 +310,41 @@ fn disassemble_at(db: &BinDb, start_rva: u32, opts: &DisasmOptions) -> Result<Di
         });
     }
 
+    let stop_reason = if cur_off < in_range {
+        // The instruction limit ended it with bytes left.
+        match (extent, opts.max_instructions) {
+            (Extent::Open, None) => StopReason::Cap,
+            _ => StopReason::Count,
+        }
+    } else if bytes.len() < byte_len
+        && !(extent == Extent::Open && limit.is_some_and(|n| instructions.len() >= n))
+    {
+        StopReason::EndOfData
+    } else {
+        match extent {
+            Extent::Function => StopReason::FunctionEnd,
+            Extent::Length => StopReason::Length,
+            // Count * 15 bytes hold at least `count` instructions.
+            Extent::Open if opts.max_instructions.is_some() => StopReason::Count,
+            Extent::Open => StopReason::Cap,
+        }
+    };
+    // A count in an open range is the range itself; anything else that stops early cuts it.
+    let truncated = match stop_reason {
+        StopReason::Cap | StopReason::EndOfData => true,
+        StopReason::Count => extent != Extent::Open,
+        _ => false,
+    };
     let end_rva = start_rva.saturating_add(cur_off as u32);
     let user = db.user_symbol(func.unwrap_or(start_rva));
     Ok(DisasmResult {
         path: pe.path.display().to_string(),
         start_rva,
         end_rva,
-        bounded_by_function: bounded,
+        bounded_by_function: extent == Extent::Function,
+        function_end_rva: function_end,
+        stop_reason,
+        truncated,
         symbol: Some(db.label(start_rva)),
         signature: user.as_ref().and_then(|u| u.signature.clone()),
         comment: user.and_then(|u| u.comment),
@@ -281,6 +352,38 @@ fn disassemble_at(db: &BinDb, start_rva: u32, opts: &DisasmOptions) -> Result<Di
         site_insn_rva: None,
         instructions,
     })
+}
+
+/// What a listing covers when no limit cuts it short.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Extent {
+    /// The function's contiguous code extent from the start.
+    Function,
+    /// `max_bytes` from the start.
+    Length,
+    /// No known end: up to the instruction count, or [`UNBOUNDED_CAP`].
+    Open,
+}
+
+/// End of the code of `func` holding `rva`: its range, extended through ranges of the same
+/// function that follow without a gap (chained `.pdata` chunks).
+fn contiguous_end(db: &BinDb, func: u32, rva: u32) -> Option<u32> {
+    let ranges = db.function_ranges(func);
+    let (_, mut end) = *ranges.iter().find(|&&(b, e)| rva >= b && rva < e)?;
+    while let Some(&(_, e)) = ranges.iter().find(|&&(b, _)| b == end) {
+        end = e;
+    }
+    Some(end)
+}
+
+impl DisasmResult {
+    /// An `--around` window reaching its instruction count ended where it was asked to.
+    fn close_window(&mut self) {
+        if self.stop_reason == StopReason::Count {
+            self.stop_reason = StopReason::Window;
+            self.truncated = false;
+        }
+    }
 }
 
 /// `context` instructions before and after the instruction holding `site`, aligned by decoding
@@ -292,10 +395,11 @@ pub fn disassemble_around(db: &BinDb, site: u32, context: usize) -> Result<Disas
             db,
             site,
             &DisasmOptions {
-                max_bytes: Some(16 * (context + 1)),
-                max_instructions: context + 1,
+                max_instructions: Some(context + 1),
+                ..Default::default()
             },
         )?;
+        r.close_window();
         r.site_rva = Some(site);
         r.site_insn_rva = Some(site);
         return Ok(r);
@@ -305,10 +409,11 @@ pub fn disassemble_around(db: &BinDb, site: u32, context: usize) -> Result<Disas
         db,
         starts[first],
         &DisasmOptions {
-            max_bytes: None,
-            max_instructions: (i - first) + context + 1,
+            max_instructions: Some((i - first) + context + 1),
+            ..Default::default()
         },
     )?;
+    r.close_window();
     r.site_rva = Some(site);
     r.site_insn_rva = Some(starts[i]);
     Ok(r)
