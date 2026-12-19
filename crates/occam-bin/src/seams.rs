@@ -1,19 +1,21 @@
-//! `occam bin seams`: whole-binary cut points between code that reaches given imports and
-//! code that does not, generalizing `split-imports` from one root to every function.
+//! `occam bin seams`: whole-binary cut points between code that reaches given imports or
+//! internal sink functions and code that does not, generalizing `split-imports` from one root
+//! to every function.
 //!
 //! Over the direct call graph `analyze` stores (calls and tail jumps), a function is tainted
-//! when it reaches a function using a matching import. In the post-dominator tree of the
-//! tainted functions towards those imports, a function's subtree is every function whose
-//! every call path to a matching import passes through it: replacing that one function (a
-//! gate) leaves all of them, and the pure code they call, free of the imports. Gates are
-//! ranked by that whole mass: the functions gated plus the pure functions above the gate.
-//! Separately, `pure_roots` are the largest import-free call trees called from tainted code.
+//! when it reaches an entry: a function using a matching import, or a sink (a leaf: its own
+//! calls are dropped). In the post-dominator tree of the tainted functions towards the
+//! entries, a function's subtree is every function whose every call path to an entry passes
+//! through it: replacing that one function (a gate) leaves all of them, and the pure code they
+//! call, free of the matches. Gates are ranked by that whole mass: the functions gated plus the
+//! pure functions above the gate. Separately, `pure_roots` are the largest match-free call
+//! trees called from tainted code.
 //!
 //! Candidates are ranked by HyperLogLog estimates of closure sizes, then measured exactly.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::analyze::AnalyzeOptions;
@@ -25,6 +27,8 @@ use crate::structure::ClusterRef;
 pub struct SeamsOptions {
     /// Import filters: an import matches when its DLL or its name contains one.
     pub by: Vec<String>,
+    /// Internal functions that taint like a matching import (their own calls are dropped).
+    pub sinks: Vec<u32>,
     /// Functions treated as absent: not walked, not counted, not entries.
     pub stop: Vec<u32>,
     /// Gates and pure roots smaller than this (functions) are left out.
@@ -46,7 +50,7 @@ pub struct SeamRoot {
     pub name: String,
     /// Estimated functions it reaches.
     pub closure_estimate: u64,
-    /// The functions its every path to a matching import passes, from it down to the gate.
+    /// The functions its every path to an entry passes, from it down to the gate.
     pub chain: Vec<SeamFunction>,
 }
 
@@ -59,9 +63,11 @@ pub struct Gate {
     pub cluster: Option<ClusterRef>,
     /// It uses a matching import itself.
     pub entry: bool,
-    /// Functions whose every path to a matching import passes through it.
+    /// It is one of the given sinks.
+    pub sink: bool,
+    /// Functions whose every path to an entry passes through it.
     pub gated: usize,
-    /// Import-free functions those reach without passing through it.
+    /// Match-free functions those reach without passing through it.
     pub pure_above: usize,
     /// `gated + pure_above`.
     pub size: usize,
@@ -69,6 +75,8 @@ pub struct Gate {
     pub closure: usize,
     /// Matching imports in its closure, most used first (up to 6).
     pub imports: Vec<String>,
+    /// Sinks in its closure (up to 6, by address).
+    pub sinks: Vec<SeamFunction>,
     /// The gated functions nothing else gated calls, largest closure first (up to 3).
     pub roots: Vec<SeamRoot>,
     pub total_roots: usize,
@@ -94,12 +102,14 @@ pub struct PureRoot {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SeamsReport {
     pub by: Vec<String>,
+    /// The sinks given, thunks followed.
+    pub sinks: Vec<SeamFunction>,
     pub stop: Vec<u32>,
     pub min_size: usize,
     pub functions: usize,
-    /// Functions reaching a matching import.
+    /// Functions reaching an entry.
     pub tainted: usize,
-    /// Functions using one themselves.
+    /// Entries: functions using a matching import themselves, and sinks.
     pub entries: usize,
     pub gates: Vec<Gate>,
     pub total_gates: usize,
@@ -152,6 +162,9 @@ fn import_matches(name: &str, by: &[String]) -> bool {
 
 impl BinDb {
     pub fn seams(&self, opts: &SeamsOptions) -> Result<SeamsReport> {
+        if opts.by.is_empty() && opts.sinks.is_empty() {
+            bail!("nothing to cut towards: give import filters, sinks or both");
+        }
         self.analyze(&AnalyzeOptions::default())?;
         let _snap = self.read_snapshot()?;
         let by: Vec<String> = opts.by.iter().map(|b| b.to_ascii_lowercase()).collect();
@@ -174,6 +187,15 @@ impl BinDb {
             .iter()
             .filter_map(|&s| id(self.thunk_final(s)))
             .collect();
+        let mut sinks: Vec<usize> = opts
+            .sinks
+            .iter()
+            .filter_map(|&s| id(self.thunk_final(s)))
+            .filter(|s| !stop.contains(s))
+            .collect();
+        sinks.sort_unstable_by_key(|&s| nodes[s]);
+        sinks.dedup();
+        let sink_set: HashSet<usize> = sinks.iter().copied().collect();
         let mut succ: Vec<Vec<u32>> = vec![Vec::new(); n];
         let mut pred: Vec<Vec<u32>> = vec![Vec::new(); n];
         {
@@ -183,7 +205,7 @@ impl BinDb {
                 let (Some(a), Some(b)) = (id(r.get(0)?), id(r.get(1)?)) else {
                     continue;
                 };
-                if stop.contains(&a) || stop.contains(&b) {
+                if stop.contains(&a) || stop.contains(&b) || sink_set.contains(&a) {
                     continue;
                 }
                 succ[a].push(b as u32);
@@ -210,8 +232,9 @@ impl BinDb {
                 }
             }
         }
-        let mut entries: Vec<u32> = uses.keys().map(|&f| f as u32).collect();
+        let mut entries: Vec<u32> = uses.keys().chain(&sinks).map(|&f| f as u32).collect();
         entries.sort_unstable();
+        entries.dedup();
         // Tainted: reaches an entry.
         let mut tainted = vec![false; n];
         let mut q: VecDeque<u32> = entries.iter().copied().collect();
@@ -375,7 +398,11 @@ impl BinDb {
             let mut seen: HashSet<u32> = HashSet::from([g as u32]);
             let mut q: VecDeque<u32> = VecDeque::from([g as u32]);
             let mut imps: BTreeMap<String, u32> = BTreeMap::new();
+            let mut gate_sinks: Vec<usize> = Vec::new();
             while let Some(v) = q.pop_front() {
+                if sink_set.contains(&(v as usize)) {
+                    gate_sinks.push(v as usize);
+                }
                 if let Some(u) = uses.get(&(v as usize)) {
                     for (name, sites) in u {
                         *imps.entry(name.clone()).or_default() += sites;
@@ -441,17 +468,22 @@ impl BinDb {
                 name: f.name,
                 cluster: cref(g),
                 entry: uses.contains_key(&g),
+                sink: sink_set.contains(&g),
                 gated: gated_n,
                 pure_above: pure,
                 size,
                 closure: seen.len(),
                 imports: imports.into_iter().take(6).map(|i| i.0).collect(),
+                sinks: {
+                    gate_sinks.sort_unstable_by_key(|&v| nodes[v]);
+                    gate_sinks.into_iter().take(6).map(func).collect()
+                },
                 roots,
                 total_roots,
                 next: ipdom(g).map(func),
             });
         }
-        // Pure roots: import-free functions called from tainted code.
+        // Pure roots: match-free functions called from tainted code.
         let mut pr: Vec<(f64, usize, usize)> = (0..n)
             .filter(|&v| !tainted[v] && !stop.contains(&v))
             .filter_map(|v| {
@@ -504,6 +536,7 @@ impl BinDb {
             .collect();
         Ok(SeamsReport {
             by: opts.by.clone(),
+            sinks: sinks.iter().map(|&v| func(v)).collect(),
             stop: opts.stop.clone(),
             min_size: opts.min_size,
             functions: n,

@@ -873,32 +873,41 @@ pub enum BinCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Which direct callees of a function bring in given imports: each callee's call closure
-    /// (direct calls and tail jumps, as `deps` walks it) is `pure` (no import matching
-    /// `--by`) or `tainted`, with the functions calling matching imports themselves and the
-    /// deepest function every call path to them passes through (`cut`: the one call to remove
-    /// to drop them all). The same chain is given over the whole closure. Each callee counts
-    /// the indirect edges leaving its closure, which `pure` cannot vouch for.
+    /// Which direct callees of a function bring in given imports or internal sinks: each
+    /// callee's call closure (direct calls and tail jumps, as `deps` walks it) is `pure` (no
+    /// import matching `--by`, no `--sink`) or `tainted`, with its entries (functions calling
+    /// matching imports themselves, and the sinks it reaches) and the deepest function every
+    /// call path to them passes through (`cut`: the one call to remove to drop them all). The
+    /// same chain is given over the whole closure. Each callee counts the indirect edges
+    /// leaving its closure, which `pure` cannot vouch for. Give `--by`, `--sink` or both.
     ///
-    /// `--json` (`occam.bin.split-imports`): `root`, `root_rva`, `by[]`, `depth`, `functions`,
-    /// `truncated`, `pure`, `tainted`, `callees[] {rva, va, name, class, functions, indirect,
-    /// imports[] {dll, name, sites}, entries[] {rva, va, name, imports[]}, total_entries,
-    /// cut?, cut_chain[]}`, `cut?`, `cut_chain[]`, `completeness` (as in `impact`).
+    /// `--json` (`occam.bin.split-imports`): `root`, `root_rva`, `by[]`, `sinks[]`, `depth`,
+    /// `functions`, `truncated`, `pure`, `tainted`, `callees[] {rva, va, name, class,
+    /// functions, indirect, imports[] {dll, name, sites}, sinks[], entries[] {rva, va, name,
+    /// sink, imports[]}, total_entries, cut?, cut_chain[]}`, `cut?`, `cut_chain[]`,
+    /// `completeness` (as in `impact`).
+    #[command(group(clap::ArgGroup::new("matches").required(true).multiple(true).args(["by", "sink"])))]
     SplitImports {
         #[command(flatten)]
         db: DbArgs,
         /// The function: RVA/VA or symbol.
         target: String,
         /// Imports to split by: an import matches when its DLL or name contains one
-        /// (`d3d12_xs,xg_xs,xmem`, case-insensitive).
-        #[arg(long, required = true, value_delimiter = ',')]
+        /// (`d3d12,dxgi`, case-insensitive).
+        #[arg(long, value_delimiter = ',')]
         by: Vec<String>,
+        /// Internal functions that taint like a matching import, not walked into: RVA/VA or
+        /// symbol (comma-separated or repeated; `@file` reads them from a file, one or more
+        /// per line, `#` comments).
+        #[arg(long, value_delimiter = ',')]
+        sink: Vec<String>,
         /// Call levels below the function.
         #[arg(long, default_value_t = 16)]
         depth: u32,
         #[arg(long, default_value_t = 4096)]
         max_functions: usize,
-        /// Do not walk into this function (comma-separated or repeated).
+        /// Do not walk into this function: taint does not cross it (comma-separated, repeated
+        /// or `@file`).
         #[arg(long, value_delimiter = ',')]
         stop: Vec<String>,
         /// Entries listed per callee, and indirect sites per kind for the whole closure.
@@ -913,8 +922,9 @@ pub enum BinCommand {
     /// on globals (also through wrappers given their address), subsystem clusters (Louvain over
     /// call, callback, shared-global, vtable and string edges, hubs with 100+ callers or 300+
     /// callees left out, communities over 1500 functions split again), each labeled by its
-    /// most specific RTTI class, string or import, with the DLLs it uses, and the couplings
-    /// between clusters. `clusters`, `couplings` and `seams` run it first when it is missing.
+    /// most specific RTTI class, string or import, with the DLLs it uses (directly, and
+    /// through calls passing no hub and entering no function called from 8+ other clusters
+    /// from outside its own), and the couplings between clusters. `clusters`, `couplings` and `seams` run it first when it is missing.
     ///
     /// `--json` (`occam.bin.analyze`): the counts and timings (see docs/json-schemas.md).
     Analyze {
@@ -977,23 +987,29 @@ pub enum BinCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Whole-binary cut points towards given imports: gates every call path from many
-    /// functions to a matching import passes through (replace the gate and they, and the
-    /// pure code they call, are free of the imports), largest first, with the chains from the
-    /// biggest gated roots down to each gate; and the largest import-free call trees called
-    /// from tainted code (`pure_roots`). Over direct calls and tail jumps only.
+    /// Whole-binary cut points towards given imports or internal sinks: gates every call
+    /// path from many functions to a matching import or sink passes through (replace the gate
+    /// and they, and the pure code they call, are free of them), largest first, with the
+    /// chains from the biggest gated roots down to each gate; and the largest match-free call
+    /// trees called from tainted code (`pure_roots`). Over direct calls and tail jumps only.
+    /// Give `--by`, `--sink` or both.
     ///
-    /// `--json` (`occam.bin.seams`): `by[]`, `stop[]`, `min_size`, `functions`, `tainted`,
-    /// `entries`, `gates[]`, `total_gates`, `pure_roots[]`, `total_pure_roots`.
+    /// `--json` (`occam.bin.seams`): `by[]`, `sinks[]`, `stop[]`, `min_size`, `functions`,
+    /// `tainted`, `entries`, `gates[]`, `total_gates`, `pure_roots[]`, `total_pure_roots`.
+    #[command(group(clap::ArgGroup::new("matches").required(true).multiple(true).args(["by", "sink"])))]
     Seams {
         #[command(flatten)]
         db: DbArgs,
         /// Imports to cut towards: an import matches when its DLL or name contains one
-        /// (`d3d12_xs,xg_xs`, case-insensitive).
-        #[arg(long, required = true, value_delimiter = ',')]
+        /// (`d3d12,dxgi`, case-insensitive).
+        #[arg(long, value_delimiter = ',')]
         by: Vec<String>,
-        /// Treat these functions as absent (comma-separated or repeated): an allocator or
-        /// logger every subsystem calls.
+        /// Internal functions that taint like a matching import, their own calls dropped:
+        /// RVA/VA or symbol (comma-separated, repeated or `@file`).
+        #[arg(long, value_delimiter = ',')]
+        sink: Vec<String>,
+        /// Treat these functions as absent (comma-separated, repeated or `@file`): an
+        /// allocator or logger every subsystem calls.
         #[arg(long, value_delimiter = ',')]
         stop: Vec<String>,
         /// Leave out gates and pure roots separating fewer functions.
@@ -1289,6 +1305,37 @@ fn read_targets_file(path: &Path) -> Result<Vec<String>> {
 /// An `impact`/`reads` read: site, instruction and what it does with the value.
 /// The indirect edges leaving a set of functions, loudest when the result looks like a proof
 /// of nothing (`empty`).
+/// Resolve function specs (RVA/VA or symbol); `@path` reads more from a file: separated by
+/// commas or whitespace, `#` starting a comment.
+fn resolve_list(db: &occam_bin::BinDb, specs: &[String]) -> Result<Vec<u32>> {
+    let mut out = Vec::new();
+    for spec in specs {
+        let spec = spec.trim();
+        if let Some(path) = spec.strip_prefix('@') {
+            let text = std::fs::read_to_string(path)
+                .with_context(|| format!("reading function list {path}"))?;
+            for line in text.lines() {
+                let line = line.split('#').next().unwrap_or("");
+                for s in line.split(|c: char| c == ',' || c.is_whitespace()) {
+                    if !s.is_empty() {
+                        out.push(db.resolve(s).with_context(|| format!("{path}: {s}"))?);
+                    }
+                }
+            }
+        } else if !spec.is_empty() {
+            out.push(db.resolve(spec)?);
+        }
+    }
+    Ok(out)
+}
+
+/// `--by` filters and sink names for a report header.
+fn match_label<'a>(by: &[String], sinks: impl Iterator<Item = &'a str>) -> String {
+    let mut parts: Vec<String> = by.to_vec();
+    parts.extend(sinks.map(|s| format!("sink {s}")));
+    parts.join(",")
+}
+
 fn print_completeness(
     out: &mut dyn Write,
     c: &occam_bin::Completeness,
@@ -2459,6 +2506,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     .map(|a| db.resolve(a))
                     .collect::<Result<_>>()?,
                 stop: stops.iter().map(|a| db.resolve(a)).collect::<Result<_>>()?,
+                leaves: Vec::new(),
             };
             let shown = |c: DepsCategory| only.is_empty() || only.contains(&c);
             let filters =
@@ -2976,6 +3024,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             db,
             target,
             by,
+            sink,
             depth,
             max_functions,
             stop,
@@ -2988,9 +3037,10 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 root,
                 &occam_bin::SplitOptions {
                     by,
+                    sinks: resolve_list(&db, &sink)?,
                     depth,
                     max_functions,
-                    stop: stop.iter().map(|s| db.resolve(s)).collect::<Result<_>>()?,
+                    stop: resolve_list(&db, &stop)?,
                     limit,
                 },
             )?;
@@ -3001,7 +3051,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 out,
                 "SPLIT {} by {} | {} function(s) to depth {}{} | {} direct callee(s): {} pure, {} tainted",
                 r.root,
-                r.by.join(","),
+                match_label(&r.by, r.sinks.iter().map(|f| f.name.as_str())),
                 r.functions,
                 r.depth,
                 if r.truncated { " (truncated)" } else { "" },
@@ -3033,22 +3083,32 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 if c.class == "pure" {
                     continue;
                 }
-                let imps: Vec<String> = c
-                    .imports
-                    .iter()
-                    .take(limit)
-                    .map(|i| format!("{}!{} x{}", i.dll, i.name, i.sites))
-                    .collect();
-                writeln!(
-                    out,
-                    "      imports: {}{}",
-                    imps.join(", "),
-                    if c.imports.len() > imps.len() {
-                        format!(" (+{} more)", c.imports.len() - imps.len())
-                    } else {
-                        String::new()
-                    }
-                )?;
+                if !c.imports.is_empty() {
+                    let imps: Vec<String> = c
+                        .imports
+                        .iter()
+                        .take(limit)
+                        .map(|i| format!("{}!{} x{}", i.dll, i.name, i.sites))
+                        .collect();
+                    writeln!(
+                        out,
+                        "      imports: {}{}",
+                        imps.join(", "),
+                        if c.imports.len() > imps.len() {
+                            format!(" (+{} more)", c.imports.len() - imps.len())
+                        } else {
+                            String::new()
+                        }
+                    )?;
+                }
+                if !c.sinks.is_empty() {
+                    let names: Vec<String> = c
+                        .sinks
+                        .iter()
+                        .map(|f| format!("{} 0x{:x}", f.name, f.rva))
+                        .collect();
+                    writeln!(out, "      sinks: {}", names.join(", "))?;
+                }
                 if let Some(cut) = &c.cut {
                     writeln!(
                         out,
@@ -3059,13 +3119,15 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     )?;
                 }
                 for e in &c.entries {
-                    writeln!(
-                        out,
-                        "      entry 0x{:<8x} {:<28} {}",
-                        e.rva,
-                        e.name,
-                        e.imports.join(", ")
-                    )?;
+                    let mut what = e.imports.join(", ");
+                    if e.sink {
+                        what = if what.is_empty() {
+                            "SINK".into()
+                        } else {
+                            format!("SINK, {what}")
+                        };
+                    }
+                    writeln!(out, "      entry 0x{:<8x} {:<28} {}", e.rva, e.name, what)?;
                 }
                 if c.total_entries > c.entries.len() {
                     writeln!(
@@ -3103,8 +3165,13 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             )?;
             writeln!(
                 out,
-                "  {} call edge(s), {} hub(s); {} cluster(s) holding {} function(s), largest {}",
-                r.call_edges, r.hubs, r.clusters, r.clustered_functions, r.largest_cluster
+                "  {} call edge(s), {} hub(s), {} shared; {} cluster(s) holding {} function(s), largest {}",
+                r.call_edges,
+                r.hubs,
+                r.shared,
+                r.clusters,
+                r.clustered_functions,
+                r.largest_cluster
             )?;
             writeln!(
                 out,
@@ -3307,16 +3374,17 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
         BinCommand::Seams {
             db,
             by,
+            sink,
             stop,
             min_size,
             limit,
             json,
         } => {
             let db = db.open(false)?;
-            let stop = stop.iter().map(|s| db.resolve(s)).collect::<Result<_>>()?;
             let r = db.seams(&occam_bin::SeamsOptions {
                 by,
-                stop,
+                sinks: resolve_list(&db, &sink)?,
+                stop: resolve_list(&db, &stop)?,
                 min_size,
                 limit,
             })?;
@@ -3325,9 +3393,9 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             }
             writeln!(
                 out,
-                "SEAMS {} by {} | {} of {} function(s) reach a match through direct calls, {} use one",
+                "SEAMS {} by {} | {} of {} function(s) reach a match through direct calls, {} entr(ies)",
                 db.pe.path.display(),
-                r.by.join(","),
+                match_label(&r.by, r.sinks.iter().map(|f| f.name.as_str())),
                 r.tainted,
                 r.functions,
                 r.entries
@@ -3343,7 +3411,11 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     g.gated,
                     g.pure_above,
                     g.closure,
-                    if g.entry { " | ENTRY" } else { "" },
+                    match (g.entry, g.sink) {
+                        (_, true) => " | SINK",
+                        (true, false) => " | ENTRY",
+                        _ => "",
+                    },
                     g.cluster
                         .as_ref()
                         .map(|c| format!(" | #{} {}", c.id, c.label))
@@ -3351,6 +3423,10 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 )?;
                 if !g.imports.is_empty() {
                     writeln!(out, "      imports: {}", g.imports.join(", "))?;
+                }
+                if !g.sinks.is_empty() {
+                    let names: Vec<&str> = g.sinks.iter().map(|f| f.name.as_str()).collect();
+                    writeln!(out, "      sinks: {}", names.join(", "))?;
                 }
                 for root in &g.roots {
                     let chain: Vec<&str> = root.chain.iter().map(|f| f.name.as_str()).collect();
@@ -3371,7 +3447,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             }
             writeln!(
                 out,
-                "PURE ROOTS {} listed of {} (import-free trees called from tainted code)",
+                "PURE ROOTS {} listed of {} (match-free trees called from tainted code)",
                 r.pure_roots.len(),
                 r.total_pure_roots
             )?;

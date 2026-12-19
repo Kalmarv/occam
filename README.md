@@ -99,7 +99,7 @@ occam bin impact game.exe 0x21b8f30 --reach 6            # globals a cut leaves 
 occam bin flow game.exe 0x928e5e0                        # a global's value through getters, globals and job callbacks
 occam bin split-imports game.exe 0x574d1a0 --by d3d12_xs # which callees bring in an import, and the one call cutting it
 occam bin analyze game.exe                               # whole-binary pass once: subsystems, locks, callbacks, couplings
-occam bin seams game.exe --by d3d12_xs                   # whole-binary cut points towards an import
+occam bin seams game.exe --by d3d12_xs --sink 0xad0ad0  # whole-binary cut points towards imports and internal sinks
 occam bin reachable game.exe --from 0x81b270 --to 0x5a75e50,0x1adcc20  # direct call, vtable, global or callback?
 occam bin field-scan game.exe --disp 0xc:2 --disp 0x18:8  # functions reading both fields through one base
 occam bin vcall-sources game.exe --tls 0x12a8 --slot 0x48  # vtable calls on objects from a TLS slot

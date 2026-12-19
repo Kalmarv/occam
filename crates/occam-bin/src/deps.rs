@@ -26,6 +26,8 @@ pub struct DepsOptions {
     pub allocators: Vec<u32>,
     /// Do not walk into these functions (they stay listed as `stopped`).
     pub stop: Vec<u32>,
+    /// List these functions and the calls to them, but do not walk into them (taint sinks).
+    pub leaves: Vec<u32>,
 }
 
 impl Default for DepsOptions {
@@ -35,6 +37,7 @@ impl Default for DepsOptions {
             max_functions: 4096,
             allocators: Vec::new(),
             stop: Vec::new(),
+            leaves: Vec::new(),
         }
     }
 }
@@ -198,6 +201,7 @@ impl BinDb {
             .map(|a| self.thunk_final(a))
             .collect();
         let stop: HashSet<u32> = opts.stop.iter().copied().collect();
+        let leaves: HashSet<u32> = opts.leaves.iter().map(|&l| self.thunk_final(l)).collect();
         let mut funcs: Vec<DepsFunction> = Vec::new();
         let mut index: HashMap<u32, usize> = HashMap::new();
         let mut edges: Vec<(u32, u32)> = Vec::new();
@@ -453,6 +457,22 @@ impl BinDb {
                                 continue;
                             }
                             let name = self.func_label(target);
+                            if leaves.contains(&target) && !stop.contains(&target) {
+                                edges.push((f, target));
+                                if let std::collections::hash_map::Entry::Vacant(e) =
+                                    index.entry(target)
+                                {
+                                    e.insert(funcs.len());
+                                    funcs.push(DepsFunction {
+                                        rva: target,
+                                        va: self.va(target),
+                                        name,
+                                        depth: depth + 1,
+                                        caller: Some(f),
+                                    });
+                                }
+                                continue;
+                            }
                             if alloc.contains(&target) || is_allocator_name(&name) {
                                 rep.allocators.push(finding(
                                     format!("call {name}"),

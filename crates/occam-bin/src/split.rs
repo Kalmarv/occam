@@ -1,14 +1,15 @@
-//! Which direct callees of a function bring in given imports (`occam bin split-imports`): each
-//! callee's call closure is `pure` (no matching import) or `tainted`, with the functions that
-//! call the matching imports themselves (`entries`) and the deepest function every path to
-//! them passes through (`cut`), the one call to remove to drop them all.
+//! Which direct callees of a function bring in given imports or internal sink functions
+//! (`occam bin split-imports`): each callee's call closure is `pure` (no matching import, no
+//! sink) or `tainted`, with the functions that call the matching imports themselves and the
+//! sinks it reaches (`entries`), and the deepest function every path to them passes through
+//! (`cut`), the one call to remove to drop them all. Sinks are leaves: not walked into.
 //!
 //! Closures are [`BinDb::deps`] closures (direct calls and tail jumps); what they reach only
 //! through indirect edges is counted per callee (see [`crate::completeness`]), not walked.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::completeness::Completeness;
@@ -20,6 +21,8 @@ use crate::graphs::dominators;
 pub struct SplitOptions {
     /// Import filters: an import matches when its DLL or its name contains one, case-insensitively.
     pub by: Vec<String>,
+    /// Internal functions that taint like a matching import (not walked into).
+    pub sinks: Vec<u32>,
     pub depth: u32,
     pub max_functions: usize,
     /// Do not walk into these functions.
@@ -43,13 +46,15 @@ pub struct SplitImport {
     pub sites: usize,
 }
 
-/// A function that uses matching imports itself.
+/// A function that uses matching imports itself, or a sink.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SplitEntry {
     pub rva: u32,
     pub va: u64,
     pub name: String,
-    /// `dll!name`, distinct, in first-use order.
+    /// It is one of the given sinks.
+    pub sink: bool,
+    /// Matching imports it uses, `dll!name`, distinct, in first-use order (empty for a sink).
     pub imports: Vec<String>,
 }
 
@@ -67,6 +72,8 @@ pub struct SplitCallee {
     pub indirect: usize,
     /// Matching imports in its closure, most used first.
     pub imports: Vec<SplitImport>,
+    /// Sinks in its closure, shallowest first.
+    pub sinks: Vec<SplitFunction>,
     /// Up to the limit, shallowest first.
     pub entries: Vec<SplitEntry>,
     pub total_entries: usize,
@@ -82,6 +89,8 @@ pub struct SplitReport {
     pub root: String,
     pub root_rva: u32,
     pub by: Vec<String>,
+    /// The sinks given, thunks followed.
+    pub sinks: Vec<SplitFunction>,
     pub depth: u32,
     /// Functions in the root's closure.
     pub functions: usize,
@@ -163,7 +172,17 @@ fn matches(f: &Finding, by: &[String]) -> bool {
 
 impl BinDb {
     pub fn split_imports(&self, root: u32, opts: &SplitOptions) -> Result<SplitReport> {
+        if opts.by.is_empty() && opts.sinks.is_empty() {
+            bail!("nothing to split by: give import filters, sinks or both");
+        }
         let by: Vec<String> = opts.by.iter().map(|b| b.to_ascii_lowercase()).collect();
+        let mut sinks: Vec<u32> = Vec::new();
+        for &s in &opts.sinks {
+            let s = self.thunk_final(s);
+            if !sinks.contains(&s) {
+                sinks.push(s);
+            }
+        }
         let (rep, edges) = self.deps_walk(
             root,
             &DepsOptions {
@@ -171,6 +190,7 @@ impl BinDb {
                 max_functions: opts.max_functions,
                 allocators: Vec::new(),
                 stop: opts.stop.clone(),
+                leaves: sinks.clone(),
             },
         )?;
         let root = rep.root_rva;
@@ -192,7 +212,12 @@ impl BinDb {
         {
             uses.entry(f.func_rva).or_default().push(f);
         }
-        let entries: HashSet<u32> = uses.keys().copied().collect();
+        let sink_set: HashSet<u32> = sinks.iter().copied().collect();
+        let entries: HashSet<u32> = uses
+            .keys()
+            .copied()
+            .chain(sinks.iter().copied().filter(|s| depth_of.contains_key(s)))
+            .collect();
         let func = |f: u32| SplitFunction {
             rva: f,
             va: self.va(f),
@@ -202,7 +227,11 @@ impl BinDb {
             let mut imports: BTreeMap<(String, String), usize> = BTreeMap::new();
             let mut ents: Vec<SplitEntry> = Vec::new();
             for &f in closure {
-                let Some(list) = uses.get(&f) else { continue };
+                let sink = sink_set.contains(&f);
+                let list = uses.get(&f).map(Vec::as_slice).unwrap_or(&[]);
+                if list.is_empty() && !sink {
+                    continue;
+                }
                 let mut names: Vec<String> = Vec::new();
                 for u in list {
                     let (d, n) = (
@@ -219,6 +248,7 @@ impl BinDb {
                     rva: f,
                     va: self.va(f),
                     name: self.func_label(f),
+                    sink,
                     imports: names,
                 });
             }
@@ -242,6 +272,11 @@ impl BinDb {
             let set: HashSet<u32> = closure.iter().copied().collect();
             let indirect = self.completeness(&set, 0)?.total();
             let (imports, mut ents) = describe(&closure);
+            let sinks_in: Vec<SplitFunction> = ents
+                .iter()
+                .filter(|e| e.sink)
+                .map(|e| func(e.rva))
+                .collect();
             let total_entries = ents.len();
             ents.truncate(opts.limit);
             callees.push(SplitCallee {
@@ -257,6 +292,7 @@ impl BinDb {
                 functions: closure.len(),
                 indirect,
                 imports,
+                sinks: sinks_in,
                 entries: ents,
                 total_entries,
                 cut: chain.last().map(|&f| func(f)),
@@ -271,6 +307,7 @@ impl BinDb {
             root: rep.root,
             root_rva: root,
             by: opts.by.clone(),
+            sinks: sinks.iter().map(|&s| func(s)).collect(),
             depth: opts.depth,
             functions: rep.functions.len(),
             truncated: rep.truncated,

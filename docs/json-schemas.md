@@ -720,17 +720,17 @@ Each reader is swept once in address order, not as a dataflow over its blocks. R
 
 ## `occam.bin.split-imports`
 
-`occam bin split-imports <bin> <rva> --by PATTERN,...` classifies the direct callees of a function by whether their call closures use matching imports. An import matches when its DLL or name contains a pattern, case-insensitively. Closures are those of `deps` (direct calls and tail jumps, `--depth` default 16, `--max-functions` default 4096, `--stop`), so a closure that is only reached through an indirect edge is counted in `indirect` but not walked.
+`occam bin split-imports <bin> <rva> [--by PATTERN,...] [--sink F,...] [--stop F,...]` classifies the direct callees of a function by whether their call closures use matching imports or reach internal sink functions. An import matches when its DLL or name contains a pattern, case-insensitively. A sink is a function (RVA/VA or symbol, thunks followed) that taints like a matching import: a pool allocator, a resource-creation wrapper, a COM-style dispatcher. Sinks are leaves: they are not walked into, so imports below a sink do not count. Give `--by`, `--sink` or both. Closures are those of `deps` (direct calls and tail jumps, `--depth` default 16, `--max-functions` default 4096, `--stop`), so a closure that is only reached through an indirect edge (a callback stored into an object, a vtable call) is counted in `indirect` but not walked. `--stop` functions are not walked into: taint does not cross them, and a stopped sink is no sink. `--sink` and `--stop` take comma-separated or repeated values, and `@file` reads more from a file: separated by commas or whitespace, `#` starting a comment.
 
 | Field | Meaning |
 |---|---|
-| `root`, `root_rva`, `by[]`, `depth`, `functions`, `truncated` | The function, the patterns, and the size of its closure. |
+| `root`, `root_rva`, `by[]`, `sinks[]`, `depth`, `functions`, `truncated` | The function, the patterns, the sinks (`{rva, va, name}`, thunks followed), and the size of its closure. |
 | `pure`, `tainted` | Callees of each class. |
-| `callees[]` | Direct callees in call order: `{rva, va, name, class, functions, indirect, imports[] {dll, name, sites}, entries[] {rva, va, name, imports[]}, total_entries, cut?, cut_chain[]}`. |
+| `callees[]` | Direct callees in call order: `{rva, va, name, class, functions, indirect, imports[] {dll, name, sites}, sinks[] {rva, va, name}, entries[] {rva, va, name, sink, imports[]}, total_entries, cut?, cut_chain[]}`. |
 | `cut?`, `cut_chain[]` | As for a callee, over the root's whole closure. |
 | `completeness` | The indirect edges leaving the root's closure, as in `occam.bin.impact`, with up to `--limit` sites per kind. |
 
-A callee's `class` is `pure` when nothing in its closure uses a matching import, else `tainted`. `functions` is the closure's size, and `indirect` counts the indirect edges leaving it, which `pure` cannot vouch for. `imports` are the matching imports used in it, most used first. `entries` are the functions that use them themselves, shallowest first, cut at `--limit` (default 8), each with its imports as `dll!name`. `cut_chain` is every function that all call paths from the callee to an entry pass through, from the callee down. `cut` is the last of them: removing the call to it removes every matching import from the callee's closure. It is the callee itself when the entries sit on separate branches.
+A callee's `class` is `pure` when nothing in its closure uses a matching import or is a sink, else `tainted`. `functions` is the closure's size, and `indirect` counts the indirect edges leaving it, which `pure` cannot vouch for. `imports` are the matching imports used in it, most used first, and `sinks` the sinks in it, shallowest first. `entries` are the functions that use matching imports themselves and the sinks, shallowest first, cut at `--limit` (default 8). Each has `sink` (it is a sink) and its imports as `dll!name` (empty for a sink that uses none). `cut_chain` is every function that all call paths from the callee to an entry pass through, from the callee down. `cut` is the last of them: removing the call to it removes every matching import from the callee's closure. It is the callee itself when the entries sit on separate branches.
 
 ## `occam.bin.analyze`
 
@@ -748,6 +748,7 @@ The pass works like this:
 - **Lock objects.** The synchronized globals are grouped into lock objects: runs of words at most 8 bytes apart and at most 64 bytes long, such as a lock's words or a table of locks. Plain constant stores into an object are added to it as `clear` or `store` (see `couplings`).
 - **Subsystems.** Louvain modularity runs over a graph of functions, plus one node for each of these: a writable global that 2 to 64 functions access, a vtable with 2 to 256 slot functions and installers, and a string that 2 to 32 functions reference. The edges are direct calls, tail jumps, and callback registrations.
   - Hubs join no subsystem and add no edges. A hub is a function with at least 100 distinct callers or 300 distinct callees.
+- **DLL reach.** Each cluster's `taint[]` counts the members that call a DLL directly, and the members that reach it over direct calls. Reach does not pass through hubs. It does not pass into a shared function from another subsystem either: a non-hub function called from 8 or more subsystems other than its own (`an_members.caller_clusters`). A shared function, such as a pool allocator or a resource-creation wrapper, keeps the DLLs it uses or reaches, and so do the callers in its own subsystem; callers in other subsystems do not inherit them through it. On a 424k-function game this rule marks 2631 functions as shared, about 1% of the called non-hub functions. It cut `xg_xs` reach from 474 clusters to 81 and `xmem` from 568 to 152, with no change to the clusters reaching `d3d12_xs` (9), `xapu` (2) or `acphal` (4).
   - Communities of more than 1500 functions are split again on their own subgraph until they fit or stop splitting.
   - Clusters of one function are dropped.
 - **Labels.** A string tag needs at least 4 characters of letters, digits and common punctuation, at least half of them letters, and a run of 4 letters with a vowel. Strings whose case alternates letter by letter, or whose brackets do not balance, are rejected, which drops data the index reads as text. Imports from the C and C++ runtimes (`api-ms-win-crt-*`, `vcruntime*`, `msvcp*`, `ucrtbase`) are never tags.
@@ -757,7 +758,7 @@ The pass works like this:
 |---|---|
 | `version`, `cached` | Version of the analysis. `cached` is true when the stored analysis was reused and nothing ran. |
 | `threads` | Worker threads used. |
-| `functions`, `call_edges`, `hubs` | Non-thunk functions, distinct direct call edges, and hubs. |
+| `functions`, `call_edges`, `hubs`, `shared` | Non-thunk functions, distinct direct call edges, hubs, and shared functions (see DLL reach). |
 | `getters`, `setters`, `callbacks` | Accessors and function-address sites found. |
 | `sync_sites`, `locks`, `asymmetric_locks` | Synchronizing operations, the lock objects they touch, and how many of those objects are asymmetric (see `couplings`). |
 | `clusters`, `clustered_functions`, `largest_cluster` | |
@@ -779,7 +780,7 @@ A cluster's fields:
 - `label` is chosen in this order: the most specific RTTI class, then the most specific string (quoted, cut to 48 characters), then the most specific import (`dll!name`), else `FUN_<va>` of its most-called member.
 - `cohesion` is `internal_calls / (internal_calls + external_calls)`. The two counts are call edges inside the cluster and call edges that cross its boundary.
 - `strings[]`, `rtti[]` and `imports[]` are tags `{rva, va, text, count}`, up to 5 each. `count` is the number of the cluster's functions that use the tag. Tags are ranked by `count × count / total users`, so a tag shared with other clusters ranks lower. For RTTI, `rva` is the vtable; for imports, it is the import slot.
-- `taint[]` is `{dll, functions, sites, reach}`, one entry per DLL. `functions` and `sites` count the members that call the DLL directly, and their call sites. `reach` counts the members that reach it through direct calls that pass through no hub.
+- `taint[]` is `{dll, functions, sites, reach}`, one entry per DLL. `functions` and `sites` count the members that call the DLL directly, and their call sites. `reach` counts the members that reach it through direct calls that pass through no hub and enter no shared function from another subsystem (see `occam.bin.analyze`).
 - `entries[]` is `{rva, va, name, ext_callers}`: up to 5 members, ranked by the number of distinct callers outside the cluster.
 
 ## `occam.bin.couplings`
@@ -834,33 +835,35 @@ Other lock fields:
 
 ## `occam.bin.seams`
 
-`occam bin seams <bin> --by DLLS [--stop F,...] [--min-size N] [--limit N]` finds cut points between code that reaches matching imports and code that does not, over the whole binary. It works over the direct calls and tail jumps stored in `an_calls`; indirect edges are not followed.
+`occam bin seams <bin> [--by DLLS] [--sink F,...] [--stop F,...] [--min-size N] [--limit N]` finds cut points between code that reaches matching imports or sinks and code that does not, over the whole binary. Give `--by`, `--sink` or both. It works over the direct calls and tail jumps stored in `an_calls`; indirect edges are not followed.
 
-- An import matches as in `split-imports`. A function is tainted when it reaches a function that uses a matching import.
+- An import matches as in `split-imports`. Entries are the functions that use a matching import themselves, and the `--sink` functions (as in `split-imports`; their own calls are dropped, so they are leaves). A function is tainted when it reaches an entry.
 - `--stop` functions are treated as absent: they are not walked, not counted, and are not entries.
-- Seams are found in the post-dominator tree of the tainted functions, rooted at a sink that follows every function using a matching import. A gate's subtree holds every function whose every call path to a matching import passes through the gate.
+- `--sink` and `--stop` take comma-separated or repeated values, or `@file`, as in `split-imports`.
+- Seams are found in the post-dominator tree of the tainted functions, rooted at a virtual node that follows every entry. A gate's subtree holds every function whose every call path to an entry passes through the gate.
 - Candidates are ranked by HyperLogLog estimates of closure sizes, which have about 13% error. The best `4 × --limit` (at least 40) are then measured exactly.
 - A gate nested with a gate already listed (one post-dominates the other) and at least 90% of its size is skipped as the same seam.
 
 | Field | Meaning |
 |---|---|
 | `by[]`, `stop[]`, `min_size` | The arguments as given. |
-| `functions`, `tainted`, `entries` | All functions, the tainted ones, and the ones that use a matching import themselves. |
+| `sinks[]` | The sinks, `{rva, va, name}`, thunks followed (stopped ones left out). |
+| `functions`, `tainted`, `entries` | All functions, the tainted ones, and the entries (functions using a matching import themselves, and sinks). |
 | `gates[]`, `total_gates` | The gates listed, largest `size` first, and the number of candidate gates. |
 | `pure_roots[]`, `total_pure_roots` | The pure roots listed, and the number of candidates. |
 
-Each gate is `{rva, va, name, cluster?, entry, gated, pure_above, size, closure, imports[], roots[], total_roots, next?}`:
+Each gate is `{rva, va, name, cluster?, entry, sink, gated, pure_above, size, closure, imports[], sinks[], roots[], total_roots, next?}`:
 
-- `gated` counts the functions that reach the imports only through the gate.
-- `pure_above` counts the import-free functions those reach without passing through the gate.
-- `size` is `gated + pure_above`: the code that replacing the gate frees of the imports. Gates smaller than `--min-size` are left out.
-- `entry` means the gate uses a matching import itself.
+- `gated` counts the functions that reach the entries only through the gate.
+- `pure_above` counts the match-free functions those reach without passing through the gate.
+- `size` is `gated + pure_above`: the code that replacing the gate frees of the matches. Gates smaller than `--min-size` are left out.
+- `entry` means the gate uses a matching import itself; `sink` means it is a sink.
 - `closure` counts the functions the gate reaches.
-- `imports` lists the matching imports in its closure, most used first, up to 6.
-- `roots` holds up to 3 gated functions that no other gated function calls, ranked by estimated closure: `{rva, va, name, closure_estimate, chain[]}`. `chain` is the post-dominator chain from the root down to the gate: the functions every path from the root to a matching import passes through.
+- `imports` lists the matching imports in its closure, most used first, up to 6. `sinks` lists the sinks in it (`{rva, va, name}`, by address, up to 6).
+- `roots` holds up to 3 gated functions that no other gated function calls, ranked by estimated closure: `{rva, va, name, closure_estimate, chain[]}`. `chain` is the post-dominator chain from the root down to the gate: the functions every path from the root to an entry passes through.
 - `next` is the gate's immediate post-dominator, the next gate below it.
 
-Each `pure_roots[]` entry is `{rva, va, name, cluster?, closure, tainted_callers, caller}`: a function that reaches no matching import and is called by tainted functions. They are ranked by exact closure size; those smaller than `--min-size` are left out. `caller` is one of the tainted callers.
+Each `pure_roots[]` entry is `{rva, va, name, cluster?, closure, tainted_callers, caller}`: a function that reaches no entry and is called by tainted functions. They are ranked by exact closure size; those smaller than `--min-size` are left out. `caller` is one of the tainted callers.
 
 ## `occam.bin.ptrs`
 

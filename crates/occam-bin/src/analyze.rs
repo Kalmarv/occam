@@ -26,7 +26,7 @@ use crate::louvain::{Graph, communities};
 use crate::pointers::decode_body;
 
 /// Bump when the `an_*` tables or how they are derived change; older ones are rebuilt.
-pub const ANALYSIS_VERSION: i64 = 1;
+pub const ANALYSIS_VERSION: i64 = 2;
 
 /// Functions with at least this many distinct callers are hubs (allocators, asserts, string
 /// and lock helpers): they join no subsystem and carry no clustering or taint-reach edges.
@@ -34,6 +34,10 @@ pub const HUB_CALLERS: usize = 100;
 /// Functions calling at least this many distinct functions are hubs too (dispatchers,
 /// registration tables).
 pub const HUB_CALLEES: usize = 300;
+/// Functions called from at least this many other subsystems are shared infrastructure (a
+/// pool allocator, a resource-creation wrapper): the DLLs they reach count towards their
+/// callers in their own subsystem only, not towards every subsystem calling them.
+pub const SHARED_CLUSTERS: usize = 8;
 /// Communities with more functions are split again.
 pub const MAX_CLUSTER: usize = 1500;
 /// Globals accessed by more functions (vtables with more slots and installers, strings with
@@ -60,13 +64,13 @@ CREATE TABLE IF NOT EXISTS an_locks(global_rva INTEGER PRIMARY KEY, span INTEGER
 CREATE TABLE IF NOT EXISTS an_calls(caller INTEGER NOT NULL, callee INTEGER NOT NULL, sites INTEGER NOT NULL, PRIMARY KEY(caller, callee)) WITHOUT ROWID;
 -- Import slots each function uses (calls, jumps and pointer loads, thunks followed).
 CREATE TABLE IF NOT EXISTS an_imports(func_rva INTEGER NOT NULL, iat_rva INTEGER NOT NULL, sites INTEGER NOT NULL, PRIMARY KEY(func_rva, iat_rva)) WITHOUT ROWID;
--- Every function: its subsystem (NULL for hubs and functions with no clustering edge), whether it is a hub, distinct callers and callees, and callers outside its subsystem.
-CREATE TABLE IF NOT EXISTS an_members(func_rva INTEGER PRIMARY KEY, cluster INTEGER, hub INTEGER NOT NULL, callers INTEGER NOT NULL, callees INTEGER NOT NULL, ext_callers INTEGER NOT NULL);
+-- Every function: its subsystem (NULL for hubs and functions with no clustering edge), whether it is a hub, distinct callers and callees, callers outside its subsystem, and the distinct other subsystems calling it (8 or more: shared, see an_cluster_taint).
+CREATE TABLE IF NOT EXISTS an_members(func_rva INTEGER PRIMARY KEY, cluster INTEGER, hub INTEGER NOT NULL, callers INTEGER NOT NULL, callees INTEGER NOT NULL, ext_callers INTEGER NOT NULL, caller_clusters INTEGER NOT NULL);
 -- Subsystems, largest first. internal_calls / external_calls: call edges inside it and crossing its boundary.
 CREATE TABLE IF NOT EXISTS an_clusters(id INTEGER PRIMARY KEY, size INTEGER NOT NULL, label TEXT NOT NULL, internal_calls INTEGER NOT NULL, external_calls INTEGER NOT NULL);
 -- What names a subsystem. kind: string (a literal its functions reference; rva of the string) | rtti (a class whose vtable they install or fill; rva of the vtable) | import (an import they use; rva of the slot). count: functions; score: count weighted by how specific it is to the subsystem.
 CREATE TABLE IF NOT EXISTS an_cluster_tags(cluster INTEGER NOT NULL, kind TEXT NOT NULL, rva INTEGER NOT NULL, text TEXT NOT NULL, count INTEGER NOT NULL, score REAL NOT NULL);
--- The DLLs a subsystem uses: dll (lowercase, no extension), functions calling it directly, their sites, and functions reaching it through direct calls that do not pass through a hub.
+-- The DLLs a subsystem uses: dll (lowercase, no extension), functions calling it directly, their sites, and functions reaching it through direct calls that pass through no hub and enter no shared function (called from 8+ other subsystems) from another subsystem.
 CREATE TABLE IF NOT EXISTS an_cluster_taint(cluster INTEGER NOT NULL, dll TEXT NOT NULL, functions INTEGER NOT NULL, sites INTEGER NOT NULL, reach INTEGER NOT NULL);
 -- Cross-subsystem edges. kind: global_rw (rva written in from_cluster, read in to_cluster) | getter_flow (written in from_cluster, read through a getter called in to_cluster) | lock_sync (giving operations in from_cluster, taking ones in to_cluster) | callback_reg (from_cluster takes the address of function rva in to_cluster). writers / readers: functions on each side (registration sites for callback_reg); clusters: subsystems touching the object; detail: roles for locks, where the address went for callbacks.
 CREATE TABLE IF NOT EXISTS an_couplings(kind TEXT NOT NULL, rva INTEGER NOT NULL, from_cluster INTEGER NOT NULL, to_cluster INTEGER NOT NULL, writers INTEGER NOT NULL, readers INTEGER NOT NULL, clusters INTEGER NOT NULL, detail TEXT);
@@ -122,6 +126,8 @@ pub struct AnalyzeReport {
     pub locks: usize,
     pub asymmetric_locks: usize,
     pub hubs: usize,
+    /// Non-hub functions called from [`SHARED_CLUSTERS`] or more other subsystems.
+    pub shared: usize,
     pub clusters: usize,
     pub clustered_functions: usize,
     pub largest_cluster: usize,
@@ -479,6 +485,7 @@ struct Derived {
     /// Node -> cluster id (1-based), 0 for none.
     cluster: Vec<u32>,
     ext_callers: Vec<u32>,
+    caller_clusters: Vec<u32>,
     clusters: Vec<ClusterRow>,
     tags: Vec<(u32, &'static str, u32, String, u32, f64)>,
     taint: Vec<(u32, String, u32, u32, u32)>,
@@ -745,7 +752,15 @@ fn derive(db: &BinDb, l: &Loaded, s: &Scanned, rep: &mut AnalyzeReport) -> Deriv
             ext_callers[b as usize] += 1;
         }
     }
-    // --- Taint: DLLs used directly, and reached through non-hub calls.
+    // --- Shared functions: called from many other subsystems.
+    let calls: Vec<(u32, u32)> = l.calls.keys().copied().collect();
+    let caller_clusters = caller_clusters(&calls, &cluster);
+    let shared: Vec<bool> = (0..n)
+        .map(|i| !hub[i] && caller_clusters[i] as usize >= SHARED_CLUSTERS)
+        .collect();
+    rep.shared = shared.iter().filter(|&&s| s).count();
+    // --- Taint: DLLs used directly, and reached through non-hub calls that enter no shared
+    // function from another subsystem.
     let mut dlls: Vec<String> = Vec::new();
     let mut dll_of: HashMap<u32, usize> = HashMap::new();
     for (&slot, imp) in &db.pe.iat_by_rva {
@@ -763,36 +778,8 @@ fn derive(db: &BinDb, l: &Loaded, s: &Scanned, rep: &mut AnalyzeReport) -> Deriv
             direct[f as usize * words + k / 64] |= 1 << (k % 64);
         }
     }
-    let mut succ: Vec<Vec<u32>> = vec![Vec::new(); n];
-    for &(a, b) in l.calls.keys() {
-        if !hub[b as usize] && !hub[a as usize] {
-            succ[a as usize].push(b);
-        }
-    }
-    let (comp, ncomp) = sccs(&succ);
-    let mut members: Vec<Vec<u32>> = vec![Vec::new(); ncomp];
-    for (v, &c) in comp.iter().enumerate() {
-        members[c as usize].push(v as u32);
-    }
-    let mut reach_c = vec![0u64; ncomp * words];
-    for c in 0..ncomp {
-        let mut acc = vec![0u64; words];
-        for &v in &members[c] {
-            for w in 0..words {
-                acc[w] |= direct[v as usize * words + w];
-            }
-            for &t in &succ[v as usize] {
-                let tc = comp[t as usize] as usize;
-                if tc != c {
-                    for w in 0..words {
-                        acc[w] |= reach_c[tc * words + w];
-                    }
-                }
-            }
-        }
-        reach_c[c * words..(c + 1) * words].copy_from_slice(&acc);
-    }
-    drop(succ);
+    let reach_f = dll_reach(&calls, &hub, &shared, &cluster, &direct, words);
+    drop(calls);
     let mut taint = Vec::new();
     let mut sites_by: HashMap<(u32, usize), (HashSet<u32>, u32)> = HashMap::new();
     for (&(f, slot), &sites) in &l.imports {
@@ -807,9 +794,9 @@ fn derive(db: &BinDb, l: &Loaded, s: &Scanned, rep: &mut AnalyzeReport) -> Deriv
         let id = k as u32 + 1;
         let mut reach = vec![0u32; dlls.len()];
         for &f in c {
-            let cc = comp[f as usize] as usize;
+            let fw = f as usize * words;
             for (d, r) in reach.iter_mut().enumerate() {
-                if reach_c[cc * words + d / 64] >> (d % 64) & 1 == 1 {
+                if reach_f[fw + d / 64] >> (d % 64) & 1 == 1 {
                     *r += 1;
                 }
             }
@@ -933,11 +920,76 @@ fn derive(db: &BinDb, l: &Loaded, s: &Scanned, rep: &mut AnalyzeReport) -> Deriv
         callees,
         cluster,
         ext_callers,
+        caller_clusters,
         clusters: rows,
         tags,
         taint,
         couplings,
     }
+}
+
+/// Per function, the distinct subsystems other than its own its callers are in.
+fn caller_clusters(calls: &[(u32, u32)], cluster: &[u32]) -> Vec<u32> {
+    let mut seen: HashSet<(u32, u32)> = HashSet::new();
+    let mut k = vec![0u32; cluster.len()];
+    for &(a, b) in calls {
+        let ca = cluster[a as usize];
+        if ca != 0 && ca != cluster[b as usize] && seen.insert((b, ca)) {
+            k[b as usize] += 1;
+        }
+    }
+    k
+}
+
+/// Per function, `words` bitset words of the DLLs it uses (`direct`) or reaches through
+/// calls that touch no hub and enter no shared function from another subsystem.
+fn dll_reach(
+    calls: &[(u32, u32)],
+    hub: &[bool],
+    shared: &[bool],
+    cluster: &[u32],
+    direct: &[u64],
+    words: usize,
+) -> Vec<u64> {
+    let n = hub.len();
+    let mut succ: Vec<Vec<u32>> = vec![Vec::new(); n];
+    for &(a, b) in calls {
+        let (ai, bi) = (a as usize, b as usize);
+        if hub[ai] || hub[bi] || (shared[bi] && cluster[ai] != cluster[bi]) {
+            continue;
+        }
+        succ[ai].push(b);
+    }
+    // Over the components, callees complete first.
+    let (comp, ncomp) = sccs(&succ);
+    let mut members: Vec<Vec<u32>> = vec![Vec::new(); ncomp];
+    for (v, &c) in comp.iter().enumerate() {
+        members[c as usize].push(v as u32);
+    }
+    let mut reach_c = vec![0u64; ncomp * words];
+    for c in 0..ncomp {
+        let mut acc = vec![0u64; words];
+        for &v in &members[c] {
+            for w in 0..words {
+                acc[w] |= direct[v as usize * words + w];
+            }
+            for &t in &succ[v as usize] {
+                let tc = comp[t as usize] as usize;
+                if tc != c {
+                    for w in 0..words {
+                        acc[w] |= reach_c[tc * words + w];
+                    }
+                }
+            }
+        }
+        reach_c[c * words..(c + 1) * words].copy_from_slice(&acc);
+    }
+    let mut out = vec![0u64; n * words];
+    for v in 0..n {
+        let c = comp[v] as usize;
+        out[v * words..(v + 1) * words].copy_from_slice(&reach_c[c * words..(c + 1) * words]);
+    }
+    out
 }
 
 /// Distinct functions per role; whether one side of a pair has no functions and no `rmw`
@@ -1251,7 +1303,8 @@ impl BinDb {
                 }
             }
             {
-                let mut st = c.prepare("INSERT INTO an_members VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
+                let mut st =
+                    c.prepare("INSERT INTO an_members VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
                 for i in 0..l.nodes.len() {
                     let cl = d.cluster[i];
                     st.execute(params![
@@ -1260,7 +1313,8 @@ impl BinDb {
                         d.hub[i],
                         d.callers[i],
                         d.callees[i],
-                        d.ext_callers[i]
+                        d.ext_callers[i],
+                        d.caller_clusters[i]
                     ])?;
                 }
                 let mut st = c.prepare("INSERT INTO an_clusters VALUES (?1, ?2, ?3, ?4, ?5)")?;
@@ -1311,6 +1365,68 @@ impl BinDb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// DLL reach on a synthetic graph: `s` (cluster 1) uses DLL 0 and is called by `l` in its
+    /// own cluster and by `callers` functions each in a cluster of its own; `x` (cluster 90)
+    /// calls `y` (cluster 91, one caller cluster), which uses DLL 1; `z` calls hub `h`, which
+    /// uses DLL 0.
+    fn reach_with(callers: u32) -> (Vec<u32>, Vec<u64>, [usize; 4]) {
+        let (s, l, x, y, z, h) = (0u32, 1, 2, 3, 4, 5);
+        let first = 6;
+        let n = (first + callers) as usize;
+        let mut cluster = vec![0u32; n];
+        cluster[s as usize] = 1;
+        cluster[l as usize] = 1;
+        cluster[x as usize] = 90;
+        cluster[y as usize] = 91;
+        cluster[z as usize] = 92;
+        let mut calls = vec![(l, s), (x, y), (z, h)];
+        for i in 0..callers {
+            cluster[(first + i) as usize] = 2 + i;
+            calls.push((first + i, s));
+        }
+        let mut hub = vec![false; n];
+        hub[h as usize] = true;
+        let mut direct = vec![0u64; n];
+        direct[s as usize] = 1;
+        direct[y as usize] = 2;
+        direct[h as usize] = 1;
+        let k = caller_clusters(&calls, &cluster);
+        let shared: Vec<bool> = (0..n)
+            .map(|i| !hub[i] && k[i] as usize >= SHARED_CLUSTERS)
+            .collect();
+        let reach = dll_reach(&calls, &hub, &shared, &cluster, &direct, 1);
+        (k, reach, [s as usize, l as usize, x as usize, z as usize])
+    }
+
+    #[test]
+    fn shared_functions_keep_their_dlls_inside_their_own_subsystem() {
+        let (k, reach, [s, l, x, z]) = reach_with(10);
+        assert_eq!(k[s], 10);
+        assert_eq!(reach[s], 1, "the direct user keeps its DLL");
+        assert_eq!(reach[l], 1, "so does its own subsystem");
+        for (c, r) in reach.iter().enumerate().skip(6) {
+            assert_eq!(
+                *r, 0,
+                "caller {c} inherits nothing through the shared function"
+            );
+        }
+        assert_eq!(
+            reach[x], 2,
+            "a subsystem-specific callee still carries its DLL across"
+        );
+        assert_eq!(reach[z], 0, "hubs carry nothing");
+    }
+
+    #[test]
+    fn functions_called_from_few_subsystems_still_carry_their_dlls() {
+        let n = SHARED_CLUSTERS as u32 - 1;
+        let (k, reach, [s, ..]) = reach_with(n);
+        assert_eq!(k[s], n);
+        for (c, r) in reach.iter().enumerate().skip(6) {
+            assert_eq!(*r, 1, "caller {c}");
+        }
+    }
 
     #[test]
     fn readable_strings_name_things_and_data_does_not() {

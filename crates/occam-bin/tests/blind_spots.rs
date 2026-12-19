@@ -310,6 +310,7 @@ fn split_imports_finds_the_one_leaf_every_path_needs() {
             f("occam_bs_split_root"),
             &SplitOptions {
                 by: vec!["KERNEL32".into()],
+                sinks: Vec::new(),
                 depth: 16,
                 max_functions: 4096,
                 stop: Vec::new(),

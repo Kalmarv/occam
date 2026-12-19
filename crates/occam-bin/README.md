@@ -80,11 +80,13 @@ occam bin deps game.exe 0x221edc0 --only imports,indirect --exclude-dll api-ms-w
 occam bin deps game.exe --targets-file callbacks.txt --depth 5 --only strings   # one summary line per root
 occam bin impact game.exe 0x21b8f30 --reach 6             # what cutting a function leaves unset for the rest
 occam bin split-imports game.exe 0x574d1a0 --by d3d12_xs,xg_xs   # which callees bring in the GPU imports, and the one call cutting them
+occam bin split-imports game.exe 0x574d1a0 --by d3d12_xs --sink 0xad0ad0,@sinks.txt --stop 0x6dc20   # internal sinks count too; taint stops at --stop
 occam bin analyze game.exe                                 # once per binary (seconds): accessors, callbacks, locks, subsystems, couplings
 occam bin clusters game.exe --taint d3d12_xs,xg_xs         # subsystems using the GPU DLLs most, with labels, strings, RTTI and entries
 occam bin couplings game.exe --locks-only                  # locks shared across subsystems or missing a side (dec without inc)
 occam bin couplings game.exe --cluster water_draw          # globals, locks and callbacks one subsystem shares with others
 occam bin seams game.exe --by d3d12_xs                     # the gates every call path to the imports passes, largest first
+occam bin seams game.exe --sink 0xad0ad0                   # the same towards an internal function
 occam bin ir game.exe Player::Tick --json                  # typed bit-vector/float SSA over the CFG (see occam-decomp)
 occam bin ir game.exe Player::Tick --inline-depth 2 --slice-store g_Player:8 --json
 occam bin annotate game.exe 0x140123450 --name Player::Tick --sig "void __fastcall Player::Tick(Player *this, float dt)" --comment "per-frame update" --provenance "xrefs+strings" --confidence 0.8
@@ -132,12 +134,12 @@ occam bin sql game.exe --schema                            # tables, columns and
   - callback registrations (function addresses stored into globals or objects, or passed to calls);
   - atomic and wait/wake operations on globals, also through wrapper functions given the global's address, grouped into lock objects with the functions on each side;
   - subsystem clusters (Louvain over calls, callbacks, shared globals, vtables and strings, with hubs left out and oversized communities split again);
-  - the DLLs each cluster uses;
+  - the DLLs each cluster uses, directly and by reach. Reach follows direct calls, but not through a hub, and not into a shared function from another subsystem. A shared function is a non-hub function called from 8 or more subsystems other than its own (`an_members.caller_clusters`, about 1% of called functions on a large game). It keeps its own DLLs and passes them to callers in its own subsystem only, so a pool allocator using the GPU memory DLL does not mark every subsystem that allocates as a GPU user;
   - the couplings between clusters.
 
   `clusters`, `couplings` and `seams` read the stored pass and run it first if it is missing.
-- **`seams`.** `split-imports` generalized to the whole binary. In the post-dominator tree of the functions that reach the imports matching `--by`, each gate is a function that every call path from many others to those imports passes through. Replacing the gate frees those functions of the imports, along with the pure code they call. Gates are ranked by that mass and listed with the chains from their largest roots down to them. Also listed are the largest import-free call trees called from tainted code. Only direct calls and tail jumps are followed.
-- **`split-imports`.** Each direct callee of a function is `pure` or `tainted` by the imports matching `--by` (DLL or name substrings) in its `deps` closure. A tainted one lists the functions calling those imports and its `cut`, the deepest function every call path to them passes through, and every callee counts the indirect edges its closure leaves by. The same cut chain is given for the whole closure.
+- **`seams`.** `split-imports` generalized to the whole binary. In the post-dominator tree of the functions that reach the imports matching `--by` or the `--sink` functions, each gate is a function that every call path from many others to those imports passes through. Replacing the gate frees those functions of the imports, along with the pure code they call. Gates are ranked by that mass and listed with the chains from their largest roots down to them. Also listed are the largest import-free call trees called from tainted code. Only direct calls and tail jumps are followed.
+- **`split-imports`.** Each direct callee of a function is `pure` or `tainted` by the imports matching `--by` (DLL or name substrings) and the `--sink` functions (internal functions, not walked into) in its `deps` closure. `--stop` functions are not walked into, so taint does not cross them. Code reached only through a stored callback or a vtable is not walked: it shows up in the indirect-edge counts. A tainted one lists the functions calling those imports and its `cut`, the deepest function every call path to them passes through, and every callee counts the indirect edges its closure leaves by. The same cut chain is given for the whole closure.
 - **`reads`.** For getters returning a global pointer value, the report keeps the original load and adds the direct call sites with the getter in `via`. Classification follows RAX and copies for up to 24 straight-line instructions. A file value of zero does not prove a null value at runtime.
 - **Guard dispatch.** On Windows x64, `icall` traces RAX at calls through the PE guard dispatch pointer or its jump thunk. `vcalls` includes slot loads traced in straight-line code. A slot alone does not establish a unique runtime target.
 - **`icall` size.** Each target lists up to `--vtables` (default 2) of the vtables holding it, each with up to `--installs` (default 1) of its constructors or destructors, and says how many more there are.

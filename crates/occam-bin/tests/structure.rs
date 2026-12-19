@@ -320,6 +320,7 @@ fn seams_find_the_gate_and_the_pure_code_above_it() {
     let r = db
         .seams(&SeamsOptions {
             by: vec!["GetTickCount".into()],
+            sinks: Vec::new(),
             stop: Vec::new(),
             min_size: 0,
             // Every pure root (the fixture's is small), with few tainted functions to list.
@@ -351,6 +352,7 @@ fn seams_find_the_gate_and_the_pure_code_above_it() {
     let stopped = db
         .seams(&SeamsOptions {
             by: vec!["GetTickCount".into()],
+            sinks: Vec::new(),
             stop: vec![f("occam_st_gate")],
             min_size: 0,
             limit: 50,
