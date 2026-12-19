@@ -167,6 +167,16 @@ pub(crate) fn writable(pe: &PeBinary, rva: u32) -> bool {
 
 impl BinDb {
     pub fn deps(&self, root: u32, opts: &DepsOptions) -> Result<DepsReport> {
+        Ok(self.deps_walk(root, opts)?.0)
+    }
+
+    /// [`BinDb::deps`], plus every direct call edge `(caller, callee)` between functions of the
+    /// closure (not only the first call that found each one).
+    pub(crate) fn deps_walk(
+        &self,
+        root: u32,
+        opts: &DepsOptions,
+    ) -> Result<(DepsReport, Vec<(u32, u32)>)> {
         let _snapshot = self.read_snapshot()?;
         let pe = &self.pe;
         let root = self
@@ -190,6 +200,7 @@ impl BinDb {
         let stop: HashSet<u32> = opts.stop.iter().copied().collect();
         let mut funcs: Vec<DepsFunction> = Vec::new();
         let mut index: HashMap<u32, usize> = HashMap::new();
+        let mut edges: Vec<(u32, u32)> = Vec::new();
         let mut queue = VecDeque::new();
         let mut rep = DepsReport {
             root: self.func_label(root),
@@ -451,6 +462,7 @@ impl BinDb {
                                 continue;
                             }
                             if index.contains_key(&target) {
+                                edges.push((f, target));
                                 continue;
                             }
                             let why = if stop.contains(&target) {
@@ -471,6 +483,7 @@ impl BinDb {
                                 ));
                                 continue;
                             }
+                            edges.push((f, target));
                             index.insert(target, funcs.len());
                             funcs.push(DepsFunction {
                                 rva: target,
@@ -496,7 +509,7 @@ impl BinDb {
             && rep.globals.iter().all(|g| g.writes == 0)
             && !rep.truncated;
         rep.functions = funcs;
-        Ok(rep)
+        Ok((rep, edges))
     }
 }
 

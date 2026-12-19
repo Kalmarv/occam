@@ -9,15 +9,21 @@
 //! - [`scan`]: Fast wildcard AOB byte-pattern scanner with section and function/symbol attribution.
 //! - [`deps`]: the TLS/import/indirect/global/allocator footprint of a call closure.
 //! - [`impact`]: the globals only a set of functions writes, and how the rest reads them.
+//! - [`getters`] / [`flow`]: thin accessors of a global, and where its value goes a few hops out.
+//! - [`completeness`]: the indirect edges a set of functions leaves the direct call graph by.
+//! - [`split`]: which direct callees bring in given imports, and the one call that cuts them.
 //! - [`switch`]: switch jump tables; [`vtables`]: vtable slots, installs and indirect call sites.
 
 pub mod arity;
 mod cfg;
+pub mod completeness;
 pub mod data;
 pub mod db;
 pub mod deps;
 pub mod disasm;
 pub mod field_scan;
+pub mod flow;
+pub mod getters;
 pub mod globals;
 pub mod impact;
 pub mod index;
@@ -30,17 +36,21 @@ pub mod query;
 pub mod rtti;
 pub mod scan;
 pub mod sources;
+pub mod split;
 pub mod struct_access;
 pub mod switch;
 pub mod sym;
 pub mod vtables;
 
 pub use arity::{ArgCount, ArgCounter};
+pub use completeness::{Completeness, IndirectSite, IndirectSites};
 pub use data::{DataField, DataRecord, Schema};
 pub use db::{BinDb, BinaryMeta, IndexInfo, OpenOptions, TableDoc, schema_tables};
 pub use deps::{DepsOptions, DepsReport};
 pub use disasm::{DisasmInstruction, DisasmOptions, DisasmResult, disassemble, disassemble_around};
 pub use field_scan::{FieldScanOptions, FieldScanReport};
+pub use flow::{FlowNode, FlowOptions, FlowReport, FlowSite};
+pub use getters::{Getter, GetterCaller};
 pub use impact::{ImpactOptions, ImpactReport, ImpactSkipped, ReadsReport, ReadsWrite};
 pub use index::IndexStats;
 pub use layout::{LayoutOptions, LayoutRoot, StructLayout};
@@ -55,6 +65,7 @@ pub use query::{
 };
 pub use scan::{AobPattern, ScanHit, scan_aob};
 pub use sources::{SourceOptions, SourceReport};
+pub use split::{SplitCallee, SplitOptions, SplitReport};
 pub use struct_access::{Escape, StructAccess, StructAccessOptions};
 pub use sym::{ResolvedSymbol, SymbolEntry, SymbolIndex, SymbolSource, demangle_name};
 pub use vtables::{IcallSite, SlotTarget, VtableInstall};

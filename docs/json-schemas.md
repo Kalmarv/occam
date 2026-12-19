@@ -26,6 +26,8 @@ These `--json` outputs are versioned for tools that pin them, such as fact extra
 | `occam bin rtti <addr> --json` | `occam.bin.rtti-at` | 1 |
 | `occam bin ptrs --json` | `occam.bin.ptrs` | 1 |
 | `occam bin reads --json` | `occam.bin.reads` | 1 |
+| `occam bin flow --json` | `occam.bin.flow` | 1 |
+| `occam bin split-imports --json` | `occam.bin.split-imports` | 1 |
 | `occam spv census --json` | `occam.spv.census` | 1 |
 
 ## The `binary` object (all `occam.bin.*` reports)
@@ -66,11 +68,12 @@ Each `xrefs[]` entry has these fields:
   - `read`, `write`, `lea`
   - `imm` (absolute VA immediate)
   - `ptr` (aligned data pointer)
+  - `getter` (with `--through-getters`: a call or tail jump to a getter of the target, listed after the others)
 - `to_rva`
 - `func_rva`, the enclosing function. It is absent for data references.
 - `from`, the site as `function+0xoff` (for data, the nearest symbol).
 - `to`, the target label.
-- `base`, only with `--via-base`, on references the index does not hold (listed after the others, also `read`, `write` or `read_write`): the address the instruction's base register held (`&DAT_x+0x8` after `lea rcx, [DAT_x]`, in the function or a callee it passed the address to), or `[label]` for a wider direct access that starts below the target.
+- `base`, on `getter` references: `GETTER() = PATH`, what the getter returns (see `occam.bin.reads`). With `--via-base`, on references the index does not hold (listed after the others, also `read`, `write` or `read_write`): the address the instruction's base register held (`&DAT_x+0x8` after `lea rcx, [DAT_x]`, in the function or a callee it passed the address to), or `[label]` for a wider direct access that starts below the target.
 
 References to the target also include references to thunks that jump to it.
 
@@ -625,6 +628,14 @@ A global is listed when code outside the cut reads it and either nothing outside
 | `reads[]` | Up to `--reads` outside reads: `{rva, va, func_rva, at, field?, via?, insn, flags[], waits[], compared?}`. `field` is the offset from the global's start; `via` is where the pointer a read goes through was computed. Flags: `loop`, or `wait_loop` when the innermost loop around the read also sleeps, waits or spins (`waits` names how); `pointer` (loaded and dereferenced) or `call` (called through); `null_checked` (tested against zero before it is used: `test`/`and`/`or r, r` or `cmp r, 0` on the loaded register or a 64-bit copy, along straight-line code and over calls in non-volatile registers; or just before the load, by `cmp [g], 0` or an earlier load of the same memory that is tested); `compare` (with `compared`); `needs_cut_value` (the compared value is one only the cut writes); `null_pointer` (dereferenced or called unchecked while, without the cut, it stays zero: the file starts it at zero and code outside writes it nothing but zero). |
 | `depth`, `paths`, `references` | Per global, over the cut functions writing it: the shallowest `depth`, their `paths` summed, and the fewest `references` one has. A function's references are the functions calling it or taking its address, the data slots holding it (vtables, tables), and the functions reading or calling through those slots or through globals code stores it into (within 64 bytes of taking its address, or through a setter called there that writes at most 4 globals). |
 | `total_globals`, `shared`, `unread` | Globals listed before `--limit`; globals the rest of the program also sets; globals only the cut sets that nothing outside reads. |
+| `completeness` | The indirect edges leaving the cut, which no part of the analysis follows: see below. With `complete: false`, an empty `globals` is no proof that cutting changes nothing. |
+
+`completeness` is `{complete, unresolved_indirect_calls, table_dispatches, tail_jumps, callback_escapes}`. Each kind is `{count, sites[] {rva, va, func_rva, at, detail}}`, with up to `--limit` sites in address order. `complete` is true when every count is 0.
+
+- `unresolved_indirect_calls`: `call reg` (also guard-dispatched) and calls through a function pointer in a writable global (`detail`: `call rax`, `call through DAT_x`).
+- `table_dispatches`: `call [reg+disp]` (a vtable slot or function-pointer member) and `call [reg+idx*scale+disp]` (a function table indexed at run time).
+- `tail_jumps`: indirect jumps out of a function (switch jumps with a decoded table are left out) and jumps through a writable global.
+- `callback_escapes`: `lea` or absolute-immediate references to a function outside the set (`detail`: `&FUN_x`): a callback registered, a job queued, a table filled.
 
 Not followed: pointers passed in stack arguments or through memory (a heap field, a TLS slot), a callee past four calls deep, and checks for null made inside a callee.
 
@@ -679,6 +690,43 @@ Objects are followed through registers, copies, added constants and field loads,
 | `writes[] {rva, va, func_rva, at, field?, width, value?, via?}` | Its writers in address order: `field` is the offset into the global, `value` the constant written, `via` where the pointer written through was computed. |
 | `escapes[]` | Sites (`function+0xoff`) where its address is let go so later accesses can't be followed. |
 | `reads[]`, `total_reads` | Reads, the riskiest first, cut at `--limit`, as `impact`'s `reads[]`. Flags: `loop`, `wait_loop`, `pointer`, `call`, `compare`, `null_checked`, and `null_pointer` (dereferenced or called unchecked where the file holds 0). |
+| `getters[] {rva, va, name, returns, how, loads, callers[] {rva, va, func_rva, at, kind}, total_callers}` | Getters of it: functions of at most 64 bytes with no side effect but storing through an argument, straight-line to a `ret`, whose result is an access path starting on the global, or indexing an array that starts at most 0x40 below it. `returns` is the path (`&DAT_x+0x8`, `[DAT_x]`, `[[DAT_x+i*8]+0x1d50]`), `how` is `rax`, `xmm0` or the out pointer stored through (`[rcx]`; of several, the deepest value, ties to `rax` then the out pointer), `loads` the loads on the path. `callers` are the calls and tail jumps (`kind` `jmp`) to it, cut at `--limit`. |
+
+## `occam.bin.flow`
+
+`occam bin flow <bin> <global> [--hops N]` follows the global's value (`--size` bytes, default 8) out to `--hops` hops (default 4) as a tree of nodes, each with what is done with the value there.
+
+| Field | Meaning |
+|---|---|
+| `rva`, `va`, `name`, `size`, `hops` | The global and the hops asked for. |
+| `truncated` | `--max-nodes` (default 64) stopped it adding nodes. |
+| `nodes[]` | Node 0 is the global, the others in the order found: `{id, hop, kind, label, rva, va, width, parent?, how?, functions, sites[], total_sites}`. |
+
+A node's `kind`:
+
+- `global`: the value is held in the `width` bytes at `rva` (node 0, or a global it was stored into). Its readers are the functions loading it directly, as an indexed element of an array starting at most 0x40 below, or through a pointer from a `lea` of an address up to 0x400 below. A function that only passes such a pointer on, never touching the value, is left out.
+- `returns`: the function at `rva` returns it: a getter of the parent global (`label` `FUN() = PATH`, as `reads` gives it), a caller tail-jumping to one, or a function returning the value it loaded. Its sites are in its callers.
+- `field`: the function at `rva` is a callback stored as a function address at most 0x100 bytes below a global the value was stored into, by the same function (a job `{fn, ..., value}` handed to a queue), and reads the value at that offset from the object in its first argument (`label` `FUN [rcx+0x28]`).
+
+`how` says how the value got there from `parent` and where (`stored at F+0x94`, `getter, returns it in rax at F`, `callback stored at DAT_x gets the object, field +0x28 at F+0x24`). `functions` counts the functions doing something with the value.
+
+Each `sites[]` entry is `{rva, va, func_rva, at, insn, what, node?}`, those leading to another node (`node`) first, cut at `--limit` (default 12). `what` is one of `load`, `deref +0xD` (a load or other use through the value), `address of +0xD`, `write through it at +0xD`, `call through +0xD`, `call through it`, `store DAT_x` (a new `global` node), `store [reg+0xD]` (into memory not followed), `arg REG to F`, `arg REG to F (tail jump)`, `its address as arg REG to F`, `its address stored at DAT_x`, `getter call`, `returned`, `tail call, returns it`, `getter F() = PATH` and `callback F stored at DAT_x (F+0x..)` (no `insn` for the last two).
+
+Each reader is swept once in address order, not as a dataflow over its blocks. Registers, copies, 16- and 32-byte vector copies (the value's offset in them kept), and stack spills and reloads carry the value. Registers are forgotten after a call (except a getter's result, or its out pointer's stack slot), a `ret` and a jump out of the function. Not followed: values passed into callees as arguments (listed as `arg` sites), stores into heap objects (`store [reg+0xD]`), callbacks registered elsewhere than the storing function or by static data, and stores through indexes.
+
+## `occam.bin.split-imports`
+
+`occam bin split-imports <bin> <rva> --by PATTERN,...` classifies the direct callees of a function by whether their call closures use matching imports. An import matches when its DLL or name contains a pattern, case-insensitively. Closures are those of `deps` (direct calls and tail jumps, `--depth` default 16, `--max-functions` default 4096, `--stop`), so a closure that is only reached through an indirect edge is counted in `indirect` but not walked.
+
+| Field | Meaning |
+|---|---|
+| `root`, `root_rva`, `by[]`, `depth`, `functions`, `truncated` | The function, the patterns, and the size of its closure. |
+| `pure`, `tainted` | Callees of each class. |
+| `callees[]` | Direct callees in call order: `{rva, va, name, class, functions, indirect, imports[] {dll, name, sites}, entries[] {rva, va, name, imports[]}, total_entries, cut?, cut_chain[]}`. |
+| `cut?`, `cut_chain[]` | As for a callee, over the root's whole closure. |
+| `completeness` | The indirect edges leaving the root's closure, as in `occam.bin.impact`, with up to `--limit` sites per kind. |
+
+A callee's `class` is `pure` when nothing in its closure uses a matching import, else `tainted`. `functions` is the closure's size, and `indirect` counts the indirect edges leaving it, which `pure` cannot vouch for. `imports` are the matching imports used in it, most used first. `entries` are the functions that use them themselves, shallowest first, cut at `--limit` (default 8), each with its imports as `dll!name`. `cut_chain` is every function that all call paths from the callee to an entry pass through, from the callee down. `cut` is the last of them: removing the call to it removes every matching import from the callee's closure. It is the callee itself when the entries sit on separate branches.
 
 ## `occam.bin.ptrs`
 

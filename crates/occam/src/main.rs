@@ -278,8 +278,23 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
+    /// Run `f` on a stack as large as the binary's (`build.rs` links 8 MiB for clap's deep
+    /// command tree in debug builds; test threads get 2 MiB).
+    fn on_cli_stack(f: impl FnOnce() + Send + 'static) {
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(f)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
     #[test]
     fn cli_parses_fault_decode_and_report_modes() {
+        on_cli_stack(cli_parses_fault_decode_and_report_modes_body);
+    }
+
+    fn cli_parses_fault_decode_and_report_modes_body() {
         let parsed = Cli::try_parse_from([
             "occam",
             "fault",

@@ -18,8 +18,10 @@ use iced_x86::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::completeness::Completeness;
 use crate::db::BinDb;
 use crate::deps::writable;
+use crate::getters::Getter;
 use crate::pointers::{Base, Body, MemUse, Origin, Pointers};
 use crate::query::EdgeOptions;
 
@@ -34,6 +36,8 @@ pub struct ImpactOptions {
     pub stop: Vec<u32>,
     /// Stop adding functions to the cut past this many.
     pub max_functions: usize,
+    /// Indirect sites listed per kind in [`ImpactReport::completeness`].
+    pub indirect_sites: usize,
 }
 
 impl Default for ImpactOptions {
@@ -43,6 +47,7 @@ impl Default for ImpactOptions {
             reach: None,
             stop: Vec::new(),
             max_functions: 20_000,
+            indirect_sites: 8,
         }
     }
 }
@@ -145,6 +150,9 @@ pub struct ImpactReport {
     pub skipped: Vec<ImpactSkipped>,
     /// Globals the cut leaves unset that code outside it reads, riskiest first.
     pub globals: Vec<ImpactGlobal>,
+    /// The indirect edges leaving the cut. Writes made beyond them are not seen, so with
+    /// `complete: false` an empty `globals` is no proof that cutting changes nothing.
+    pub completeness: Completeness,
     /// Globals the cut writes that code outside it also writes, with no value only the cut
     /// sets that an outside read compares with, and no outside read left a null pointer.
     pub shared: usize,
@@ -170,6 +178,8 @@ pub struct ReadsReport {
     /// here means dereferenced or called unchecked where the file holds 0.
     pub reads: Vec<ImpactRead>,
     pub total_reads: usize,
+    /// Getters of it (see [`BinDb::getters`]), callers cut at `limit`.
+    pub getters: Vec<Getter>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -443,6 +453,7 @@ impl BinDb {
             truncated,
             skipped,
             globals: Vec::new(),
+            completeness: self.completeness(&in_cut, opts.indirect_sites)?,
             shared: 0,
             unread: 0,
         };
@@ -821,6 +832,14 @@ impl BinDb {
             escapes: escapes.into_iter().map(|e| e.1).collect(),
             reads,
             total_reads,
+            getters: self
+                .getters(rva, size)?
+                .into_iter()
+                .map(|mut g| {
+                    g.callers.truncate(limit);
+                    g
+                })
+                .collect(),
         })
     }
 

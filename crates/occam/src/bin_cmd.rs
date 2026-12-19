@@ -256,6 +256,11 @@ pub enum BinCommand {
         /// here or in a callee it is passed to, and wider direct accesses covering it.
         #[arg(long, value_name = "BYTES", num_args = 0..=1, default_missing_value = "0x100", value_parser = parse_u64, conflicts_with = "from")]
         via_base: Option<u64>,
+        /// Also every call to a getter of the target (a function of at most 64 bytes returning
+        /// its address, its value, or a value loaded from it: `return g[i]->field`), listed as
+        /// kind `getter` with the getter and what it returns.
+        #[arg(long, conflicts_with = "from")]
+        through_getters: bool,
         #[arg(long, default_value_t = 50)]
         limit: usize,
         #[arg(long)]
@@ -768,7 +773,13 @@ pub enum BinCommand {
     /// `skipped[] {rva, va, name, references}`, `globals[] {rva, va, name, size, initial, exclusive, zeroed_outside, writes[], only_cut_values[], reads[]
     /// {rva, va, func_rva, at, field?, via?, insn, flags[], waits[], compared?}, total_reads,
     /// depth, paths, references}`,
-    /// `total_globals`, `shared` and `unread`.
+    /// `total_globals`, `shared`, `unread` and `completeness {complete,
+    /// unresolved_indirect_calls, table_dispatches, tail_jumps, callback_escapes}` (each
+    /// `{count, sites[] {rva, va, func_rva, at, detail}}`, up to `--limit` sites).
+    ///
+    /// The indirect edges leaving the cut (`call reg`, vtable and function-table calls, indirect
+    /// tail jumps, function addresses taken) are always listed: writes beyond them are not seen,
+    /// so with any of them 0 globals is no proof that the cut changes nothing.
     Impact {
         #[command(flatten)]
         db: DbArgs,
@@ -809,7 +820,11 @@ pub enum BinCommand {
     ///
     /// `--json` (`occam.bin.reads`): `rva`, `va`, `name`, `size`, `initial`, `writes[] {rva,
     /// va, func_rva, at, field?, width, value?, via?}`, `escapes[]`, `reads[]` (as in
-    /// `impact`), `total_reads`.
+    /// `impact`), `total_reads`, `getters[] {rva, va, name, returns, how, loads, callers[],
+    /// total_callers}`.
+    ///
+    /// Also lists its getters: side-effect-free functions of at most 64 bytes returning its
+    /// address, its value or a value loaded from it (`return g[i]->field`), with their callers.
     Reads {
         #[command(flatten)]
         db: DbArgs,
@@ -820,6 +835,73 @@ pub enum BinCommand {
         size: u64,
         /// Reads listed, the riskiest first.
         #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Where a global's value goes, a few hops out: the functions loading it (directly, as an
+    /// indexed element, or through a pointer to it), getters returning it or a value loaded
+    /// from it (`return g[i]->field`) and their callers, globals the value is stored into and
+    /// their readers, and a callback stored next to such a global (a job `{fn, ..., value}`
+    /// handed to a queue) reading the field from the object it is given. Each site says what
+    /// happens to the value there: loaded, dereferenced at an offset, called through, stored,
+    /// passed as an argument, returned.
+    ///
+    /// Readers are swept in address order: registers, copies and stack spills carry the value;
+    /// registers are forgotten after a call (but for a getter's result), a `ret` or a jump out.
+    ///
+    /// `--json` (`occam.bin.flow`): `rva`, `va`, `name`, `size`, `hops`, `truncated`, `nodes[]
+    /// {id, hop, kind, label, rva, va, width, parent?, how?, functions, sites[] {rva, va,
+    /// func_rva, at, insn, what, node?}, total_sites}`.
+    Flow {
+        #[command(flatten)]
+        db: DbArgs,
+        /// The global: RVA/VA or symbol.
+        target: String,
+        /// Hops out: a getter, a store into another global, a callback's field each count one.
+        #[arg(long, default_value_t = 4)]
+        hops: u32,
+        /// Bytes of the global (8: a pointer).
+        #[arg(long, default_value_t = 8, value_parser = parse_u64)]
+        size: u64,
+        #[arg(long, default_value_t = 64)]
+        max_nodes: usize,
+        /// Sites listed per node, those leading to another node first.
+        #[arg(long, default_value_t = 12)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Which direct callees of a function bring in given imports: each callee's call closure
+    /// (direct calls and tail jumps, as `deps` walks it) is `pure` (no import matching
+    /// `--by`) or `tainted`, with the functions calling matching imports themselves and the
+    /// deepest function every call path to them passes through (`cut`: the one call to remove
+    /// to drop them all). The same chain is given over the whole closure. Each callee counts
+    /// the indirect edges leaving its closure, which `pure` cannot vouch for.
+    ///
+    /// `--json` (`occam.bin.split-imports`): `root`, `root_rva`, `by[]`, `depth`, `functions`,
+    /// `truncated`, `pure`, `tainted`, `callees[] {rva, va, name, class, functions, indirect,
+    /// imports[] {dll, name, sites}, entries[] {rva, va, name, imports[]}, total_entries,
+    /// cut?, cut_chain[]}`, `cut?`, `cut_chain[]`, `completeness` (as in `impact`).
+    SplitImports {
+        #[command(flatten)]
+        db: DbArgs,
+        /// The function: RVA/VA or symbol.
+        target: String,
+        /// Imports to split by: an import matches when its DLL or name contains one
+        /// (`d3d12_xs,xg_xs,xmem`, case-insensitive).
+        #[arg(long, required = true, value_delimiter = ',')]
+        by: Vec<String>,
+        /// Call levels below the function.
+        #[arg(long, default_value_t = 16)]
+        depth: u32,
+        #[arg(long, default_value_t = 4096)]
+        max_functions: usize,
+        /// Do not walk into this function (comma-separated or repeated).
+        #[arg(long, value_delimiter = ',')]
+        stop: Vec<String>,
+        /// Entries listed per callee, and indirect sites per kind for the whole closure.
+        #[arg(long, default_value_t = 8)]
         limit: usize,
         #[arg(long)]
         json: bool,
@@ -1107,6 +1189,82 @@ fn read_targets_file(path: &Path) -> Result<Vec<String>> {
 }
 
 /// An `impact`/`reads` read: site, instruction and what it does with the value.
+/// The indirect edges leaving a set of functions, loudest when the result looks like a proof
+/// of nothing (`empty`).
+fn print_completeness(
+    out: &mut dyn Write,
+    c: &occam_bin::Completeness,
+    what: &str,
+    empty: bool,
+) -> Result<()> {
+    if c.complete {
+        writeln!(out, "  complete: no indirect edge leaves {what}")?;
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "  INCOMPLETE: {} leave {what} unfollowed{}",
+        c.summary(),
+        if empty {
+            "; 0 found is NOT proof of no effect"
+        } else {
+            "; effects beyond them are not seen"
+        }
+    )?;
+    for (name, list) in [
+        ("unresolved", &c.unresolved_indirect_calls),
+        ("dispatch", &c.table_dispatches),
+        ("tail jump", &c.tail_jumps),
+        ("callback", &c.callback_escapes),
+    ] {
+        for site in &list.sites {
+            writeln!(
+                out,
+                "    {name:<10} 0x{:<8x} {:<36} {}",
+                site.rva, site.at, site.detail
+            )?;
+        }
+        if list.count > list.sites.len() {
+            writeln!(
+                out,
+                "    {name:<10} ... {} more (raise --limit)",
+                list.count - list.sites.len()
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn print_getter(out: &mut dyn Write, g: &occam_bin::Getter) -> Result<()> {
+    let callers: std::collections::BTreeSet<&str> = g
+        .callers
+        .iter()
+        .map(|c| c.at.split('+').next().unwrap_or(&c.at))
+        .collect();
+    writeln!(
+        out,
+        "  getter {} returns {} in {}: {} call(s){}",
+        g.name,
+        g.returns,
+        g.how,
+        g.total_callers,
+        if callers.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " from {}{}",
+                callers.into_iter().collect::<Vec<_>>().join(", "),
+                if g.total_callers > g.callers.len() {
+                    " ..."
+                } else {
+                    ""
+                }
+            )
+        }
+    )?;
+    Ok(())
+}
+
 fn read_text(rd: &occam_bin::impact::ImpactRead) -> String {
     let mut why = rd
         .flags
@@ -1394,6 +1552,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             string,
             from,
             via_base,
+            through_getters,
             limit,
             json,
         } => {
@@ -1412,6 +1571,12 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     };
                     if let Some(reach) = via_base {
                         let extra = db.xrefs_via_base(rva, reach as u32)?;
+                        total += extra.len();
+                        let room = limit.saturating_sub(hits.len());
+                        hits.extend(extra.into_iter().take(room));
+                    }
+                    if through_getters {
+                        let extra = db.xrefs_through_getters(rva)?;
                         total += extra.len();
                         let room = limit.saturating_sub(hits.len());
                         hits.extend(extra.into_iter().take(room));
@@ -2473,6 +2638,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                         .collect::<Result<Vec<_>>>()?
                         .concat(),
                     max_functions,
+                    indirect_sites: limit,
                 },
             )?;
             match sort {
@@ -2511,6 +2677,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 r.shared,
                 r.unread
             )?;
+            print_completeness(out, &r.completeness, "the cut", total == 0)?;
             let extra: Vec<&str> = r
                 .cut
                 .iter()
@@ -2632,6 +2799,185 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 writeln!(out, "  read {}", read_text(rd))?;
             }
             more(out, r.reads.len(), r.total_reads)?;
+            for g in &r.getters {
+                print_getter(out, g)?;
+            }
+        }
+        BinCommand::Flow {
+            db,
+            target,
+            hops,
+            size,
+            max_nodes,
+            limit,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let rva = db.resolve(&target)?;
+            let r = db.flow(
+                rva,
+                &occam_bin::FlowOptions {
+                    hops,
+                    size: size as u32,
+                    max_nodes,
+                    sites: limit,
+                },
+            )?;
+            if json {
+                return json_out(out, &report(&db, "flow", 1, json!(r)));
+            }
+            writeln!(
+                out,
+                "FLOW {} (0x{:x}, {} bytes) | {} node(s) to {} hop(s){}",
+                r.name,
+                r.rva,
+                r.size,
+                r.nodes.len(),
+                r.hops,
+                if r.truncated {
+                    " (truncated: raise --max-nodes)"
+                } else {
+                    ""
+                }
+            )?;
+            // Depth-first from the root, children under their parent.
+            let mut stack = vec![0usize];
+            while let Some(id) = stack.pop() {
+                let n = &r.nodes[id];
+                let pad = "  ".repeat(n.hop as usize + 1);
+                writeln!(
+                    out,
+                    "{pad}[{}] hop {} {} {}: {} function(s), {} site(s)",
+                    n.id, n.hop, n.kind, n.label, n.functions, n.total_sites
+                )?;
+                if let Some(h) = &n.how {
+                    writeln!(out, "{pad}    from [{}]: {h}", n.parent.unwrap_or(0))?;
+                }
+                for s in &n.sites {
+                    let to = s.node.map(|c| format!(" -> [{c}]")).unwrap_or_default();
+                    let insn = if s.insn.is_empty() {
+                        String::new()
+                    } else {
+                        format!("  [{}]", s.insn)
+                    };
+                    writeln!(out, "{pad}    {:<36} {}{to}{insn}", s.at, s.what)?;
+                }
+                if n.total_sites > n.sites.len() {
+                    writeln!(
+                        out,
+                        "{pad}    ... {} more site(s) (raise --limit)",
+                        n.total_sites - n.sites.len()
+                    )?;
+                }
+                for c in r.nodes.iter().rev().filter(|c| c.parent == Some(id)) {
+                    stack.push(c.id);
+                }
+            }
+        }
+        BinCommand::SplitImports {
+            db,
+            target,
+            by,
+            depth,
+            max_functions,
+            stop,
+            limit,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let root = db.resolve(&target)?;
+            let r = db.split_imports(
+                root,
+                &occam_bin::SplitOptions {
+                    by,
+                    depth,
+                    max_functions,
+                    stop: stop.iter().map(|s| db.resolve(s)).collect::<Result<_>>()?,
+                    limit,
+                },
+            )?;
+            if json {
+                return json_out(out, &report(&db, "split-imports", 1, json!(r)));
+            }
+            writeln!(
+                out,
+                "SPLIT {} by {} | {} function(s) to depth {}{} | {} direct callee(s): {} pure, {} tainted",
+                r.root,
+                r.by.join(","),
+                r.functions,
+                r.depth,
+                if r.truncated { " (truncated)" } else { "" },
+                r.callees.len(),
+                r.pure,
+                r.tainted
+            )?;
+            let chain = |c: &[occam_bin::split::SplitFunction]| {
+                c.iter()
+                    .map(|f| f.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" > ")
+            };
+            if let Some(cut) = &r.cut {
+                writeln!(
+                    out,
+                    "  every path to a match passes {} (cut: {} 0x{:x})",
+                    chain(&r.cut_chain),
+                    cut.name,
+                    cut.rva
+                )?;
+            }
+            for c in &r.callees {
+                writeln!(
+                    out,
+                    "  {:<7} 0x{:<8x} {:<28} {} function(s), {} indirect edge(s)",
+                    c.class, c.rva, c.name, c.functions, c.indirect
+                )?;
+                if c.class == "pure" {
+                    continue;
+                }
+                let imps: Vec<String> = c
+                    .imports
+                    .iter()
+                    .take(limit)
+                    .map(|i| format!("{}!{} x{}", i.dll, i.name, i.sites))
+                    .collect();
+                writeln!(
+                    out,
+                    "      imports: {}{}",
+                    imps.join(", "),
+                    if c.imports.len() > imps.len() {
+                        format!(" (+{} more)", c.imports.len() - imps.len())
+                    } else {
+                        String::new()
+                    }
+                )?;
+                if let Some(cut) = &c.cut {
+                    writeln!(
+                        out,
+                        "      cut: {} 0x{:x} (every path: {})",
+                        cut.name,
+                        cut.rva,
+                        chain(&c.cut_chain)
+                    )?;
+                }
+                for e in &c.entries {
+                    writeln!(
+                        out,
+                        "      entry 0x{:<8x} {:<28} {}",
+                        e.rva,
+                        e.name,
+                        e.imports.join(", ")
+                    )?;
+                }
+                if c.total_entries > c.entries.len() {
+                    writeln!(
+                        out,
+                        "      ... {} more entr(ies) (raise --limit)",
+                        c.total_entries - c.entries.len()
+                    )?;
+                }
+            }
+            print_completeness(out, &r.completeness, "the closure", r.tainted == 0)?;
         }
         BinCommand::StructLayout {
             db,
