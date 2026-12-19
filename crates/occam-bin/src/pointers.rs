@@ -2,8 +2,12 @@
 //! address plus an offset, either directly (`[rip+g]`) or through a register holding `&g + n`.
 //! The register gets that address from a `lea`, a `mov` of the address, a copy or an added
 //! constant. It may also be an argument the function passes to a callee, or a callee's return
-//! value. Also tracked: the addresses it lets go where they can't be followed (stored,
-//! pushed, passed to an import or an indirect call, indexed).
+//! value. An unknown index added to such a register (`[rcx+rax*8+0x10]`, `[rdx+rcx+0xc]`
+//! with either register holding the address, `add rcx, rax`) makes it an element of an array
+//! of records at `&g + n`: its stride is the index's scale times what the index is known to be
+//! a multiple of (`imul rax, rax, 0x58`, `shl rax, 4`), 1 when nothing is known. Also tracked:
+//! the addresses it lets go where they can't be followed (stored, pushed, passed to an import
+//! or an indirect call).
 //!
 //! A forward dataflow over the function's blocks; at a join a register keeps its value only if
 //! every path agrees. Callees are summarised the same way, with their arguments as symbolic
@@ -48,23 +52,119 @@ pub(crate) type Origin = Option<(u32, u32)>;
 
 #[derive(Clone, Copy, Debug)]
 enum Val {
-    Ptr { base: Base, off: i64, via: Origin },
+    /// `base + off`, plus any multiple of `stride` when it is not 0 (an element of an array).
+    Ptr {
+        base: Base,
+        off: i64,
+        stride: u32,
+        via: Origin,
+    },
     // The contents of a global, distinct from a pointer to its storage.
     Loaded(u32),
     Const(u64),
+    /// An unknown multiple of this (an index scaled to a record size).
+    Multiple(u64),
+}
+
+/// The stride of `a` elements of `b` elements: their greatest common divisor, 0 being "exact".
+fn gcd(a: u64, b: u64) -> u64 {
+    if b == 0 { a } else { gcd(b, a % b) }
+}
+
+/// A register's value where paths join (`old` is what it held so far): kept if every path
+/// agrees. Numbers keep what they are all multiples of (an index that is 0 on entry to a loop
+/// and scaled inside it); pointers into one object become its elements from the lowest offset,
+/// as far apart as their offsets and strides allow (a pointer stepped by a record size in a
+/// loop). An offset may drop only once, so that a loop stepping down stops.
+fn meet(old: Option<Val>, new: Option<Val>) -> Option<Val> {
+    if old == new {
+        return old;
+    }
+    match (old?, new?) {
+        (Val::Const(a) | Val::Multiple(a), Val::Const(b) | Val::Multiple(b)) => {
+            let k = gcd(a, b);
+            (k > 1).then_some(Val::Multiple(k))
+        }
+        (
+            Val::Ptr {
+                base,
+                off,
+                stride,
+                via,
+            },
+            Val::Ptr {
+                base: b2,
+                off: o2,
+                stride: s2,
+                ..
+            },
+        ) if base == b2 && (o2 >= off || stride == 0) => {
+            let k = gcd(gcd(stride as u64, s2 as u64), off.abs_diff(o2));
+            Some(Val::Ptr {
+                base,
+                off: off.min(o2),
+                stride: u32::try_from(k).ok()?.max(1),
+                via,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// What an index register adds, times `scale`: a constant, or a multiple of a stride (1 when
+/// unknown). `None` when it holds a pointer.
+fn index_term(v: Option<Val>, scale: u64) -> Option<Result<i64, u64>> {
+    match v {
+        Some(Val::Ptr { .. }) => None,
+        Some(Val::Const(c)) => Some(Ok((c as i64).wrapping_mul(scale as i64))),
+        Some(Val::Multiple(k)) => Some(Err(k.saturating_mul(scale))),
+        _ => Some(Err(scale)),
+    }
+}
+
+/// `p` plus an index term: an exact offset, or an array element.
+fn add_index(p: (Base, i64, u32, Origin), term: Result<i64, u64>) -> (Base, i64, u32, Origin) {
+    let (base, off, stride, via) = p;
+    match term {
+        Ok(c) => (base, off.wrapping_add(c), stride, via),
+        Err(k) => {
+            let s = gcd(stride as u64, k);
+            (base, off, u32::try_from(s).unwrap_or(1).max(1), via)
+        }
+    }
+}
+
+/// Whether an access of `width` bytes at `start`, plus any non-negative multiple of `stride`
+/// when it is not 0, can overlap `[rva, rva + size)`.
+pub(crate) fn covers(start: i64, stride: u32, width: u32, rva: u32, size: u32) -> bool {
+    let (lo, hi) = (rva as i64, rva as i64 + size.max(1) as i64);
+    if start >= hi {
+        return false;
+    }
+    let last = if stride == 0 {
+        start
+    } else {
+        start + (hi - 1 - start) / stride as i64 * stride as i64
+    };
+    last + width.max(1) as i64 > lo
 }
 
 impl PartialEq for Val {
     fn eq(&self, o: &Self) -> bool {
         match (self, o) {
             (
-                Val::Ptr { base, off, .. },
                 Val::Ptr {
-                    base: b2, off: o2, ..
+                    base, off, stride, ..
                 },
-            ) => base == b2 && off == o2,
+                Val::Ptr {
+                    base: b2,
+                    off: o2,
+                    stride: s2,
+                    ..
+                },
+            ) => base == b2 && off == o2 && stride == s2,
             (Val::Loaded(a), Val::Loaded(b)) => a == b,
-            (Val::Const(a), Val::Const(b)) => a == b,
+            (Val::Const(a), Val::Const(b)) | (Val::Multiple(a), Val::Multiple(b)) => a == b,
             _ => false,
         }
     }
@@ -80,6 +180,9 @@ pub(crate) struct MemUse {
     pub site: u32,
     pub base: Base,
     pub off: i64,
+    /// Not 0: at `base + off` plus an unknown multiple of this (an element of an array of
+    /// records, `[rcx+rax*8+0x10]`).
+    pub stride: u32,
     pub width: u32,
     pub read: bool,
     pub write: bool,
@@ -123,6 +226,7 @@ impl Analysis {
             Some(Val::Ptr {
                 base: Base::Global(g),
                 off,
+                stride: 0,
                 ..
             }) => u32::try_from(g as i64 + off).ok(),
             _ => None,
@@ -231,6 +335,7 @@ impl<'a> Pointers<'a> {
             start[gpr(*r).unwrap()] = Some(Val::Ptr {
                 base: Base::Arg(i as u8),
                 off: 0,
+                stride: 0,
                 via: None,
             });
         }
@@ -241,9 +346,7 @@ impl<'a> Pointers<'a> {
             |old, new| {
                 let mut m = *old;
                 for (r, v) in m.iter_mut().enumerate() {
-                    if *v != new[r] {
-                        *v = None;
-                    }
+                    *v = meet(*v, new[r]);
                 }
                 m
             },
@@ -277,7 +380,7 @@ impl<'a> Pointers<'a> {
         };
         let mut seen = HashSet::new();
         a.uses
-            .retain(|u| seen.insert((u.func, u.site, u.base, u.off, u.read, u.write)));
+            .retain(|u| seen.insert((u.func, u.site, u.base, u.off, u.stride, u.read, u.write)));
         let mut seen = HashSet::new();
         a.escapes
             .retain(|e| seen.insert((e.func, e.site, e.base, e.off)));
@@ -324,41 +427,65 @@ impl<'a> Pointers<'a> {
 
         if let Some(n) = (0..ins.op_count()).find(|&n| ins.op_kind(n) == OpKind::Memory) {
             let target = if ins.is_ip_rel_memory_operand() {
-                global(ins.ip_rel_memory_address()).map(|g| (Base::Global(g), 0i64, None))
-            } else if let Some(b) = gpr(ins.memory_base())
-                && let Some(Val::Ptr { base, off, via }) = st[b]
-            {
-                allowed[b] = true;
-                if ins.memory_index() == Register::None {
-                    Some((base, off + ins.memory_displacement64() as i64, via))
-                } else {
-                    if mnem != Mnemonic::Lea {
-                        escape(&mut rec, st[b].unwrap());
-                    }
-                    None
-                }
+                global(ins.ip_rel_memory_address()).map(|g| (Base::Global(g), 0i64, 0u32, None))
             } else {
-                None
+                // Either register may hold the pointer (the index only unscaled); the other
+                // adds a constant or an array index.
+                let term = |r: Register, scale: u64| match r {
+                    Register::None => Some(Ok(0)),
+                    r => match gpr(r) {
+                        Some(i) => index_term(st[i], scale),
+                        None => Some(Err(scale)),
+                    },
+                };
+                let ptr = |r: Register| match gpr(r).and_then(|i| st[i].map(|v| (i, v))) {
+                    Some((
+                        i,
+                        Val::Ptr {
+                            base,
+                            off,
+                            stride,
+                            via,
+                        },
+                    )) => Some((i, (base, off, stride, via))),
+                    _ => None,
+                };
+                let scale = ins.memory_index_scale() as u64;
+                let found = match (ptr(ins.memory_base()), ptr(ins.memory_index())) {
+                    (Some((i, p)), None) => term(ins.memory_index(), scale).map(|t| (i, p, t)),
+                    (None, Some((i, p))) if scale == 1 => {
+                        term(ins.memory_base(), 1).map(|t| (i, p, t))
+                    }
+                    _ => None,
+                };
+                found.map(|(i, p, t)| {
+                    allowed[i] = true;
+                    let (base, off, stride, via) = add_index(p, t);
+                    (base, off + ins.memory_displacement64() as i64, stride, via)
+                })
             };
             if mnem == Mnemonic::Mov
                 && n == 1
                 && let Some(d) = dest64
-                && let Some((Base::Global(g), off, _)) = target
+                && let Some((Base::Global(g), off, 0, _)) = target
             {
                 defined = Some((d, u32::try_from(g as i64 + off).ok().map(Val::Loaded)));
             }
             if mnem == Mnemonic::Lea {
-                if let Some(d) = dest64 {
-                    defined = Some((
-                        d,
-                        target.map(|(base, off, via)| Val::Ptr {
+                if let Some(d) = dest.filter(|r| r.size() >= 4).and_then(gpr) {
+                    let v = match target {
+                        Some((base, off, stride, via)) if dest64.is_some() => Some(Val::Ptr {
                             base,
                             off,
+                            stride,
                             via: via.or(Some((f, site))),
                         }),
-                    ));
+                        Some(_) => None,
+                        None => lea_multiple(ins, st),
+                    };
+                    defined = Some((d, v));
                 }
-            } else if let Some((base, off, via)) = target
+            } else if let Some((base, off, stride, via)) = target
                 && rec.is_some()
             {
                 let opts = InstructionInfoOptions::NO_REGISTER_USAGE
@@ -402,6 +529,7 @@ impl<'a> Pointers<'a> {
                         site,
                         base,
                         off,
+                        stride,
                         width: width.max(1),
                         read,
                         write,
@@ -442,6 +570,7 @@ impl<'a> Pointers<'a> {
                 let v = Val::Ptr {
                     base: Base::Global(g),
                     off: 0,
+                    stride: 0,
                     via: Some((f, site)),
                 };
                 match dest64 {
@@ -468,6 +597,7 @@ impl<'a> Pointers<'a> {
                                     Some(v)
                                 }
                                 (Some(Val::Const(c)), 4 | 8) => Some(Val::Const(mask(c, size))),
+                                (Some(v @ Val::Multiple(_)), 4 | 8) => Some(v),
                                 _ => None,
                             }
                         }
@@ -508,18 +638,102 @@ impl<'a> Pointers<'a> {
                 defined = Some((
                     d,
                     match st[d] {
-                        Some(Val::Ptr { base, off, via }) => Some(Val::Ptr {
+                        Some(Val::Ptr {
+                            base,
+                            off,
+                            stride,
+                            via,
+                        }) => Some(Val::Ptr {
                             base,
                             off: if mnem == Mnemonic::Add {
                                 off + k
                             } else {
                                 off - k
                             },
+                            stride,
                             via,
                         }),
                         _ => None,
                     },
                 ));
+            }
+            // A pointer plus an index register: an array element.
+            Mnemonic::Add
+                if dest64.is_some()
+                    && ins.op1_kind() == OpKind::Register
+                    && ins.op1_register().is_gpr64() =>
+            {
+                let (d, s) = (dest64.unwrap(), gpr(ins.op1_register()).unwrap());
+                let as_ptr = |v: Option<Val>| match v {
+                    Some(Val::Ptr {
+                        base,
+                        off,
+                        stride,
+                        via,
+                    }) => Some((base, off, stride, via)),
+                    _ => None,
+                };
+                let sum = match (as_ptr(st[d]), as_ptr(st[s])) {
+                    (Some(p), None) => Some((d, p, st[s])),
+                    (None, Some(p)) => Some((s, p, st[d])),
+                    _ => None,
+                };
+                if let Some((r, p, other)) = sum
+                    && let Some(t) = index_term(other, 1)
+                {
+                    allowed[r] = true;
+                    let (base, off, stride, via) = add_index(p, t);
+                    defined = Some((
+                        d,
+                        Some(Val::Ptr {
+                            base,
+                            off,
+                            stride,
+                            via,
+                        }),
+                    ));
+                }
+            }
+            // An index scaled to a record size.
+            Mnemonic::Imul | Mnemonic::Shl
+                if dest.is_some_and(|r| r.size() >= 4) && ins.op_count() >= 2 =>
+            {
+                let d = gpr(dest.unwrap()).unwrap();
+                let factor = |v: Option<Val>| match v {
+                    Some(Val::Const(c)) => c,
+                    Some(Val::Multiple(k)) => k,
+                    _ => 1,
+                };
+                let imm = |n: u32| {
+                    matches!(
+                        ins.op_kind(n),
+                        OpKind::Immediate8
+                            | OpKind::Immediate8to32
+                            | OpKind::Immediate8to64
+                            | OpKind::Immediate32
+                            | OpKind::Immediate32to64
+                    )
+                    .then(|| ins.immediate(n))
+                };
+                let src = |n: u32| match ins.op_kind(n) {
+                    OpKind::Register => factor(gpr(ins.op_register(n)).and_then(|r| st[r])),
+                    _ => 1,
+                };
+                let k = match (mnem, ins.op_count()) {
+                    (Mnemonic::Shl, 2) => imm(1)
+                        .filter(|&n| n < 32)
+                        .map(|n| factor(st[d]).saturating_mul(1 << n)),
+                    (Mnemonic::Imul, 3) => {
+                        imm(2).map(|c| src(1).saturating_mul((c as i64).unsigned_abs()))
+                    }
+                    (Mnemonic::Imul, 2) => Some(factor(st[d]).saturating_mul(src(1))),
+                    _ => None,
+                };
+                match k {
+                    Some(0) => defined = Some((d, Some(Val::Const(0)))),
+                    Some(k) if k > 1 => defined = Some((d, Some(Val::Multiple(k)))),
+                    _ => {}
+                }
             }
             // Comparing a pointer doesn't let it go.
             Mnemonic::Cmp | Mnemonic::Test => allowed = [true; 16],
@@ -584,7 +798,13 @@ impl<'a> Pointers<'a> {
             .map(|c| self.analyze_at(c, depth + 1, passes));
         if let Some(a) = rec.as_deref_mut() {
             for (i, v) in args.iter().enumerate() {
-                let Some(Val::Ptr { base, off, via }) = *v else {
+                let Some(Val::Ptr {
+                    base,
+                    off,
+                    stride,
+                    via,
+                }) = *v
+                else {
                     continue;
                 };
                 match &summary {
@@ -593,6 +813,7 @@ impl<'a> Pointers<'a> {
                             a.uses.push(MemUse {
                                 base,
                                 off: off + u.off,
+                                stride: gcd(stride as u64, u.stride as u64) as u32,
                                 via: u.via.or(via),
                                 ..u.clone()
                             });
@@ -621,23 +842,65 @@ impl<'a> Pointers<'a> {
             Some(Val::Ptr {
                 base: Base::Arg(i),
                 off,
+                stride,
                 ..
             }) => match args.get(i as usize).copied().flatten() {
-                Some(Val::Ptr { base, off: o, via }) => Some(Val::Ptr {
+                Some(Val::Ptr {
+                    base,
+                    off: o,
+                    stride: s2,
+                    via,
+                }) => Some(Val::Ptr {
                     base,
                     off: o + off,
+                    stride: gcd(stride as u64, s2 as u64) as u32,
                     via,
                 }),
                 _ => None,
             },
-            Some(Val::Ptr { base, off, via }) => Some(Val::Ptr {
+            Some(Val::Ptr {
                 base,
                 off,
+                stride,
+                via,
+            }) => Some(Val::Ptr {
+                base,
+                off,
+                stride,
                 via: via.or(Some((f, site))),
             }),
             other => other,
         };
     }
+}
+
+/// What `lea d, [b + x*s + disp]` without a pointer leaves when it is a known multiple of
+/// more than 1: the common divisor of its terms (`lea rax, [rcx+rcx*2]` triples an index).
+fn lea_multiple(ins: &Instruction, st: &State) -> Option<Val> {
+    let factor = |r: Register| match gpr(r).and_then(|i| st[i]) {
+        Some(Val::Const(c)) => c,
+        Some(Val::Multiple(k)) => k,
+        _ => 1,
+    };
+    let (b, x) = (ins.memory_base(), ins.memory_index());
+    let ptr = |r: Register| matches!(gpr(r).and_then(|i| st[i]), Some(Val::Ptr { .. }));
+    if b == Register::RIP || x != Register::None && gpr(x).is_none() || ptr(b) || ptr(x) {
+        return None;
+    }
+    let s = ins.memory_index_scale() as u64;
+    let terms = if b == x {
+        factor(x).saturating_mul(s + 1)
+    } else {
+        let tb = if b == Register::None { 0 } else { factor(b) };
+        let tx = if x == Register::None {
+            0
+        } else {
+            factor(x).saturating_mul(s)
+        };
+        gcd(tb, tx)
+    };
+    let k = gcd(terms, (ins.memory_displacement64() as i64).unsigned_abs());
+    (k > 1).then_some(Val::Multiple(k))
 }
 
 impl BinDb {
@@ -688,16 +951,20 @@ pub(crate) fn decode_body(pe: &PeBinary, ranges: &[(u32, u32)]) -> Body {
 
 impl BinDb {
     /// Reads and writes of `rva` the index has no reference for: through a register holding the
-    /// address of a global at most `reach` bytes below it (`lea rcx, [g]` then `mov [rcx+8],
-    /// eax`), in the function that takes the address or in a callee it passes it to, and direct
-    /// accesses that start below `rva` and cover it. In address order.
-    pub fn xrefs_via_base(&self, rva: u32, reach: u32) -> Result<Vec<XrefHit>> {
+    /// address of a global at most `reach` bytes below it, or of `base` however far below
+    /// (`lea rcx, [g]` then `mov [rcx+8], eax`), in the function that takes the address or in a
+    /// callee it passes it to; elements of an array of records starting there that cover it
+    /// for some index (`[rcx+rax*8+0x10]`, `[rdx+rcx+0xc]` with either register holding the
+    /// address); and direct accesses that start below `rva` and cover it. In address order.
+    pub fn xrefs_via_base(&self, rva: u32, reach: u32, base: Option<u32>) -> Result<Vec<XrefHit>> {
+        let near = rva.saturating_sub(reach);
         let funcs: Vec<u32> = self
             .conn
             .prepare_cached(
-                "SELECT DISTINCT from_func FROM xrefs WHERE to_rva BETWEEN ?1 AND ?2 AND from_func IS NOT NULL ORDER BY from_func",
+                "SELECT DISTINCT from_func FROM xrefs WHERE (to_rva BETWEEN ?1 AND ?2 OR to_rva=?3) \
+                 AND from_func IS NOT NULL ORDER BY from_func",
             )?
-            .query_map([rva.saturating_sub(reach), rva], |r| r.get(0))?
+            .query_map([near, rva, base.unwrap_or(near)], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         let known: HashSet<u32> = self
             .conn
@@ -714,9 +981,10 @@ impl BinDb {
                 let Ok(at) = u32::try_from(g as i64 + u.off) else {
                     continue;
                 };
-                if at > rva
-                    || rva - at >= u.width.max(1)
-                    || (at == rva && u.via.is_none())
+                let indexed = u.stride != 0;
+                if !covers(at as i64, u.stride, u.width, rva, 1)
+                    || (at == rva && u.via.is_none() && !indexed)
+                    || (indexed && at < near && Some(g) != base)
                     || known.contains(&u.site)
                     || !seen.insert(u.site)
                 {
@@ -735,6 +1003,8 @@ impl BinDb {
                     (true, off) => format!("&{label}-0x{:x}", off.unsigned_abs()),
                     (false, _) => format!("[{}]", self.data_label(at)),
                 });
+                h.access = Some(if indexed { "indexed" } else { "field" }.into());
+                h.stride = indexed.then_some(u.stride);
                 out.push(h);
             }
         }

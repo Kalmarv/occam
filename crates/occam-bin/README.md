@@ -49,7 +49,10 @@ occam bin index game.exe                                   # build or report (co
 occam bin xrefs game.exe 0x140123450                       # refs to an address/symbol (incl. via thunks)
 occam bin xrefs game.exe Player::Tick --from               # what a function references
 occam bin xrefs game.exe 0x7c21ad0 --via-base              # plus [rcx+8] after lea rcx,[0x7c21ac8] (base up to 0x100 below)
+                                                           #   and table rows: [rdx+r10+0xc] / [r10+rdx*8+0xc] after lea r10,[base] (indexed, stride)
+occam bin xrefs game.exe 0x76d63bc --base 0x76d5cd0        # the same through one table's start, however far below
 occam bin reads game.exe 0x92db3b0                         # every reader of one global: loop/pointer/null_checked/null_pointer/compare
+occam bin reads game.exe 0x76d63bc --size 4 --base 0x76d5cd0  # also row writes/reads through the table's start (hinted when no write is found)
 occam bin xrefs game.exe 0x928e5e0 --through-getters       # also the calls to getters returning it or a value loaded from it
 occam bin flow game.exe 0x928e5e0 --hops 4                # its value through getters, stores into globals and job callbacks
 occam bin xrefs game.exe "failed to load"                  # string literal -> referencing code

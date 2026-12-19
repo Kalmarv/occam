@@ -77,7 +77,9 @@ Each `xrefs[]` entry has these fields:
 - `func_rva`, the enclosing function. It is absent for data references.
 - `from`, the site as `function+0xoff` (for data, the nearest symbol).
 - `to`, the target label.
-- `base`, on `getter` references: `GETTER() = PATH`, what the getter returns (see `occam.bin.reads`). With `--via-base`, on references the index does not hold (listed after the others, also `read`, `write` or `read_write`): the address the instruction's base register held (`&DAT_x+0x8` after `lea rcx, [DAT_x]`, in the function or a callee it passed the address to), or `[label]` for a wider direct access that starts below the target.
+- `base`, on `getter` references: `GETTER() = PATH`, what the getter returns (see `occam.bin.reads`). With `--via-base` or `--base`, on references the index does not hold (listed after the others, also `read`, `write` or `read_write`): the address the register holding the pointer held, plus the displacement (`&DAT_x+0x8` after `lea rcx, [DAT_x]`, in the function or a callee it passed the address to; for an indexed access, the start of the array), or `[label]` for a wider direct access that starts below the target.
+- `access`, with `--via-base` or `--base`: `field` for an access at a fixed offset from `base`, or `indexed` for an element of an array of records starting at `base` that covers the target for some index: `[rcx+rax*8+0x10]`, `[rdx+rcx+0xc]` with either register holding the address, or a pointer computed from those (`lea rdx, [r10+rdx+8]`, `add rdx, rax`, a pointer stepped through the array in a loop). An indexed access counts only when the array starts within the `--via-base` reach below the target, or at `--base`.
+- `stride`, on `indexed` references: the bytes between elements. It is the index's scale times what the index is known to be a multiple of (`imul rdx, rdx, 0x58`, `shl rax, 4`, `lea rax, [rcx+rcx*2]`, a loop step), and 1 when nothing is known.
 
 References to the target also include references to thunks that jump to it.
 
@@ -686,15 +688,16 @@ Objects are followed through registers, copies, added constants and field loads,
 
 ## `occam.bin.reads`
 
-`occam bin reads <bin> <global> [--size N]` lists every access to `N` bytes (default 8) at a global, directly or through a pointer to it (a `lea` of it or of an address up to 0x400 below, a copy, an added offset, an argument passed to a callee, a getter's return).
+`occam bin reads <bin> <global> [--size N] [--base ADDR]` lists every access to `N` bytes (default 8) at a global, directly or through a pointer to it (a `lea` of it, of an address up to 0x400 below, or of `--base` however far below; a copy, an added offset, an argument passed to a callee, a getter's return). Elements of an array of records starting at such an address count when one covers the bytes for some index (`stride`, as in `occam.bin.xrefs`).
 
 | Field | Meaning |
 |---|---|
 | `rva`, `va`, `name`, `size`, `initial` | The global; `initial` is its first 8 bytes in the file (`null` for zero-initialized memory). |
-| `writes[] {rva, va, func_rva, at, field?, width, value?, via?}` | Its writers in address order: `field` is the offset into the global, `value` the constant written, `via` where the pointer written through was computed. |
+| `writes[] {rva, va, func_rva, at, field?, width, value?, via?, stride?}` | Its writers in address order: `field` is the offset into the global, `value` the constant written, `via` where the pointer written through was computed, `stride` (an indexed write) the bytes between the array's elements; then `field` is where its first element lies past the global's start, if it does. |
 | `escapes[]` | Sites (`function+0xoff`) where its address is let go so later accesses can't be followed. |
-| `reads[]`, `total_reads` | Reads, the riskiest first, cut at `--limit`, as `impact`'s `reads[]`. Flags: `loop`, `wait_loop`, `pointer`, `call`, `compare`, `null_checked`, and `null_pointer` (dereferenced or called unchecked where the file holds 0). |
+| `reads[]`, `total_reads` | Reads, the riskiest first, cut at `--limit`, as `impact`'s `reads[]`, plus `stride` as on `writes[]`. Flags: `loop`, `wait_loop`, `pointer`, `call`, `compare`, `null_checked`, and `null_pointer` (dereferenced or called unchecked where the file holds 0). |
 | `getters[] {rva, va, name, returns, how, loads, callers[] {rva, va, func_rva, at, kind}, total_callers}` | Getters of it: functions of at most 64 bytes with no side effect but storing through an argument, straight-line to a `ret`, whose result is an access path starting on the global, or indexing an array that starts at most 0x40 below it. `returns` is the path (`&DAT_x+0x8`, `[DAT_x]`, `[[DAT_x+i*8]+0x1d50]`), `how` is `rax`, `xmm0` or the out pointer stored through (`[rcx]`; of several, the deepest value, ties to `rax` then the out pointer), `loads` the loads on the path. `callers` are the calls and tail jumps (`kind` `jmp`) to it, cut at `--limit`. |
+| `nearest_base? {rva, va, name, distance, leas}` | With no write found and no `--base`: the nearest global in the same section further than 0x400 below whose address code takes (`leas` instructions), `distance` bytes below. It may be the start of a table holding this one; try it as `--base`. |
 
 ## `occam.bin.flow`
 

@@ -1359,7 +1359,7 @@ fn xrefs_via_base_find_field_accesses_through_a_register() {
     let cut = db.resolve("occam_flow_cut_obj").unwrap();
     let (plain, _) = db.xrefs_to(obj + 8, 100).unwrap();
     assert!(plain.iter().all(|h| h.func_rva != Some(cut)), "{plain:?}");
-    let hits = db.xrefs_via_base(obj + 8, 0x100).unwrap();
+    let hits = db.xrefs_via_base(obj + 8, 0x100, None).unwrap();
     let h = hits
         .iter()
         .find(|h| h.func_rva == Some(cut))
@@ -1367,7 +1367,7 @@ fn xrefs_via_base_find_field_accesses_through_a_register() {
     assert_eq!(h.kind, "write");
     assert_eq!(h.base.as_deref(), Some("&OCCAM_FLOW_OBJ+0x8"));
     // The direct write of +24 is an indexed reference, not repeated.
-    let hits = db.xrefs_via_base(obj + 24, 0x100).unwrap();
+    let hits = db.xrefs_via_base(obj + 24, 0x100, None).unwrap();
     assert!(hits.iter().all(|h| h.func_rva != Some(cut)), "{hits:?}");
 }
 
@@ -1376,7 +1376,7 @@ fn reads_judge_every_reader_of_one_global() {
     let db = db();
     let ptr = db.resolve("OCCAM_FLOW_PTR").unwrap();
     let f = |n: &str| db.resolve(n).unwrap();
-    let r = db.reads(ptr, 8, 50).unwrap();
+    let r = db.reads(ptr, 8, 50, None).unwrap();
     let writers: Vec<(u32, Option<u64>)> = r.writes.iter().map(|w| (w.func_rva, w.value)).collect();
     assert!(
         writers.contains(&(f("occam_flow_cut_init"), None)),

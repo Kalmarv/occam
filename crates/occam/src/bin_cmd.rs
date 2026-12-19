@@ -254,9 +254,15 @@ pub enum BinCommand {
         from: bool,
         /// Also reads and writes through a register holding the address of a global up to
         /// BYTES (default 0x100) below the target (`lea rcx, [g]` then `mov [rcx+8], eax`),
-        /// here or in a callee it is passed to, and wider direct accesses covering it.
+        /// here or in a callee it is passed to, elements of an array of records starting there
+        /// that cover it (`[rcx+rax*8+0x10]`, `[rdx+rcx+0xc]` with either register holding the
+        /// address), and wider direct accesses covering it.
         #[arg(long, value_name = "BYTES", num_args = 0..=1, default_missing_value = "0x100", value_parser = parse_u64, conflicts_with = "from")]
         via_base: Option<u64>,
+        /// As `--via-base`, also through the address of this global however far below the
+        /// target (the start of a table holding it).
+        #[arg(long, value_name = "ADDR", conflicts_with = "from")]
+        base: Option<String>,
         /// Also every call to a getter of the target (a function of at most 64 bytes returning
         /// its address, its value, or a value loaded from it: `return g[i]->field`), listed as
         /// kind `getter` with the getter and what it returns.
@@ -821,14 +827,18 @@ pub enum BinCommand {
     /// a loop that waits, dereferenced (`pointer`), called through (`call`), compared, tested
     /// for null first (`null_checked`), or dereferenced or called unchecked where the file
     /// holds 0 (`null_pointer`). Also its writers and where its address escapes. Accesses are
-    /// direct or through a pointer to it (a `lea` of it or of an address up to 0x400 below, a
-    /// copy, an added offset, an argument passed to a callee, a getter's return).
+    /// direct or through a pointer to it (a `lea` of it or of an address up to 0x400 below, or
+    /// of `--base`, a copy, an added offset, an argument passed to a callee, a getter's
+    /// return), and elements of an array of records starting there that cover it for some
+    /// index (`[rcx+rax*8+0x10]`, `[rdx+rcx+0xc]`; `stride` says how far apart).
     /// Also judges the use of a global pointer returned by a getter at each direct call.
+    /// With no write found and no `--base`, names the nearest global further below whose
+    /// address the code takes, to try as `--base`.
     ///
     /// `--json` (`occam.bin.reads`): `rva`, `va`, `name`, `size`, `initial`, `writes[] {rva,
-    /// va, func_rva, at, field?, width, value?, via?}`, `escapes[]`, `reads[]` (as in
-    /// `impact`), `total_reads`, `getters[] {rva, va, name, returns, how, loads, callers[],
-    /// total_callers}`.
+    /// va, func_rva, at, field?, width, value?, via?, stride?}`, `escapes[]`, `reads[]` (as in
+    /// `impact`, plus `stride?`), `total_reads`, `getters[] {rva, va, name, returns, how,
+    /// loads, callers[], total_callers}`, `nearest_base? {rva, va, name, distance, leas}`.
     ///
     /// Also lists its getters: side-effect-free functions of at most 64 bytes returning its
     /// address, its value or a value loaded from it (`return g[i]->field`), with their callers.
@@ -840,6 +850,10 @@ pub enum BinCommand {
         /// Bytes of it to cover (8: a pointer or qword).
         #[arg(long, default_value_t = 8, value_parser = parse_u64)]
         size: u64,
+        /// Also accesses through the address of this global however far below the target (the
+        /// start of a struct or table holding it).
+        #[arg(long, value_name = "ADDR")]
+        base: Option<String>,
         /// Reads listed, the riskiest first.
         #[arg(long, default_value_t = 50)]
         limit: usize,
@@ -1441,6 +1455,15 @@ fn print_getter(out: &mut dyn Write, g: &occam_bin::Getter) -> Result<()> {
     Ok(())
 }
 
+/// ` [indexed, stride 0x58]` for an element of an array of records, else nothing.
+fn indexed_text(stride: u32) -> String {
+    if stride == 0 {
+        String::new()
+    } else {
+        format!(" [indexed, stride 0x{stride:x}]")
+    }
+}
+
 fn read_text(rd: &occam_bin::impact::ImpactRead) -> String {
     let mut why = rd
         .flags
@@ -1464,7 +1487,8 @@ fn read_text(rd: &occam_bin::impact::ImpactRead) -> String {
         .as_ref()
         .map(|v| format!(" (pointer from {v})"))
         .unwrap_or_default();
-    format!("{:<36} [{}]{field}  {why}{via}", rd.at, rd.insn)
+    let stride = indexed_text(rd.stride);
+    format!("{:<36} [{}]{field}{stride}  {why}{via}", rd.at, rd.insn)
         .trim_end()
         .to_string()
 }
@@ -1728,11 +1752,13 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             string,
             from,
             via_base,
+            base,
             through_getters,
             limit,
             json,
         } => {
             let db = db.open(false)?;
+            let base = base.map(|b| db.resolve(&b)).transpose()?;
             let resolved = if string {
                 None
             } else {
@@ -1745,8 +1771,9 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     } else {
                         db.xrefs_to(rva, limit)?
                     };
-                    if let Some(reach) = via_base {
-                        let extra = db.xrefs_via_base(rva, reach as u32)?;
+                    if via_base.is_some() || base.is_some() {
+                        let reach = via_base.unwrap_or(0x100) as u32;
+                        let extra = db.xrefs_via_base(rva, reach, base)?;
                         total += extra.len();
                         let room = limit.saturating_sub(hits.len());
                         hits.extend(extra.into_iter().take(room));
@@ -1802,7 +1829,10 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                         let base = h
                             .base
                             .as_ref()
-                            .map(|b| format!(" (via {b})"))
+                            .map(|b| match h.stride {
+                                Some(s) => format!(" (via {b}, indexed, stride 0x{s:x})"),
+                                None => format!(" (via {b})"),
+                            })
                             .unwrap_or_default();
                         writeln!(
                             out,
@@ -2933,12 +2963,17 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             db,
             target,
             size,
+            base,
             limit,
             json,
         } => {
             let db = db.open(false)?;
             let rva = db.resolve(&target)?;
-            let r = db.reads(rva, size as u32, limit)?;
+            let base = base.map(|b| db.resolve(&b)).transpose()?;
+            if let Some(b) = base.filter(|&b| b > rva) {
+                bail!("--base 0x{:x} is above the target", db.va(b));
+            }
+            let r = db.reads(rva, size as u32, limit, base)?;
             if json {
                 return json_out(out, &report(&db, "reads", 1, json!(r)));
             }
@@ -2967,7 +3002,8 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     .as_ref()
                     .map(|v| format!(" (pointer from {v})"))
                     .unwrap_or_default();
-                writeln!(out, "  write {}{field}{value}{via}", w.at)?;
+                let stride = indexed_text(w.stride);
+                writeln!(out, "  write {}{field}{value}{stride}{via}", w.at)?;
             }
             for e in &r.escapes {
                 writeln!(out, "  address escapes at {e}")?;
@@ -2978,6 +3014,13 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             more(out, r.reads.len(), r.total_reads)?;
             for g in &r.getters {
                 print_getter(out, g)?;
+            }
+            if let Some(n) = &r.nearest_base {
+                writeln!(
+                    out,
+                    "  hint: no write found; {} (0x{:x}, 0x{:x} below) has its address taken {} time(s): try --base 0x{:x}",
+                    n.name, n.va, n.distance, n.leas, n.va
+                )?;
             }
         }
         BinCommand::Flow {

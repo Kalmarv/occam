@@ -64,7 +64,9 @@ pub use disasm::{
 pub use field_scan::{FieldScanOptions, FieldScanReport};
 pub use flow::{FlowNode, FlowOptions, FlowReport, FlowSite};
 pub use getters::{Getter, GetterCaller};
-pub use impact::{ImpactOptions, ImpactReport, ImpactSkipped, ReadsReport, ReadsWrite};
+pub use impact::{
+    ImpactOptions, ImpactReport, ImpactSkipped, NearestBase, ReadsReport, ReadsWrite,
+};
 pub use index::IndexStats;
 pub use layout::{LayoutOptions, LayoutRoot, StructLayout};
 pub use overlay::{Annotation, StructField, UserStruct, parse_field_spec};

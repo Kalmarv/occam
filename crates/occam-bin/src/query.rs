@@ -45,6 +45,15 @@ pub struct XrefHit {
     /// (`&DAT_x+0x8`), or the start of a direct access that covers the target.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    /// [`BinDb::xrefs_via_base`]: `field` for an access at a fixed offset from `base`,
+    /// `indexed` for an element of an array of records starting there (`[rcx+rax*8+0x10]`,
+    /// `[rdx+rcx+0xc]`) that covers the target for some index.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub access: Option<String>,
+    /// With `access` `indexed`: bytes between the elements, from the index's scale and what it
+    /// is known to be a multiple of (1 when nothing is known).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stride: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -568,6 +577,8 @@ impl BinDb {
             from: from_label,
             to: self.label(to),
             base: None,
+            access: None,
+            stride: None,
         }
     }
 

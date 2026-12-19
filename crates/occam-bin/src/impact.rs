@@ -22,7 +22,7 @@ use crate::completeness::Completeness;
 use crate::db::BinDb;
 use crate::deps::writable;
 use crate::getters::Getter;
-use crate::pointers::{Base, Body, MemUse, Origin, Pointers};
+use crate::pointers::{Base, Body, MemUse, Origin, Pointers, covers};
 use crate::query::EdgeOptions;
 
 #[derive(Clone, Debug)]
@@ -88,6 +88,10 @@ pub struct ImpactRead {
     /// Where the pointer it reads through was computed, for a read that isn't `[rip+g]`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
+    /// Not 0: an element of an array of records this far apart (`[rcx+rax*8+0x10]`) whose
+    /// first element starts `field` bytes in; it reads the global for some index.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub stride: u32,
     pub insn: String,
     /// - `wait_loop`: its innermost loop also sleeps, waits or spins; `loop`: it does not.
     /// - `pointer`: loaded and dereferenced; `call`: called through.
@@ -172,7 +176,7 @@ pub struct ReadsReport {
     /// Writes, directly or through a pointer to it, in address order.
     pub writes: Vec<ReadsWrite>,
     /// Where its address is let go so that later accesses can't be followed (stored, passed
-    /// to an import or an indirect call, indexed).
+    /// to an import or an indirect call).
     pub escapes: Vec<String>,
     /// Reads, the riskiest first (cut at `limit`), flagged as in [`ImpactRead`]; `null_pointer`
     /// here means dereferenced or called unchecked where the file holds 0.
@@ -180,6 +184,21 @@ pub struct ReadsReport {
     pub total_reads: usize,
     /// Getters of it (see [`BinDb::getters`]), callers cut at `limit`.
     pub getters: Vec<Getter>,
+    /// With no write found and no `base` given: the nearest global below the reach whose
+    /// address the code takes, which may be the start of a table holding this one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nearest_base: Option<NearestBase>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct NearestBase {
+    pub rva: u32,
+    pub va: u64,
+    pub name: String,
+    /// Bytes below the target.
+    pub distance: u32,
+    /// Instructions taking its address.
+    pub leas: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -196,6 +215,9 @@ pub struct ReadsWrite {
     pub value: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
+    /// As on [`ImpactRead`]: an indexed write to an array of records this far apart.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub stride: u32,
 }
 
 fn is_zero(v: &u32) -> bool {
@@ -373,12 +395,14 @@ impl BinDb {
         let mut cut_acc: Vec<CutAccess> = Vec::new();
         for &f in &cut {
             let a = px.analyze(f);
-            for u in a.uses.iter().filter(|u| u.write) {
+            // An indexed access may touch any element: counted as the address let go.
+            for u in a.uses.iter().filter(|u| u.write || u.stride != 0) {
                 if let Some(addr) = global_addr(u.base, u.off).filter(|&x| writable(pe, x)) {
+                    let exact = u.stride == 0;
                     cut_acc.push(CutAccess {
                         addr,
-                        width: u.width,
-                        value: u.value,
+                        width: if exact { u.width } else { 0 },
+                        value: u.value.filter(|_| exact),
                         func: u.func,
                         site: u.site,
                         via: u.via,
@@ -505,7 +529,9 @@ impl BinDb {
                 if in_cut.contains(&u.func) {
                     continue;
                 }
-                if u.write {
+                if u.stride != 0 {
+                    all_outside.push((addr, 1, None));
+                } else if u.write {
                     all_outside.push((addr, u.width, u.value));
                 } else if u.read {
                     all_reads.push((addr, u.clone()));
@@ -681,10 +707,17 @@ impl BinDb {
     }
 
     /// Every access to the `size` bytes at `rva`: made directly or through a pointer to it
-    /// (computed from an address up to [`FIELD_REACH`] below, passed to a callee, or returned
-    /// by a getter), with each read judged as `impact` judges reads outside a cut. Up to `limit`
-    /// reads, the riskiest first.
-    pub fn reads(&self, rva: u32, size: u32, limit: usize) -> Result<ReadsReport> {
+    /// (computed from an address up to [`FIELD_REACH`] below, or from `base` however far,
+    /// passed to a callee, or returned by a getter), with each read judged as `impact` judges
+    /// reads outside a cut. An indexed access (`[rcx+rax*8+0x10]`, an array of records) counts
+    /// when one of its elements covers the bytes. Up to `limit` reads, the riskiest first.
+    pub fn reads(
+        &self,
+        rva: u32,
+        size: u32,
+        limit: usize,
+        base: Option<u32>,
+    ) -> Result<ReadsReport> {
         let size = size.max(1);
         let pe = &self.pe;
         let file_value = |addr: u32, width: u32| -> u64 {
@@ -696,17 +729,15 @@ impl BinDb {
                 })
                 .unwrap_or(0)
         };
+        let near = rva.saturating_sub(FIELD_REACH);
         let mut funcs: Vec<u32> = self
             .conn
             .prepare_cached(
-                "SELECT DISTINCT from_func FROM xrefs WHERE to_rva BETWEEN ?1 AND ?2 \
+                "SELECT DISTINCT from_func FROM xrefs WHERE (to_rva BETWEEN ?1 AND ?2 OR to_rva=?3) \
                  AND from_func IS NOT NULL AND kind IN ('read','write','lea','imm')",
             )?
             .query_map(
-                [
-                    rva.saturating_sub(FIELD_REACH),
-                    rva.saturating_add(size - 1),
-                ],
+                [near, rva.saturating_add(size - 1), base.unwrap_or(near)],
                 |r| r.get(0),
             )?
             .collect::<rusqlite::Result<_>>()?;
@@ -742,6 +773,7 @@ impl BinDb {
                             site,
                             base: Base::Global(addr),
                             off: 0,
+                            stride: 0,
                             width: 8,
                             read: true,
                             write: false,
@@ -768,7 +800,11 @@ impl BinDb {
                 let Some(addr) = global_addr(u.base, u.off) else {
                     continue;
                 };
-                if !overlaps(addr, u.width, rva, size) {
+                // An array's element counts from a start near the target or at `base`.
+                let from_base = matches!(u.base, Base::Global(g) if Some(g) == base);
+                if !covers(addr as i64, u.stride, u.width, rva, size)
+                    || u.stride != 0 && addr < near && !from_base
+                {
                     continue;
                 }
                 if u.write {
@@ -781,6 +817,7 @@ impl BinDb {
                         width: u.width,
                         value: u.value,
                         via: u.via.map(|(vf, vs)| self.site_label(vf, vs)),
+                        stride: u.stride,
                     });
                 }
                 if u.read {
@@ -807,6 +844,7 @@ impl BinDb {
             let mut r = self.judge(&body, u.func, u.site, &mut info, &mut fmt);
             r.field = ra.saturating_sub(rva);
             r.via = u.via.map(|(vf, vs)| self.site_label(vf, vs));
+            r.stride = u.stride;
             let has = |f: &str| r.flags.iter().any(|x| x == f);
             if file_value(*ra, u.width) == 0
                 && (has("pointer") || has("call"))
@@ -819,6 +857,11 @@ impl BinDb {
         reads.sort_by_key(|r| (std::cmp::Reverse(rank(r)), r.rva));
         let total_reads = reads.len();
         reads.truncate(limit);
+        let nearest_base = if writes.is_empty() && base.is_none() {
+            self.nearest_base(rva, near)?
+        } else {
+            None
+        };
         Ok(ReadsReport {
             rva,
             va: self.va(rva),
@@ -840,7 +883,36 @@ impl BinDb {
                     g
                 })
                 .collect(),
+            nearest_base,
         })
+    }
+
+    /// The nearest global below `below`, in `rva`'s section, whose address an instruction
+    /// takes.
+    fn nearest_base(&self, rva: u32, below: u32) -> Result<Option<NearestBase>> {
+        let Some(sec) = self.pe.section_for_rva(rva) else {
+            return Ok(None);
+        };
+        let Some(b) = self
+            .conn
+            .prepare_cached(
+                "SELECT MAX(to_rva) FROM xrefs WHERE kind='lea' AND to_rva>=?1 AND to_rva<?2",
+            )?
+            .query_row([sec.virtual_address, below], |r| r.get::<_, Option<u32>>(0))?
+        else {
+            return Ok(None);
+        };
+        let leas = self
+            .conn
+            .prepare_cached("SELECT COUNT(*) FROM xrefs WHERE kind='lea' AND to_rva=?1")?
+            .query_row([b], |r| r.get(0))?;
+        Ok(Some(NearestBase {
+            rva: b,
+            va: self.va(b),
+            name: self.data_label(b),
+            distance: rva - b,
+            leas,
+        }))
     }
 
     /// Add everything the cut reaches to `depth` (calls, vtables it installs, function
@@ -1061,6 +1133,7 @@ impl BinDb {
             at: self.site_label(f, site),
             field: 0,
             via: None,
+            stride: 0,
             insn: String::new(),
             flags: Vec::new(),
             waits: Vec::new(),

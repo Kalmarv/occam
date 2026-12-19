@@ -229,7 +229,7 @@ fn getters_return_values_reached_from_the_global() {
         "{hits:?}"
     );
     // `reads` lists them.
-    let r = db.reads(arr, 8, 50).unwrap();
+    let r = db.reads(arr, 8, 50, None).unwrap();
     assert!(r.getters.iter().any(|g| g.rva == f("occam_bs_getter")));
 }
 
