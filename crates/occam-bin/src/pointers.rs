@@ -22,6 +22,7 @@ use anyhow::Result;
 use crate::cfg::{Cfg, gpr};
 use crate::db::BinDb;
 use crate::deps::writable;
+use crate::pe::PeBinary;
 use crate::query::XrefHit;
 
 /// How deep callee summaries go; past it, a pointer passed to a call escapes.
@@ -647,39 +648,42 @@ impl BinDb {
         {
             ranges.push((row.rva, row.end_rva));
         }
-        let mut insns = Vec::new();
-        for (b, e) in &ranges {
-            let Some(bytes) = self.pe.slice_at_rva(*b, (e - b) as usize) else {
-                continue;
-            };
-            let mut dec = Decoder::with_ip(64, bytes, self.va(*b), DecoderOptions::NONE);
-            while dec.can_decode() {
-                let ins = dec.decode();
-                if !ins.is_invalid() {
-                    insns.push(ins);
-                }
+        decode_body(&self.pe, &ranges)
+    }
+}
+
+/// A function's instructions over its code ranges `[begin, end)`, in address order, and its
+/// loops (backward jumps inside them).
+pub(crate) fn decode_body(pe: &PeBinary, ranges: &[(u32, u32)]) -> Body {
+    let va = |rva: u32| pe.image_base + rva as u64;
+    let mut insns = Vec::new();
+    for &(b, e) in ranges {
+        let Some(bytes) = pe.slice_at_rva(b, (e - b) as usize) else {
+            continue;
+        };
+        let mut dec = Decoder::with_ip(64, bytes, va(b), DecoderOptions::NONE);
+        while dec.can_decode() {
+            let ins = dec.decode();
+            if !ins.is_invalid() {
+                insns.push(ins);
             }
         }
-        insns.sort_by_key(|i| i.ip());
-        let inside = |va: u64| {
-            ranges
-                .iter()
-                .any(|(b, e)| va >= self.va(*b) && va < self.va(*e))
-        };
-        let loops = insns
-            .iter()
-            .filter(|i| {
-                matches!(
-                    i.flow_control(),
-                    FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch
-                ) && matches!(i.op0_kind(), OpKind::NearBranch64 | OpKind::NearBranch32)
-                    && i.near_branch_target() <= i.ip()
-                    && inside(i.near_branch_target())
-            })
-            .map(|i| (i.near_branch_target(), i.ip()))
-            .collect();
-        Body { insns, loops }
     }
+    insns.sort_by_key(|i| i.ip());
+    let inside = |v: u64| ranges.iter().any(|&(b, e)| v >= va(b) && v < va(e));
+    let loops = insns
+        .iter()
+        .filter(|i| {
+            matches!(
+                i.flow_control(),
+                FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch
+            ) && matches!(i.op0_kind(), OpKind::NearBranch64 | OpKind::NearBranch32)
+                && i.near_branch_target() <= i.ip()
+                && inside(i.near_branch_target())
+        })
+        .map(|i| (i.near_branch_target(), i.ip()))
+        .collect();
+    Body { insns, loops }
 }
 
 impl BinDb {

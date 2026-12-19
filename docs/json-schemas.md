@@ -28,6 +28,10 @@ These `--json` outputs are versioned for tools that pin them, such as fact extra
 | `occam bin reads --json` | `occam.bin.reads` | 1 |
 | `occam bin flow --json` | `occam.bin.flow` | 1 |
 | `occam bin split-imports --json` | `occam.bin.split-imports` | 1 |
+| `occam bin analyze --json` | `occam.bin.analyze` | 1 |
+| `occam bin clusters --json` | `occam.bin.clusters` | 1 |
+| `occam bin couplings --json` | `occam.bin.couplings` | 1 |
+| `occam bin seams --json` | `occam.bin.seams` | 1 |
 | `occam spv census --json` | `occam.spv.census` | 1 |
 
 ## The `binary` object (all `occam.bin.*` reports)
@@ -727,6 +731,136 @@ Each reader is swept once in address order, not as a dataflow over its blocks. R
 | `completeness` | The indirect edges leaving the root's closure, as in `occam.bin.impact`, with up to `--limit` sites per kind. |
 
 A callee's `class` is `pure` when nothing in its closure uses a matching import, else `tainted`. `functions` is the closure's size, and `indirect` counts the indirect edges leaving it, which `pure` cannot vouch for. `imports` are the matching imports used in it, most used first. `entries` are the functions that use them themselves, shallowest first, cut at `--limit` (default 8), each with its imports as `dll!name`. `cut_chain` is every function that all call paths from the callee to an entry pass through, from the callee down. `cut` is the last of them: removing the call to it removes every matching import from the callee's closure. It is the callee itself when the entries sit on separate branches.
+
+## `occam.bin.analyze`
+
+`occam bin analyze <bin> [--threads N] [--force]` runs the whole-binary structural pass once and stores it in the index database as `an_*` tables (`occam bin sql <bin> --schema` lists them with their columns). It is rebuilt by `--force` or when its version changes, and it disappears with the index when the index is rebuilt. `clusters`, `couplings` and `seams` run it first when it is missing.
+
+The pass works like this:
+
+- **Scan.** Every function is decoded on all cores and swept once, in address order. Registers keep their values until they are written or a call clobbers them; values are not merged where paths join. The sweep records four things:
+  - **Accessors.** Getters as `reads` defines them, and setters: functions of at most 64 bytes that store one register argument into a writable global and then return.
+  - **Callback registrations.** A function address taken with `lea`, and the first place it goes: a global, a field through a register, the stack, an argument to a call, or nowhere in the function (`taken`).
+  - **Atomic operations on globals.** Any `lock`-prefixed instruction, `xchg` with memory and `cmpxchg`. The target is `[rip+g]` or memory through a register that holds `lea` of a global.
+  - **Windows synchronization calls.** Their first argument is `&g`, or a handle loaded from `g`.
+
+  An atomic operation on `[argument+disp]` makes its function a wrapper. A call that passes `&g` to a wrapper counts as the wrapper's operation on `g+disp`, through any number of calls that pass the argument on.
+- **Lock objects.** The synchronized globals are grouped into lock objects: runs of words at most 8 bytes apart and at most 64 bytes long, such as a lock's words or a table of locks. Plain constant stores into an object are added to it as `clear` or `store` (see `couplings`).
+- **Subsystems.** Louvain modularity runs over a graph of functions, plus one node for each of these: a writable global that 2 to 64 functions access, a vtable with 2 to 256 slot functions and installers, and a string that 2 to 32 functions reference. The edges are direct calls, tail jumps, and callback registrations.
+  - Hubs join no subsystem and add no edges. A hub is a function with at least 100 distinct callers or 300 distinct callees.
+  - Communities of more than 1500 functions are split again on their own subgraph until they fit or stop splitting.
+  - Clusters of one function are dropped.
+- **Labels.** A string tag needs at least 4 characters of letters, digits and common punctuation, at least half of them letters, and a run of 4 letters with a vowel. Strings whose case alternates letter by letter, or whose brackets do not balance, are rejected, which drops data the index reads as text. Imports from the C and C++ runtimes (`api-ms-win-crt-*`, `vcruntime*`, `msvcp*`, `ucrtbase`) are never tags.
+- **Couplings.** Objects touched by more than 32 clusters are counted as `broadcast_objects` and left out.
+
+| Field | Meaning |
+|---|---|
+| `version`, `cached` | Version of the analysis. `cached` is true when the stored analysis was reused and nothing ran. |
+| `threads` | Worker threads used. |
+| `functions`, `call_edges`, `hubs` | Non-thunk functions, distinct direct call edges, and hubs. |
+| `getters`, `setters`, `callbacks` | Accessors and function-address sites found. |
+| `sync_sites`, `locks`, `asymmetric_locks` | Synchronizing operations, the lock objects they touch, and how many of those objects are asymmetric (see `couplings`). |
+| `clusters`, `clustered_functions`, `largest_cluster` | |
+| `couplings`, `broadcast_objects` | Rows in `an_couplings`, and the objects left out as broadcast state. |
+| `ms_load`, `ms_scan`, `ms_cluster`, `ms_write`, `ms_total` | Wall time per phase, in milliseconds. |
+
+## `occam.bin.clusters`
+
+`occam bin clusters <bin> [--taint DLLS] [--filter TEXT] [--limit N]` lists subsystems, largest first. `--taint` keeps the clusters that use a DLL whose name contains one of the patterns, directly or by reach, and orders them by how many of their functions call those DLLs directly, then by how many reach them. `--filter` keeps the clusters whose label or tags contain the text.
+
+| Field | Meaning |
+|---|---|
+| `analysis` | The `occam.bin.analyze` body. |
+| `total` | Clusters that match the filters, before `--limit`. |
+| `clusters[]` | `{id, label, size, internal_calls, external_calls, cohesion, strings[], rtti[], imports[], taint[], entries[]}` |
+
+A cluster's fields:
+
+- `label` is chosen in this order: the most specific RTTI class, then the most specific string (quoted, cut to 48 characters), then the most specific import (`dll!name`), else `FUN_<va>` of its most-called member.
+- `cohesion` is `internal_calls / (internal_calls + external_calls)`. The two counts are call edges inside the cluster and call edges that cross its boundary.
+- `strings[]`, `rtti[]` and `imports[]` are tags `{rva, va, text, count}`, up to 5 each. `count` is the number of the cluster's functions that use the tag. Tags are ranked by `count × count / total users`, so a tag shared with other clusters ranks lower. For RTTI, `rva` is the vtable; for imports, it is the import slot.
+- `taint[]` is `{dll, functions, sites, reach}`, one entry per DLL. `functions` and `sites` count the members that call the DLL directly, and their call sites. `reach` counts the members that reach it through direct calls that pass through no hub.
+- `entries[]` is `{rva, va, name, ext_callers}`: up to 5 members, ranked by the number of distinct callers outside the cluster.
+
+## `occam.bin.couplings`
+
+`occam bin couplings <bin> [--cluster ID|TEXT] [--taint DLLS] [--locks-only] [--limit N]` lists the edges between clusters, highest signal first, and the notable locks.
+
+The boundary is set by `--taint`. By default it is `d3d12`, `xg_xs`, `acphal`, `xapu`, `chad`, `xboxbvh` and `fidelityfx`. `xmem` is left out of the default because the allocator puts it within reach of most code. A cluster is on the far side of the boundary when one of its `taint[]` DLLs matches a pattern. With `--taint`, only couplings and locks that cross the boundary are listed. `--cluster` keeps the rows that touch the clusters it names: a cluster id, or the clusters whose label contains the text.
+
+| Field | Meaning |
+|---|---|
+| `boundary[]`, `crossing_only` | The boundary patterns, and whether `--taint` was given. |
+| `cluster?` | The cluster that `--cluster` named, when it named exactly one. |
+| `total`, `couplings[]` | Rows after folding and before `--limit`, and the rows: `{kind, rva, va, name, from, to, writers, readers, clusters, objects, crosses, asymmetric?, detail?, score}`. |
+| `total_locks`, `locks[]` | Locks before `--limit`, and the locks: `{rva, va, span, name, initial?, functions, roles, asymmetric, unpaired[], crosses, clusters[], sites[], total_sites}`. |
+
+`kind` is one of these:
+
+| `kind` | Meaning |
+|---|---|
+| `global_rw` | Functions in `from` write the global at `rva`; functions in `to` read it. Writes include calls to its setters. |
+| `getter_flow` | Functions in `from` write the global; functions in `to` read it only through calls to its getters. |
+| `lock_sync` | Functions in `from` perform giving operations on the lock object (`inc`, `clear`, `release`, `wake`); functions in `to` perform taking operations (`dec`, `set`, `acquire`, `wait`). `rmw` counts on a side only when no operation names that side. `rva` is the start of the object. `detail` lists the roles seen. |
+| `callback_reg` | Code in `from` takes the address of the function at `rva`, which is in `to`. `writers` counts the registration sites. `detail` says where the address went: `global 0x..`, `arg N to 0x..`, `field`, `stack` or `taken`. |
+
+Other coupling fields:
+
+- `from` and `to` are `{id, label}`.
+- `clusters` is the number of clusters that touch the object.
+- Rows of the same `kind` between the same `from` and `to` are folded into the best-scored one. `objects` counts them.
+- `crosses` means exactly one of the two clusters is on the far side of the boundary.
+- `score` is the kind's weight (3 for a lock, 2 for a callback, 1.5 for getter flow, 1 for a global), × 2 when the edge crosses the boundary, × 1.5 for an asymmetric lock, × 2 / `clusters`.
+
+Each operation on a lock global has a role:
+
+| Role | Operation |
+|---|---|
+| `inc`, `dec` | An atomic add of a known sign: `lock inc`/`dec`, `lock add`/`sub`/`xadd` of a constant, or `cmpxchg` of the loaded value plus a constant. |
+| `set`, `clear` | `lock or`/`bts` or `xchg`/`cmpxchg` of a nonzero constant; or `lock and`/`btr`, `xchg`/`cmpxchg` of 0, `ResetEvent`, or a plain store of 0 to an object that something sets atomically (the release of a test-and-set lock). |
+| `rmw` | Any other atomic read-modify-write. |
+| `acquire`, `release`, `wait`, `wake`, `init` | Windows synchronization calls. |
+| `store` | Any other plain constant store into the object: an initial value or a reset. |
+
+Other lock fields:
+
+- `span` is the size of the lock object in bytes.
+- `roles` counts distinct functions per role.
+- `unpaired` lists each pair (`inc`/`dec`, `set`/`clear`, `acquire`/`release`, `wait`/`wake`) that has only one side, such as `dec without inc`. The entry ends in ` (rmw may pair it)` when an `rmw` of unknown direction might be the missing side.
+- A lock is `asymmetric` when a pair has only one side and the object has no `rmw` that could be the other side.
+- `initial` is the global's first 8 bytes in the file, as hex. It is absent when the memory is zero-filled.
+- `sites[]` holds up to 8 entries `{rva, va, func_rva, at, role, op, via?}`, with the first site of each role first. `via` is the wrapper function that performed the operation.
+- Locks are listed when they have an unpaired side or are touched by at least 2 clusters, and are touched by at most 32. The ranking factor is 4 for an asymmetric lock, 2 for one with an `unpaired` side only an `rmw` might pair, and 1 otherwise. It is multiplied by 2 when the lock crosses the boundary and by 2 / clusters, so a lock shared by fewer clusters ranks higher.
+
+## `occam.bin.seams`
+
+`occam bin seams <bin> --by DLLS [--stop F,...] [--min-size N] [--limit N]` finds cut points between code that reaches matching imports and code that does not, over the whole binary. It works over the direct calls and tail jumps stored in `an_calls`; indirect edges are not followed.
+
+- An import matches as in `split-imports`. A function is tainted when it reaches a function that uses a matching import.
+- `--stop` functions are treated as absent: they are not walked, not counted, and are not entries.
+- Seams are found in the post-dominator tree of the tainted functions, rooted at a sink that follows every function using a matching import. A gate's subtree holds every function whose every call path to a matching import passes through the gate.
+- Candidates are ranked by HyperLogLog estimates of closure sizes, which have about 13% error. The best `4 × --limit` (at least 40) are then measured exactly.
+- A gate nested with a gate already listed (one post-dominates the other) and at least 90% of its size is skipped as the same seam.
+
+| Field | Meaning |
+|---|---|
+| `by[]`, `stop[]`, `min_size` | The arguments as given. |
+| `functions`, `tainted`, `entries` | All functions, the tainted ones, and the ones that use a matching import themselves. |
+| `gates[]`, `total_gates` | The gates listed, largest `size` first, and the number of candidate gates. |
+| `pure_roots[]`, `total_pure_roots` | The pure roots listed, and the number of candidates. |
+
+Each gate is `{rva, va, name, cluster?, entry, gated, pure_above, size, closure, imports[], roots[], total_roots, next?}`:
+
+- `gated` counts the functions that reach the imports only through the gate.
+- `pure_above` counts the import-free functions those reach without passing through the gate.
+- `size` is `gated + pure_above`: the code that replacing the gate frees of the imports. Gates smaller than `--min-size` are left out.
+- `entry` means the gate uses a matching import itself.
+- `closure` counts the functions the gate reaches.
+- `imports` lists the matching imports in its closure, most used first, up to 6.
+- `roots` holds up to 3 gated functions that no other gated function calls, ranked by estimated closure: `{rva, va, name, closure_estimate, chain[]}`. `chain` is the post-dominator chain from the root down to the gate: the functions every path from the root to a matching import passes through.
+- `next` is the gate's immediate post-dominator, the next gate below it.
+
+Each `pure_roots[]` entry is `{rva, va, name, cluster?, closure, tainted_callers, caller}`: a function that reaches no matching import and is called by tainted functions. They are ranked by exact closure size; those smaller than `--min-size` are left out. `caller` is one of the tainted callers.
 
 ## `occam.bin.ptrs`
 

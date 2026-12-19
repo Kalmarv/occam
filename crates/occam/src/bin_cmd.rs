@@ -1,6 +1,7 @@
 //! `occam bin` CLI: binary reverse engineering over a persistent SQLite index (`index`, `xrefs`,
 //! `strings`, `rtti`, `const`, `graph`, `path`, `struct-access`, `data`, `disasm`, `decompile`,
-//! `ir`, `trace`, `icall`, `vcalls`, `deps`, `impact`, `reachable`, `annotate`, `rename`, `struct`, `sql`) plus
+//! `ir`, `trace`, `icall`, `vcalls`, `deps`, `impact`, `reachable`, `analyze`, `clusters`,
+//! `couplings`, `seams`, `annotate`, `rename`, `struct`, `sql`) plus
 //! index-free `sym`, `pe` and `scan`.
 
 use std::io::Write;
@@ -902,6 +903,103 @@ pub enum BinCommand {
         stop: Vec<String>,
         /// Entries listed per callee, and indirect sites per kind for the whole closure.
         #[arg(long, default_value_t = 8)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run the whole-binary structural pass once and store it beside the index (`an_*`
+    /// tables, see `sql --schema`): thin getters and setters, callback registrations (function
+    /// addresses stored into globals, objects or passed to calls), lock and atomic operations
+    /// on globals (also through wrappers given their address), subsystem clusters (Louvain over
+    /// call, callback, shared-global, vtable and string edges, hubs with 100+ callers or 300+
+    /// callees left out, communities over 1500 functions split again), each labeled by its
+    /// most specific RTTI class, string or import, with the DLLs it uses, and the couplings
+    /// between clusters. `clusters`, `couplings` and `seams` run it first when it is missing.
+    ///
+    /// `--json` (`occam.bin.analyze`): the counts and timings (see docs/json-schemas.md).
+    Analyze {
+        #[command(flatten)]
+        db: DbArgs,
+        /// Worker threads (default: every core).
+        #[arg(long, default_value_t = 0)]
+        threads: usize,
+        /// Rebuild the analysis even when it is current.
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// The subsystems `analyze` found, largest first: size, label, cohesion, the strings, RTTI
+    /// classes and imports most specific to each, the DLLs it uses (directly and through
+    /// non-hub calls), and the members most called from outside it.
+    ///
+    /// `--json` (`occam.bin.clusters`): `analysis`, `total`, `clusters[] {id, label, size,
+    /// internal_calls, external_calls, cohesion, strings[], rtti[], imports[], taint[],
+    /// entries[]}`.
+    Clusters {
+        #[command(flatten)]
+        db: DbArgs,
+        /// Only clusters using a DLL containing one of these (`d3d12_xs,xg_xs`).
+        #[arg(long, value_delimiter = ',')]
+        taint: Vec<String>,
+        /// Only clusters whose label or a tag contains this text.
+        #[arg(long)]
+        filter: Option<String>,
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Cross-cluster couplings, highest signal first: globals written in one cluster and read
+    /// in another (directly or through a getter), locks taken in one and given in another,
+    /// and callbacks one registers into another; with the locks whose operations are
+    /// one-sided (`dec without inc`) or shared by several clusters. `crosses` marks edges
+    /// between clusters using the boundary DLLs and clusters that do not (`--taint`, default
+    /// d3d12, xg_xs, xmem, AcpHal, xapu, chad, XboxBvh, FidelityFX); with `--taint`, only
+    /// those are listed.
+    ///
+    /// `--json` (`occam.bin.couplings`): `boundary[]`, `crossing_only`, `cluster?`, `total`,
+    /// `couplings[]`, `total_locks`, `locks[]`.
+    Couplings {
+        #[command(flatten)]
+        db: DbArgs,
+        /// Only couplings touching this cluster: an id, or text in its label.
+        #[arg(long)]
+        cluster: Option<String>,
+        /// The boundary DLLs; given, only couplings and locks crossing it are listed.
+        #[arg(long, value_delimiter = ',')]
+        taint: Vec<String>,
+        /// Only lock couplings.
+        #[arg(long)]
+        locks_only: bool,
+        #[arg(long, default_value_t = 25)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Whole-binary cut points towards given imports: gates every call path from many
+    /// functions to a matching import passes through (replace the gate and they, and the
+    /// pure code they call, are free of the imports), largest first, with the chains from the
+    /// biggest gated roots down to each gate; and the largest import-free call trees called
+    /// from tainted code (`pure_roots`). Over direct calls and tail jumps only.
+    ///
+    /// `--json` (`occam.bin.seams`): `by[]`, `stop[]`, `min_size`, `functions`, `tainted`,
+    /// `entries`, `gates[]`, `total_gates`, `pure_roots[]`, `total_pure_roots`.
+    Seams {
+        #[command(flatten)]
+        db: DbArgs,
+        /// Imports to cut towards: an import matches when its DLL or name contains one
+        /// (`d3d12_xs,xg_xs`, case-insensitive).
+        #[arg(long, required = true, value_delimiter = ',')]
+        by: Vec<String>,
+        /// Treat these functions as absent (comma-separated or repeated): an allocator or
+        /// logger every subsystem calls.
+        #[arg(long, value_delimiter = ',')]
+        stop: Vec<String>,
+        /// Leave out gates and pure roots separating fewer functions.
+        #[arg(long, default_value_t = 20)]
+        min_size: usize,
+        #[arg(long, default_value_t = 15)]
         limit: usize,
         #[arg(long)]
         json: bool,
@@ -2978,6 +3076,320 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 }
             }
             print_completeness(out, &r.completeness, "the closure", r.tainted == 0)?;
+        }
+        BinCommand::Analyze {
+            db,
+            threads,
+            force,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let r = db.analyze(&occam_bin::AnalyzeOptions { threads, force })?;
+            if json {
+                return json_out(out, &report(&db, "analyze", 1, json!(r)));
+            }
+            writeln!(
+                out,
+                "ANALYZE {} | {} function(s){} | {:.1} s (load {:.1}, scan {:.1} on {} threads, cluster {:.1}, write {:.1})",
+                db.pe.path.display(),
+                r.functions,
+                if r.cached { " (cached)" } else { "" },
+                r.ms_total / 1e3,
+                r.ms_load / 1e3,
+                r.ms_scan / 1e3,
+                r.threads,
+                r.ms_cluster / 1e3,
+                r.ms_write / 1e3
+            )?;
+            writeln!(
+                out,
+                "  {} call edge(s), {} hub(s); {} cluster(s) holding {} function(s), largest {}",
+                r.call_edges, r.hubs, r.clusters, r.clustered_functions, r.largest_cluster
+            )?;
+            writeln!(
+                out,
+                "  {} getter(s), {} setter(s), {} callback site(s), {} sync site(s) on {} global(s) ({} asymmetric)",
+                r.getters, r.setters, r.callbacks, r.sync_sites, r.locks, r.asymmetric_locks
+            )?;
+            writeln!(
+                out,
+                "  {} coupling(s); {} object(s) shared by more than {} clusters left out as broadcast state",
+                r.couplings,
+                r.broadcast_objects,
+                occam_bin::analyze::COUPLING_MAX_CLUSTERS
+            )?;
+        }
+        BinCommand::Clusters {
+            db,
+            taint,
+            filter,
+            limit,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let r = db.clusters(&occam_bin::ClustersOptions {
+                taint,
+                filter,
+                limit,
+            })?;
+            if json {
+                return json_out(out, &report(&db, "clusters", 1, json!(r)));
+            }
+            writeln!(
+                out,
+                "CLUSTERS {} | {} of {} cluster(s) shown, {} function(s) clustered, {} hub(s)",
+                db.pe.path.display(),
+                r.clusters.len(),
+                r.total,
+                r.analysis.clustered_functions,
+                r.analysis.hubs
+            )?;
+            for c in &r.clusters {
+                writeln!(
+                    out,
+                    "  #{:<5} {:>5} fn  cohesion {:.2}  {}",
+                    c.id, c.size, c.cohesion, c.label
+                )?;
+                let tags = |v: &[occam_bin::structure::ClusterTag], n: usize| {
+                    v.iter()
+                        .take(n)
+                        .map(|t| {
+                            let s: String = t.text.chars().take(40).collect();
+                            format!("{s} x{}", t.count)
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                };
+                if !c.rtti.is_empty() {
+                    writeln!(out, "         rtti:    {}", tags(&c.rtti, 3))?;
+                }
+                if !c.strings.is_empty() {
+                    writeln!(out, "         strings: {}", tags(&c.strings, 3))?;
+                }
+                if !c.imports.is_empty() {
+                    writeln!(out, "         imports: {}", tags(&c.imports, 3))?;
+                }
+                if !c.taint.is_empty() {
+                    let t: Vec<String> = c
+                        .taint
+                        .iter()
+                        .take(8)
+                        .map(|t| {
+                            if t.functions > 0 {
+                                format!("{} {}fn", t.dll, t.functions)
+                            } else {
+                                format!("{} (reach {})", t.dll, t.reach)
+                            }
+                        })
+                        .collect();
+                    writeln!(out, "         taint:   {}", t.join(", "))?;
+                }
+                let e: Vec<String> = c
+                    .entries
+                    .iter()
+                    .take(3)
+                    .map(|e| format!("0x{:x} ({} ext)", e.rva, e.ext_callers))
+                    .collect();
+                if !e.is_empty() {
+                    writeln!(out, "         entries: {}", e.join(", "))?;
+                }
+            }
+            more(out, r.clusters.len(), r.total)?;
+        }
+        BinCommand::Couplings {
+            db,
+            cluster,
+            taint,
+            locks_only,
+            limit,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let r = db.couplings(&occam_bin::CouplingsOptions {
+                cluster,
+                taint,
+                locks_only,
+                limit,
+            })?;
+            if json {
+                return json_out(out, &report(&db, "couplings", 1, json!(r)));
+            }
+            writeln!(
+                out,
+                "COUPLINGS {} | {} coupling(s){}, boundary {}{}",
+                db.pe.path.display(),
+                r.total,
+                if r.crossing_only { " crossing it" } else { "" },
+                r.boundary.join(","),
+                r.cluster
+                    .as_ref()
+                    .map(|c| format!(" | cluster #{} {}", c.id, c.label))
+                    .unwrap_or_default()
+            )?;
+            for c in &r.couplings {
+                writeln!(
+                    out,
+                    "  {:<12} 0x{:<8x} {:<24} #{} {} -> #{} {}  ({}w/{}r, {} clusters{}{}{}){}",
+                    c.kind,
+                    c.rva,
+                    c.name,
+                    c.from.id,
+                    c.from.label,
+                    c.to.id,
+                    c.to.label,
+                    c.writers,
+                    c.readers,
+                    c.clusters,
+                    if c.objects > 1 {
+                        format!(", +{} like it", c.objects - 1)
+                    } else {
+                        String::new()
+                    },
+                    if c.crosses { ", CROSSES" } else { "" },
+                    if c.asymmetric == Some(true) {
+                        ", ASYMMETRIC"
+                    } else {
+                        ""
+                    },
+                    c.detail
+                        .as_deref()
+                        .map(|d| format!("  {d}"))
+                        .unwrap_or_default()
+                )?;
+            }
+            more(out, r.couplings.len(), r.total)?;
+            writeln!(out, "LOCKS {} listed of {}", r.locks.len(), r.total_locks)?;
+            for l in &r.locks {
+                let roles: Vec<String> = l.roles.iter().map(|(k, v)| format!("{k} {v}")).collect();
+                writeln!(
+                    out,
+                    "  0x{:<8x} {:<24} {} fn [{}]{}{} initial {} | clusters {}",
+                    l.rva,
+                    l.name,
+                    l.functions,
+                    roles.join(", "),
+                    if l.asymmetric {
+                        format!(" ASYMMETRIC ({})", l.unpaired.join("; "))
+                    } else {
+                        String::new()
+                    },
+                    if l.crosses { " CROSSES" } else { "" },
+                    l.initial.as_deref().unwrap_or("zero-filled"),
+                    l.clusters
+                        .iter()
+                        .map(|c| format!("#{}", c.id))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                )?;
+                for s in &l.sites {
+                    writeln!(
+                        out,
+                        "      {:<8} {:<36} {}{}",
+                        s.role,
+                        s.at,
+                        s.op,
+                        s.via
+                            .as_deref()
+                            .map(|v| format!(" via {v}"))
+                            .unwrap_or_default()
+                    )?;
+                }
+                if l.total_sites > l.sites.len() {
+                    writeln!(
+                        out,
+                        "      ... {} more site(s)",
+                        l.total_sites - l.sites.len()
+                    )?;
+                }
+            }
+            more(out, r.locks.len(), r.total_locks)?;
+        }
+        BinCommand::Seams {
+            db,
+            by,
+            stop,
+            min_size,
+            limit,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let stop = stop.iter().map(|s| db.resolve(s)).collect::<Result<_>>()?;
+            let r = db.seams(&occam_bin::SeamsOptions {
+                by,
+                stop,
+                min_size,
+                limit,
+            })?;
+            if json {
+                return json_out(out, &report(&db, "seams", 1, json!(r)));
+            }
+            writeln!(
+                out,
+                "SEAMS {} by {} | {} of {} function(s) reach a match through direct calls, {} use one",
+                db.pe.path.display(),
+                r.by.join(","),
+                r.tainted,
+                r.functions,
+                r.entries
+            )?;
+            writeln!(out, "GATES {} listed of {}", r.gates.len(), r.total_gates)?;
+            for g in &r.gates {
+                writeln!(
+                    out,
+                    "  0x{:<8x} {:<24} size {:>6} = {} gated + {} pure above | closure {}{}{}",
+                    g.rva,
+                    g.name,
+                    g.size,
+                    g.gated,
+                    g.pure_above,
+                    g.closure,
+                    if g.entry { " | ENTRY" } else { "" },
+                    g.cluster
+                        .as_ref()
+                        .map(|c| format!(" | #{} {}", c.id, c.label))
+                        .unwrap_or_default()
+                )?;
+                if !g.imports.is_empty() {
+                    writeln!(out, "      imports: {}", g.imports.join(", "))?;
+                }
+                for root in &g.roots {
+                    let chain: Vec<&str> = root.chain.iter().map(|f| f.name.as_str()).collect();
+                    writeln!(
+                        out,
+                        "      root ~{:<6} {}",
+                        root.closure_estimate,
+                        chain.join(" > ")
+                    )?;
+                }
+                if g.total_roots > g.roots.len() {
+                    writeln!(
+                        out,
+                        "      ... {} more root(s)",
+                        g.total_roots - g.roots.len()
+                    )?;
+                }
+            }
+            writeln!(
+                out,
+                "PURE ROOTS {} listed of {} (import-free trees called from tainted code)",
+                r.pure_roots.len(),
+                r.total_pure_roots
+            )?;
+            for p in &r.pure_roots {
+                writeln!(
+                    out,
+                    "  0x{:<8x} {:<24} closure {:>6} | {} tainted caller(s), e.g. {}{}",
+                    p.rva,
+                    p.name,
+                    p.closure,
+                    p.tainted_callers,
+                    p.caller.name,
+                    p.cluster
+                        .as_ref()
+                        .map(|c| format!(" | #{} {}", c.id, c.label))
+                        .unwrap_or_default()
+                )?;
+            }
         }
         BinCommand::StructLayout {
             db,

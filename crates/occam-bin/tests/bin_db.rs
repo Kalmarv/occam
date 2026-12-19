@@ -1300,6 +1300,8 @@ fn sql_is_read_only_and_bounded() {
 #[test]
 fn schema_listing_matches_the_index() {
     let db = self_db();
+    // The analysis tables exist once `analyze` has run.
+    db.analyze(&occam_bin::AnalyzeOptions::default()).unwrap();
     let tables = occam_bin::schema_tables();
     for t in &tables {
         let cols: Vec<String> = db

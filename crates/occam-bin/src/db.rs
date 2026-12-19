@@ -95,11 +95,16 @@ pub struct TableDoc {
     pub notes: Vec<String>,
 }
 
-/// Every index and overlay table, read from the schema itself (with the `--` notes above each).
+/// Every index, overlay and analysis table, read from the schema itself (with the `--` notes
+/// above each).
 pub fn schema_tables() -> Vec<TableDoc> {
     let mut out = Vec::new();
     let mut notes = Vec::new();
-    for line in INDEX_SCHEMA.lines().chain(OVERLAY_SCHEMA.lines()) {
+    for line in INDEX_SCHEMA
+        .lines()
+        .chain(OVERLAY_SCHEMA.lines())
+        .chain(crate::analyze::ANALYSIS_SCHEMA.lines())
+    {
         let line = line.trim();
         if let Some(n) = line.strip_prefix("--") {
             notes.push(n.trim().to_string());

@@ -80,6 +80,11 @@ occam bin deps game.exe 0x221edc0 --only imports,indirect --exclude-dll api-ms-w
 occam bin deps game.exe --targets-file callbacks.txt --depth 5 --only strings   # one summary line per root
 occam bin impact game.exe 0x21b8f30 --reach 6             # what cutting a function leaves unset for the rest
 occam bin split-imports game.exe 0x574d1a0 --by d3d12_xs,xg_xs   # which callees bring in the GPU imports, and the one call cutting them
+occam bin analyze game.exe                                 # once per binary (seconds): accessors, callbacks, locks, subsystems, couplings
+occam bin clusters game.exe --taint d3d12_xs,xg_xs         # subsystems using the GPU DLLs most, with labels, strings, RTTI and entries
+occam bin couplings game.exe --locks-only                  # locks shared across subsystems or missing a side (dec without inc)
+occam bin couplings game.exe --cluster water_draw          # globals, locks and callbacks one subsystem shares with others
+occam bin seams game.exe --by d3d12_xs                     # the gates every call path to the imports passes, largest first
 occam bin ir game.exe Player::Tick --json                  # typed bit-vector/float SSA over the CFG (see occam-decomp)
 occam bin ir game.exe Player::Tick --inline-depth 2 --slice-store g_Player:8 --json
 occam bin annotate game.exe 0x140123450 --name Player::Tick --sig "void __fastcall Player::Tick(Player *this, float dt)" --comment "per-frame update" --provenance "xrefs+strings" --confidence 0.8
@@ -122,6 +127,16 @@ occam bin sql game.exe --schema                            # tables, columns and
 - **`impact` completeness.** Every report lists the indirect edges leaving the cut (unresolved `call reg` and calls through writable globals, vtable and function-table dispatch, indirect tail jumps, function addresses taken), with their sites; with any of them, the text output says `INCOMPLETE` and that 0 globals found is no proof of no effect.
 - **Getters.** A getter is a side-effect-free straight-line function of at most 64 bytes returning a global's address, value, or a value loaded from it (`return g[i]->field_1d50`), in `rax`, `xmm0` or through an out pointer. `reads` lists the getters of the global with their callers, `xrefs --through-getters` lists the calls to them as references of kind `getter`, and `flow` follows their results.
 - **`flow`.** The value of a global a few hops out: its readers, its getters and their callers, the globals the value is stored into and their readers, and a callback stored beside such a global in the same function (a job struct handed to a queue) reading the field from its first argument. Each site says what happens to the value: loaded, dereferenced at an offset, called through, stored, passed as an argument, returned. Readers are swept in address order (registers, copies, stack spills); arguments into callees and heap objects are listed, not followed.
+- **`analyze`.** A whole-binary pass run once per index (seconds on a 400k-function game) and stored in its `an_*` tables:
+  - thin getters and setters;
+  - callback registrations (function addresses stored into globals or objects, or passed to calls);
+  - atomic and wait/wake operations on globals, also through wrapper functions given the global's address, grouped into lock objects with the functions on each side;
+  - subsystem clusters (Louvain over calls, callbacks, shared globals, vtables and strings, with hubs left out and oversized communities split again);
+  - the DLLs each cluster uses;
+  - the couplings between clusters.
+
+  `clusters`, `couplings` and `seams` read the stored pass and run it first if it is missing.
+- **`seams`.** `split-imports` generalized to the whole binary. In the post-dominator tree of the functions that reach the imports matching `--by`, each gate is a function that every call path from many others to those imports passes through. Replacing the gate frees those functions of the imports, along with the pure code they call. Gates are ranked by that mass and listed with the chains from their largest roots down to them. Also listed are the largest import-free call trees called from tainted code. Only direct calls and tail jumps are followed.
 - **`split-imports`.** Each direct callee of a function is `pure` or `tainted` by the imports matching `--by` (DLL or name substrings) in its `deps` closure. A tainted one lists the functions calling those imports and its `cut`, the deepest function every call path to them passes through, and every callee counts the indirect edges its closure leaves by. The same cut chain is given for the whole closure.
 - **`reads`.** For getters returning a global pointer value, the report keeps the original load and adds the direct call sites with the getter in `via`. Classification follows RAX and copies for up to 24 straight-line instructions. A file value of zero does not prove a null value at runtime.
 - **Guard dispatch.** On Windows x64, `icall` traces RAX at calls through the PE guard dispatch pointer or its jump thunk. `vcalls` includes slot loads traced in straight-line code. A slot alone does not establish a unique runtime target.

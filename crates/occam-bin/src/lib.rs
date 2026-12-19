@@ -13,7 +13,11 @@
 //! - [`completeness`]: the indirect edges a set of functions leaves the direct call graph by.
 //! - [`split`]: which direct callees bring in given imports, and the one call that cuts them.
 //! - [`switch`]: switch jump tables; [`vtables`]: vtable slots, installs and indirect call sites.
+//! - [`analyze`]: the whole-binary structural pass (accessors, callback registrations, locks and
+//!   atomics, subsystem clusters, cross-subsystem couplings) stored in `an_*` tables, queried by
+//!   [`structure`] (`clusters`, `couplings`) and [`seams`] (cut points towards given imports).
 
+pub mod analyze;
 pub mod arity;
 mod cfg;
 pub mod completeness;
@@ -23,11 +27,14 @@ pub mod deps;
 pub mod disasm;
 pub mod field_scan;
 pub mod flow;
+mod func_scan;
 pub mod getters;
 pub mod globals;
+mod graphs;
 pub mod impact;
 pub mod index;
 pub mod layout;
+mod louvain;
 pub mod msvc;
 pub mod overlay;
 pub mod pe;
@@ -35,13 +42,16 @@ mod pointers;
 pub mod query;
 pub mod rtti;
 pub mod scan;
+pub mod seams;
 pub mod sources;
 pub mod split;
 pub mod struct_access;
+pub mod structure;
 pub mod switch;
 pub mod sym;
 pub mod vtables;
 
+pub use analyze::{AnalyzeOptions, AnalyzeReport};
 pub use arity::{ArgCount, ArgCounter};
 pub use completeness::{Completeness, IndirectSite, IndirectSites};
 pub use data::{DataField, DataRecord, Schema};
@@ -64,9 +74,11 @@ pub use query::{
     RttiClass, RttiLookup, StringHit, UserSymbol, VtableLookup, XrefHit,
 };
 pub use scan::{AobPattern, ScanHit, scan_aob};
+pub use seams::{SeamsOptions, SeamsReport};
 pub use sources::{SourceOptions, SourceReport};
 pub use split::{SplitCallee, SplitOptions, SplitReport};
 pub use struct_access::{Escape, StructAccess, StructAccessOptions};
+pub use structure::{ClustersOptions, ClustersReport, CouplingsOptions, CouplingsReport};
 pub use sym::{ResolvedSymbol, SymbolEntry, SymbolIndex, SymbolSource, demangle_name};
 pub use vtables::{IcallSite, SlotTarget, VtableInstall};
 

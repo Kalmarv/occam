@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::completeness::Completeness;
 use crate::db::BinDb;
 use crate::deps::{DepsOptions, Finding};
+use crate::graphs::dominators;
 
 #[derive(Clone, Debug)]
 pub struct SplitOptions {
@@ -106,115 +107,49 @@ fn reach_and_chain(
     targets: &HashSet<u32>,
     exclude: u32,
 ) -> (Vec<u32>, Vec<u32>) {
-    // Iterative DFS for a postorder; the sink (index n) follows every target.
-    let mut ids: HashMap<u32, usize> = HashMap::new();
-    let mut nodes: Vec<u32> = Vec::new();
-    let mut id = |f: u32, nodes: &mut Vec<u32>| -> usize {
-        *ids.entry(f).or_insert_with(|| {
-            nodes.push(f);
-            nodes.len() - 1
-        })
-    };
-    let s = id(start, &mut nodes);
-    let mut succ: Vec<Vec<usize>> = Vec::new();
-    let mut stack = vec![(s, 0usize)];
-    let mut seen = vec![false];
-    seen[s] = true;
-    let mut post: Vec<usize> = Vec::new();
-    let empty = Vec::new();
-    while let Some(&mut (u, ref mut i)) = stack.last_mut() {
-        if succ.len() <= u {
-            succ.resize(u + 1, Vec::new());
-        }
-        let outs = adj.get(&nodes[u]).unwrap_or(&empty);
-        if *i < outs.len() {
-            let t = outs[*i];
-            *i += 1;
+    let mut ids: HashMap<u32, u32> = HashMap::from([(start, 0)]);
+    let mut nodes: Vec<u32> = vec![start];
+    let mut succ: Vec<Vec<u32>> = Vec::new();
+    while succ.len() < nodes.len() {
+        let f = nodes[succ.len()];
+        let mut out = Vec::new();
+        for &t in adj.get(&f).map(Vec::as_slice).unwrap_or(&[]) {
             if t == exclude {
                 continue;
             }
-            let v = id(t, &mut nodes);
-            if seen.len() <= v {
-                seen.resize(v + 1, false);
-            }
-            succ[u].push(v);
-            if !seen[v] {
-                seen[v] = true;
-                stack.push((v, 0));
-            }
-        } else {
-            post.push(u);
-            stack.pop();
+            let id = *ids.entry(t).or_insert_with(|| {
+                nodes.push(t);
+                nodes.len() as u32 - 1
+            });
+            out.push(id);
+        }
+        succ.push(out);
+    }
+    // A sink after every target: the functions dominating it are on every path to one.
+    let sink = nodes.len() as u32;
+    let mut any = false;
+    for (u, f) in nodes.iter().enumerate() {
+        if targets.contains(f) {
+            succ[u].push(sink);
+            any = true;
         }
     }
-    let n = nodes.len();
-    succ.resize(n, Vec::new());
-    let sink = n;
-    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n + 1];
-    for (u, outs) in succ.iter().enumerate() {
-        for &v in outs {
-            preds[v].push(u);
-        }
-        if targets.contains(&nodes[u]) {
-            preds[sink].push(u);
-        }
+    if !any {
+        return (nodes, Vec::new());
     }
-    let reach = nodes.clone();
-    if preds[sink].is_empty() {
-        return (reach, Vec::new());
-    }
-    // Cooper-Harvey-Kennedy over reverse postorder; the sink has no successors, so it goes
-    // last.
-    let mut rpo: Vec<usize> = post.iter().rev().copied().collect();
-    rpo.push(sink);
-    let mut order = vec![0usize; n + 1];
-    for (k, &u) in rpo.iter().enumerate() {
-        order[u] = k;
-    }
-    let mut idom: Vec<Option<usize>> = vec![None; n + 1];
-    idom[s] = Some(s);
-    let intersect = |idom: &Vec<Option<usize>>, mut a: usize, mut b: usize| -> usize {
-        while a != b {
-            while order[a] > order[b] {
-                a = idom[a].unwrap();
-            }
-            while order[b] > order[a] {
-                b = idom[b].unwrap();
-            }
-        }
-        a
-    };
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for &b in rpo.iter().skip(1) {
-            let mut new: Option<usize> = None;
-            for &p in &preds[b] {
-                if idom[p].is_none() {
-                    continue;
-                }
-                new = Some(match new {
-                    None => p,
-                    Some(x) => intersect(&idom, p, x),
-                });
-            }
-            if new.is_some() && idom[b] != new {
-                idom[b] = new;
-                changed = true;
-            }
-        }
-    }
+    succ.push(Vec::new());
+    let idom = dominators(&succ, 0).idom;
     let mut chain = Vec::new();
-    let mut cur = idom[sink];
+    let mut cur = idom[sink as usize];
     while let Some(c) = cur {
-        chain.push(nodes[c]);
-        if c == s {
+        chain.push(nodes[c as usize]);
+        if c == 0 {
             break;
         }
-        cur = idom[c];
+        cur = idom[c as usize];
     }
     chain.reverse();
-    (reach, chain)
+    (nodes, chain)
 }
 
 fn matches(f: &Finding, by: &[String]) -> bool {
