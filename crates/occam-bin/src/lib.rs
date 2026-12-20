@@ -10,6 +10,7 @@
 //! - [`deps`]: the TLS/import/indirect/global/allocator footprint of a call closure.
 //! - [`impact`]: the globals only a set of functions writes, and how the rest reads them.
 //! - [`getters`] / [`flow`]: thin accessors of a global, and where its value goes a few hops out.
+//! - [`call_args`]: the Win64 arguments of each call a function makes, in program order.
 //! - [`completeness`]: the indirect edges a set of functions leaves the direct call graph by.
 //! - [`split`]: which direct callees bring in given imports, and the one call that cuts them.
 //! - [`switch`]: switch jump tables; [`vtables`]: vtable slots, installs and indirect call sites.
@@ -19,6 +20,7 @@
 
 pub mod analyze;
 pub mod arity;
+pub mod call_args;
 mod cfg;
 pub mod completeness;
 pub mod data;
@@ -53,6 +55,7 @@ pub mod vtables;
 
 pub use analyze::{AnalyzeOptions, AnalyzeReport};
 pub use arity::{ArgCount, ArgCounter};
+pub use call_args::{CallArg, CallArgsOptions, CallArgsReport, CallSite, Callee};
 pub use completeness::{Completeness, IndirectSite, IndirectSites};
 pub use data::{DataField, DataRecord, Schema};
 pub use db::{BinDb, BinaryMeta, IndexInfo, OpenOptions, TableDoc, schema_tables};

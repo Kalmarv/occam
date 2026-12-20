@@ -65,6 +65,9 @@ pub struct StringHit {
     pub text: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub xrefs: Vec<XrefHit>,
+    /// All references to the string, when `xrefs` were asked for (`xrefs` may list fewer).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub xref_count: Option<usize>,
 }
 
 /// One instruction using the constant.
@@ -693,12 +696,15 @@ impl BinDb {
                 len: r.get(2)?,
                 text,
                 xrefs: Vec::new(),
+                xref_count: None,
             });
         }
         drop(rows);
         if with_xrefs > 0 {
             for s in &mut out {
-                s.xrefs = self.xrefs_to(s.rva, with_xrefs)?.0;
+                let (xrefs, count) = self.xrefs_to(s.rva, with_xrefs)?;
+                s.xrefs = xrefs;
+                s.xref_count = Some(count);
             }
         }
         Ok((out, total))

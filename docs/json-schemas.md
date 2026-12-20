@@ -9,7 +9,7 @@ These `--json` outputs are versioned for tools that pin them, such as fact extra
 | Command | `schema` | Version |
 |---|---|---|
 | `occam bin index --json` | `occam.bin.index` | 1 |
-| `occam bin xrefs --json` | `occam.bin.xrefs` | 1 |
+| `occam bin xrefs --json` | `occam.bin.xrefs` | 2 |
 | `occam bin sql --json` | `occam.bin.sql` | 1 |
 | `occam bin struct-access --json` | `occam.bin.struct-access` | 1 |
 | `occam bin struct-layout --json` | `occam.bin.struct-layout` | 1 |
@@ -27,6 +27,7 @@ These `--json` outputs are versioned for tools that pin them, such as fact extra
 | `occam bin ptrs --json` | `occam.bin.ptrs` | 1 |
 | `occam bin reads --json` | `occam.bin.reads` | 1 |
 | `occam bin flow --json` | `occam.bin.flow` | 1 |
+| `occam bin call-args --json` | `occam.bin.call-args` | 1 |
 | `occam bin split-imports --json` | `occam.bin.split-imports` | 1 |
 | `occam bin analyze --json` | `occam.bin.analyze` | 1 |
 | `occam bin clusters --json` | `occam.bin.clusters` | 1 |
@@ -59,7 +60,8 @@ This shape is used when the target resolves to an address or a symbol.
 | `target`, `rva`, `va` | string, int, int | The resolved target. |
 | `direction` | `"to"` \| `"from"` | References to the target (default), or from it with `--from`. |
 | `total` | int | Number of matching references. |
-| `complete` | bool | `xrefs.len() == total`. If false, raise `--limit`. |
+| `shown` | int | `xrefs.len()`. |
+| `truncated` | bool | `shown < total`: `--limit` (default 50) cut the list. `--limit 0` or `--all` lists every reference. |
 | `xrefs[]` | object | See below. |
 | `functions[]` | `{name, rva, va}` | The distinct functions that contain the listed code references, sorted by name. Data references (`ptr`) have no function and are not included. |
 
@@ -85,12 +87,15 @@ References to the target also include references to thunks that jump to it.
 
 ### `target_kind: "string"`
 
-This shape is used when the target is not an address or symbol. It is matched as a string literal and reports `string`, `total_strings` and `strings[]`. Each `strings[]` entry has these fields:
+This shape is used when the target is not an address or symbol. It is matched as a string literal and reports `string`, `total_strings`, `shown` (strings listed: up to 20, all with `--all`), `truncated` (fewer strings listed than `total_strings`, or fewer references than some string has) and `strings[]`. Each `strings[]` entry has these fields:
 
 - `rva`, `va`
 - `enc` (`ascii` or `utf16`)
 - `len`, `text`
-- `xrefs[]`, as above
+- `xrefs[]`, as above, up to `--limit` per string
+- `xref_count`, every reference to the string
+
+Version 2 replaced `complete` with `shown` and `truncated`, and added them and `xref_count` to the string shape.
 
 ## `occam.bin.sql`
 
@@ -98,11 +103,11 @@ This is the bounded page of a read-only query over the index tables, with these 
 
 - `columns[]` (string)
 - `rows[][]` (JSON scalars, in column order)
-- `offset`, `limit`, `returned`
-- `has_more`
+- `offset`, `limit` (0 with `--limit 0` or `--all`: no limit), `returned`
+- `has_more`, and `truncated` (the same: more rows exist past this page; the total is not counted)
 - `next_offset` (present when `has_more` is true)
 
-The result is complete only when `has_more` is false. Table definitions are in `occam bin sql <bin> "SELECT sql FROM sqlite_master"`. The tables used for facts are `functions`, `ranges`, `xrefs`, `symbols`, `exports`, `imports`, `vtables`, `vtable_slots`, `vtable_installs`, `icalls`, `jump_tables`, `rtti_types`, `rtti_cols` and `rtti_bases`.
+The result is complete only when `has_more` is false. Text output (the table, `--jsonl`, and `--plain`: tab-separated rows without a header, every row unless `--limit` is given) says `TRUNCATED: ...` on stderr when rows were left out. Table definitions are in `occam bin sql <bin> "SELECT sql FROM sqlite_master"`. The tables used for facts are `functions`, `ranges`, `xrefs`, `symbols`, `exports`, `imports`, `vtables`, `vtable_slots`, `vtable_installs`, `icalls`, `jump_tables`, `rtti_types`, `rtti_cols` and `rtti_bases`.
 
 Index schema 4 added these:
 
@@ -720,6 +725,33 @@ A node's `kind`:
 Each `sites[]` entry is `{rva, va, func_rva, at, insn, what, node?}`, those leading to another node (`node`) first, cut at `--limit` (default 12). `what` is one of `load`, `deref +0xD` (a load or other use through the value), `address of +0xD`, `write through it at +0xD`, `call through +0xD`, `call through it`, `store DAT_x` (a new `global` node), `store [reg+0xD]` (into memory not followed), `arg REG to F`, `arg REG to F (tail jump)`, `its address as arg REG to F`, `its address stored at DAT_x`, `getter call`, `returned`, `tail call, returns it`, `getter F() = PATH` and `callback F stored at DAT_x (F+0x..)` (no `insn` for the last two).
 
 Each reader is swept once in address order, not as a dataflow over its blocks. Registers, copies, 16- and 32-byte vector copies (the value's offset in them kept), and stack spills and reloads carry the value. Registers are forgotten after a call (except a getter's result, or its out pointer's stack slot), a `ret` and a jump out of the function. Not followed: values passed into callees as arguments (listed as `arg` sites), stores into heap objects (`store [reg+0xD]`), callbacks registered elsewhere than the storing function or by static data, and stores through indexes.
+
+## `occam.bin.call-args`
+
+`occam bin call-args <bin> <func> [--callee A,B,...]` lists, in address order, every call the function makes to one of the callees (every call without `--callee`) with what each Win64 argument holds at the call: `rcx`, `rdx`, `r8`, `r9`, then the stack slots `[rsp+0x20]`, `[rsp+0x28]`... (for callees that may take more than four; the slots from `[rsp+0x20]` up that hold a value, at most 8). Register arguments are trimmed to the ones the callee reads when that is known (registers live on entry to the callee, and none it may pass on to a later call).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `rva`, `va`, `function` | int, int, string | The function. |
+| `instructions` | int | Instructions decoded in it. |
+| `callees[]` | `{rva, va, name}` | The callees asked for (empty: every call). |
+| `calls[]` | object | See below. |
+| `args_total`, `args_resolved` | int | Arguments listed, and those not `unknown`. |
+| `calls_resolved` | int | Calls with every argument resolved. |
+
+Each `calls[]` entry: `index` (position in `calls`), `rva`, `va`, `kind` (`call`, or `jmp` for a tail call), `callee_rva`/`callee_va` (absent when the target is unknown: an indirect call through something not followed), `callee` (its name, `?` when unknown), `args[]`, `resolved` (arguments not `unknown`). Each `args[]` entry:
+
+- `index` (0-3 in registers, 4.. on the stack), `loc` (`rcx`, `rdx`, `r8`, `r9`, `[rsp+0x20]`...), `text` (the value as text output prints it).
+- `kind`, with its fields:
+  - `imm`: `value` (hex string). Text `7`, `0x55`, `-0x1` for small negative 64-bit values.
+  - `addr`: `rva`, `va`, `target` (`function`, `string`: an indexed string starting there, with `string` its text, or `data`). Text `&FUN_x`, `"text"`, `&DAT_x`.
+  - `load`: the value of `width` bytes (zero-extended) at the global `rva`/`va`. Text `[DAT_x]`, `dword[DAT_x]`.
+  - `ret`: the return value of the call at `call_rva`; `call` is that call's `index` when it is listed. Text `call#3`, or `ret@0x<rva>` for a call not listed.
+  - `param`: the function's own register argument `param` (0-3) on entry plus `offset`. Text `arg0+0x5c8`.
+  - `stack`: the address of the stack slot `offset` bytes above `rsp` at the call, with `fields[]` the values known in the object there (each an `args[]`-shaped entry whose `loc` is `+0x8`..., `width` on immediates narrower than 8 bytes), from its start up to the first gap of more than 8 bytes, at most 16. Text `&[rsp+0x40]{+0x0=0x11, +0x8=&FUN_x}`.
+  - `unknown`. Text `?`.
+
+The values come from a forward dataflow over the function's blocks: immediates, `xor r, r`, `lea` of RIP-relative and absolute addresses, loads from globals, register copies, constant offsets, the stack pointer through `push`/`pop`, `sub rsp` and frame pointers, and stack slots written with a register or an immediate. Where paths meet, a value survives only when every path agrees. A call overwrites `rax`, `rcx`, `rdx`, `r8`-`r11` (a stack probe keeps all but `r10`/`r11`), leaves its return token in `rax`, forgets its outgoing argument area and every slot at or above a stack pointer it is passed. Stores through registers not known to point into the stack are assumed not to touch stack slots. `xmm` arguments are not followed.
 
 ## `occam.bin.split-imports`
 

@@ -46,7 +46,7 @@ Anywhere a target is expected, you can use any of these forms:
 
 ```powershell
 occam bin index game.exe                                   # build or report (counts, timings, DB path)
-occam bin xrefs game.exe 0x140123450                       # refs to an address/symbol (incl. via thunks)
+occam bin xrefs game.exe 0x140123450                       # refs to an address/symbol (incl. via thunks); --all for every one
 occam bin xrefs game.exe Player::Tick --from               # what a function references
 occam bin xrefs game.exe 0x7c21ad0 --via-base              # plus [rcx+8] after lea rcx,[0x7c21ac8] (base up to 0x100 below)
                                                            #   and table rows: [rdx+r10+0xc] / [r10+rdx*8+0xc] after lea r10,[base] (indexed, stride)
@@ -55,6 +55,8 @@ occam bin reads game.exe 0x92db3b0                         # every reader of one
 occam bin reads game.exe 0x76d63bc --size 4 --base 0x76d5cd0  # also row writes/reads through the table's start (hinted when no write is found)
 occam bin xrefs game.exe 0x928e5e0 --through-getters       # also the calls to getters returning it or a value loaded from it
 occam bin flow game.exe 0x928e5e0 --hops 4                # its value through getters, stores into globals and job callbacks
+occam bin call-args game.exe 0x1ef8b50 --callee 0x1c86590,0x21c3a50  # each call's Win64 args in order: imm, &fn, "str", [global], call#k, arg0+off, &[rsp+x]{fields}
+occam bin call-args game.exe Registry::Init                # every call the function makes, with its arguments
 occam bin xrefs game.exe "failed to load"                  # string literal -> referencing code
 occam bin strings game.exe "shader" --with-xrefs           # substring (or --regex) search
 occam bin rtti game.exe --filter Weapon --vtables --slots  # classes, bases, vtables, slot methods
@@ -102,12 +104,15 @@ occam bin struct game.exe update Player --field 0x20:u32:flags --remove-field 0x
 occam bin struct game.exe show Player
 occam bin sql game.exe "SELECT kind, count(*) FROM xrefs GROUP BY kind"   # read-only, bounded
 occam bin sql game.exe --schema                            # tables, columns and what values mean
+occam bin sql game.exe "SELECT printf('0x%x', rva) FROM functions WHERE size > 0x4000" --plain > big.txt   # bare rows, every one
 ```
 
 ### Command notes
 
 - **Output.** Every query supports `--json` and has a `--limit`. Text output is compact and reports how many results were not shown.
-- **Versioned JSON.** `index`, `xrefs`, `sql`, `struct-access`, `struct-layout` and `ir` reports start with `schema`, `schema_version` and `binary` (path, SHA-256, size, image base). The fields are pinned in [docs/json-schemas.md](../../docs/json-schemas.md).
+- **Row limits.** `xrefs`, `const` and `sql` take `--limit 0` or `--all` for every row. When `--limit` cuts their output, they print `TRUNCATED: showing N of M ... (pass --all or --limit 0 for all)` on stderr, so stdout stays rows only and can be piped (`--around-file -`); `--json` has `truncated`, `shown` and `total` (`sql`: `truncated`, `returned`, no total). `sql --plain` prints tab-separated rows without a header or footer, every row unless `--limit` is given.
+- **`call-args`.** Reads registration and builder tables out of a function: for each call to `--callee` (every call without it), in address order, what `rcx`, `rdx`, `r8`, `r9` and the stack argument slots hold, from a forward dataflow over its blocks (immediates, addresses of functions, strings and globals, a global's value, the function's own arguments plus an offset, copies, stack spills). A call's result passed to a later call shows as `call#k`; a pointer to a stack object lists the fields written into it before the call. Values that differ between paths, `xmm` arguments and anything computed show as `?`; the header line counts how many arguments resolved. Fields in [docs/json-schemas.md](../../docs/json-schemas.md).
+- **Versioned JSON.** `index`, `xrefs`, `sql`, `call-args`, `struct-access`, `struct-layout` and `ir` reports start with `schema`, `schema_version` and `binary` (path, SHA-256, size, image base). The fields are pinned in [docs/json-schemas.md](../../docs/json-schemas.md).
 - **`struct-access`.**
   - Follows the pointer along the function's control flow (each block starts with the union of its incoming states) through register copies, stack spills, and nested pointer loads (`--deref`).
   - With `--depth`, it also follows callees the pointer is passed to as an argument.

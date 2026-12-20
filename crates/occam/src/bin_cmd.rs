@@ -268,8 +268,13 @@ pub enum BinCommand {
         /// kind `getter` with the getter and what it returns.
         #[arg(long, conflicts_with = "from")]
         through_getters: bool,
+        /// References listed (0: all). Capped output says `TRUNCATED: showing N of M` on
+        /// stderr, keeping stdout to the rows; `--json` has `truncated`, `shown`, `total`.
         #[arg(long, default_value_t = 50)]
         limit: usize,
+        /// List every reference (`--limit 0`).
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
         #[arg(long)]
         json: bool,
     },
@@ -317,15 +322,20 @@ pub enum BinCommand {
         json: bool,
     },
     /// Instructions using an immediate value, grouped by function (`--json`: `value`, `total`,
-    /// `function_count`, `functions[] {rva, va, name, outside?, hits[] {value, rva, va, width}}`).
+    /// `function_count`, `shown`, `truncated`, `functions[] {rva, va, name, outside?, hits[]
+    /// {value, rva, va, width}}`).
     Const {
         #[command(flatten)]
         db: DbArgs,
         /// Value (hex `0x...` or decimal, negative allowed).
         value: String,
-        /// Functions to list (each with all its uses).
+        /// Functions to list, each with all its uses (0: all). Capped output says `TRUNCATED:
+        /// showing N of M` on stderr.
         #[arg(long, default_value_t = 100)]
         limit: usize,
+        /// List every function (`--limit 0`).
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
         #[arg(long)]
         json: bool,
     },
@@ -893,6 +903,36 @@ pub enum BinCommand {
         #[arg(long)]
         json: bool,
     },
+    /// The arguments of each call a function makes, in program order: what `rcx`, `rdx`, `r8`,
+    /// `r9` and the stack argument slots `[rsp+0x20]`... hold at the call (Win64), to read
+    /// registration and builder tables (`register(id, "name", &handler)` hundreds of times).
+    ///
+    /// A forward dataflow over the function's blocks follows immediates (`mov`, `xor r, r`),
+    /// addresses (`lea r, [rip+x]`: functions, strings, data), values loaded from globals,
+    /// copies, constant offsets, the stack pointer and stack slots written with a register or
+    /// an immediate; where paths meet, a value survives only if every path agrees. A call
+    /// overwrites the volatile registers and leaves a token for its result in `rax`, so a later
+    /// call passing it on shows `call#k` (the k-th listed call) or `ret@0x<call rva>`. Register
+    /// arguments are trimmed to what the callee reads when that is known; stack arguments are
+    /// shown for callees taking four or more. `xmm` arguments are not followed (`?`).
+    ///
+    /// `--json` (`occam.bin.call-args`): `rva`, `va`, `function`, `instructions`, `callees[]
+    /// {rva, va, name}`, `calls[] {index, rva, va, kind, callee_rva?, callee_va?, callee,
+    /// args[] {index, loc, kind, value?, width?, rva?, va?, target?, string?, call_rva?, call?,
+    /// offset?, text}, resolved}`, `args_total`, `args_resolved`, `calls_resolved`.
+    CallArgs {
+        #[command(flatten)]
+        db: DbArgs,
+        /// The function (RVA/VA or symbol; an address inside it works too).
+        func: String,
+        /// Only calls to these functions or imports (RVA/VA or symbol, comma-separated); omit
+        /// to list every call (direct, through an import slot, or through a register holding a
+        /// known function).
+        #[arg(long, value_delimiter = ',')]
+        callee: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Which direct callees of a function bring in given imports or internal sinks: each
     /// callee's call closure (direct calls and tail jumps, as `deps` walks it) is `pure` (no
     /// import matching `--by`, no `--sink`) or `tainted`, with its entries (functions calling
@@ -1100,14 +1140,8 @@ pub enum BinCommand {
         /// List the index tables, their columns and what the values mean instead of querying.
         #[arg(long, conflicts_with = "query")]
         schema: bool,
-        #[arg(long, default_value_t = occam_timeline::DEFAULT_SQL_LIMIT)]
-        limit: usize,
-        #[arg(long, default_value_t = 0)]
-        offset: usize,
-        #[arg(long, conflicts_with = "jsonl")]
-        json: bool,
-        #[arg(long, conflicts_with = "json")]
-        jsonl: bool,
+        #[command(flatten)]
+        rows: sql_cmd::RowArgs,
     },
     /// Resolve one or more RVAs/VAs to `fn+off` + `file:line` (PDB with PE export fallback), or search symbols by `--find`.
     Sym {
@@ -1658,6 +1692,18 @@ fn json_out(out: &mut impl Write, v: &impl serde::Serialize) -> Result<()> {
     Ok(())
 }
 
+/// `--limit N` (0: no limit) or `--all` as a row cap.
+fn row_cap(limit: usize, all: bool) -> usize {
+    if all || limit == 0 { usize::MAX } else { limit }
+}
+
+/// Rows were cut short by `--limit`: says so on stderr, so stdout stays the rows alone.
+fn truncated_notice(shown: usize, total: usize, what: &str) {
+    if shown < total {
+        eprintln!("TRUNCATED: showing {shown} of {total} {what} (pass --all or --limit 0 for all)");
+    }
+}
+
 fn more(out: &mut impl Write, shown: usize, total: usize) -> Result<()> {
     if total > shown {
         writeln!(out, "  ... {} more (raise --limit)", total - shown)?;
@@ -1755,8 +1801,10 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             base,
             through_getters,
             limit,
+            all,
             json,
         } => {
+            let limit = row_cap(limit, all);
             let db = db.open(false)?;
             let base = base.map(|b| db.resolve(&b)).transpose()?;
             let resolved = if string {
@@ -1803,7 +1851,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                             &report(
                                 &db,
                                 "xrefs",
-                                1,
+                                2,
                                 json!({
                                     "target_kind": "address",
                                     "target": db.label(rva),
@@ -1811,7 +1859,8 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                                     "va": db.pe.image_base + rva as u64,
                                     "direction": if from { "from" } else { "to" },
                                     "total": total,
-                                    "complete": hits.len() == total,
+                                    "shown": hits.len(),
+                                    "truncated": hits.len() < total,
                                     "xrefs": hits,
                                     "functions": callers,
                                 }),
@@ -1841,21 +1890,33 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                             h.kind,
                         )?;
                     }
-                    more(out, hits.len(), total)?;
+                    truncated_notice(hits.len(), total, "references");
                 }
                 None => {
-                    let (strs, total) = db.strings(Some(&target), false, limit, 20, 0)?;
+                    // Up to 20 matching strings, each with up to `--limit` references.
+                    let max_strings = if limit == usize::MAX { usize::MAX } else { 20 };
+                    let (strs, total) = db.strings(Some(&target), false, limit, max_strings, 0)?;
                     if strs.is_empty() {
                         bail!("'{target}' is not an address, symbol or indexed string");
                     }
+                    let refs_total: usize = strs.iter().map(|s| s.xref_count.unwrap_or(0)).sum();
+                    let refs_shown: usize = strs.iter().map(|s| s.xrefs.len()).sum();
+                    let truncated = strs.len() < total || refs_shown < refs_total;
                     if json {
                         return json_out(
                             out,
                             &report(
                                 &db,
                                 "xrefs",
-                                1,
-                                json!({ "target_kind": "string", "string": target, "total_strings": total, "strings": strs }),
+                                2,
+                                json!({
+                                    "target_kind": "string",
+                                    "string": target,
+                                    "total_strings": total,
+                                    "shown": strs.len(),
+                                    "truncated": truncated,
+                                    "strings": strs,
+                                }),
                             ),
                         );
                     }
@@ -1868,7 +1929,8 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                             writeln!(out, "  (no references)")?;
                         }
                     }
-                    more(out, strs.len(), total)?;
+                    truncated_notice(strs.len(), total, "strings");
+                    truncated_notice(refs_shown, refs_total, "references to the listed strings");
                 }
             }
         }
@@ -2029,15 +2091,23 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             db,
             value,
             limit,
+            all,
             json,
         } => {
             let db = db.open(false)?;
             let v = parse_value(&value)?;
-            let (funcs, total, count) = db.consts(v, limit)?;
+            let (funcs, total, count) = db.consts(v, row_cap(limit, all))?;
             if json {
                 return json_out(
                     out,
-                    &json!({ "value": v, "total": total, "function_count": count, "functions": funcs }),
+                    &json!({
+                        "value": v,
+                        "total": total,
+                        "function_count": count,
+                        "shown": funcs.len(),
+                        "truncated": funcs.len() < count,
+                        "functions": funcs,
+                    }),
                 );
             }
             writeln!(out, "CONST 0x{v:x}: {total} use(s) in {count} function(s)")?;
@@ -2064,7 +2134,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     sites.join(" ")
                 )?;
             }
-            more(out, funcs.len(), count)?;
+            truncated_notice(funcs.len(), count, "functions");
         }
         BinCommand::Graph {
             db,
@@ -3020,6 +3090,57 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     out,
                     "  hint: no write found; {} (0x{:x}, 0x{:x} below) has its address taken {} time(s): try --base 0x{:x}",
                     n.name, n.va, n.distance, n.leas, n.va
+                )?;
+            }
+        }
+        BinCommand::CallArgs {
+            db,
+            func,
+            callee,
+            json,
+        } => {
+            let db = db.open(false)?;
+            let f = db.resolve(&func)?;
+            let callees = callee
+                .iter()
+                .map(|c| db.resolve(c))
+                .collect::<Result<Vec<_>>>()?;
+            let started = std::time::Instant::now();
+            let r = db.call_args(f, &occam_bin::CallArgsOptions { callees })?;
+            let elapsed = started.elapsed();
+            if json {
+                return json_out(out, &report(&db, "call-args", 1, json!(r)));
+            }
+            let to = if r.callees.is_empty() {
+                String::new()
+            } else {
+                let names: Vec<&str> = r.callees.iter().map(|c| c.name.as_str()).collect();
+                format!(" to {}", names.join(", "))
+            };
+            writeln!(
+                out,
+                "CALL-ARGS {} (0x{:x}): {} call(s){to} | args resolved {}/{} | {} of {} call(s) fully | {} insns, {:.2}s",
+                r.function,
+                r.rva,
+                r.calls.len(),
+                r.args_resolved,
+                r.args_total,
+                r.calls_resolved,
+                r.calls.len(),
+                r.instructions,
+                elapsed.as_secs_f64(),
+            )?;
+            let width = r.calls.len().saturating_sub(1).to_string().len();
+            for c in &r.calls {
+                let args: Vec<&str> = c.args.iter().map(|a| a.text.as_str()).collect();
+                writeln!(
+                    out,
+                    "  #{:<width$} 0x{:<8x} {}{}({})",
+                    c.index,
+                    c.rva,
+                    if c.kind == "jmp" { "jmp " } else { "" },
+                    c.callee,
+                    args.join(", "),
                 )?;
             }
         }
@@ -4054,14 +4175,11 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             db,
             query,
             schema,
-            limit,
-            offset,
-            json,
-            jsonl,
+            rows,
         } => {
             let Some(query) = query.filter(|_| !schema) else {
                 let tables = occam_bin::schema_tables();
-                if json || jsonl {
+                if rows.json || rows.jsonl {
                     return json_out(out, &json!({ "tables": tables }));
                 }
                 for t in &tables {
@@ -4079,26 +4197,17 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             };
             let opened = db.open(false)?;
             let store = opened.path.clone();
-            if json {
+            if rows.json {
                 let conn = occam_timeline::open_readonly(&store)?;
-                let page = occam_timeline::query_bounded(&conn, &query, limit.max(1), offset)
+                let page = rows
+                    .page(&conn, &query)
                     .map_err(|e| sql_error_hint(e, &query))?;
-                return json_out(out, &report(&opened, "sql", 1, json!(page)));
+                return json_out(out, &report(&opened, "sql", 1, sql_cmd::page_json(&page)));
             }
             drop(opened);
             let q = query.clone();
-            sql_cmd::run_sql(
-                sql_cmd::SqlArgs {
-                    store,
-                    query,
-                    limit,
-                    offset,
-                    json,
-                    jsonl,
-                },
-                out,
-            )
-            .map_err(|e| sql_error_hint(e, &q))?;
+            sql_cmd::run_sql(sql_cmd::SqlArgs { store, query, rows }, out)
+                .map_err(|e| sql_error_hint(e, &q))?;
         }
         BinCommand::Sym {
             binary,
