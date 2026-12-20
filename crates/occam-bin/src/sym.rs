@@ -140,8 +140,10 @@ impl SymbolIndex {
         &self.entries
     }
 
-    /// Find all symbols whose demangled or raw name contains `needle` (case-insensitive).
-    pub fn find_by_name(&self, needle: &str, limit: usize) -> Vec<SymbolEntry> {
+    /// Symbols whose demangled or raw name contains `needle` (case-insensitive), exact names
+    /// first, then `::needle` suffixes, then the rest, shortest first: the first `limit`, and
+    /// how many match in all.
+    pub fn find_by_name(&self, needle: &str, limit: usize) -> (Vec<SymbolEntry>, usize) {
         let q = needle.to_ascii_lowercase();
         let suffix = format!("::{q}");
         let mut exact = Vec::new();
@@ -162,8 +164,9 @@ impl SymbolIndex {
         partial.sort_by_key(|e| (e.name.len(), e.rva));
         exact.extend(suffix_hits);
         exact.extend(partial);
+        let total = exact.len();
         exact.truncate(limit);
-        exact
+        (exact, total)
     }
 
     /// Start of the `.pdata` function containing `rva` (chained chunks folded into their root).

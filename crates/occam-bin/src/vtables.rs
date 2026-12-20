@@ -186,7 +186,10 @@ impl BinDb {
             "SELECT rva FROM icalls WHERE disp=?1 AND form IN ('mem','dispatch_mem') AND idx IS NULL AND base<>'rsp' ORDER BY rva LIMIT ?2",
         )?;
         let rvas: Vec<u32> = st
-            .query_map(rusqlite::params![disp, limit as i64], |r| r.get(0))?
+            .query_map(
+                rusqlite::params![disp, i64::try_from(limit).unwrap_or(i64::MAX)],
+                |r| r.get(0),
+            )?
             .collect::<rusqlite::Result<_>>()?;
         let mut out = Vec::new();
         for rva in rvas {

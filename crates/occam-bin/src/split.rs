@@ -94,7 +94,8 @@ pub struct SplitReport {
     pub depth: u32,
     /// Functions in the root's closure.
     pub functions: usize,
-    pub truncated: bool,
+    /// The walk stopped at `max_functions`.
+    pub closure_truncated: bool,
     pub pure: usize,
     pub tainted: usize,
     /// Direct callees in call order.
@@ -310,7 +311,7 @@ impl BinDb {
             sinks: sinks.iter().map(|&s| func(s)).collect(),
             depth: opts.depth,
             functions: rep.functions.len(),
-            truncated: rep.truncated,
+            closure_truncated: rep.closure_truncated,
             pure: callees.len() - tainted,
             tainted,
             callees,

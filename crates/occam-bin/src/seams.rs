@@ -115,6 +115,9 @@ pub struct SeamsReport {
     pub total_gates: usize,
     pub pure_roots: Vec<PureRoot>,
     pub total_pure_roots: usize,
+    /// `limit` left out a gate or pure root that qualifies, or may have: candidates are
+    /// ranked by an estimate and only the first few times `limit` measured.
+    pub truncated: bool,
 }
 
 /// A 64-register HyperLogLog sketch (about 13% error).
@@ -314,7 +317,10 @@ impl BinDb {
             .collect();
         cands.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         let total_gates = cands.len();
-        cands.truncate((opts.limit * 4).max(40));
+        let keep = opts.limit.saturating_mul(4).max(40);
+        // Candidates past the measured ones might qualify too: the list may be incomplete.
+        let mut truncated = cands.len() > keep;
+        cands.truncate(keep);
         let func = |v: usize| SeamFunction {
             rva: nodes[v],
             va: self.va(nodes[v]),
@@ -384,7 +390,7 @@ impl BinDb {
             false
         };
         for (g, gated_n, pure, size) in measured {
-            if gates.len() >= opts.limit || size < opts.min_size {
+            if size < opts.min_size {
                 continue;
             }
             // A gate nested with a listed one and nearly as large is the same seam.
@@ -392,6 +398,10 @@ impl BinDb {
                 (post_dominates(h, g) || post_dominates(g, h)) && size * 10 >= hs * 9
             }) {
                 continue;
+            }
+            if gates.len() >= opts.limit {
+                truncated = true;
+                break;
             }
             listed.push((g, size));
             // Its closure and the matching imports in it.
@@ -493,7 +503,9 @@ impl BinDb {
             .collect();
         pr.sort_by(|a, b| b.0.total_cmp(&a.0).then(nodes[a.1].cmp(&nodes[b.1])));
         let total_pure_roots = pr.len();
-        pr.truncate((opts.limit * 3).max(30));
+        let keep = opts.limit.saturating_mul(3).max(30);
+        truncated |= pr.len() > keep;
+        pr.truncate(keep);
         let mut exact: Vec<(usize, usize, usize)> = pr
             .into_iter()
             .map(|(_, v, tc)| {
@@ -511,6 +523,7 @@ impl BinDb {
             .filter(|e| e.1 >= opts.min_size)
             .collect();
         exact.sort_by(|a, b| b.1.cmp(&a.1).then(nodes[a.0].cmp(&nodes[b.0])));
+        truncated |= exact.len() > opts.limit;
         let pure_roots = exact
             .into_iter()
             .take(opts.limit)
@@ -546,6 +559,7 @@ impl BinDb {
             total_gates,
             pure_roots,
             total_pure_roots,
+            truncated,
         })
     }
 }

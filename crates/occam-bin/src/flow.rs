@@ -99,7 +99,7 @@ pub struct FlowReport {
     pub hops: u32,
     pub nodes: Vec<FlowNode>,
     /// `max_nodes` stopped it.
-    pub truncated: bool,
+    pub nodes_truncated: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -226,7 +226,7 @@ impl BinDb {
             size,
             hops: opts.hops,
             nodes: Vec::new(),
-            truncated: false,
+            nodes_truncated: false,
         };
         let mut ids: HashMap<Seed, usize> = HashMap::new();
         let mut seeds: Vec<Seed> = Vec::new();
@@ -440,7 +440,7 @@ impl BinDb {
             return Some(id);
         }
         if rep.nodes.len() >= max_nodes {
-            rep.truncated = true;
+            rep.nodes_truncated = true;
             return None;
         }
         let (kind, label, rva, width) = match seed {

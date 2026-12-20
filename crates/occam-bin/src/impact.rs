@@ -149,7 +149,7 @@ pub struct ImpactReport {
     /// How the cut grew: `exact`, `exclusive` (functions only the cut calls) or `reach`.
     pub mode: String,
     /// The cut stopped growing at `max_functions`.
-    pub truncated: bool,
+    pub cut_truncated: bool,
     /// `stop` functions the cut reached and left out.
     pub skipped: Vec<ImpactSkipped>,
     /// Globals the cut leaves unset that code outside it reads, riskiest first.
@@ -474,7 +474,7 @@ impl BinDb {
                 })
                 .collect(),
             mode: mode.into(),
-            truncated,
+            cut_truncated: truncated,
             skipped,
             globals: Vec::new(),
             completeness: self.completeness(&in_cut, opts.indirect_sites)?,

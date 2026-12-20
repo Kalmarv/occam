@@ -128,7 +128,8 @@ pub struct DepsReport {
     pub stopped: Vec<Finding>,
     /// Indexed string literals referenced by address, shallowest first.
     pub strings: Vec<StringUse>,
-    pub truncated: bool,
+    /// The walk stopped at `max_functions`.
+    pub closure_truncated: bool,
     /// Nothing in any category but `globals` reads: the closure reads only constants and
     /// read-only data, and writes only memory it is given.
     pub self_contained: bool,
@@ -219,7 +220,7 @@ impl BinDb {
             allocators: Vec::new(),
             stopped: Vec::new(),
             strings: Vec::new(),
-            truncated: false,
+            closure_truncated: false,
             self_contained: false,
         };
         let mut globals: BTreeMap<u32, GlobalUse> = BTreeMap::new();
@@ -490,7 +491,7 @@ impl BinDb {
                             } else if depth + 1 > opts.depth {
                                 Some("beyond --depth")
                             } else if funcs.len() >= opts.max_functions {
-                                rep.truncated = true;
+                                rep.closure_truncated = true;
                                 Some("past --max-functions")
                             } else {
                                 None
@@ -527,7 +528,7 @@ impl BinDb {
             && rep.allocators.is_empty()
             && rep.stopped.is_empty()
             && rep.globals.iter().all(|g| g.writes == 0)
-            && !rep.truncated;
+            && !rep.closure_truncated;
         rep.functions = funcs;
         Ok((rep, edges))
     }

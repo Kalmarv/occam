@@ -289,8 +289,12 @@ pub enum BinCommand {
         /// Include up to N references per string.
         #[arg(long, num_args = 0..=1, default_missing_value = "5")]
         with_xrefs: Option<usize>,
+        /// Strings listed (0: all). Capped output says `TRUNCATED: showing N of M` on stderr.
         #[arg(long, default_value_t = 50)]
         limit: usize,
+        /// List every string (`--limit 0`).
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
         #[arg(long, default_value_t = 0)]
         offset: usize,
         #[arg(long)]
@@ -316,8 +320,12 @@ pub enum BinCommand {
         vtables: bool,
         #[arg(long)]
         slots: bool,
+        /// Classes listed (0: all). Capped output says `TRUNCATED: showing N of M` on stderr.
         #[arg(long, default_value_t = 50)]
         limit: usize,
+        /// List every class (`--limit 0`).
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
         #[arg(long)]
         json: bool,
     },
@@ -413,11 +421,15 @@ pub enum BinCommand {
         /// Levels of loaded pointer fields to follow.
         #[arg(long, default_value_t = 1)]
         deref: u32,
-        /// Also list individual accesses (up to --limit).
+        /// Also list individual accesses (up to `--limit`).
         #[arg(long)]
-        all: bool,
+        accesses: bool,
+        /// Accesses (with `--accesses` or `--json`) and escape sites listed (0: all). Capped output says `TRUNCATED: showing N of M` on stderr.
         #[arg(long, default_value_t = 200)]
         limit: usize,
+        /// List every access and escape site (`--limit 0`).
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
         #[arg(long)]
         json: bool,
     },
@@ -621,9 +633,12 @@ pub enum BinCommand {
         /// Function boundaries the vtable-pointer trace may cross.
         #[arg(long, default_value_t = 2)]
         depth: u32,
-        /// Targets listed.
+        /// Targets listed (0: all). Capped output says `TRUNCATED: showing N of M` on stderr.
         #[arg(long, default_value_t = 32)]
         limit: usize,
+        /// List every target (`--limit 0`).
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
         /// Vtables listed per target.
         #[arg(long, default_value_t = 2)]
         vtables: usize,
@@ -648,8 +663,12 @@ pub enum BinCommand {
         offset: Option<u64>,
         #[arg(long, conflicts_with = "offset")]
         slot: Option<u32>,
+        /// Call sites and targets listed, each (0: all). Capped output says `TRUNCATED: showing N of M` on stderr.
         #[arg(long, default_value_t = 50)]
         limit: usize,
+        /// List every site and target (`--limit 0`).
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
         #[arg(long)]
         json: bool,
     },
@@ -662,7 +681,7 @@ pub enum BinCommand {
     /// `stopped[]` of findings `{rva, va, func_rva, at, insn, detail, path[], dll?, name?}`
     /// (`path` is the call chain from the root; `dll`/`name` are set on imports),
     /// `globals[] {rva, va, name, reads, writes, sites[]}`, `strings[] {rva, va, text, uses,
-    /// depth, sites[]}`, `truncated`, `self_contained`, and `filters` when
+    /// depth, sites[]}`, `closure_truncated`, `self_contained`, and `filters` when
     /// `--only`/`--dll`/`--exclude-dll` dropped findings.
     ///
     /// Several targets (or `--targets-file`) print one summary line per root, plus the
@@ -701,9 +720,13 @@ pub enum BinCommand {
         /// Drop imports from DLLs whose name contains one of these (`api-ms-win-crt,VCRUNTIME140`).
         #[arg(long, value_delimiter = ',')]
         exclude_dll: Vec<String>,
-        /// Findings listed per category.
+        /// Findings listed per category in text output (0: all; `--json` lists every finding).
+        /// Capped output says `TRUNCATED: showing N of M` on stderr.
         #[arg(long, default_value_t = 20)]
         limit: usize,
+        /// List every finding (`--limit 0`).
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
         #[arg(long)]
         json: bool,
     },
@@ -715,8 +738,8 @@ pub enum BinCommand {
     /// Indexed accesses count (`[rcx+rax+0xb0]`, an array element in the object, under either
     /// register unless the index is scaled) and name the other register.
     ///
-    /// `--json` (`occam.bin.field-scan`): `disps[]`, `functions_scanned`, `total`, `truncated`
-    /// (`--limit` cut `matches` short), `matches[]
+    /// `--json` (`occam.bin.field-scan`): `disps[]`, `functions_scanned`, `total`, `shown`,
+    /// `truncated` (`--limit` cut `matches` short), `matches[]
     /// {func_rva, func, base, accesses[] {rva, va, disp, insn, width, access, mask?, deref,
     /// index?}}`.
     FieldScan {
@@ -732,8 +755,12 @@ pub enum BinCommand {
         /// Only these functions (comma-separated or repeated).
         #[arg(long = "in", value_delimiter = ',')]
         funcs: Vec<String>,
+        /// Matching functions listed (0: all). Capped output says `TRUNCATED: showing N of M` on stderr.
         #[arg(long, default_value_t = 50)]
         limit: usize,
+        /// List every match (`--limit 0`).
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
         #[arg(long)]
         json: bool,
     },
@@ -745,9 +772,8 @@ pub enum BinCommand {
     /// loads, into callees through register arguments (`--depth` calls deep) and back through
     /// returns; not through stack slots or values stored to memory and loaded elsewhere.
     ///
-    /// `--json` (`occam.bin.vcall-sources`): `functions_followed`, `total`, `truncated`, `calls[]
-    /// {rva, va,
-    /// func_rva, at, insn, object, vptr, slot, from?}`.
+    /// `--json` (`occam.bin.vcall-sources`): `functions_followed`, `total`, `shown`,
+    /// `truncated`, `calls[] {rva, va, func_rva, at, insn, object, vptr, slot, from?}`.
     VcallSources {
         #[command(flatten)]
         db: DbArgs,
@@ -767,8 +793,12 @@ pub enum BinCommand {
         /// Calls deep to follow objects passed as arguments.
         #[arg(long, default_value_t = 3)]
         depth: u32,
+        /// Calls listed (0: all). Capped output says `TRUNCATED: showing N of M` on stderr.
         #[arg(long, default_value_t = 50)]
         limit: usize,
+        /// List every call (`--limit 0`).
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
         #[arg(long)]
         json: bool,
     },
@@ -792,11 +822,12 @@ pub enum BinCommand {
     /// a copy, an added offset, an argument passed to a callee, a getter's return), so a field
     /// set through `&g` matches a read of `[g+8]`.
     ///
-    /// `--json` (`occam.bin.impact`): `cut[] {rva, va, name, given, depth, paths}`, `mode`, `truncated`,
+    /// `--json` (`occam.bin.impact`): `cut[] {rva, va, name, given, depth, paths}`, `mode`,
+    /// `cut_truncated` (`--max-functions` stopped the cut),
     /// `skipped[] {rva, va, name, references}`, `globals[] {rva, va, name, size, initial, exclusive, zeroed_outside, writes[], only_cut_values[], reads[]
     /// {rva, va, func_rva, at, field?, via?, insn, flags[], waits[], compared?}, total_reads,
     /// depth, paths, references}`,
-    /// `total_globals`, `shared`, `unread` and `completeness {complete,
+    /// `shown`, `total`, `truncated` (of `globals`), `shared`, `unread` and `completeness {complete,
     /// unresolved_indirect_calls, table_dispatches, tail_jumps, callback_escapes}` (each
     /// `{count, sites[] {rva, va, func_rva, at, detail}}`, up to `--limit` sites).
     ///
@@ -824,9 +855,12 @@ pub enum BinCommand {
         sort: ImpactSort,
         #[arg(long, default_value_t = 20_000)]
         max_functions: usize,
-        /// Globals listed.
+        /// Globals listed, and indirect-edge sites per kind (0: all). Capped output says `TRUNCATED: showing N of M` on stderr.
         #[arg(long, default_value_t = 30)]
         limit: usize,
+        /// List every global and site (`--limit 0`).
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
         /// Reads listed per global.
         #[arg(long, default_value_t = 4)]
         reads: usize,
@@ -864,9 +898,12 @@ pub enum BinCommand {
         /// start of a struct or table holding it).
         #[arg(long, value_name = "ADDR")]
         base: Option<String>,
-        /// Reads listed, the riskiest first.
+        /// Reads listed, the riskiest first, and callers per getter (0: all). Capped output says `TRUNCATED: showing N of M` on stderr.
         #[arg(long, default_value_t = 50)]
         limit: usize,
+        /// List every read and getter caller (`--limit 0`).
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
         #[arg(long)]
         json: bool,
     },
@@ -881,9 +918,10 @@ pub enum BinCommand {
     /// Readers are swept in address order: registers, copies and stack spills carry the value;
     /// registers are forgotten after a call (but for a getter's result), a `ret` or a jump out.
     ///
-    /// `--json` (`occam.bin.flow`): `rva`, `va`, `name`, `size`, `hops`, `truncated`, `nodes[]
-    /// {id, hop, kind, label, rva, va, width, parent?, how?, functions, sites[] {rva, va,
-    /// func_rva, at, insn, what, node?}, total_sites}`.
+    /// `--json` (`occam.bin.flow`): `rva`, `va`, `name`, `size`, `hops`, `nodes_truncated`
+    /// (`--max-nodes` stopped it), `nodes[] {id, hop, kind, label, rva, va, width, parent?,
+    /// how?, functions, sites[] {rva, va, func_rva, at, insn, what, node?}, total_sites}`, and
+    /// `shown`, `total`, `truncated` over the sites of every node.
     Flow {
         #[command(flatten)]
         db: DbArgs,
@@ -897,9 +935,12 @@ pub enum BinCommand {
         size: u64,
         #[arg(long, default_value_t = 64)]
         max_nodes: usize,
-        /// Sites listed per node, those leading to another node first.
+        /// Sites listed per node, those leading to another node first (0: all). Capped output says `TRUNCATED: showing N of M` on stderr.
         #[arg(long, default_value_t = 12)]
         limit: usize,
+        /// List every site (`--limit 0`).
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
         #[arg(long)]
         json: bool,
     },
@@ -942,7 +983,8 @@ pub enum BinCommand {
     /// leaving its closure, which `pure` cannot vouch for. Give `--by`, `--sink` or both.
     ///
     /// `--json` (`occam.bin.split-imports`): `root`, `root_rva`, `by[]`, `sinks[]`, `depth`,
-    /// `functions`, `truncated`, `pure`, `tainted`, `callees[] {rva, va, name, class,
+    /// `functions`, `closure_truncated`, `shown`/`total`/`truncated` (entries over the callees),
+    /// `pure`, `tainted`, `callees[] {rva, va, name, class,
     /// functions, indirect, imports[] {dll, name, sites}, sinks[], entries[] {rva, va, name,
     /// sink, imports[]}, total_entries, cut?, cut_chain[]}`, `cut?`, `cut_chain[]`,
     /// `completeness` (as in `impact`).
@@ -970,9 +1012,13 @@ pub enum BinCommand {
         /// or `@file`).
         #[arg(long, value_delimiter = ',')]
         stop: Vec<String>,
-        /// Entries listed per callee, and indirect sites per kind for the whole closure.
+        /// Entries and imports listed per callee, and indirect sites per kind for the whole
+        /// closure (0: all). Capped output says `TRUNCATED: showing N of M` on stderr.
         #[arg(long, default_value_t = 8)]
         limit: usize,
+        /// List every entry, import and site (`--limit 0`).
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
         #[arg(long)]
         json: bool,
     },
@@ -1015,8 +1061,12 @@ pub enum BinCommand {
         /// Only clusters whose label or a tag contains this text.
         #[arg(long)]
         filter: Option<String>,
+        /// Clusters listed (0: all). Capped output says `TRUNCATED: showing N of M` on stderr.
         #[arg(long, default_value_t = 30)]
         limit: usize,
+        /// List every cluster (`--limit 0`).
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
         #[arg(long)]
         json: bool,
     },
@@ -1042,8 +1092,12 @@ pub enum BinCommand {
         /// Only lock couplings.
         #[arg(long)]
         locks_only: bool,
+        /// Couplings and locks listed, each (0: all). Capped output says `TRUNCATED: showing N of M` on stderr.
         #[arg(long, default_value_t = 25)]
         limit: usize,
+        /// List every coupling and lock (`--limit 0`).
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
         #[arg(long)]
         json: bool,
     },
@@ -1075,8 +1129,13 @@ pub enum BinCommand {
         /// Leave out gates and pure roots separating fewer functions.
         #[arg(long, default_value_t = 20)]
         min_size: usize,
+        /// Gates and pure roots listed, each (0: all, measuring every candidate). Capped output
+        /// says `TRUNCATED` on stderr.
         #[arg(long, default_value_t = 15)]
         limit: usize,
+        /// List every gate and pure root (`--limit 0`).
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
         #[arg(long)]
         json: bool,
     },
@@ -1145,7 +1204,8 @@ pub enum BinCommand {
     },
     /// Resolve one or more RVAs/VAs to `fn+off` + `file:line` (PDB, then PE exports, then the
     /// containing `.pdata` function as `FUN_<va>+off`), or search symbols by `--find`. `--json`:
-    /// `[[rva, {symbol, symbol_rva, offset, function_rva, name, raw_name, source, file, line} | null]]`.
+    /// `[[rva, {symbol, symbol_rva, offset, function_rva, name, raw_name, source, file, line} | null]]`;
+    /// with `--find`: `query`, `shown`, `total`, `truncated`, `symbols[]`.
     Sym {
         /// Path to PE binary (`.exe`/`.dll`) or standalone `.pdb`.
         binary: PathBuf,
@@ -1155,9 +1215,12 @@ pub enum BinCommand {
         /// Search symbols by substring instead of resolving RVAs.
         #[arg(long)]
         find: Option<String>,
-        /// Maximum results for `--find`.
+        /// Matches listed for `--find` (0: all). Capped output says `TRUNCATED: showing N of M` on stderr.
         #[arg(long, default_value_t = 30)]
         limit: usize,
+        /// List every `--find` match (`--limit 0`).
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
         /// Skip PDB line-table lookup for faster batch symbolization.
         #[arg(long)]
         no_lines: bool,
@@ -1186,8 +1249,9 @@ pub enum BinCommand {
         json: bool,
     },
     /// Fast AOB byte-pattern scan (`"48 8B 05 ?? ?? ?? ?? 48 85 C0"`) with section and symbol
-    /// attribution (`FUN_<va>+off` inside unnamed `.pdata` functions). `--json`: `[{file_offset,
-    /// rva, va, section, function_rva?, symbol?, symbol_rva?, offset?}]`.
+    /// attribution (`FUN_<va>+off` inside unnamed `.pdata` functions). `--json`: `pattern`,
+    /// `shown`, `total`, `truncated`, `hits[] {file_offset, rva, va, section, function_rva?,
+    /// symbol?, symbol_rva?, offset?}`.
     Scan {
         /// Path to PE binary (`.exe`/`.dll`).
         binary: PathBuf,
@@ -1199,9 +1263,12 @@ pub enum BinCommand {
         /// Explicit PDB path for symbol attribution.
         #[arg(long)]
         pdb: Option<PathBuf>,
-        /// Maximum matches to report.
+        /// Matches listed (0: all); every match is counted. Capped output says `TRUNCATED: showing N of M` on stderr.
         #[arg(long, default_value_t = 50)]
         limit: usize,
+        /// List every match (`--limit 0`).
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
         /// Emit structured JSON.
         #[arg(long)]
         json: bool,
@@ -1452,14 +1519,9 @@ fn print_completeness(
                 site.rva, site.at, site.detail
             )?;
         }
-        if list.count > list.sites.len() {
-            writeln!(
-                out,
-                "    {name:<10} ... {} more (raise --limit)",
-                list.count - list.sites.len()
-            )?;
-        }
     }
+    let (shown, total) = completeness_counts(c);
+    truncated_notice(shown, total, "indirect-edge sites");
     Ok(())
 }
 
@@ -1644,7 +1706,11 @@ fn print_deps_summary(
         r.root_rva,
         r.root,
         r.functions.len(),
-        if r.truncated { " (truncated)" } else { "" },
+        if r.closure_truncated {
+            " (walk stopped at --max-functions)"
+        } else {
+            ""
+        },
         counts.join(", "),
         if r.self_contained {
             "self-contained"
@@ -1708,11 +1774,26 @@ fn truncated_notice(shown: usize, total: usize, what: &str) {
     }
 }
 
-fn more(out: &mut impl Write, shown: usize, total: usize) -> Result<()> {
-    if total > shown {
-        writeln!(out, "  ... {} more (raise --limit)", total - shown)?;
+/// A JSON report with the `--limit` fields of its main list: `shown`, `total` and `truncated`.
+fn with_cap(mut v: serde_json::Value, shown: usize, total: usize) -> serde_json::Value {
+    if let serde_json::Value::Object(m) = &mut v {
+        m.insert("shown".into(), json!(shown));
+        m.insert("total".into(), json!(total));
+        m.insert("truncated".into(), json!(shown < total));
     }
-    Ok(())
+    v
+}
+
+/// Shown and total sites over the categories of a completeness report.
+fn completeness_counts(c: &occam_bin::Completeness) -> (usize, usize) {
+    [
+        &c.unresolved_indirect_calls,
+        &c.table_dispatches,
+        &c.tail_jumps,
+        &c.callback_escapes,
+    ]
+    .iter()
+    .fold((0, 0), |(s, t), l| (s + l.sites.len(), t + l.count))
 }
 
 fn parse_value(s: &str) -> Result<u64> {
@@ -1944,6 +2025,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             regex,
             with_xrefs,
             limit,
+            all,
             offset,
             json,
         } => {
@@ -1952,14 +2034,16 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 pattern.as_deref(),
                 regex,
                 with_xrefs.unwrap_or(0),
-                limit,
+                row_cap(limit, all),
                 offset,
             )?;
+            // Strings from `--offset` on: `total` counts them all.
+            let after = total.saturating_sub(offset);
             if json {
-                return json_out(
-                    out,
-                    &json!({ "total": total, "offset": offset, "strings": hits }),
-                );
+                let mut v = with_cap(json!({ "offset": offset }), hits.len(), after);
+                v["total"] = json!(total);
+                v["strings"] = json!(hits);
+                return json_out(out, &v);
             }
             writeln!(out, "STRINGS {total} match")?;
             for s in &hits {
@@ -1979,7 +2063,15 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     )?;
                 }
             }
-            more(out, hits.len() + offset, total)?;
+            if offset > 0 {
+                truncated_notice(
+                    hits.len(),
+                    after,
+                    &format!("strings past --offset {offset}"),
+                );
+            } else {
+                truncated_notice(hits.len(), total, "strings");
+            }
         }
         BinCommand::Rtti {
             db,
@@ -2046,13 +2138,21 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             vtables,
             slots,
             limit,
+            all,
             json,
             ..
         } => {
             let db = db.open(false)?;
-            let (classes, total) = db.rtti(filter.as_deref(), vtables || slots, slots, limit)?;
+            let (classes, total) = db.rtti(
+                filter.as_deref(),
+                vtables || slots,
+                slots,
+                row_cap(limit, all),
+            )?;
             if json {
-                return json_out(out, &json!({ "total": total, "classes": classes }));
+                let mut v = with_cap(json!({}), classes.len(), total);
+                v["classes"] = json!(classes);
+                return json_out(out, &v);
             }
             writeln!(out, "RTTI {total} classes")?;
             for c in &classes {
@@ -2089,7 +2189,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     }
                 }
             }
-            more(out, classes.len(), total)?;
+            truncated_notice(classes.len(), total, "classes");
         }
         BinCommand::Const {
             db,
@@ -2285,22 +2385,25 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             reg,
             depth,
             deref,
-            all,
+            accesses,
             limit,
+            all,
             json,
         } => {
+            let limit = row_cap(limit, all);
             let db = db.open(false)?;
             let rva = db.resolve(&target)?;
             let opts = StructAccessOptions {
                 reg,
                 depth,
                 deref,
-                max_accesses: if all || json { limit } else { 0 },
+                max_accesses: if accesses || json { limit } else { 0 },
                 ..Default::default()
             };
             let sa = db.struct_access(rva, &opts)?;
             if json {
-                return json_out(out, &report(&db, "struct-access", 1, json!(sa)));
+                let v = report(&db, "struct-access", 1, json!(sa));
+                return json_out(out, &with_cap(v, sa.accesses.len(), sa.total_accesses));
             }
             writeln!(
                 out,
@@ -2352,7 +2455,14 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                         e.rva, e.field, e.kind, e.reg, e.insn, e.func
                     )?;
                 }
-                more(out, sa.escapes.len().min(limit), sa.escapes.len())?;
+                truncated_notice(
+                    sa.escapes.len().min(limit),
+                    sa.escapes.len(),
+                    "escape sites",
+                );
+            }
+            if accesses {
+                truncated_notice(sa.accesses.len(), sa.total_accesses, "accesses");
             }
         }
         BinCommand::Ir {
@@ -2454,6 +2564,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             site,
             depth,
             limit,
+            all,
             vtables,
             installs,
             no_trace,
@@ -2474,7 +2585,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 ..Default::default()
             };
             let limits = occam_decomp::trace::IcallLimits {
-                targets: limit,
+                targets: row_cap(limit, all),
                 vtables,
                 installs,
             };
@@ -2484,25 +2595,26 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 ev.trace = None;
             }
             if json {
-                return json_out(
-                    out,
-                    &report(
-                        &db,
-                        "icall",
-                        occam_decomp::trace::ICALL_SCHEMA_VERSION,
-                        json!(ev),
-                    ),
+                let v = report(
+                    &db,
+                    "icall",
+                    occam_decomp::trace::ICALL_SCHEMA_VERSION,
+                    json!(ev),
                 );
+                return json_out(out, &with_cap(v, ev.targets.len(), ev.total_targets));
             }
             print_icall(out, &ev)?;
+            truncated_notice(ev.targets.len(), ev.total_targets, "targets");
         }
         BinCommand::Vcalls {
             db,
             offset,
             slot,
             limit,
+            all,
             json,
         } => {
+            let limit = row_cap(limit, all);
             let db = db.open(false)?;
             let off = match (offset, slot) {
                 (Some(o), _) => o,
@@ -2547,6 +2659,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                             "total_vtables": targets.len(),
                             "total_targets": by_func.len(),
                             "targets": funcs,
+                            "truncated": sites.len() < total_sites || funcs.len() < by_func.len(),
                         }),
                     ),
                 );
@@ -2574,7 +2687,6 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     }
                 )?;
             }
-            more(out, sites.len(), total_sites)?;
             writeln!(out, "targets:")?;
             for (f, vts) in by_func.iter().take(limit) {
                 let names: Vec<String> = vts
@@ -2594,7 +2706,8 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     }
                 )?;
             }
-            more(out, by_func.len().min(limit), by_func.len())?;
+            truncated_notice(sites.len(), total_sites, "call sites");
+            truncated_notice(by_func.len().min(limit), by_func.len(), "targets");
         }
         BinCommand::Deps {
             db,
@@ -2608,8 +2721,10 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             dll,
             exclude_dll,
             limit,
+            all,
             json,
         } => {
+            let limit = row_cap(limit, all);
             let db = db.open(false)?;
             let batch = targets_file.is_some() || targets.len() > 1;
             if let Some(path) = targets_file {
@@ -2679,7 +2794,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     let v = report(
                         &db,
                         "deps-batch",
-                        1,
+                        2,
                         json!({ "depth": depth, "roots": roots }),
                     );
                     return json_out(out, &with_filters(v));
@@ -2693,7 +2808,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             let mut r = db.deps(roots[0], &opts)?;
             r.filter_dlls(&dll, &exclude_dll);
             if json {
-                return json_out(out, &with_filters(report(&db, "deps", 1, body(&r))));
+                return json_out(out, &with_filters(report(&db, "deps", 2, body(&r))));
             }
             writeln!(
                 out,
@@ -2701,7 +2816,11 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 r.root,
                 r.functions.len(),
                 r.depth,
-                if r.truncated { " (truncated)" } else { "" },
+                if r.closure_truncated {
+                    " (walk stopped at --max-functions)"
+                } else {
+                    ""
+                },
                 if r.self_contained {
                     "self-contained"
                 } else {
@@ -2731,7 +2850,11 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                         writeln!(out, "      via {}", f.path.join(" > "))?;
                     }
                 }
-                more(out, list.len().min(limit), list.len())?;
+                truncated_notice(
+                    list.len().min(limit),
+                    list.len(),
+                    &format!("{} findings", cat.key()),
+                );
             }
             if shown(DepsCategory::Globals) {
                 let writes = r.globals.iter().filter(|g| g.writes > 0).count();
@@ -2747,7 +2870,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                         g.sites.first().cloned().unwrap_or_default()
                     )?;
                 }
-                more(out, r.globals.len().min(limit), r.globals.len())?;
+                truncated_notice(r.globals.len().min(limit), r.globals.len(), "globals");
             }
             if shown(DepsCategory::Strings) {
                 writeln!(out, "STRINGS: {}", r.strings.len())?;
@@ -2766,7 +2889,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                         }
                     )?;
                 }
-                more(out, r.strings.len().min(limit), r.strings.len())?;
+                truncated_notice(r.strings.len().min(limit), r.strings.len(), "strings");
             }
         }
         BinCommand::VcallSources {
@@ -2777,6 +2900,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             slot,
             depth,
             limit,
+            all,
             json,
         } => {
             let db = db.open(false)?;
@@ -2791,13 +2915,11 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 tls: tls.map(|t| t.into_iter().map(|o| o as i64).collect()),
                 slot: slot.map(|s| s as i64),
                 depth,
-                limit,
+                limit: row_cap(limit, all),
             })?;
             if json {
-                return json_out(
-                    out,
-                    &report(&db, "vcall-sources", 1, serde_json::to_value(&r)?),
-                );
+                let v = report(&db, "vcall-sources", 1, json!(r));
+                return json_out(out, &with_cap(v, r.calls.len(), r.total));
             }
             writeln!(
                 out,
@@ -2822,7 +2944,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     c.insn
                 )?;
             }
-            more(out, r.calls.len(), r.total)?;
+            truncated_notice(r.calls.len(), r.total, "calls");
         }
         BinCommand::FieldScan {
             db,
@@ -2830,6 +2952,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             base,
             funcs,
             limit,
+            all,
             json,
         } => {
             let db = db.open(false)?;
@@ -2850,13 +2973,11 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 disps,
                 base,
                 funcs,
-                limit,
+                limit: row_cap(limit, all),
             })?;
             if json {
-                return json_out(
-                    out,
-                    &report(&db, "field-scan", 1, serde_json::to_value(&r)?),
-                );
+                let v = report(&db, "field-scan", 1, json!(r));
+                return json_out(out, &with_cap(v, r.matches.len(), r.total));
             }
             let disps: Vec<String> = r.disps.iter().map(|&d| signed_hex(d)).collect();
             writeln!(
@@ -2886,7 +3007,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     )?;
                 }
             }
-            more(out, r.matches.len(), r.total)?;
+            truncated_notice(r.matches.len(), r.total, "matching functions");
         }
         BinCommand::Impact {
             db,
@@ -2897,9 +3018,11 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             sort,
             max_functions,
             limit,
+            all,
             reads,
             json,
         } => {
+            let limit = row_cap(limit, all);
             let db = db.open(false)?;
             let given = targets
                 .iter()
@@ -2934,11 +3057,8 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 g.reads.truncate(reads);
             }
             if json {
-                let mut v = report(&db, "impact", 1, json!(r));
-                if let serde_json::Value::Object(m) = &mut v {
-                    m.insert("total_globals".into(), json!(total));
-                }
-                return json_out(out, &v);
+                let v = report(&db, "impact", 2, json!(r));
+                return json_out(out, &with_cap(v, r.globals.len(), total));
             }
             let n_given = r.cut.iter().filter(|f| f.given).count();
             let added = match r.mode.as_str() {
@@ -2953,7 +3073,11 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 r.cut.len(),
                 n_given,
                 r.cut.len() - n_given,
-                if r.truncated { ", truncated" } else { "" },
+                if r.cut_truncated {
+                    ", stopped at --max-functions"
+                } else {
+                    ""
+                },
                 total,
                 r.shared,
                 r.unread
@@ -3031,7 +3155,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     )?;
                 }
             }
-            more(out, r.globals.len(), total)?;
+            truncated_notice(r.globals.len(), total, "globals");
         }
         BinCommand::Reads {
             db,
@@ -3039,6 +3163,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             size,
             base,
             limit,
+            all,
             json,
         } => {
             let db = db.open(false)?;
@@ -3047,9 +3172,10 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             if let Some(b) = base.filter(|&b| b > rva) {
                 bail!("--base 0x{:x} is above the target", db.va(b));
             }
-            let r = db.reads(rva, size as u32, limit, base)?;
+            let r = db.reads(rva, size as u32, row_cap(limit, all), base)?;
             if json {
-                return json_out(out, &report(&db, "reads", 1, json!(r)));
+                let v = report(&db, "reads", 1, json!(r));
+                return json_out(out, &with_cap(v, r.reads.len(), r.total_reads));
             }
             let init = match r.initial {
                 Some(v) => format!("file 0x{v:x}"),
@@ -3085,7 +3211,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             for rd in &r.reads {
                 writeln!(out, "  read {}", read_text(rd))?;
             }
-            more(out, r.reads.len(), r.total_reads)?;
+            truncated_notice(r.reads.len(), r.total_reads, "reads");
             for g in &r.getters {
                 print_getter(out, g)?;
             }
@@ -3155,6 +3281,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             size,
             max_nodes,
             limit,
+            all,
             json,
         } => {
             let db = db.open(false)?;
@@ -3165,11 +3292,16 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     hops,
                     size: size as u32,
                     max_nodes,
-                    sites: limit,
+                    sites: row_cap(limit, all),
                 },
             )?;
+            let (shown, total) = r
+                .nodes
+                .iter()
+                .fold((0, 0), |(s, t), n| (s + n.sites.len(), t + n.total_sites));
             if json {
-                return json_out(out, &report(&db, "flow", 1, json!(r)));
+                let v = report(&db, "flow", 2, json!(r));
+                return json_out(out, &with_cap(v, shown, total));
             }
             writeln!(
                 out,
@@ -3179,8 +3311,8 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 r.size,
                 r.nodes.len(),
                 r.hops,
-                if r.truncated {
-                    " (truncated: raise --max-nodes)"
+                if r.nodes_truncated {
+                    " (stopped at --max-nodes)"
                 } else {
                     ""
                 }
@@ -3207,17 +3339,11 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     };
                     writeln!(out, "{pad}    {:<36} {}{to}{insn}", s.at, s.what)?;
                 }
-                if n.total_sites > n.sites.len() {
-                    writeln!(
-                        out,
-                        "{pad}    ... {} more site(s) (raise --limit)",
-                        n.total_sites - n.sites.len()
-                    )?;
-                }
                 for c in r.nodes.iter().rev().filter(|c| c.parent == Some(id)) {
                     stack.push(c.id);
                 }
             }
+            truncated_notice(shown, total, "sites over the nodes");
         }
         BinCommand::SplitImports {
             db,
@@ -3228,8 +3354,10 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             max_functions,
             stop,
             limit,
+            all,
             json,
         } => {
+            let limit = row_cap(limit, all);
             let db = db.open(false)?;
             let root = db.resolve(&target)?;
             let r = db.split_imports(
@@ -3243,8 +3371,14 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     limit,
                 },
             )?;
+            let (shown, total) = r.callees.iter().fold((0, 0), |(s, t), c| {
+                (s + c.entries.len(), t + c.total_entries)
+            });
             if json {
-                return json_out(out, &report(&db, "split-imports", 1, json!(r)));
+                let (sites_shown, sites_total) = completeness_counts(&r.completeness);
+                let mut v = with_cap(report(&db, "split-imports", 2, json!(r)), shown, total);
+                v["truncated"] = json!(shown < total || sites_shown < sites_total);
+                return json_out(out, &v);
             }
             writeln!(
                 out,
@@ -3253,7 +3387,11 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 match_label(&r.by, r.sinks.iter().map(|f| f.name.as_str())),
                 r.functions,
                 r.depth,
-                if r.truncated { " (truncated)" } else { "" },
+                if r.closure_truncated {
+                    " (walk stopped at --max-functions)"
+                } else {
+                    ""
+                },
                 r.callees.len(),
                 r.pure,
                 r.tainted
@@ -3276,8 +3414,8 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             for c in &r.callees {
                 writeln!(
                     out,
-                    "  {:<7} 0x{:<8x} {:<28} {} function(s), {} indirect edge(s)",
-                    c.class, c.rva, c.name, c.functions, c.indirect
+                    "  {:<7} 0x{:<8x} {:<28} {} function(s), {} indirect edge(s), {} entr(ies)",
+                    c.class, c.rva, c.name, c.functions, c.indirect, c.total_entries
                 )?;
                 if c.class == "pure" {
                     continue;
@@ -3328,15 +3466,9 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     }
                     writeln!(out, "      entry 0x{:<8x} {:<28} {}", e.rva, e.name, what)?;
                 }
-                if c.total_entries > c.entries.len() {
-                    writeln!(
-                        out,
-                        "      ... {} more entr(ies) (raise --limit)",
-                        c.total_entries - c.entries.len()
-                    )?;
-                }
             }
             print_completeness(out, &r.completeness, "the closure", r.tainted == 0)?;
+            truncated_notice(shown, total, "entries over the callees");
         }
         BinCommand::Analyze {
             db,
@@ -3390,16 +3522,18 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             taint,
             filter,
             limit,
+            all,
             json,
         } => {
             let db = db.open(false)?;
             let r = db.clusters(&occam_bin::ClustersOptions {
                 taint,
                 filter,
-                limit,
+                limit: row_cap(limit, all),
             })?;
             if json {
-                return json_out(out, &report(&db, "clusters", 1, json!(r)));
+                let v = report(&db, "clusters", 1, json!(r));
+                return json_out(out, &with_cap(v, r.clusters.len(), r.total));
             }
             writeln!(
                 out,
@@ -3460,7 +3594,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     writeln!(out, "         entries: {}", e.join(", "))?;
                 }
             }
-            more(out, r.clusters.len(), r.total)?;
+            truncated_notice(r.clusters.len(), r.total, "clusters");
         }
         BinCommand::Couplings {
             db,
@@ -3468,6 +3602,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             taint,
             locks_only,
             limit,
+            all,
             json,
         } => {
             let db = db.open(false)?;
@@ -3475,10 +3610,17 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 cluster,
                 taint,
                 locks_only,
-                limit,
+                limit: row_cap(limit, all),
             })?;
             if json {
-                return json_out(out, &report(&db, "couplings", 1, json!(r)));
+                let mut v = with_cap(
+                    report(&db, "couplings", 1, json!(r)),
+                    r.couplings.len(),
+                    r.total,
+                );
+                v["truncated"] =
+                    json!(r.couplings.len() < r.total || r.locks.len() < r.total_locks);
+                return json_out(out, &v);
             }
             writeln!(
                 out,
@@ -3523,7 +3665,6 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                         .unwrap_or_default()
                 )?;
             }
-            more(out, r.couplings.len(), r.total)?;
             writeln!(out, "LOCKS {} listed of {}", r.locks.len(), r.total_locks)?;
             for l in &r.locks {
                 let roles: Vec<String> = l.roles.iter().map(|(k, v)| format!("{k} {v}")).collect();
@@ -3568,7 +3709,8 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     )?;
                 }
             }
-            more(out, r.locks.len(), r.total_locks)?;
+            truncated_notice(r.couplings.len(), r.total, "couplings");
+            truncated_notice(r.locks.len(), r.total_locks, "locks");
         }
         BinCommand::Seams {
             db,
@@ -3577,6 +3719,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             stop,
             min_size,
             limit,
+            all,
             json,
         } => {
             let db = db.open(false)?;
@@ -3585,10 +3728,12 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 sinks: resolve_list(&db, &sink)?,
                 stop: resolve_list(&db, &stop)?,
                 min_size,
-                limit,
+                limit: row_cap(limit, all),
             })?;
             if json {
-                return json_out(out, &report(&db, "seams", 1, json!(r)));
+                let mut v = report(&db, "seams", 1, json!(r));
+                v["shown"] = json!(r.gates.len() + r.pure_roots.len());
+                return json_out(out, &v);
             }
             writeln!(
                 out,
@@ -3664,6 +3809,13 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                         .map(|c| format!(" | #{} {}", c.id, c.label))
                         .unwrap_or_default()
                 )?;
+            }
+            if r.truncated {
+                eprintln!(
+                    "TRUNCATED: showing {} gates and {} pure roots; more may qualify (pass --all or --limit 0 for all)",
+                    r.gates.len(),
+                    r.pure_roots.len()
+                );
             }
         }
         BinCommand::StructLayout {
@@ -4218,6 +4370,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             pdb,
             find,
             limit,
+            all,
             no_lines,
             json,
             addrs,
@@ -4234,21 +4387,22 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             };
 
             if let Some(query) = find {
-                let matches = syms.find_by_name(&query, limit);
+                let (matches, total) = syms.find_by_name(&query, row_cap(limit, all));
                 if json {
-                    writeln!(out, "{}", serde_json::to_string_pretty(&matches)?)?;
-                } else {
-                    writeln!(
-                        out,
-                        "SYMBOLS matching '{}' ({} shown, {} total indexed):",
-                        query,
-                        matches.len(),
-                        syms.symbol_count()
-                    )?;
-                    for m in matches {
-                        writeln!(out, "  0x{:<8x}  {:?}  {}", m.rva, m.source, m.name)?;
-                    }
+                    let v = json!({ "query": query, "symbols": matches });
+                    return json_out(out, &with_cap(v, matches.len(), total));
                 }
+                writeln!(
+                    out,
+                    "SYMBOLS matching '{}' ({} match(es), {} indexed):",
+                    query,
+                    total,
+                    syms.symbol_count()
+                )?;
+                for m in &matches {
+                    writeln!(out, "  0x{:<8x}  {:?}  {}", m.rva, m.source, m.name)?;
+                }
+                truncated_notice(matches.len(), total, "symbols");
                 return Ok(());
             }
 
@@ -4377,31 +4531,38 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             section,
             pdb,
             limit,
+            all,
             json,
         } => {
             let pe = PeBinary::load(&binary)?;
             let syms = SymbolIndex::load(&pe, pdb.as_deref()).ok();
             let pat = AobPattern::parse(&pattern)?;
-            let hits = scan_aob(&pe, syms.as_ref(), &pat, section.as_deref(), limit);
+            let (hits, total) = scan_aob(
+                &pe,
+                syms.as_ref(),
+                &pat,
+                section.as_deref(),
+                row_cap(limit, all),
+            );
             if json {
-                writeln!(out, "{}", serde_json::to_string_pretty(&hits)?)?;
-            } else {
+                let v = json!({ "pattern": pat.raw, "hits": hits });
+                return json_out(out, &with_cap(v, hits.len(), total));
+            }
+            writeln!(
+                out,
+                "SCAN {} | pattern='{}' | hits={total}",
+                pe.path.display(),
+                pat.raw,
+            )?;
+            for h in &hits {
+                let sym = h.symbol.as_deref().unwrap_or("<unknown>");
                 writeln!(
                     out,
-                    "SCAN {} | pattern='{}' | hits={}",
-                    pe.path.display(),
-                    pat.raw,
-                    hits.len()
+                    "  rva=0x{:<8x} file=0x{:<8x} sec={:<8} {}",
+                    h.rva, h.file_offset, h.section, sym
                 )?;
-                for h in &hits {
-                    let sym = h.symbol.as_deref().unwrap_or("<unknown>");
-                    writeln!(
-                        out,
-                        "  rva=0x{:<8x} file=0x{:<8x} sec={:<8} {}",
-                        h.rva, h.file_offset, h.section, sym
-                    )?;
-                }
             }
+            truncated_notice(hits.len(), total, "hits");
         }
     }
     Ok(())

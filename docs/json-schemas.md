@@ -17,18 +17,18 @@ These `--json` outputs are versioned for tools that pin them, such as fact extra
 | `occam bin trace --json` | `occam.bin.trace` | 1 |
 | `occam bin icall --json` | `occam.bin.icall` | 1 |
 | `occam bin vcalls --json` | `occam.bin.vcalls` | 1 |
-| `occam bin deps --json` | `occam.bin.deps` | 1 |
-| `occam bin deps --json` (several targets) | `occam.bin.deps-batch` | 1 |
-| `occam bin impact --json` | `occam.bin.impact` | 1 |
+| `occam bin deps --json` | `occam.bin.deps` | 2 |
+| `occam bin deps --json` (several targets) | `occam.bin.deps-batch` | 2 |
+| `occam bin impact --json` | `occam.bin.impact` | 2 |
 | `occam bin reachable --json` | `occam.bin.reachable` | 1 |
 | `occam bin field-scan --json` | `occam.bin.field-scan` | 1 |
 | `occam bin vcall-sources --json` | `occam.bin.vcall-sources` | 1 |
 | `occam bin rtti <addr> --json` | `occam.bin.rtti-at` | 1 |
 | `occam bin ptrs --json` | `occam.bin.ptrs` | 1 |
 | `occam bin reads --json` | `occam.bin.reads` | 1 |
-| `occam bin flow --json` | `occam.bin.flow` | 1 |
+| `occam bin flow --json` | `occam.bin.flow` | 2 |
 | `occam bin call-args --json` | `occam.bin.call-args` | 1 |
-| `occam bin split-imports --json` | `occam.bin.split-imports` | 1 |
+| `occam bin split-imports --json` | `occam.bin.split-imports` | 2 |
 | `occam bin analyze --json` | `occam.bin.analyze` | 1 |
 | `occam bin clusters --json` | `occam.bin.clusters` | 1 |
 | `occam bin couplings --json` | `occam.bin.couplings` | 1 |
@@ -46,6 +46,41 @@ These `--json` outputs are versioned for tools that pin them, such as fact extra
 | `layout` | `"file"` \| `"virtual"` | On-disk PE, or a memory-dumped image. |
 
 Addresses are JSON integers: `rva` is `u32` and `va` is `u64` (below 2^53 in practice). Constants that may need 64 bits or more are hex strings. Text output prints every address as lowercase, unpadded `0x...` (`0x1ba7eb2`, as `printf('0x%x', rva)` in `bin sql` gives), with columns padded by spaces.
+
+## Row limits (every `occam bin` command with `--limit`)
+
+`--limit N` caps the rows a command lists; `--limit 0` and `--all` list every row (never none). When the cap leaves rows out, text output prints only rows on stdout and `TRUNCATED: showing N of M <rows> (pass --all or --limit 0 for all)` on stderr. `--json` reports the cap on its main list:
+
+| Field | Meaning |
+|---|---|
+| `shown` | Rows in the main list. |
+| `total` | Rows before `--limit`. |
+| `truncated` | `--limit` left rows out: `shown < total`, or, where a report lists more than one capped list, any of them. |
+
+The main list of each command, and where the fields differ:
+
+| Command | Main list (`shown` of `total`) | Notes |
+|---|---|---|
+| `xrefs` | `xrefs[]` | String targets: `shown` strings of `total_strings`. |
+| `const` | `functions[]` of `function_count` | `total` counts uses. |
+| `sql` | rows | `truncated` and `returned`, no total. |
+| `strings` | `strings[]` | `total` counts every match; `truncated` when rows past `--offset` were left out. |
+| `rtti` (no address) | `classes[]` | |
+| `struct-access` | `accesses[]` of `total_accesses` | `escapes[]` is never cut in JSON. |
+| `icall` | `targets[]` of `total_targets` | `--vtables` and `--installs` cut each target separately (0 lists none). |
+| `vcalls` | `sites[]` of `total_sites` | `truncated` also when `targets[]` is shorter than `total_targets`. |
+| `deps` | (none) | JSON lists every finding; `--limit` cuts text output only. |
+| `field-scan` | `matches[]` | |
+| `vcall-sources` | `calls[]` | |
+| `impact` | `globals[]` | `--reads` cuts each global's reads (`total_reads`); `completeness` sites are cut at `--limit` too (each kind has its `count`). |
+| `reads` | `reads[]` of `total_reads` | Getter `callers[]` are cut at `--limit` too (`total_callers`). |
+| `flow` | sites over every node (`sites[]` of `total_sites`) | |
+| `split-imports` | entries over every callee (`entries[]` of `total_entries`) | `truncated` also when `completeness` sites were cut. |
+| `clusters` | `clusters[]` | |
+| `couplings` | `couplings[]` | `truncated` also when `locks[]` is shorter than `total_locks`. |
+| `seams` | `shown` = gates plus pure roots | No exact total (`total_gates` counts candidates); `truncated` when a gate or pure root that qualifies was left out, or may have been, as only the best `4 × --limit` candidates are measured. `--all` measures every candidate. |
+| `sym --find` | `symbols[]` | Object `{query, symbols[], shown, total, truncated}` (unversioned). |
+| `scan` | `hits[]` | Object `{pattern, hits[], shown, total, truncated}` (unversioned); every match is counted. |
 
 ## `occam.bin.xrefs`
 
@@ -137,8 +172,9 @@ The walk decodes `[start, end)` of the start's code range. `ret` and uncondition
 | `root`, `root_rva`, `reg`, `depth`, `deref` | The query. |
 | `functions[]` | The functions walked. |
 | `fields[]` | One summary per distinct field. It covers every access, so it is complete even when `accesses` is truncated. Fields:<ul><li>`field`, `offset`</li><li>`widths[]`</li><li>`access[]`</li><li>`ty[]`</li><li>`count`</li><li>`values[]` (stored or compared immediates)</li><li>`vcall_slots[]`</li><li>`first_rva`</li></ul> |
-| `accesses[]` | The individual accesses, up to `--limit` (all of them only when `accesses.len() == total_accesses`). |
+| `accesses[]` | The individual accesses, up to `--limit` (default 200; 0 or `--all`: every one). |
 | `total_accesses` | Number of accesses found. |
+| `shown`, `total`, `truncated` | `accesses.len()`, `total_accesses`, and whether `--limit` cut `accesses`. |
 | `escapes[]` | Places where the pointer leaves the walk (see below). |
 | `complete` | True when `escapes` is empty. |
 
@@ -589,8 +625,8 @@ Forward node kinds: `flows`, `stored_to`, `read_by`, `arg`, `returned`, `branch`
 | `shape` | `vtable` (`call [[obj+o]+slot*8]`), `pointer` (a code pointer from memory or a register) or `import`. |
 | `slot`, `slot_offset`, `object` | The vtable slot and the object expression (`vtable` only). |
 | `certainty` | `certain`: one target, proven by a trace of the vtable or pointer. `traced`: several targets, each proven on some path. `partial`: some paths proven and others lost. `family`: the object is `this` of the calling method, so the targets are the slot in every vtable holding that method (an inference). `any`: the slot in every indexed vtable. `unknown`: nothing names a target. |
-| `targets[]` | `{func_rva, func, vtables[] {rva, name, source, installed_by[], total_installs}, total_vtables, conditions[]}`. `installed_by` lists the stores of that vtable into objects (`{rva, va, func_rva, at, object, ...}`), usually constructors and destructors. `vtables` is cut at `--vtables` (default 2) and `installed_by` at `--installs` (default 1); the totals count them all. |
-| `total_targets` | Distinct targets, since `targets` may be cut at `--limit`. |
+| `targets[]` | `{func_rva, func, vtables[] {rva, name, source, installed_by[], total_installs}, total_vtables, conditions[]}`, cut at `--limit` (default 32). `installed_by` lists the stores of that vtable into objects (`{rva, va, func_rva, at, object, ...}`), usually constructors and destructors. `vtables` is cut at `--vtables` (default 2) and `installed_by` at `--installs` (default 1); the totals count them all. |
+| `total_targets`, `shown`, `total`, `truncated` | Distinct targets, and the [row limit](#row-limits-every-occam-bin-command-with---limit) fields over them. |
 | `reason` | Why `certainty` is what it is. |
 | `trace` | The backward trace node of the vtable or code pointer (absent with `--no-trace`). |
 
@@ -601,6 +637,7 @@ Forward node kinds: `flows`, `stored_to`, `read_by`, `arg`, `returned`, `branch`
 - `offset`, `slot`
 - `total_sites`, `sites[] {rva, va, func_rva, at, kind, form, base, idx?, disp?}`: the indirect calls with that displacement off a non-stack base.
 - `total_vtables`, `total_targets`, `targets[] {func_rva, va, func, vtables[] {rva, name, source}}`
+- `truncated`: `--limit` (default 50, applied to `sites` and to `targets` each) left out a site or a target.
 
 ## `occam.bin.deps`
 
@@ -617,7 +654,7 @@ Forward node kinds: `flows`, `stored_to`, `read_by`, `arg`, `returned`, `branch`
 | `syscalls[]`, `allocators[]` | `syscall`/`int`/`sysenter` instructions, and calls to allocators (`--allocator`, or names such as `malloc`, `operator new` and `HeapAlloc`). |
 | `stopped[]` | Calls not walked: `--stop` functions, or calls past `--depth` or `--max-functions`. |
 | `strings[] {rva, va, text, uses, depth, sites[]}` | Indexed string literals referenced by address (RIP-relative), shallowest first. `text` is quoted as C and cut to 120 characters, `depth` is that of the shallowest function referencing it, and `sites` holds up to 8 entries. Not a dependency: `self_contained` ignores it. |
-| `truncated` | |
+| `closure_truncated` | `--max-functions` stopped the walk. Version 2 renamed it from `truncated`. |
 | `self_contained` | Every category except `globals` reads is empty. Computed before any filter. |
 | `filters {only[], dll[], exclude_dll[]}` | Present when `--only`, `--dll` or `--exclude-dll` was given. Categories left out by `--only` (including `functions`) are absent from the report, and `--dll`/`--exclude-dll` drop import findings from `imports[]` and `allocators[]`. |
 
@@ -633,15 +670,18 @@ A global is listed when code outside the cut reads it and either nothing outside
 
 | Field | Meaning |
 |---|---|
-| `cut[] {rva, va, name, given, depth, paths}`, `mode`, `truncated` | The cut; `depth` is steps from the given functions and `paths` the number of shortest paths from them (saturating); `truncated` when `--max-functions` stopped it growing. |
+| `cut[] {rva, va, name, given, depth, paths}`, `mode`, `cut_truncated` | The cut; `depth` is steps from the given functions and `paths` the number of shortest paths from them (saturating); `cut_truncated` when `--max-functions` stopped it growing. |
 | `skipped[] {rva, va, name, references}` | `--stop` functions the cut reached and left out, most referenced first. |
 | `globals[]` | Riskiest first: `{rva, va, name, size, initial, exclusive, zeroed_outside, writes[], only_cut_values[], reads[], total_reads}`. `size` is the span of the cut's overlapping writes. `initial` is the first 8 bytes in the file, or absent for zero-initialized memory. `writes` holds up to 8 of the cut's writes (`write F+0x.. = 0x1`) and addresses it lets go (`address F+0x..`), with ` [+0x8]` for one past the start and ` (pointer from G+0x..)` for one through a pointer computed there. |
 | `reads[]` | Up to `--reads` outside reads: `{rva, va, func_rva, at, field?, via?, insn, flags[], waits[], compared?}`. `field` is the offset from the global's start; `via` is where the pointer a read goes through was computed. Flags: `loop`, or `wait_loop` when the innermost loop around the read also sleeps, waits or spins (`waits` names how); `pointer` (loaded and dereferenced) or `call` (called through); `null_checked` (tested against zero before it is used: `test`/`and`/`or r, r` or `cmp r, 0` on the loaded register or a 64-bit copy, along straight-line code and over calls in non-volatile registers; or just before the load, by `cmp [g], 0` or an earlier load of the same memory that is tested); `compare` (with `compared`); `needs_cut_value` (the compared value is one only the cut writes); `null_pointer` (dereferenced or called unchecked while, without the cut, it stays zero: the file starts it at zero and code outside writes it nothing but zero). |
 | `depth`, `paths`, `references` | Per global, over the cut functions writing it: the shallowest `depth`, their `paths` summed, and the fewest `references` one has. A function's references are the functions calling it or taking its address, the data slots holding it (vtables, tables), and the functions reading or calling through those slots or through globals code stores it into (within 64 bytes of taking its address, or through a setter called there that writes at most 4 globals). |
-| `total_globals`, `shared`, `unread` | Globals listed before `--limit`; globals the rest of the program also sets; globals only the cut sets that nothing outside reads. |
+| `shown`, `total`, `truncated` | Globals listed, globals found before `--limit` (default 30; 0 or `--all`: every one), and whether `--limit` left some out. |
+| `shared`, `unread` | Globals the rest of the program also sets; globals only the cut sets that nothing outside reads. |
 | `completeness` | The indirect edges leaving the cut, which no part of the analysis follows: see below. With `complete: false`, an empty `globals` is no proof that cutting changes nothing. |
 
 `completeness` is `{complete, unresolved_indirect_calls, table_dispatches, tail_jumps, callback_escapes}`. Each kind is `{count, sites[] {rva, va, func_rva, at, detail}}`, with up to `--limit` sites in address order. `complete` is true when every count is 0.
+
+Version 2 renamed `truncated` (the cut stopped growing) to `cut_truncated`, and replaced `total_globals` with `total`; `shown` and `truncated` now describe `--limit`.
 
 - `unresolved_indirect_calls`: `call reg` (also guard-dispatched) and calls through a function pointer in a writable global (`detail`: `call rax`, `call through DAT_x`).
 - `table_dispatches`: `call [reg+disp]` (a vtable slot or function-pointer member) and `call [reg+idx*scale+disp]` (a function table indexed at run time).
@@ -665,8 +705,8 @@ Not followed: pointers passed in stack arguments or through memory (a heap field
 
 | Field | Meaning |
 |---|---|
-| `disps[]`, `functions_scanned`, `total`, `truncated` | The displacements asked for, functions scanned (`--in` limits them), matches found, and whether `--limit` cut `matches` short of them. |
-| `matches[] {func_rva, func, base, accesses[]}` | Up to `--limit`, by function. `base` is the shared register. |
+| `disps[]`, `functions_scanned`, `total`, `shown`, `truncated` | The displacements asked for, functions scanned (`--in` limits them), matches found, matches listed, and whether `--limit` cut `matches` short of them. |
+| `matches[] {func_rva, func, base, accesses[]}` | Up to `--limit` (default 50; 0 or `--all`: every one), by function. `base` is the shared register. |
 | `accesses[] {rva, va, disp, insn, width, access, mask?, deref, index?}` | `access` is `read`, `write`, `read_write` or `address` (`lea`); `mask` the constant an `and` applies to a loaded value; `deref` when a loaded value is used as an address before it changes; `index` the other register of an indexed access (`rax` in `[rcx+rax+0xb0]`, `rax*4` when scaled), an array element in the object. An unscaled index can be the object too, so the access counts under both registers. |
 
 ## `occam.bin.vcall-sources`
@@ -675,7 +715,7 @@ Not followed: pointers passed in stack arguments or through memory (a heap field
 
 | Field | Meaning |
 |---|---|
-| `functions_followed`, `total`, `truncated` | Functions analysed (where the sources appear, and callers of functions returning them); calls found; whether `--limit` cut `calls` short of them. |
+| `functions_followed`, `total`, `shown`, `truncated` | Functions analysed (where the sources appear, and callers of functions returning them); calls found; calls listed; whether `--limit` cut `calls` short of them. |
 | `calls[] {rva, va, func_rva, at, insn, object, vptr, slot, from?}` | Up to `--limit`. `object` is the object's path from its source: `FUN_x()` (a return value), `[DAT_x]` (the object stored in a global), `&DAT_x` (the global itself), `[tls+0x10]`, with field loads around it (`[[DAT_x]+0x40]`). `vptr` is the vtable pointer's offset in the object and `slot` the offset in the vtable. `from` is the function the source was followed from, when the call is in a callee. |
 
 Objects are followed through registers, copies, added constants and field loads, into callees through register arguments (`--depth` calls) and back through their returns. Not followed: stack slots, values stored to memory and loaded elsewhere, stack-passed arguments.
@@ -700,7 +740,7 @@ Objects are followed through registers, copies, added constants and field loads,
 | `rva`, `va`, `name`, `size`, `initial` | The global; `initial` is its first 8 bytes in the file (`null` for zero-initialized memory). |
 | `writes[] {rva, va, func_rva, at, field?, width, value?, via?, stride?}` | Its writers in address order: `field` is the offset into the global, `value` the constant written, `via` where the pointer written through was computed, `stride` (an indexed write) the bytes between the array's elements; then `field` is where its first element lies past the global's start, if it does. |
 | `escapes[]` | Sites (`function+0xoff`) where its address is let go so later accesses can't be followed. |
-| `reads[]`, `total_reads` | Reads, the riskiest first, cut at `--limit`, as `impact`'s `reads[]`, plus `stride` as on `writes[]`. Flags: `loop`, `wait_loop`, `pointer`, `call`, `compare`, `null_checked`, and `null_pointer` (dereferenced or called unchecked where the file holds 0). |
+| `reads[]`, `total_reads`, `shown`, `total`, `truncated` | Reads, the riskiest first, cut at `--limit` (`total` is `total_reads`), as `impact`'s `reads[]`, plus `stride` as on `writes[]`. Flags: `loop`, `wait_loop`, `pointer`, `call`, `compare`, `null_checked`, and `null_pointer` (dereferenced or called unchecked where the file holds 0). |
 | `getters[] {rva, va, name, returns, how, loads, callers[] {rva, va, func_rva, at, kind}, total_callers}` | Getters of it: functions of at most 64 bytes with no side effect but storing through an argument, straight-line to a `ret`, whose result is an access path starting on the global, or indexing an array that starts at most 0x40 below it. `returns` is the path (`&DAT_x+0x8`, `[DAT_x]`, `[[DAT_x+i*8]+0x1d50]`), `how` is `rax`, `xmm0` or the out pointer stored through (`[rcx]`; of several, the deepest value, ties to `rax` then the out pointer), `loads` the loads on the path. `callers` are the calls and tail jumps (`kind` `jmp`) to it, cut at `--limit`. |
 | `nearest_base? {rva, va, name, distance, leas}` | With no write found and no `--base`: the nearest global in the same section further than 0x400 below whose address code takes (`leas` instructions), `distance` bytes below. It may be the start of a table holding this one; try it as `--base`. |
 
@@ -711,7 +751,8 @@ Objects are followed through registers, copies, added constants and field loads,
 | Field | Meaning |
 |---|---|
 | `rva`, `va`, `name`, `size`, `hops` | The global and the hops asked for. |
-| `truncated` | `--max-nodes` (default 64) stopped it adding nodes. |
+| `nodes_truncated` | `--max-nodes` (default 64) stopped it adding nodes. Version 2 renamed it from `truncated`. |
+| `shown`, `total`, `truncated` | Sites listed over every node, sites found, and whether `--limit` cut a node's `sites`. |
 | `nodes[]` | Node 0 is the global, the others in the order found: `{id, hop, kind, label, rva, va, width, parent?, how?, functions, sites[], total_sites}`. |
 
 A node's `kind`:
@@ -759,7 +800,8 @@ The values come from a forward dataflow over the function's blocks: immediates, 
 
 | Field | Meaning |
 |---|---|
-| `root`, `root_rva`, `by[]`, `sinks[]`, `depth`, `functions`, `truncated` | The function, the patterns, the sinks (`{rva, va, name}`, thunks followed), and the size of its closure. |
+| `root`, `root_rva`, `by[]`, `sinks[]`, `depth`, `functions`, `closure_truncated` | The function, the patterns, the sinks (`{rva, va, name}`, thunks followed), the size of its closure, and whether `--max-functions` stopped the walk (version 2 renamed it from `truncated`). |
+| `shown`, `total`, `truncated` | Entries listed over every callee, entries found, and whether `--limit` cut a callee's `entries` or the `completeness` sites. |
 | `pure`, `tainted` | Callees of each class. |
 | `callees[]` | Direct callees in call order: `{rva, va, name, class, functions, indirect, imports[] {dll, name, sites}, sinks[] {rva, va, name}, entries[] {rva, va, name, sink, imports[]}, total_entries, cut?, cut_chain[]}`. |
 | `cut?`, `cut_chain[]` | As for a callee, over the root's whole closure. |
@@ -807,7 +849,7 @@ The pass works like this:
 | Field | Meaning |
 |---|---|
 | `analysis` | The `occam.bin.analyze` body. |
-| `total` | Clusters that match the filters, before `--limit`. |
+| `total`, `shown`, `truncated` | Clusters that match the filters, before `--limit` (default 30; 0 or `--all`: every one); clusters listed; whether `--limit` left some out. |
 | `clusters[]` | `{id, label, size, internal_calls, external_calls, cohesion, strings[], rtti[], imports[], taint[], entries[]}` |
 
 A cluster's fields:
@@ -830,6 +872,7 @@ The boundary is set by `--taint`. By default it is `d3d12`, `xg_xs`, `acphal`, `
 | `cluster?` | The cluster that `--cluster` named, when it named exactly one. |
 | `total`, `couplings[]` | Rows after folding and before `--limit`, and the rows: `{kind, rva, va, name, from, to, writers, readers, clusters, objects, crosses, asymmetric?, detail?, score}`. |
 | `total_locks`, `locks[]` | Locks before `--limit`, and the locks: `{rva, va, span, name, initial?, functions, roles, asymmetric, unpaired[], crosses, clusters[], sites[], total_sites}`. |
+| `shown`, `truncated` | Couplings listed, and whether `--limit` (default 25, for each list; 0 or `--all`: every one) left out a coupling or a lock. |
 
 `kind` is one of these:
 
@@ -876,7 +919,7 @@ Other lock fields:
 - `--stop` functions are treated as absent: they are not walked, not counted, and are not entries.
 - `--sink` and `--stop` take comma-separated or repeated values, or `@file`, as in `split-imports`.
 - Seams are found in the post-dominator tree of the tainted functions, rooted at a virtual node that follows every entry. A gate's subtree holds every function whose every call path to an entry passes through the gate.
-- Candidates are ranked by HyperLogLog estimates of closure sizes, which have about 13% error. The best `4 × --limit` (at least 40) are then measured exactly.
+- Candidates are ranked by HyperLogLog estimates of closure sizes, which have about 13% error. The best `4 × --limit` (at least 40; every one with `--limit 0` or `--all`) are then measured exactly.
 - A gate nested with a gate already listed (one post-dominates the other) and at least 90% of its size is skipped as the same seam.
 
 | Field | Meaning |
@@ -886,6 +929,7 @@ Other lock fields:
 | `functions`, `tainted`, `entries` | All functions, the tainted ones, and the entries (functions using a matching import themselves, and sinks). |
 | `gates[]`, `total_gates` | The gates listed, largest `size` first, and the number of candidate gates. |
 | `pure_roots[]`, `total_pure_roots` | The pure roots listed, and the number of candidates. |
+| `shown`, `truncated` | Gates plus pure roots listed, and whether `--limit` (default 15, for each list) left out one that qualifies, or may have (candidates past the measured ones). |
 
 Each gate is `{rva, va, name, cluster?, entry, sink, gated, pure_above, size, closure, imports[], sinks[], roots[], total_roots, next?}`:
 

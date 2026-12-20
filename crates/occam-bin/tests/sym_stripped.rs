@@ -248,8 +248,8 @@ fn scan_names_the_containing_function() {
     let syms = syms(&pe);
     let hit = |mark: [u8; 4]| {
         let pat: String = mark.iter().map(|b| format!("{b:02X} ")).collect();
-        let hits = scan_aob(&pe, Some(&syms), &AobPattern::parse(&pat).unwrap(), None, 4);
-        assert_eq!(hits.len(), 1, "{pat}");
+        let (hits, total) = scan_aob(&pe, Some(&syms), &AobPattern::parse(&pat).unwrap(), None, 4);
+        assert_eq!((hits.len(), total), (1, 1), "{pat}");
         hits.into_iter().next().unwrap()
     };
 

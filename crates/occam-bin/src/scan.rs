@@ -76,17 +76,20 @@ impl AobPattern {
     }
 }
 
+/// Every match of `pattern` in file order: the first `limit` as hits (with symbols), and the
+/// number of matches in all.
 pub fn scan_aob(
     pe: &PeBinary,
     syms: Option<&SymbolIndex>,
     pattern: &AobPattern,
     section_filter: Option<&str>,
     limit: usize,
-) -> Vec<ScanHit> {
+) -> (Vec<ScanHit>, usize) {
     let mut hits = Vec::new();
+    let mut total = 0usize;
     let pat_len = pattern.bytes.len();
-    if pat_len == 0 || limit == 0 {
-        return hits;
+    if pat_len == 0 {
+        return (hits, total);
     }
 
     // Pick first concrete byte as anchor for fast skipping.
@@ -125,7 +128,7 @@ pub fn scan_aob(
                 .iter()
                 .enumerate()
                 .all(|(i, want)| want.is_none_or(|b| hay[cand + i] == b));
-            if matched {
+            if matched && hits.len() < limit {
                 let file_offset = start + cand;
                 let rva = sec.virtual_address.saturating_add(cand as u32);
                 let va = pe.image_base.saturating_add(rva as u64);
@@ -140,15 +143,13 @@ pub fn scan_aob(
                     offset: res.as_ref().map(|r| r.offset),
                     symbol: res.map(|r| r.symbol),
                 });
-                if hits.len() >= limit {
-                    return hits;
-                }
             }
+            total += usize::from(matched);
             pos = cand + 1;
         }
     }
 
-    hits
+    (hits, total)
 }
 
 #[cfg(test)]
@@ -182,7 +183,11 @@ mod tests {
         let slice = pe.slice_at_rva(entry, 8).unwrap();
         let pat_str: String = slice.iter().map(|b| format!("{b:02X} ")).collect();
         let pat = AobPattern::parse(&pat_str).unwrap();
-        let hits = scan_aob(&pe, Some(&syms), &pat, None, 16);
+        let (hits, total) = scan_aob(&pe, Some(&syms), &pat, None, 16);
         assert!(hits.iter().any(|h| h.rva == entry));
+        assert!(total >= hits.len());
+        // A limit below the total still counts every match.
+        let (none, all) = scan_aob(&pe, Some(&syms), &pat, None, 0);
+        assert_eq!((none.len(), all), (0, total));
     }
 }
