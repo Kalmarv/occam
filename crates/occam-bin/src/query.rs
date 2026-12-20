@@ -1165,7 +1165,7 @@ impl BinDb {
         Ok(dedup_edges(out))
     }
 
-    /// Breadth-first call graph around `root` up to `depth`, capped at `max_nodes`.
+    /// Breadth-first call graph around `root` up to `depth`, capped at `max_nodes` (0: unlimited).
     pub fn graph(
         &self,
         root: u32,
@@ -1187,6 +1187,7 @@ impl BinDb {
         nodes.insert(root, self.graph_node(root, 0));
         q.push_back((root, 0u32));
         let mut truncated = false;
+        let max_nodes = crate::walk_cap(max_nodes);
         while let Some((n, d)) = q.pop_front() {
             if d >= depth
                 || self.pe.iat_by_rva.contains_key(&n)

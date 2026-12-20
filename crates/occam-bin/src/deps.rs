@@ -19,7 +19,7 @@ use crate::pe::PeBinary;
 pub struct DepsOptions {
     /// Call levels below the root.
     pub depth: u32,
-    /// Stop after walking this many functions.
+    /// Stop after walking this many functions (0: unlimited).
     pub max_functions: usize,
     /// Treat calls to these functions as allocator calls (and do not walk into them), besides
     /// those declared with the `allocator` role.
@@ -490,7 +490,7 @@ impl BinDb {
                                 Some("--stop")
                             } else if depth + 1 > opts.depth {
                                 Some("beyond --depth")
-                            } else if funcs.len() >= opts.max_functions {
+                            } else if funcs.len() >= crate::walk_cap(opts.max_functions) {
                                 rep.closure_truncated = true;
                                 Some("past --max-functions")
                             } else {

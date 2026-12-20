@@ -34,7 +34,7 @@ pub struct ImpactOptions {
     pub reach: Option<u32>,
     /// Functions never cut or walked into (shared helpers), unless given.
     pub stop: Vec<u32>,
-    /// Stop adding functions to the cut past this many.
+    /// Stop adding functions to the cut past this many (0: unlimited).
     pub max_functions: usize,
     /// Indirect sites listed per kind in [`ImpactReport::completeness`].
     pub indirect_sites: usize,
@@ -356,7 +356,7 @@ impl BinDb {
                     &mut cut,
                     &mut in_cut,
                     depth,
-                    opts.max_functions,
+                    crate::walk_cap(opts.max_functions),
                     &mut keep_out,
                     &mut edges,
                 )?,
@@ -366,7 +366,7 @@ impl BinDb {
                 self.grow_exclusive(
                     &mut cut,
                     &mut in_cut,
-                    opts.max_functions,
+                    crate::walk_cap(opts.max_functions),
                     &mut keep_out,
                     &mut edges,
                 )?,

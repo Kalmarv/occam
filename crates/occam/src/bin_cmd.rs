@@ -359,6 +359,8 @@ pub enum BinCommand {
         /// Fold `jmp` thunks into their targets.
         #[arg(long)]
         collapse_thunks: bool,
+        /// Stop adding nodes past this many (0: unlimited). Capped walks say `TRUNCATED: graph
+        /// reached --max-nodes N` on stderr.
         #[arg(long, default_value_t = 200)]
         max_nodes: usize,
         #[command(flatten)]
@@ -700,6 +702,8 @@ pub enum BinCommand {
         /// Call levels below the function.
         #[arg(long, default_value_t = 16)]
         depth: u32,
+        /// Stop walking past this many functions (0: unlimited). Capped walks say `TRUNCATED:
+        /// closure reached --max-functions N` on stderr.
         #[arg(long, default_value_t = 4096)]
         max_functions: usize,
         /// Count calls to this function as allocator calls (repeatable), besides those declared
@@ -853,6 +857,8 @@ pub enum BinCommand {
         /// Order globals by this, lowest first (ties keep the riskiest first).
         #[arg(long, value_enum, default_value_t = ImpactSort::Risk)]
         sort: ImpactSort,
+        /// Stop growing the cut past this many functions (0: unlimited). Capped cuts say
+        /// `TRUNCATED: cut reached --max-functions N` on stderr.
         #[arg(long, default_value_t = 20_000)]
         max_functions: usize,
         /// Globals listed, and indirect-edge sites per kind (0: all). Capped output says `TRUNCATED: showing N of M` on stderr.
@@ -933,6 +939,8 @@ pub enum BinCommand {
         /// Bytes of the global (8: a pointer).
         #[arg(long, default_value_t = 8, value_parser = parse_u64)]
         size: u64,
+        /// Stop adding nodes past this many (0: unlimited). Capped walks say `TRUNCATED: flow
+        /// reached --max-nodes N` on stderr.
         #[arg(long, default_value_t = 64)]
         max_nodes: usize,
         /// Sites listed per node, those leading to another node first (0: all). Capped output says `TRUNCATED: showing N of M` on stderr.
@@ -1006,6 +1014,8 @@ pub enum BinCommand {
         /// Call levels below the function.
         #[arg(long, default_value_t = 16)]
         depth: u32,
+        /// Stop walking past this many functions (0: unlimited). Capped walks say `TRUNCATED:
+        /// closure reached --max-functions N` on stderr.
         #[arg(long, default_value_t = 4096)]
         max_functions: usize,
         /// Do not walk into this function: taint does not cross it (comma-separated, repeated
@@ -1774,6 +1784,16 @@ fn truncated_notice(shown: usize, total: usize, what: &str) {
     }
 }
 
+/// A walk stopped at its `--max-functions`/`--max-nodes` cap: says so on stderr, like
+/// [`truncated_notice`].
+fn walk_cap_notice(hit: bool, what: &str, flag: &str, cap: usize) {
+    if hit {
+        eprintln!(
+            "TRUNCATED: {what} reached {flag} {cap} (pass {flag} N or {flag} 0 for unlimited)"
+        );
+    }
+}
+
 /// A JSON report with the `--limit` fields of its main list: `shown`, `total` and `truncated`.
 fn with_cap(mut v: serde_json::Value, shown: usize, total: usize) -> serde_json::Value {
     if let serde_json::Value::Object(m) = &mut v {
@@ -2263,6 +2283,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             if json {
                 return json_out(out, &g);
             }
+            walk_cap_notice(g.truncated, "graph", "--max-nodes", max_nodes);
             let name = |r: u32| {
                 g.nodes
                     .iter()
@@ -2799,6 +2820,13 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     );
                     return json_out(out, &with_filters(v));
                 }
+                let capped = reports.iter().filter(|r| r.closure_truncated).count();
+                walk_cap_notice(
+                    capped > 0,
+                    &format!("closure of {capped} of {} root(s)", reports.len()),
+                    "--max-functions",
+                    max_functions,
+                );
                 writeln!(out, "DEPS {} root(s) to depth {depth}", reports.len())?;
                 for r in &reports {
                     print_deps_summary(out, r, &shown, !only.is_empty(), limit)?;
@@ -2810,6 +2838,12 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             if json {
                 return json_out(out, &with_filters(report(&db, "deps", 2, body(&r))));
             }
+            walk_cap_notice(
+                r.closure_truncated,
+                "closure",
+                "--max-functions",
+                max_functions,
+            );
             writeln!(
                 out,
                 "DEPS {} | {} function(s) to depth {}{} | {}",
@@ -3060,6 +3094,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 let v = report(&db, "impact", 2, json!(r));
                 return json_out(out, &with_cap(v, r.globals.len(), total));
             }
+            walk_cap_notice(r.cut_truncated, "cut", "--max-functions", max_functions);
             let n_given = r.cut.iter().filter(|f| f.given).count();
             let added = match r.mode.as_str() {
                 "reach" => "reached from them",
@@ -3303,6 +3338,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 let v = report(&db, "flow", 2, json!(r));
                 return json_out(out, &with_cap(v, shown, total));
             }
+            walk_cap_notice(r.nodes_truncated, "flow", "--max-nodes", max_nodes);
             writeln!(
                 out,
                 "FLOW {} (0x{:x}, {} bytes) | {} node(s) to {} hop(s){}",
@@ -3380,6 +3416,12 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 v["truncated"] = json!(shown < total || sites_shown < sites_total);
                 return json_out(out, &v);
             }
+            walk_cap_notice(
+                r.closure_truncated,
+                "closure",
+                "--max-functions",
+                max_functions,
+            );
             writeln!(
                 out,
                 "SPLIT {} by {} | {} function(s) to depth {}{} | {} direct callee(s): {} pure, {} tainted",

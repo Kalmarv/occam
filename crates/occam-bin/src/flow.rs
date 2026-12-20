@@ -34,7 +34,7 @@ pub struct FlowOptions {
     pub hops: u32,
     /// Bytes of the global (8: a pointer).
     pub size: u32,
-    /// Stop adding nodes past this many.
+    /// Stop adding nodes past this many (0: unlimited).
     pub max_nodes: usize,
     /// Sites listed per node.
     pub sites: usize,
@@ -382,7 +382,7 @@ impl BinDb {
                             &mut rep,
                             &mut ids,
                             &mut seeds,
-                            opts.max_nodes,
+                            crate::walk_cap(opts.max_nodes),
                             child,
                             child_hop,
                             Some(parent),

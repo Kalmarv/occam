@@ -602,7 +602,7 @@ Callers, callees and global writers are followed up to `--depth` calls (default 
 | `lost[]` | same | Where the trace stopped without an answer, and why. |
 | `assumptions[]` | string | Aliasing and other assumptions the trace made, such as two pointers from different roots not overlapping. |
 | `functions[]` | string | Functions lifted. |
-| `truncated` | bool | The node budget (`--max-nodes`) ran out. |
+| `truncated` | bool | The node budget (`--max-nodes`, default 200, 0: unlimited) ran out. |
 | `complete` | bool | `lost` is empty and `truncated` is false. |
 
 Backward node kinds:
@@ -641,7 +641,7 @@ Forward node kinds: `flows`, `stored_to`, `read_by`, `arg`, `returned`, `branch`
 
 ## `occam.bin.deps`
 
-`occam bin deps <bin> <rva>` reports the transitive footprint of a function over its direct calls, up to `--depth` (default 16) and `--max-functions` (default 4096).
+`occam bin deps <bin> <rva>` reports the transitive footprint of a function over its direct calls, up to `--depth` (default 16) and `--max-functions` (default 4096, 0: unlimited).
 
 | Field | Meaning |
 |---|---|
@@ -670,7 +670,7 @@ A global is listed when code outside the cut reads it and either nothing outside
 
 | Field | Meaning |
 |---|---|
-| `cut[] {rva, va, name, given, depth, paths}`, `mode`, `cut_truncated` | The cut; `depth` is steps from the given functions and `paths` the number of shortest paths from them (saturating); `cut_truncated` when `--max-functions` stopped it growing. |
+| `cut[] {rva, va, name, given, depth, paths}`, `mode`, `cut_truncated` | The cut; `depth` is steps from the given functions and `paths` the number of shortest paths from them (saturating); `cut_truncated` when `--max-functions` (default 20000, 0: unlimited) stopped it growing. |
 | `skipped[] {rva, va, name, references}` | `--stop` functions the cut reached and left out, most referenced first. |
 | `globals[]` | Riskiest first: `{rva, va, name, size, initial, exclusive, zeroed_outside, writes[], only_cut_values[], reads[], total_reads}`. `size` is the span of the cut's overlapping writes. `initial` is the first 8 bytes in the file, or absent for zero-initialized memory. `writes` holds up to 8 of the cut's writes (`write F+0x.. = 0x1`) and addresses it lets go (`address F+0x..`), with ` [+0x8]` for one past the start and ` (pointer from G+0x..)` for one through a pointer computed there. |
 | `reads[]` | Up to `--reads` outside reads: `{rva, va, func_rva, at, field?, via?, insn, flags[], waits[], compared?}`. `field` is the offset from the global's start; `via` is where the pointer a read goes through was computed. Flags: `loop`, or `wait_loop` when the innermost loop around the read also sleeps, waits or spins (`waits` names how); `pointer` (loaded and dereferenced) or `call` (called through); `null_checked` (tested against zero before it is used: `test`/`and`/`or r, r` or `cmp r, 0` on the loaded register or a 64-bit copy, along straight-line code and over calls in non-volatile registers; or just before the load, by `cmp [g], 0` or an earlier load of the same memory that is tested); `compare` (with `compared`); `needs_cut_value` (the compared value is one only the cut writes); `null_pointer` (dereferenced or called unchecked while, without the cut, it stays zero: the file starts it at zero and code outside writes it nothing but zero). |
@@ -751,7 +751,7 @@ Objects are followed through registers, copies, added constants and field loads,
 | Field | Meaning |
 |---|---|
 | `rva`, `va`, `name`, `size`, `hops` | The global and the hops asked for. |
-| `nodes_truncated` | `--max-nodes` (default 64) stopped it adding nodes. Version 2 renamed it from `truncated`. |
+| `nodes_truncated` | `--max-nodes` (default 64, 0: unlimited) stopped it adding nodes. Version 2 renamed it from `truncated`. |
 | `shown`, `total`, `truncated` | Sites listed over every node, sites found, and whether `--limit` cut a node's `sites`. |
 | `nodes[]` | Node 0 is the global, the others in the order found: `{id, hop, kind, label, rva, va, width, parent?, how?, functions, sites[], total_sites}`. |
 
@@ -800,7 +800,7 @@ The values come from a forward dataflow over the function's blocks: immediates, 
 
 | Field | Meaning |
 |---|---|
-| `root`, `root_rva`, `by[]`, `sinks[]`, `depth`, `functions`, `closure_truncated` | The function, the patterns, the sinks (`{rva, va, name}`, thunks followed), the size of its closure, and whether `--max-functions` stopped the walk (version 2 renamed it from `truncated`). |
+| `root`, `root_rva`, `by[]`, `sinks[]`, `depth`, `functions`, `closure_truncated` | The function, the patterns, the sinks (`{rva, va, name}`, thunks followed), the size of its closure, and whether `--max-functions` (default 4096, 0: unlimited) stopped the walk (version 2 renamed it from `truncated`). |
 | `shown`, `total`, `truncated` | Entries listed over every callee, entries found, and whether `--limit` cut a callee's `entries` or the `completeness` sites. |
 | `pure`, `tainted` | Callees of each class. |
 | `callees[]` | Direct callees in call order: `{rva, va, name, class, functions, indirect, imports[] {dll, name, sites}, sinks[] {rva, va, name}, entries[] {rva, va, name, sink, imports[]}, total_entries, cut?, cut_chain[]}`. |

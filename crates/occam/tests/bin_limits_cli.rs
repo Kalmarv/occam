@@ -1,7 +1,9 @@
 //! `occam bin` row limits on this test binary (`xrefs`, `const`, `sql`, `scan`, `field-scan`,
 //! `impact`, `strings`, `sym --find`): `--limit 0` and `--all` list everything, capped output
 //! says `TRUNCATED` on stderr (stdout keeps the rows), `--json` reports
-//! `truncated`/`shown`/`total`, and `sql --plain` prints bare rows.
+//! `truncated`/`shown`/`total`, and `sql --plain` prints bare rows. Walk caps (`deps`,
+//! `split-imports` `--max-functions`, `graph --max-nodes`): a capped walk says `TRUNCATED` on
+//! stderr, and 0 walks everything.
 #![cfg(windows)]
 
 use std::hint::black_box;
@@ -71,6 +73,26 @@ std::arch::global_asm!(
     "lea rax, [rip + .Llim_s2]",
     "lea rax, [rip + .Llim_s3]",
     "ret",
+    // walk caps: a call chain w0 -> w1 -> w2 -> w3.
+    ".globl occam_lim_w0",
+    ".p2align 4",
+    "occam_lim_w0:",
+    "call occam_lim_w1",
+    "ret",
+    ".globl occam_lim_w1",
+    ".p2align 4",
+    "occam_lim_w1:",
+    "call occam_lim_w2",
+    "ret",
+    ".globl occam_lim_w2",
+    ".p2align 4",
+    "occam_lim_w2:",
+    "call occam_lim_w3",
+    "ret",
+    ".globl occam_lim_w3",
+    ".p2align 4",
+    "occam_lim_w3:",
+    "ret",
     ".section .rdata,\"dr\"",
     ".Llim_s1:",
     ".asciz \"lim7str1\"",
@@ -98,6 +120,7 @@ unsafe extern "C" {
     fn occam_lim_cut();
     fn occam_lim_use();
     fn occam_lim_strs();
+    fn occam_lim_w0();
 }
 
 fn db_dir() -> PathBuf {
@@ -116,6 +139,7 @@ fn run(cmd: &str, rest: &[&str]) -> (String, String) {
         occam_lim_cut,
         occam_lim_use,
         occam_lim_strs,
+        occam_lim_w0,
     ] {
         black_box(f as unsafe extern "C" fn());
     }
@@ -345,4 +369,66 @@ fn sym_find_limits() {
     all_forms("sym", &["--find", "occam_lim_f"], 3, &rows);
     let v = json(&run("sym", &["--find", "occam_lim_f", "--limit", "2", "--json"]).0);
     assert_eq!(caps(&v), (true, 2, 3));
+}
+
+/// `TRUNCATED: <what> reached <flag> <cap>` on stderr.
+fn assert_walk_capped(err: &str, what: &str, flag: &str, cap: usize) {
+    let want =
+        format!("TRUNCATED: {what} reached {flag} {cap} (pass {flag} N or {flag} 0 for unlimited)");
+    assert!(err.contains(&want), "want {want:?} in {err:?}");
+}
+
+#[test]
+fn deps_walk_cap() {
+    let (out, err) = occam("deps", &["occam_lim_w0", "--max-functions", "2"]);
+    assert!(out.contains("(walk stopped at --max-functions)"), "{out}");
+    assert_walk_capped(&err, "closure", "--max-functions", 2);
+    let (out, err) = occam("deps", &["occam_lim_w0", "--max-functions", "0"]);
+    assert!(out.contains("| 4 function(s)"), "{out}");
+    assert!(!err.contains("TRUNCATED"), "{err}");
+    // The default 4096 does not bind here.
+    let (_, err) = occam("deps", &["occam_lim_w0"]);
+    assert!(!err.contains("TRUNCATED"), "{err}");
+    let (out, err) = occam("deps", &["occam_lim_w0", "--max-functions", "2", "--json"]);
+    assert_eq!(json(&out)["closure_truncated"], true);
+    assert!(err.is_empty(), "{err}");
+    let v = json(&occam("deps", &["occam_lim_w0", "--max-functions", "0", "--json"]).0);
+    assert_eq!(v["closure_truncated"], false);
+    assert_eq!(v["functions"].as_array().unwrap().len(), 4);
+    let (_, err) = occam(
+        "deps",
+        &["occam_lim_w0", "occam_lim_w2", "--max-functions", "2"],
+    );
+    assert_walk_capped(&err, "closure of 1 of 2 root(s)", "--max-functions", 2);
+}
+
+#[test]
+fn split_imports_walk_cap() {
+    let args = |cap: &'static str| ["occam_lim_w0", "--by", "kernel32", "--max-functions", cap];
+    let (_, err) = occam("split-imports", &args("2"));
+    assert_walk_capped(&err, "closure", "--max-functions", 2);
+    let (_, err) = occam("split-imports", &args("0"));
+    assert!(!err.contains("TRUNCATED"), "{err}");
+    let mut a = args("0").to_vec();
+    a.push("--json");
+    let v = json(&occam("split-imports", &a).0);
+    assert_eq!(
+        (&v["closure_truncated"], &v["functions"]),
+        (&false.into(), &4.into())
+    );
+}
+
+#[test]
+fn graph_walk_cap() {
+    let (_, err) = occam(
+        "graph",
+        &["occam_lim_w0", "--depth", "8", "--max-nodes", "2"],
+    );
+    assert_walk_capped(&err, "graph", "--max-nodes", 2);
+    let (out, err) = occam(
+        "graph",
+        &["occam_lim_w0", "--depth", "8", "--max-nodes", "0"],
+    );
+    assert!(out.contains("nodes=4"), "{out}");
+    assert!(!err.contains("TRUNCATED"), "{err}");
 }

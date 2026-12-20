@@ -53,6 +53,11 @@ pub mod switch;
 pub mod sym;
 pub mod vtables;
 
+/// A walk cap (`max_functions`, `max_nodes`) as a bound: 0 means unlimited.
+pub(crate) fn walk_cap(n: usize) -> usize {
+    if n == 0 { usize::MAX } else { n }
+}
+
 pub use analyze::{AnalyzeOptions, AnalyzeReport};
 pub use arity::{ArgCount, ArgCounter};
 pub use call_args::{CallArg, CallArgsOptions, CallArgsReport, CallSite, Callee};

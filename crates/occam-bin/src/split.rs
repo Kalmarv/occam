@@ -24,6 +24,7 @@ pub struct SplitOptions {
     /// Internal functions that taint like a matching import (not walked into).
     pub sinks: Vec<u32>,
     pub depth: u32,
+    /// Stop after walking this many functions (0: unlimited).
     pub max_functions: usize,
     /// Do not walk into these functions.
     pub stop: Vec<u32>,
