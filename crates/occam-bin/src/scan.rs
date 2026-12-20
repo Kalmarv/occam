@@ -18,10 +18,17 @@ pub struct ScanHit {
     pub rva: u32,
     pub va: u64,
     pub section: String,
+    /// Start of the `.pdata` function containing the hit (chained chunks folded into their root).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub pdata_begin_rva: Option<u32>,
+    pub function_rva: Option<u32>,
+    /// `name+0x<offset>`, `FUN_<va>+0x<offset>` when only `.pdata` knows the function.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
+    /// Where `symbol` starts; the hit is `offset` bytes past it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol_rva: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset: Option<u32>,
 }
 
 impl AobPattern {
@@ -122,23 +129,16 @@ pub fn scan_aob(
                 let file_offset = start + cand;
                 let rva = sec.virtual_address.saturating_add(cand as u32);
                 let va = pe.image_base.saturating_add(rva as u64);
-                let pdata_begin_rva = pe.find_pdata(rva).map(|rf| rf.begin_rva);
-                let symbol = syms.and_then(|s| {
-                    s.resolve_rva(rva, false).map(|m| {
-                        if m.offset == 0 {
-                            m.name
-                        } else {
-                            format!("{}+0x{:x}", m.name, m.offset)
-                        }
-                    })
-                });
+                let res = syms.and_then(|s| s.resolve_rva(rva, false));
                 hits.push(ScanHit {
                     file_offset,
                     rva,
                     va,
                     section: sec.name.clone(),
-                    pdata_begin_rva,
-                    symbol,
+                    function_rva: res.as_ref().and_then(|r| r.function_rva),
+                    symbol_rva: res.as_ref().map(|r| r.symbol_rva),
+                    offset: res.as_ref().map(|r| r.offset),
+                    symbol: res.map(|r| r.symbol),
                 });
                 if hits.len() >= limit {
                     return hits;

@@ -606,24 +606,6 @@ fn leaf_bounds(pe: &PeBinary, start: u32, limit: u32) -> Option<(u32, Option<u32
     Some((start + len as u32, None))
 }
 
-/// The parent function of a chained `.pdata` entry (UNW_FLAG_CHAININFO), followed to the root.
-fn chain_parent(pe: &PeBinary, unwind: u32) -> Option<u32> {
-    let mut u = unwind;
-    let mut parent = None;
-    for _ in 0..8 {
-        let hdr = pe.slice_at_rva(u, 4)?;
-        if hdr[0] >> 3 & 0x4 == 0 {
-            return parent;
-        }
-        let codes = hdr[2] as u32;
-        let at = u + 4 + ((codes + 1) & !1) * 2;
-        let begin = pe.read_u32(at)?;
-        u = pe.read_u32(at + 8)?;
-        parent = Some(begin);
-    }
-    parent
-}
-
 fn is_exec(pe: &PeBinary, rva: u32) -> bool {
     pe.is_exec_rva(rva)
 }
@@ -772,7 +754,7 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
         let mut funcs: BTreeMap<u32, Func> = BTreeMap::new();
         let mut ranges: Vec<Range> = Vec::with_capacity(pe.pdata.len());
         for rf in &pe.pdata {
-            match chain_parent(pe, rf.unwind_rva) {
+            match pe.chain_parent(rf.unwind_rva) {
                 Some(parent) if parent != rf.begin_rva => {
                     ranges.push(Range {
                         begin: rf.begin_rva,
@@ -1165,6 +1147,8 @@ pub fn build(conn: &Connection, pe: &PeBinary, pdb: Option<&Path>) -> Result<Ind
             let (src, prio) = match e.source {
                 SymbolSource::PdbProcedure | SymbolSource::PdbPublic => ("pdb", PRIO_PDB),
                 SymbolSource::PeExport => ("export", PRIO_EXPORT),
+                // Entries hold named symbols only.
+                SymbolSource::Pdata => continue,
             };
             let raw = (e.raw_name != e.name).then(|| e.raw_name.clone());
             sym_rows.push((e.rva, e.name.clone(), src, prio, raw));

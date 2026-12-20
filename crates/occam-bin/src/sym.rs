@@ -16,6 +16,8 @@ pub enum SymbolSource {
     PdbProcedure,
     PdbPublic,
     PeExport,
+    /// No name: the `.pdata` function containing the address, named `FUN_<va>`.
+    Pdata,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -30,8 +32,12 @@ pub struct SymbolEntry {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ResolvedSymbol {
     pub rva: u32,
+    /// `name` or `name+0x<offset>`.
+    pub symbol: String,
     pub symbol_rva: u32,
     pub offset: u32,
+    /// Start of the `.pdata` function containing `rva` (chained chunks folded into their root).
+    pub function_rva: Option<u32>,
     pub raw_name: String,
     pub name: String,
     pub source: SymbolSource,
@@ -48,10 +54,21 @@ pub fn demangle_name(raw: &str) -> String {
     }
 }
 
+/// A `.pdata` code range `[begin, end)` and the function owning it.
+#[derive(Clone, Copy, Debug)]
+struct CodeRange {
+    begin: u32,
+    end: u32,
+    func: u32,
+}
+
 /// Indexed symbols for a PE + optional PDB, with lazy PDB line-table lookup.
 pub struct SymbolIndex {
     pub pdb_path: Option<PathBuf>,
     entries: Vec<SymbolEntry>,
+    /// `.pdata` ranges sorted by `begin`, naming addresses no symbol covers.
+    ranges: Vec<CodeRange>,
+    image_base: u64,
 }
 
 impl SymbolIndex {
@@ -83,7 +100,22 @@ impl SymbolIndex {
         }
 
         let entries: Vec<SymbolEntry> = by_rva.into_values().collect();
-        Ok(Self { pdb_path, entries })
+        let mut ranges: Vec<CodeRange> = pe
+            .pdata
+            .iter()
+            .map(|rf| CodeRange {
+                begin: rf.begin_rva,
+                end: rf.end_rva,
+                func: pe.chain_parent(rf.unwind_rva).unwrap_or(rf.begin_rva),
+            })
+            .collect();
+        ranges.sort_by_key(|r| r.begin);
+        Ok(Self {
+            pdb_path,
+            entries,
+            ranges,
+            image_base: pe.image_base,
+        })
     }
 
     /// Load symbols directly from a standalone PDB file without a PE binary.
@@ -95,6 +127,8 @@ impl SymbolIndex {
         Ok(Self {
             pdb_path: Some(p),
             entries: by_rva.into_values().collect(),
+            ranges: Vec::new(),
+            image_base: 0,
         })
     }
 
@@ -132,13 +166,18 @@ impl SymbolIndex {
         exact
     }
 
-    /// Resolve `rva` to nearest symbol `<= rva`, optionally querying PDB `file:line` info.
-    pub fn resolve_rva(&self, rva: u32, with_lines: bool) -> Option<ResolvedSymbol> {
+    /// Start of the `.pdata` function containing `rva` (chained chunks folded into their root).
+    pub fn function_containing(&self, rva: u32) -> Option<u32> {
+        let idx = self.ranges.partition_point(|r| r.begin <= rva);
+        let r = self.ranges.get(idx.checked_sub(1)?)?;
+        (rva < r.end).then_some(r.func)
+    }
+
+    /// The nearest symbol `<= rva`, unless it ends before `rva` and an unnamed `.pdata`
+    /// function starts between them.
+    fn named_containing(&self, rva: u32, function_rva: Option<u32>) -> Option<&SymbolEntry> {
         let idx = self.entries.partition_point(|e| e.rva <= rva);
-        if idx == 0 {
-            return None;
-        }
-        let entry = &self.entries[idx - 1];
+        let entry = &self.entries[idx.checked_sub(1)?];
         let offset = rva - entry.rva;
         // Respect known function length when present (with small tail allowance), or cap at 1 MiB.
         if let Some(len) = entry.len {
@@ -148,6 +187,31 @@ impl SymbolIndex {
         } else if offset > 0x100_000 {
             return None;
         }
+        let covers = entry.len.is_some_and(|len| offset < len);
+        if !covers && function_rva.is_some_and(|f| entry.rva < f) {
+            return None;
+        }
+        Some(entry)
+    }
+
+    /// Resolve `rva` to its symbol and offset, or else to the `.pdata` function containing it
+    /// (`FUN_<va>`), optionally querying PDB `file:line` info.
+    pub fn resolve_rva(&self, rva: u32, with_lines: bool) -> Option<ResolvedSymbol> {
+        let function_rva = self.function_containing(rva);
+        let (symbol_rva, raw_name, name, source) = match self.named_containing(rva, function_rva) {
+            Some(e) => (e.rva, e.raw_name.clone(), e.name.clone(), e.source),
+            None => {
+                let f = function_rva?;
+                let name = format!("FUN_{:x}", self.image_base + f as u64);
+                (f, name.clone(), name, SymbolSource::Pdata)
+            }
+        };
+        let offset = rva - symbol_rva;
+        let symbol = if offset == 0 {
+            name.clone()
+        } else {
+            format!("{name}+0x{offset:x}")
+        };
 
         let (file, line) = if with_lines {
             self.pdb_path
@@ -161,11 +225,13 @@ impl SymbolIndex {
 
         Some(ResolvedSymbol {
             rva,
-            symbol_rva: entry.rva,
+            symbol,
+            symbol_rva,
             offset,
-            raw_name: entry.raw_name.clone(),
-            name: entry.name.clone(),
-            source: entry.source,
+            function_rva,
+            raw_name,
+            name,
+            source,
             file,
             line,
         })

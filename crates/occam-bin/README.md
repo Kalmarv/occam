@@ -167,6 +167,9 @@ These commands do not build or read the index:
 occam bin sym app.exe 0x14002a310 --pdb app.pdb            # PDB fn+off and file:line
 occam bin pe app.exe --exports --filter Create
 occam bin scan app.exe "48 8B 05 ?? ?? ?? ??" --section .text
+occam bin sym game.exe 0x530db33 0x2495a12 0x2a6f34b       # stripped stack: FUN_<va>+0x<off> each
 ```
+
+`sym` and `scan` name an address by its PDB symbol, then a PE export, and otherwise by the `.pdata` function containing it (chained unwind chunks count as their root function): `FUN_<va>` at its start, `FUN_<va>+0x<off>` inside. A symbol without a length (a PDB public or an export) only names the address when no unnamed `.pdata` function starts between them. Leaf functions have no `.pdata` entry, so addresses inside them stay `<unknown>` here (the index knows them; use `disasm`). `sym` prints the section of an unknown address. In `--json`, both report `symbol` (the label), `symbol_rva`, `offset` from it, and `function_rva`, the containing `.pdata` function.
 
 Part of the [occam](../../README.md) workspace. MIT licensed.

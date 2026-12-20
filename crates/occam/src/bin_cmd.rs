@@ -1143,7 +1143,9 @@ pub enum BinCommand {
         #[command(flatten)]
         rows: sql_cmd::RowArgs,
     },
-    /// Resolve one or more RVAs/VAs to `fn+off` + `file:line` (PDB with PE export fallback), or search symbols by `--find`.
+    /// Resolve one or more RVAs/VAs to `fn+off` + `file:line` (PDB, then PE exports, then the
+    /// containing `.pdata` function as `FUN_<va>+off`), or search symbols by `--find`. `--json`:
+    /// `[[rva, {symbol, symbol_rva, offset, function_rva, name, raw_name, source, file, line} | null]]`.
     Sym {
         /// Path to PE binary (`.exe`/`.dll`) or standalone `.pdb`.
         binary: PathBuf,
@@ -1183,7 +1185,9 @@ pub enum BinCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Fast AOB byte-pattern scan (`"48 8B 05 ?? ?? ?? ?? 48 85 C0"`) with section and symbol attribution.
+    /// Fast AOB byte-pattern scan (`"48 8B 05 ?? ?? ?? ?? 48 85 C0"`) with section and symbol
+    /// attribution (`FUN_<va>+off` inside unnamed `.pdata` functions). `--json`: `[{file_offset,
+    /// rva, va, section, function_rva?, symbol?, symbol_rva?, offset?}]`.
     Scan {
         /// Path to PE binary (`.exe`/`.dll`).
         binary: PathBuf,
@@ -4273,9 +4277,18 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                                 (Some(f), Some(l)) => format!(" ({f}:{l})"),
                                 _ => String::new(),
                             };
-                            writeln!(out, "0x{rva:<8x} -> {}+0x{:x}{loc}", s.name, s.offset)?;
+                            writeln!(out, "0x{rva:<8x} -> {}{loc}", s.symbol)?;
                         }
-                        None => writeln!(out, "0x{rva:<8x} -> <unknown>")?,
+                        None => {
+                            let section = pe_opt
+                                .as_ref()
+                                .map(|pe| match pe.section_for_rva(rva) {
+                                    Some(sec) => format!(" ({})", sec.name),
+                                    None => " (not in a section)".to_string(),
+                                })
+                                .unwrap_or_default();
+                            writeln!(out, "0x{rva:<8x} -> <unknown>{section}")?
+                        }
                     }
                 }
             }

@@ -605,6 +605,24 @@ impl PeBinary {
         }
     }
 
+    /// The root function of a chained `.pdata` entry (UNW_FLAG_CHAININFO), `None` for a primary.
+    pub fn chain_parent(&self, unwind: u32) -> Option<u32> {
+        let mut u = unwind;
+        let mut parent = None;
+        for _ in 0..8 {
+            let hdr = self.slice_at_rva(u, 4)?;
+            if hdr[0] >> 3 & 0x4 == 0 {
+                return parent;
+            }
+            let codes = hdr[2] as u32;
+            let at = u + 4 + ((codes + 1) & !1) * 2;
+            let begin = self.read_u32(at)?;
+            u = self.read_u32(at + 8)?;
+            parent = Some(begin);
+        }
+        parent
+    }
+
     /// Resolve nearest PE export `<= rva` within `max_delta` bytes.
     pub fn find_export(&self, rva: u32, max_delta: u32) -> Option<(&ExportEntry, u32)> {
         let idx = self.exports.partition_point(|e| e.rva <= rva);
