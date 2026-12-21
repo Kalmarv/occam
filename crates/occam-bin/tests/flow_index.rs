@@ -303,6 +303,61 @@ std::arch::global_asm!(
     "mov eax, dword ptr [rax]",
     ".Lpp_out:",
     "ret",
+    // impact on globals the rest also writes: the init sets each (TABLE by index, ZERO only to
+    // 0). The shutdown clears them in every way compilers do, but sets BOTH, and stores by
+    // index from INDEXED and TABLE.
+    ".globl occam_flow_nz_init",
+    ".p2align 4",
+    "occam_flow_nz_init:",
+    "mov qword ptr [rip + OCCAM_FLOW_NZ_PTR], rcx",
+    "mov qword ptr [rip + OCCAM_FLOW_NZ_AND], rcx",
+    "mov qword ptr [rip + OCCAM_FLOW_NZ_XMM], rcx",
+    "mov qword ptr [rip + OCCAM_FLOW_NZ_XCHG], rcx",
+    "mov qword ptr [rip + OCCAM_FLOW_NZ_BOTH], rcx",
+    "mov qword ptr [rip + OCCAM_FLOW_NZ_INDEXED], rcx",
+    "lea rax, [rip + OCCAM_FLOW_NZ_TABLE]",
+    "mov qword ptr [rax + 8*rdx], rcx",
+    "mov qword ptr [rip + OCCAM_FLOW_NZ_ZERO], 0",
+    "ret",
+    ".globl occam_flow_nz_shutdown",
+    ".p2align 4",
+    "occam_flow_nz_shutdown:",
+    "xor eax, eax",
+    "mov qword ptr [rip + OCCAM_FLOW_NZ_PTR], rax",
+    "and qword ptr [rip + OCCAM_FLOW_NZ_AND], 0",
+    "xorps xmm0, xmm0",
+    "movups xmmword ptr [rip + OCCAM_FLOW_NZ_XMM], xmm0",
+    "xchg qword ptr [rip + OCCAM_FLOW_NZ_XCHG], rax",
+    "mov qword ptr [rip + OCCAM_FLOW_NZ_BOTH], r8",
+    "lea rax, [rip + OCCAM_FLOW_NZ_INDEXED]",
+    "mov qword ptr [rax + 8*rdx], r8",
+    "lea rax, [rip + OCCAM_FLOW_NZ_TABLE]",
+    "mov qword ptr [rax + 8*rdx], r8",
+    "mov qword ptr [rip + OCCAM_FLOW_NZ_ZERO], 0",
+    // The register is reloaded: this store isn't zero.
+    "movups xmm0, xmmword ptr [rcx]",
+    "movups xmmword ptr [rip + OCCAM_FLOW_NZ_BOTH + 8], xmm0",
+    "ret",
+    ".globl occam_flow_nz_use",
+    ".p2align 4",
+    "occam_flow_nz_use:",
+    "mov rax, qword ptr [rip + OCCAM_FLOW_NZ_PTR]",
+    "add rcx, rax",
+    "mov rax, qword ptr [rip + OCCAM_FLOW_NZ_AND]",
+    "add rcx, rax",
+    "mov rax, qword ptr [rip + OCCAM_FLOW_NZ_XMM]",
+    "add rcx, rax",
+    "mov rax, qword ptr [rip + OCCAM_FLOW_NZ_XCHG]",
+    "add rcx, rax",
+    "mov rax, qword ptr [rip + OCCAM_FLOW_NZ_BOTH]",
+    "add rcx, rax",
+    "mov rax, qword ptr [rip + OCCAM_FLOW_NZ_INDEXED]",
+    "add rcx, rax",
+    "mov rax, qword ptr [rip + OCCAM_FLOW_NZ_TABLE]",
+    "add rcx, rax",
+    "mov rax, qword ptr [rip + OCCAM_FLOW_NZ_ZERO]",
+    "add rcx, rax",
+    "ret",
     // impact on an object: the cut writes field +8 through a pointer it computes, +16 through
     // a pointer it passes to a setter, and +24 directly; outside, a reader compares a byte of
     // +8 and dereferences +16 through a pointer, and a reset writes +24 through a getter's
@@ -611,6 +666,22 @@ pub static mut OCCAM_FLOW_HELPER: u32 = 0;
 #[unsafe(no_mangle)]
 pub static mut OCCAM_FLOW_SHARED: u32 = 0;
 #[unsafe(no_mangle)]
+pub static mut OCCAM_FLOW_NZ_PTR: [u64; 4] = [0; 4];
+#[unsafe(no_mangle)]
+pub static mut OCCAM_FLOW_NZ_AND: [u64; 4] = [0; 4];
+#[unsafe(no_mangle)]
+pub static mut OCCAM_FLOW_NZ_XMM: [u64; 4] = [0; 4];
+#[unsafe(no_mangle)]
+pub static mut OCCAM_FLOW_NZ_XCHG: [u64; 4] = [0; 4];
+#[unsafe(no_mangle)]
+pub static mut OCCAM_FLOW_NZ_BOTH: [u64; 4] = [0; 4];
+#[unsafe(no_mangle)]
+pub static mut OCCAM_FLOW_NZ_INDEXED: [u64; 4] = [0; 4];
+#[unsafe(no_mangle)]
+pub static mut OCCAM_FLOW_NZ_TABLE: [u64; 4] = [0; 4];
+#[unsafe(no_mangle)]
+pub static mut OCCAM_FLOW_NZ_ZERO: [u64; 4] = [0; 4];
+#[unsafe(no_mangle)]
 pub static mut OCCAM_FLOW_OBJ: [u64; 4] = [0; 4];
 #[unsafe(no_mangle)]
 pub static mut OCCAM_FLOW_GCB: usize = 0;
@@ -635,6 +706,9 @@ unsafe extern "C" {
     fn occam_flow_deps_root(a: usize, f: usize);
     fn occam_flow_reach(p: *mut usize);
     fn occam_flow_cut_init(p: usize);
+    fn occam_flow_nz_init();
+    fn occam_flow_nz_shutdown();
+    fn occam_flow_nz_use();
     fn occam_flow_cut_waiter() -> u32;
     fn occam_flow_cut_reset();
     fn occam_flow_use_ptr() -> u32;
@@ -682,6 +756,9 @@ fn db() -> BinDb {
     black_box(occam_flow_deps_root as unsafe extern "C" fn(usize, usize));
     black_box(occam_flow_reach as unsafe extern "C" fn(*mut usize));
     black_box(occam_flow_cut_init as unsafe extern "C" fn(usize));
+    black_box(occam_flow_nz_init as unsafe extern "C" fn());
+    black_box(occam_flow_nz_shutdown as unsafe extern "C" fn());
+    black_box(occam_flow_nz_use as unsafe extern "C" fn());
     black_box(occam_flow_cut_waiter as unsafe extern "C" fn() -> u32);
     black_box(occam_flow_cut_reset as unsafe extern "C" fn());
     black_box(occam_flow_use_ptr as unsafe extern "C" fn() -> u32);
@@ -1195,9 +1272,10 @@ fn impact_lists_what_only_the_cut_sets() {
         global(&r, "OCCAM_FLOW_HELPER").is_some(),
         "set by the helper"
     );
+    let shared = global(&r, "OCCAM_FLOW_SHARED").expect("reset only clears it");
     assert!(
-        global(&r, "OCCAM_FLOW_SHARED").is_none() && r.shared >= 1,
-        "the rest also writes it and nothing compares it"
+        shared.non_zero_exclusive && shared.zeroed_outside,
+        "{shared:?}"
     );
 
     let exact = db
@@ -1238,6 +1316,37 @@ fn impact_lists_what_only_the_cut_sets() {
 }
 
 #[test]
+fn impact_lists_globals_the_rest_only_clears() {
+    let db = db();
+    let init = db.resolve("occam_flow_nz_init").unwrap();
+    let r = db.impact(&[init], &ImpactOptions::default()).unwrap();
+    let global = |name: &str| {
+        let rva = db.resolve(&format!("OCCAM_FLOW_NZ_{name}")).unwrap();
+        r.globals.iter().find(|g| g.rva == rva)
+    };
+    // Cleared outside, and only read there without a dereference.
+    for name in ["PTR", "AND", "XMM", "XCHG"] {
+        let g = global(name).unwrap_or_else(|| panic!("{name}: {:?}", r.globals));
+        assert!(
+            !g.exclusive && g.non_zero_exclusive && g.zeroed_outside && !g.indexed_outside,
+            "{g:?}"
+        );
+        assert_eq!(g.total_reads, 1, "{g:?}");
+    }
+    // An indexed store outside starting at a global the cut sets directly may miss it.
+    let g = global("INDEXED").expect("only aliased by an indexed write");
+    assert!(
+        !g.exclusive && g.non_zero_exclusive && !g.zeroed_outside && g.indexed_outside,
+        "{g:?}"
+    );
+    // Set outside too, a table both fill by index, and one the cut never sets nonzero.
+    for name in ["BOTH", "TABLE", "ZERO"] {
+        assert!(global(name).is_none(), "{name}: {:?}", global(name));
+    }
+    assert_eq!(r.shared, 3);
+}
+
+#[test]
 fn impact_follows_pointers_into_an_objects_fields() {
     let db = db();
     let cut = db.resolve("occam_flow_cut_obj").unwrap();
@@ -1258,9 +1367,9 @@ fn impact_follows_pointers_into_an_objects_fields() {
     assert!(read.via.is_some(), "{read:?}");
     assert!(has(&read.flags, "null_pointer"), "{read:?}");
 
-    // +24: the reset writes it through the getter's return, so it is shared.
-    assert!(at(24).is_none(), "{:?}", r.globals);
-    assert!(r.shared >= 1);
+    // +24: the reset's clear through the getter's return is seen as a write of 0.
+    let f24 = at(24).expect("+24, which the rest only clears");
+    assert!(f24.non_zero_exclusive && f24.zeroed_outside, "{f24:?}");
 }
 
 #[test]

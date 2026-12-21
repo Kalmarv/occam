@@ -1,9 +1,8 @@
 //! What removing functions leaves unset (`occam bin impact`): the globals that only the cut
-//! functions write (or take the address of), that only they set to a value code outside
-//! waits for, or that only they set nonzero while code outside dereferences them unchecked,
-//! and how code outside reads them: inside a loop, inside a loop that waits
-//! (`Sleep`, `WaitFor...`, `pause`), loaded and dereferenced as a pointer, called through, or
-//! compared with a constant.
+//! functions write (or take the address of), that only they set nonzero (code outside only
+//! clears them), or that only they set to a value code outside waits for, and how code outside
+//! reads them: inside a loop, inside a loop that waits (`Sleep`, `WaitFor...`, `pause`),
+//! loaded and dereferenced as a pointer, called through, or compared with a constant.
 //!
 //! Writes and reads are byte ranges, made directly or through a pointer to the global (see
 //! [`crate::pointers`]), so a field written through `&g` matches a read of `[g+8]`; the cut's
@@ -126,8 +125,15 @@ pub struct ImpactGlobal {
     pub initial: Option<u64>,
     /// Nothing outside the cut writes it or takes its address.
     pub exclusive: bool,
-    /// Code outside writes it, but only zeros (a shutdown clearing a pointer).
+    /// Code outside writes it, but the cut is what sets it nonzero: the cut writes it something
+    /// other than constant 0, and each outside write stores constant 0 (a shutdown clearing a
+    /// pointer) or is `indexed_outside`.
+    pub non_zero_exclusive: bool,
+    /// Code outside writes it, but only zeros.
     pub zeroed_outside: bool,
+    /// Code outside stores something other than constant 0 at an unknown index from an address
+    /// in it (`[g+rax*8]`), which may or may not land on it.
+    pub indexed_outside: bool,
     /// The cut's writes (`write F+0x.. = 0x1`, `write F+0x..` for a non-constant, `address
     /// F+0x..` for an address it lets go), up to 8; ` [+0x8]` for one past the start, and
     /// ` (pointer from G+0x..)` for one through a pointer computed there.
@@ -162,8 +168,9 @@ pub struct ImpactReport {
     /// The indirect edges leaving the cut. Writes made beyond them are not seen, so with
     /// `complete: false` an empty `globals` is no proof that cutting changes nothing.
     pub completeness: Completeness,
-    /// Globals the cut writes that code outside it also writes, with no value only the cut
-    /// sets that an outside read compares with, and no outside read left a null pointer.
+    /// Globals the cut writes that code outside it also sets (not `non_zero_exclusive`), with
+    /// no value only the cut sets that an outside read compares with, and no outside read
+    /// left a null pointer.
     pub shared: usize,
     /// Globals the cut leaves unset that nothing outside it reads.
     pub unread: usize,
@@ -313,7 +320,18 @@ fn mask(v: u64, bytes: usize) -> u64 {
 /// How far below an object a pointer's base may be and still reach into it with an offset.
 const FIELD_REACH: u32 = 0x400;
 
-/// A cut write (`width` bytes at `addr`, or a taken address that escapes when `width` is 0).
+/// What code outside the cut may store at an address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Stored {
+    Const(u64),
+    /// Anything: a value that isn't constant, or the address was let go.
+    Unknown,
+    /// Something other than constant 0, at an unknown index from the address.
+    Indexed,
+}
+
+/// A cut write (`width` bytes at `addr`; when `width` is 0, an indexed write from there or a
+/// taken address that escapes).
 struct CutAccess {
     addr: u32,
     width: u32,
@@ -407,14 +425,13 @@ impl BinDb {
         let mut cut_acc: Vec<CutAccess> = Vec::new();
         for &f in &cut {
             let a = px.analyze(f);
-            // An indexed access may touch any element: counted as the address let go.
-            for u in a.uses.iter().filter(|u| u.write || u.stride != 0) {
+            // An indexed write may touch any element: counted as the address let go.
+            for u in a.uses.iter().filter(|u| u.write) {
                 if let Some(addr) = global_addr(u.base, u.off).filter(|&x| writable(pe, x)) {
-                    let exact = u.stride == 0;
                     cut_acc.push(CutAccess {
                         addr,
-                        width: if exact { u.width } else { 0 },
-                        value: u.value.filter(|_| exact),
+                        width: if u.stride == 0 { u.width } else { 0 },
+                        value: u.value,
                         func: u.func,
                         site: u.site,
                         via: u.via,
@@ -516,8 +533,8 @@ impl BinDb {
                 }
             }
         }
-        // Outside writes and escapes as `(addr, width, value)`; `None` is any value.
-        let mut all_outside: Vec<(u32, u32, Option<u64>)> = Vec::new();
+        // Outside writes and escapes as `(addr, width, value)`.
+        let mut all_outside: Vec<(u32, u32, Stored)> = Vec::new();
         let mut all_reads: Vec<(u32, MemUse)> = Vec::new();
         let mut i = 0;
         while i < funcs.len() {
@@ -541,17 +558,21 @@ impl BinDb {
                 if in_cut.contains(&u.func) {
                     continue;
                 }
-                if u.stride != 0 {
-                    all_outside.push((addr, 1, None));
-                } else if u.write {
-                    all_outside.push((addr, u.width, u.value));
+                if u.write {
+                    let stored = match u.value {
+                        Some(0) => Stored::Const(0),
+                        _ if u.stride != 0 => Stored::Indexed,
+                        Some(v) => Stored::Const(v),
+                        None => Stored::Unknown,
+                    };
+                    all_outside.push((addr, u.width, stored));
                 } else if u.read {
                     all_reads.push((addr, u.clone()));
                 }
             }
             for x in &a.escapes {
                 if let Some(addr) = global_addr(x.base, x.off) {
-                    all_outside.push((addr, 1, None));
+                    all_outside.push((addr, 1, Stored::Unknown));
                 }
             }
         }
@@ -569,7 +590,7 @@ impl BinDb {
             let from = s.saturating_sub(widest - 1);
             let lo = all_outside.partition_point(|x| x.0 < from);
             let hi = all_outside.partition_point(|x| x.0 < e);
-            let mut outside: Vec<(u32, u32, Option<u64>)> = all_outside[lo..hi]
+            let mut outside: Vec<(u32, u32, Stored)> = all_outside[lo..hi]
                 .iter()
                 .filter(|&&(a, w, _)| overlaps(a, w, s, e - s))
                 .copied()
@@ -578,7 +599,7 @@ impl BinDb {
                 .query_map([s, e - 1], |r| r.get::<_, u32>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?
             {
-                outside.push((to, 1, None));
+                outside.push((to, 1, Stored::Unknown));
             }
             let lo = all_reads.partition_point(|x| x.0 < from);
             let hi = all_reads.partition_point(|x| x.0 < e);
@@ -590,9 +611,20 @@ impl BinDb {
             let set_outside = |a: u32, w: u32| {
                 outside
                     .iter()
-                    .any(|&(o, ow, ov)| ov != Some(0) && overlaps(a, w, o, ow))
+                    .any(|&(o, ow, ov)| ov != Stored::Const(0) && overlaps(a, w, o, ow))
             };
-            let zeroed_outside = !outside.is_empty() && outside.iter().all(|x| x.2 == Some(0));
+            let zeroed_outside =
+                !outside.is_empty() && outside.iter().all(|x| x.2 == Stored::Const(0));
+            let indexed_outside = outside.iter().any(|x| x.2 == Stored::Indexed);
+            // An indexed write outside is taken for another object's only when the cut sets
+            // this one at a fixed address: a table both fill by index is shared.
+            let non_zero_exclusive = !outside.is_empty()
+                && outside
+                    .iter()
+                    .all(|x| matches!(x.2, Stored::Const(0) | Stored::Indexed))
+                && accs
+                    .iter()
+                    .any(|a| a.value != Some(0) && (a.width > 0 || !indexed_outside));
             // Constants only the cut stores: nothing outside may store anything else over them,
             // or the same constant, and the file doesn't start with it.
             let mut only_cut: Vec<(u32, u32, u64)> = Vec::new();
@@ -603,8 +635,8 @@ impl BinDb {
                 let (a, w) = (acc.addr, acc.width);
                 let unknown = outside
                     .iter()
-                    .any(|&(o, ow, ov)| ov.is_none() && overlaps(a, w, o, ow));
-                let same = outside.contains(&(a, w, Some(v)));
+                    .any(|&(o, ow, ov)| !matches!(ov, Stored::Const(_)) && overlaps(a, w, o, ow));
+                let same = outside.contains(&(a, w, Stored::Const(v)));
                 if !unknown && !same && v != mask(file_value(a, w), w as usize) {
                     only_cut.push((a, w, v));
                 }
@@ -619,16 +651,23 @@ impl BinDb {
                 let mut r = self.judge(&body, u.func, u.site, &mut info, &mut fmt);
                 r.field = ra - s.min(ra);
                 r.via = u.via.map(|(vf, vs)| self.site_label(vf, vs));
+                r.stride = u.stride;
                 let rw = u.width;
-                if let Some(c) = r.compared
+                // An indexed read may be of another element.
+                let fixed = u.stride == 0;
+                if fixed
+                    && let Some(c) = r.compared
                     && only_cut.iter().any(|&(a, w, v)| {
-                        a <= ra && ra + rw <= a + w && mask(v >> (8 * (ra - a)), rw as usize) == c
+                        a <= ra
+                            && ra + rw <= a + w
+                            && mask(v.checked_shr(8 * (ra - a)).unwrap_or(0), rw as usize) == c
                     })
                 {
                     r.flags.push("needs_cut_value".into());
                 }
                 let has = |f: &str| r.flags.iter().any(|x| x == f);
-                if !set_outside(ra, rw)
+                if fixed
+                    && !set_outside(ra, rw)
                     && file_value(ra, rw) == 0
                     && (has("pointer") || has("call"))
                     && !has("null_checked")
@@ -642,7 +681,7 @@ impl BinDb {
                     .iter()
                     .any(|f| f == "needs_cut_value" || f == "null_pointer")
             });
-            if !outside.is_empty() && !needed {
+            if !outside.is_empty() && !non_zero_exclusive && !needed {
                 rep.shared += 1;
                 continue;
             }
@@ -696,7 +735,9 @@ impl BinDb {
                     .filter(|b| b.len() == 8)
                     .map(|b| u64::from_le_bytes(b.try_into().unwrap())),
                 exclusive: outside.is_empty(),
+                non_zero_exclusive,
                 zeroed_outside,
+                indexed_outside,
                 writes,
                 only_cut_values,
                 reads,

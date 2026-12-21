@@ -50,13 +50,18 @@ std::arch::global_asm!(
     "occam_lim_fc:",
     "mov eax, dword ptr [rcx + 0x1238]",
     "ret",
-    // impact: three globals only the cut sets, read elsewhere.
+    // impact: three globals only the cut sets, read elsewhere; a reset clears the second.
     ".globl occam_lim_cut",
     ".p2align 4",
     "occam_lim_cut:",
     "mov dword ptr [rip + OCCAM_LIM_G1], 1",
     "mov dword ptr [rip + OCCAM_LIM_G2], 1",
     "mov dword ptr [rip + OCCAM_LIM_G3], 1",
+    "ret",
+    ".globl occam_lim_reset",
+    ".p2align 4",
+    "occam_lim_reset:",
+    "mov dword ptr [rip + OCCAM_LIM_G2], 0",
     "ret",
     ".globl occam_lim_use",
     ".p2align 4",
@@ -118,6 +123,7 @@ unsafe extern "C" {
     fn occam_lim_fb();
     fn occam_lim_fc();
     fn occam_lim_cut();
+    fn occam_lim_reset();
     fn occam_lim_use();
     fn occam_lim_strs();
     fn occam_lim_w0();
@@ -137,6 +143,7 @@ fn run(cmd: &str, rest: &[&str]) -> (String, String) {
         occam_lim_fb,
         occam_lim_fc,
         occam_lim_cut,
+        occam_lim_reset,
         occam_lim_use,
         occam_lim_strs,
         occam_lim_w0,
@@ -369,11 +376,17 @@ fn impact_limits() {
         )
         .0,
     );
-    assert_eq!(v["schema_version"], 2);
+    assert_eq!(v["schema_version"], 3);
     assert_eq!(caps(&v), (true, 2, 3));
     assert_eq!(v["cut_truncated"], false);
-    let v = json(&occam("impact", &["occam_lim_cut", "--exact", "--all", "--json"]).0);
-    assert_eq!(caps(&v), (false, 3, 3));
+    for all in [&["--all"][..], &["--limit", "0"]] {
+        let args = [&["occam_lim_cut", "--exact", "--json"][..], all].concat();
+        let v = json(&occam("impact", &args).0);
+        assert_eq!(caps(&v), (false, 3, 3));
+        let globals = v["globals"].as_array().unwrap();
+        let cleared = globals.iter().filter(|g| g["non_zero_exclusive"] == true);
+        assert_eq!((globals.len(), cleared.count()), (3, 1), "{v}");
+    }
 }
 
 #[test]

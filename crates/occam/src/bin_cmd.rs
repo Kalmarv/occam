@@ -1000,8 +1000,9 @@ pub enum BinCommand {
         json: bool,
     },
     /// What cutting functions leaves unset: globals code outside the cut reads that only the
-    /// cut writes (or takes the address of), or that only the cut sets to a constant an
-    /// outside read compares with (`while (g != 1) Sleep(1)` when the rest only writes 0).
+    /// cut writes (or takes the address of), that only the cut sets nonzero (a singleton
+    /// pointer a shutdown outside clears), or that only the cut sets to a constant an outside
+    /// read compares with (`while (g != 1) Sleep(1)`).
     /// Each outside read is judged: in a loop, in a loop that waits (`Sleep`, `WaitFor...`,
     /// `pause`), dereferenced as a pointer, called through, or compared.
     ///
@@ -1019,10 +1020,16 @@ pub enum BinCommand {
     /// a copy, an added offset, an argument passed to a callee, a getter's return), so a field
     /// set through `&g` matches a read of `[g+8]`.
     ///
+    /// A global code outside also writes is still listed (`non_zero_exclusive`) when each of
+    /// those writes stores constant 0, or has an unknown index (`[g+rax*8]`,
+    /// `indexed_outside`) while the cut writes the global at a fixed address. Any other
+    /// outside write, or its address let go outside, makes it shared.
+    ///
     /// `--json` (`occam.bin.impact`): `cut[] {rva, va, name, given, depth, paths}`, `mode`,
     /// `cut_truncated` (`--max-functions` stopped the cut),
-    /// `skipped[] {rva, va, name, references}`, `globals[] {rva, va, name, size, initial, exclusive, zeroed_outside, writes[], only_cut_values[], reads[]
-    /// {rva, va, func_rva, at, field?, via?, insn, flags[], waits[], compared?}, total_reads,
+    /// `skipped[] {rva, va, name, references}`, `globals[] {rva, va, name, size, initial, exclusive,
+    /// non_zero_exclusive, zeroed_outside, indexed_outside, writes[], only_cut_values[], reads[]
+    /// {rva, va, func_rva, at, field?, via?, stride?, insn, flags[], waits[], compared?}, total_reads,
     /// depth, paths, references}`,
     /// `shown`, `total`, `truncated` (of `globals`), `shared`, `unread` and `completeness {complete,
     /// unresolved_indirect_calls, table_dispatches, tail_jumps, callback_escapes}` (each
@@ -3552,7 +3559,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 g.reads.truncate(reads);
             }
             if json {
-                let v = report(&db, "impact", 2, json!(r));
+                let v = report(&db, "impact", 3, json!(r));
                 return json_out(out, &with_cap(v, r.globals.len(), total));
             }
             walk_cap_notice(r.cut_truncated, "cut", "--max-functions", max_functions);
@@ -3623,8 +3630,13 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 };
                 let why = if g.exclusive {
                     "only the cut sets it".to_string()
-                } else if g.only_cut_values.is_empty() {
+                } else if g.non_zero_exclusive && g.indexed_outside {
+                    "only the cut sets it nonzero (the rest writes 0 or by index, maybe elsewhere)"
+                        .to_string()
+                } else if g.non_zero_exclusive {
                     "only the cut sets it nonzero (the rest writes 0)".to_string()
+                } else if g.only_cut_values.is_empty() {
+                    "only the cut sets a pointer in it that others dereference".to_string()
                 } else {
                     let v: Vec<String> = g
                         .only_cut_values

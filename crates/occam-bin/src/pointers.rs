@@ -404,7 +404,10 @@ impl<'a> Pointers<'a> {
         for (b, st) in states.into_iter().enumerate() {
             let mut st = st;
             let (lo, hi) = cfg.blocks[b];
+            // Vector registers zeroed in this block (bit `n`: `xmmn`).
+            let mut zeroed = 0u32;
             for (k, ins) in insns.iter().enumerate().take(hi).skip(lo) {
+                let known = a.uses.len();
                 self.step(
                     f,
                     ins,
@@ -415,6 +418,14 @@ impl<'a> Pointers<'a> {
                     &mut ret,
                     depth,
                 );
+                if zeroed != 0
+                    && stored_vector(ins).is_some_and(|r| zeroed & (1 << r.number()) != 0)
+                {
+                    for u in a.uses[known..].iter_mut().filter(|u| u.write) {
+                        u.value = Some(0);
+                    }
+                }
+                self.zeroed_vectors(ins, &mut zeroed);
             }
         }
         a.returns = match ret {
@@ -428,6 +439,26 @@ impl<'a> Pointers<'a> {
         a.escapes
             .retain(|e| seen.insert((e.func, e.site, e.base, e.off)));
         a
+    }
+
+    /// One instruction's effect on the vector registers known to hold zero.
+    fn zeroed_vectors(&mut self, ins: &Instruction, zeroed: &mut u32) {
+        if let Some(r) = vector_zeroing(ins) {
+            *zeroed |= 1 << r.number();
+        } else if matches!(
+            ins.flow_control(),
+            FlowControl::Call | FlowControl::IndirectCall
+        ) {
+            *zeroed = 0;
+        } else if *zeroed != 0 {
+            for u in self.info.info(ins).used_registers() {
+                if u.register().is_vector_register()
+                    && !matches!(u.access(), OpAccess::Read | OpAccess::CondRead)
+                {
+                    *zeroed &= !(1 << u.register().number());
+                }
+            }
+        }
     }
 
     /// One instruction's effect on `st`, recording uses and escapes into `rec`.
@@ -549,21 +580,24 @@ impl<'a> Pointers<'a> {
                         | OpAccess::ReadCondWrite
                 );
                 let width = ins.memory_size().size() as u32;
-                let value = (write && mnem == Mnemonic::Mov && n == 0)
-                    .then(|| match ins.op1_kind() {
-                        OpKind::Register => match gpr(ins.op1_register()).and_then(|r| st[r]) {
-                            Some(Val::Const(c)) => Some(c),
-                            _ => None,
-                        },
-                        OpKind::Immediate8
-                        | OpKind::Immediate16
-                        | OpKind::Immediate32
-                        | OpKind::Immediate8to32
-                        | OpKind::Immediate32to64 => Some(ins.immediate(1)),
+                let value = (write
+                    && n == 0
+                    && (matches!(mnem, Mnemonic::Mov | Mnemonic::Xchg) || and_zero(ins)))
+                .then(|| match ins.op1_kind() {
+                    _ if and_zero(ins) => Some(0),
+                    OpKind::Register => match gpr(ins.op1_register()).and_then(|r| st[r]) {
+                        Some(Val::Const(c)) => Some(c),
                         _ => None,
-                    })
-                    .flatten()
-                    .map(|v| mask(v, width));
+                    },
+                    OpKind::Immediate8
+                    | OpKind::Immediate16
+                    | OpKind::Immediate32
+                    | OpKind::Immediate8to32
+                    | OpKind::Immediate32to64 => Some(ins.immediate(1)),
+                    _ => None,
+                })
+                .flatten()
+                .map(|v| mask(v, width));
                 if let Some(a) = rec.as_deref_mut()
                     && (read || write)
                 {
@@ -945,6 +979,64 @@ impl<'a> Pointers<'a> {
             other => other,
         };
     }
+}
+
+/// `and [mem], 0`, how compilers clear memory when optimising for size.
+fn and_zero(ins: &Instruction) -> bool {
+    ins.mnemonic() == Mnemonic::And
+        && ins.op0_kind() == OpKind::Memory
+        && ins.op1_kind() != OpKind::Register
+        && ins.immediate(1) == 0
+}
+
+/// The vector register an `xorps x, x` or the like sets to zero.
+fn vector_zeroing(ins: &Instruction) -> Option<Register> {
+    let n = ins.op_count();
+    (matches!(
+        ins.mnemonic(),
+        Mnemonic::Xorps
+            | Mnemonic::Xorpd
+            | Mnemonic::Pxor
+            | Mnemonic::Vxorps
+            | Mnemonic::Vxorpd
+            | Mnemonic::Vpxor
+    ) && (0..n).all(|i| ins.op_kind(i) == OpKind::Register)
+        && ins.op_register(n - 1) == ins.op_register(n - 2)
+        && ins.op0_register().is_vector_register())
+    .then(|| ins.op0_register())
+}
+
+/// The vector register a plain store (`movups [mem], x`) writes to memory.
+fn stored_vector(ins: &Instruction) -> Option<Register> {
+    (matches!(
+        ins.mnemonic(),
+        Mnemonic::Movups
+            | Mnemonic::Movaps
+            | Mnemonic::Movupd
+            | Mnemonic::Movapd
+            | Mnemonic::Movdqu
+            | Mnemonic::Movdqa
+            | Mnemonic::Movq
+            | Mnemonic::Movd
+            | Mnemonic::Movss
+            | Mnemonic::Movsd
+            | Mnemonic::Movlps
+            | Mnemonic::Movlpd
+            | Mnemonic::Vmovups
+            | Mnemonic::Vmovaps
+            | Mnemonic::Vmovupd
+            | Mnemonic::Vmovapd
+            | Mnemonic::Vmovdqu
+            | Mnemonic::Vmovdqa
+            | Mnemonic::Vmovq
+            | Mnemonic::Vmovd
+            | Mnemonic::Vmovss
+            | Mnemonic::Vmovsd
+    ) && ins.op_count() == 2
+        && ins.op0_kind() == OpKind::Memory
+        && ins.op1_kind() == OpKind::Register)
+        .then(|| ins.op1_register())
+        .filter(|r| r.is_vector_register())
 }
 
 /// What `lea d, [b + x*s + disp]` without a pointer leaves when it is a known multiple of
