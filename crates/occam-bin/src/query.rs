@@ -54,6 +54,9 @@ pub struct XrefHit {
     /// is known to be a multiple of (1 when nothing is known).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stride: Option<u32>,
+    /// With `access` `indexed`: which element (from 0 at `base`) covers the target.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub element: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -587,6 +590,7 @@ impl BinDb {
             base: None,
             access: None,
             stride: None,
+            element: None,
         }
     }
 

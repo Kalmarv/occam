@@ -278,7 +278,10 @@ pub enum BinCommand {
         /// BYTES (default 0x100) below the target (`lea rcx, [g]` then `mov [rcx+8], eax`),
         /// here or in a callee it is passed to, elements of an array of records starting there
         /// that cover it (`[rcx+rax*8+0x10]`, `[rdx+rcx+0xc]` with either register holding the
-        /// address), and wider direct accesses covering it.
+        /// address), and wider direct accesses covering it. Without `--base`, also elements of
+        /// known stride of a table at the nearest global below whose address code takes,
+        /// however far, when no address between them is taken (a ring `[rcx+rax+0x40]` after
+        /// `imul rax, rax, 0x11e50`); `element` says which covers the target.
         #[arg(long, value_name = "BYTES", num_args = 0..=1, default_missing_value = "0x100", value_parser = parse_u64, conflicts_with = "from")]
         via_base: Option<u64>,
         /// As `--via-base`, also through the address of this global however far below the
@@ -729,14 +732,46 @@ pub enum BinCommand {
     },
     /// Indirect call sites through one vtable slot (`call [reg+OFFSET]` or through guard dispatch), and the functions
     /// every indexed vtable (RTTI or stripped) holds in that slot.
+    ///
+    /// Each listed site says which vtables its receiver (the object whose vtable is read) can
+    /// have, when the calling function shows it: `installed` (it stores the vtable into the
+    /// object), `constructed` (a callee given the object installs it: a constructor),
+    /// `returned` (a factory returns the object), `global` (a global object a vtable is
+    /// installed into), `stored` (the object pointer is loaded from a global; the vtables of the
+    /// objects stored there), or `this` (`this` of the calling virtual method: every vtable
+    /// holding it, and their derived vtables). `--vtable` and `--func` keep only the sites whose
+    /// receiver can have an accepted vtable; sites with no such evidence are counted, and listed
+    /// with `--untyped`.
+    ///
+    /// `--json` (`occam.bin.vcalls` v2): `offset`, `slot`, `total_sites`, `filter? {vtables[],
+    /// func?, exact, accepted[], matched, other, untyped}`, `sites[] {rva, va, func_rva, at,
+    /// kind, form, base, idx?, disp?, receiver? {how, object, via, vptr, vtables[] {rva, name},
+    /// total_vtables, partial?}, matched?}`, `total`, `shown`, `truncated`, `total_vtables`,
+    /// `total_targets`, `targets[] {func_rva, va, func, vtables[] {rva, name, source}}`.
     Vcalls {
         #[command(flatten)]
         db: DbArgs,
-        /// Slot byte offset (`0x258`); `--slot` takes an index instead.
-        #[arg(value_parser = parse_u64, required_unless_present = "slot")]
+        /// Slot byte offset (`0x258`); `--slot` takes an index instead. With `--func` and
+        /// neither, the slot holding that function.
+        #[arg(value_parser = parse_u64, required_unless_present_any = ["slot", "func"])]
         offset: Option<u64>,
         #[arg(long, conflicts_with = "offset")]
         slot: Option<u32>,
+        /// Keep the sites whose receiver can have this vtable, or one of a class derived from
+        /// its class (RTTI). Comma-separated or repeated: any of them.
+        #[arg(long, value_delimiter = ',', value_name = "ADDR")]
+        vtable: Vec<String>,
+        /// Keep the sites whose receiver can have a vtable holding this function in the slot
+        /// (with `--vtable`, one of those vtables).
+        #[arg(long, value_name = "ADDR")]
+        func: Option<String>,
+        /// `--vtable` names exactly the vtables to accept, not their derived ones.
+        #[arg(long, requires = "vtable")]
+        exact: bool,
+        /// With `--vtable`/`--func`: also list the sites whose receiver isn't traced, after the
+        /// matched ones.
+        #[arg(long)]
+        untyped: bool,
         /// Call sites and targets listed, each (0: all). Capped output says `TRUNCATED: showing N of M` on stderr.
         #[arg(long, default_value_t = 50)]
         limit: usize,
@@ -952,15 +987,20 @@ pub enum BinCommand {
     /// direct or through a pointer to it (a `lea` of it or of an address up to 0x400 below, or
     /// of `--base`, a copy, an added offset, an argument passed to a callee, a getter's
     /// return), and elements of an array of records starting there that cover it for some
-    /// index (`[rcx+rax*8+0x10]`, `[rdx+rcx+0xc]`; `stride` says how far apart).
+    /// index (`[rcx+rax*8+0x10]`, `[rdx+rcx+0xc]`; `stride` says how far apart, `element`
+    /// which one covers it). Without `--base`, the nearest global further below whose address
+    /// the code takes is followed as a table start for elements of known stride, however far,
+    /// unless an address between them is taken (another object starts there): a ring of
+    /// records `[rcx+rax+0x40]` after `imul rax, rax, 0x11e50`, slots `[r9+rax*8+0x1a0]`. It
+    /// is named: as followed, or with no write found as a `--base` to try
+    /// (which also takes elements of unknown stride).
     /// Also judges the use of a global pointer returned by a getter at each direct call.
-    /// With no write found and no `--base`, names the nearest global further below whose
-    /// address the code takes, to try as `--base`.
     ///
-    /// `--json` (`occam.bin.reads`): `rva`, `va`, `name`, `size`, `initial`, `writes[] {rva,
-    /// va, func_rva, at, field?, width, value?, via?, stride?}`, `escapes[]`, `reads[]` (as in
-    /// `impact`, plus `stride?`), `total_reads`, `getters[] {rva, va, name, returns, how,
-    /// loads, callers[], total_callers}`, `nearest_base? {rva, va, name, distance, leas}`.
+    /// `--json` (`occam.bin.reads` v2): `rva`, `va`, `name`, `size`, `initial`, `writes[] {rva,
+    /// va, func_rva, at, field?, width, value?, via?, stride?, element?}`, `escapes[]`,
+    /// `reads[]` (as in `impact`, plus `stride?`, `element?`), `total_reads`, `getters[] {rva,
+    /// va, name, returns, how, loads, callers[], total_callers}`, `nearest_base? {rva, va,
+    /// name, distance, leas, followed}`.
     ///
     /// Also lists its getters: side-effect-free functions of at most 64 bytes returning its
     /// address, its value or a value loaded from it (`return g[i]->field`), with their callers.
@@ -1638,11 +1678,11 @@ fn print_getter(out: &mut dyn Write, g: &occam_bin::Getter) -> Result<()> {
 }
 
 /// ` [indexed, stride 0x58]` for an element of an array of records, else nothing.
-fn indexed_text(stride: u32) -> String {
-    if stride == 0 {
-        String::new()
-    } else {
-        format!(" [indexed, stride 0x{stride:x}]")
+fn indexed_text(stride: u32, element: Option<u64>) -> String {
+    match (stride, element) {
+        (0, _) => String::new(),
+        (s, Some(e)) => format!(" [indexed, stride 0x{s:x}, element {e}]"),
+        (s, None) => format!(" [indexed, stride 0x{s:x}]"),
     }
 }
 
@@ -1669,7 +1709,7 @@ fn read_text(rd: &occam_bin::impact::ImpactRead) -> String {
         .as_ref()
         .map(|v| format!(" (pointer from {v})"))
         .unwrap_or_default();
-    let stride = indexed_text(rd.stride);
+    let stride = indexed_text(rd.stride, rd.element);
     format!("{:<36} [{}]{field}{stride}  {why}{via}", rd.at, rd.insn)
         .trim_end()
         .to_string()
@@ -2065,9 +2105,12 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                         let base = h
                             .base
                             .as_ref()
-                            .map(|b| match h.stride {
-                                Some(s) => format!(" (via {b}, indexed, stride 0x{s:x})"),
-                                None => format!(" (via {b})"),
+                            .map(|b| match (h.stride, h.element) {
+                                (Some(s), Some(e)) => {
+                                    format!(" (via {b}, indexed, stride 0x{s:x}, element {e})")
+                                }
+                                (Some(s), None) => format!(" (via {b}, indexed, stride 0x{s:x})"),
+                                (None, _) => format!(" (via {b})"),
                             })
                             .unwrap_or_default();
                         writeln!(
@@ -2713,77 +2756,128 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             db,
             offset,
             slot,
+            vtable,
+            func,
+            exact,
+            untyped,
             limit,
             all,
             json,
         } => {
             let limit = row_cap(limit, all);
             let db = db.open(false)?;
-            let off = match (offset, slot) {
-                (Some(o), _) => o,
-                (_, Some(s)) => s as u64 * 8,
-                _ => bail!("give a slot offset or --slot"),
+            let func = func.map(|f| db.resolve(&f)).transpose()?;
+            let mut vtables = Vec::new();
+            for v in &vtable {
+                let rva = db.resolve(v)?;
+                if !db.is_vtable(rva)? {
+                    bail!("{v} is not an indexed vtable (`occam bin rtti` lists them)");
+                }
+                vtables.push(rva);
+            }
+            let off = match (offset, slot, func) {
+                (Some(o), _, _) => o,
+                (_, Some(s), _) => s as u64 * 8,
+                (_, _, Some(f)) => {
+                    let slots: std::collections::BTreeSet<u32> =
+                        db.vtable_slots_of(f)?.iter().map(|s| s.slot).collect();
+                    match slots.len() {
+                        0 => bail!("{} is in no indexed vtable", db.func_label(f)),
+                        1 => *slots.first().unwrap() as u64 * 8,
+                        _ => bail!(
+                            "{} is in slots {}: give the offset or --slot",
+                            db.func_label(f),
+                            slots
+                                .iter()
+                                .map(|s| format!("{s} (+0x{:x})", s * 8))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                    }
+                }
+                _ => bail!("give a slot offset, --slot or --func"),
             };
             if off % 8 != 0 {
                 bail!("slot offset 0x{off:x} is not a multiple of 8");
             }
-            let slot = (off / 8) as u32;
-            let (sites, total_sites) = db.icall_sites(off as i64, limit)?;
-            let targets = db.slot_targets(slot)?;
-            let mut by_func: std::collections::BTreeMap<u32, Vec<&occam_bin::SlotTarget>> =
-                Default::default();
-            for t in &targets {
-                by_func.entry(t.func_rva).or_default().push(t);
-            }
+            let r = db.vcalls(&occam_bin::VcallsOptions {
+                offset: off as i64,
+                vtables,
+                func,
+                exact,
+                untyped,
+                limit,
+            })?;
+            let truncated = r.sites.len() < r.total || r.targets.len() < r.total_targets;
             if json {
-                let funcs: Vec<serde_json::Value> = by_func
-                    .iter()
-                    .take(limit)
-                    .map(|(f, vts)| {
-                        json!({
-                            "func_rva": f,
-                            "va": db.va(*f),
-                            "func": db.func_label(*f),
-                            "vtables": vts.iter().map(|v| json!({"rva": v.vtable_rva, "name": v.vtable, "source": v.source})).collect::<Vec<_>>(),
-                        })
-                    })
-                    .collect();
-                return json_out(
-                    out,
-                    &report(
-                        &db,
-                        "vcalls",
-                        1,
-                        json!({
-                            "offset": off,
-                            "slot": slot,
-                            "total_sites": total_sites,
-                            "sites": sites,
-                            "total_vtables": targets.len(),
-                            "total_targets": by_func.len(),
-                            "targets": funcs,
-                            "truncated": sites.len() < total_sites || funcs.len() < by_func.len(),
-                        }),
-                    ),
-                );
+                let mut v = report(&db, "vcalls", 2, json!(r));
+                if let serde_json::Value::Object(m) = &mut v {
+                    m.insert("shown".into(), json!(r.sites.len()));
+                    m.insert("truncated".into(), json!(truncated));
+                }
+                return json_out(out, &v);
             }
             writeln!(
                 out,
-                "VCALLS slot {slot} (+0x{off:x}) | {total_sites} call site(s), {} vtable(s), {} distinct target(s)",
-                targets.len(),
-                by_func.len()
+                "VCALLS slot {} (+0x{off:x}) | {} call site(s), {} vtable(s), {} distinct target(s)",
+                r.slot, r.total_sites, r.total_vtables, r.total_targets
             )?;
-            writeln!(out, "sites:")?;
-            for s in &sites {
+            if let Some(f) = &r.filter {
+                let mut asked: Vec<String> = f.vtables.iter().map(|v| v.name.clone()).collect();
+                if let Some(func) = &f.func {
+                    asked.push(format!("a vtable holding {func}"));
+                }
                 writeln!(
                     out,
-                    "  0x{:<8x} {:<4} [{}+0x{:x}]  {}{}",
-                    s.rva,
-                    s.kind,
-                    s.base,
-                    s.disp.unwrap_or(0),
-                    s.at,
-                    if s.form == "dispatch_mem" {
+                    "filter: receiver can have {}{} ({} vtable(s) accepted): {} matched, {} on other vtables only, {} not traced{}",
+                    asked.join(" or "),
+                    if f.exact || f.vtables.is_empty() {
+                        ""
+                    } else {
+                        " or a derived vtable"
+                    },
+                    f.accepted.len(),
+                    f.matched,
+                    f.other,
+                    f.untyped,
+                    if f.untyped > 0 && !untyped {
+                        " (list them with --untyped)"
+                    } else {
+                        ""
+                    }
+                )?;
+            }
+            writeln!(out, "sites:")?;
+            for s in &r.sites {
+                let c = &s.site;
+                let recv = match &s.receiver {
+                    Some(x) => {
+                        let mut names: Vec<String> =
+                            x.vtables.iter().take(3).map(|v| v.name.clone()).collect();
+                        if x.total_vtables > names.len() {
+                            names.push(format!("+{} more", x.total_vtables - names.len()));
+                        }
+                        format!(
+                            "  <- {} {} ({}{}): {}",
+                            x.how,
+                            x.object,
+                            x.via,
+                            if x.partial { ", partial" } else { "" },
+                            names.join(", ")
+                        )
+                    }
+                    None if r.filter.is_some() => "  <- not traced".into(),
+                    None => String::new(),
+                };
+                writeln!(
+                    out,
+                    "  0x{:<8x} {:<4} [{}+0x{:x}]  {}{}{recv}",
+                    c.rva,
+                    c.kind,
+                    c.base,
+                    c.disp.unwrap_or(0),
+                    c.at,
+                    if c.form == "dispatch_mem" {
                         " via guard dispatch"
                     } else {
                         ""
@@ -2791,26 +2885,28 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 )?;
             }
             writeln!(out, "targets:")?;
-            for (f, vts) in by_func.iter().take(limit) {
-                let names: Vec<String> = vts
+            for t in &r.targets {
+                let names: Vec<String> = t
+                    .vtables
                     .iter()
                     .take(4)
-                    .map(|v| format!("{} ({})", v.vtable, v.source))
+                    .map(|v| format!("{} ({})", v.name, v.source))
                     .collect();
                 writeln!(
                     out,
-                    "  0x{f:<8x} {}  in {}{}",
-                    db.func_label(*f),
+                    "  0x{:<8x} {}  in {}{}",
+                    t.func_rva,
+                    t.func,
                     names.join(", "),
-                    if vts.len() > 4 {
-                        format!(" +{} more", vts.len() - 4)
+                    if t.vtables.len() > 4 {
+                        format!(" +{} more", t.vtables.len() - 4)
                     } else {
                         String::new()
                     }
                 )?;
             }
-            truncated_notice(sites.len(), total_sites, "call sites");
-            truncated_notice(by_func.len().min(limit), by_func.len(), "targets");
+            truncated_notice(r.sites.len(), r.total, "call sites");
+            truncated_notice(r.targets.len(), r.total_targets, "targets");
         }
         BinCommand::Deps {
             db,
@@ -3291,7 +3387,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             }
             let r = db.reads(rva, size as u32, row_cap(limit, all), base)?;
             if json {
-                let v = report(&db, "reads", 1, json!(r));
+                let v = report(&db, "reads", 2, json!(r));
                 return json_out(out, &with_cap(v, r.reads.len(), r.total_reads));
             }
             let init = match r.initial {
@@ -3319,7 +3415,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                     .as_ref()
                     .map(|v| format!(" (pointer from {v})"))
                     .unwrap_or_default();
-                let stride = indexed_text(w.stride);
+                let stride = indexed_text(w.stride, w.element);
                 writeln!(out, "  write {}{field}{value}{stride}{via}", w.at)?;
             }
             for e in &r.escapes {
@@ -3332,12 +3428,18 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             for g in &r.getters {
                 print_getter(out, g)?;
             }
-            if let Some(n) = &r.nearest_base {
-                writeln!(
+            match &r.nearest_base {
+                Some(n) if n.followed > 0 => writeln!(
+                    out,
+                    "  base: {} access(es) above are elements of a table at {} (0x{:x}, 0x{:x} below), the nearest global below whose address is taken",
+                    n.followed, n.name, n.va, n.distance
+                )?,
+                Some(n) => writeln!(
                     out,
                     "  hint: no write found; {} (0x{:x}, 0x{:x} below) has its address taken {} time(s): try --base 0x{:x}",
                     n.name, n.va, n.distance, n.leas, n.va
-                )?;
+                )?,
+                None => {}
             }
         }
         BinCommand::CallArgs {

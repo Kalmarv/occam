@@ -42,6 +42,7 @@ pub mod overlay;
 pub mod pe;
 mod pointers;
 pub mod query;
+pub mod receivers;
 pub mod rtti;
 pub mod scan;
 pub mod seams;
@@ -88,6 +89,10 @@ pub use pe::{
 pub use query::{
     ConstFunction, ConstHit, Direction, EdgeOptions, FuncRow, Graph, GraphEdge, GraphNode, Reach,
     RttiClass, RttiLookup, StringHit, UserSymbol, VtableLookup, XrefHit,
+};
+pub use receivers::{
+    VcallFilter, VcallReceiver, VcallReceiverOut, VcallSite, VcallTarget, VcallTargetVtable,
+    VcallsOptions, VcallsReport, VtableRef,
 };
 pub use scan::{AobPattern, ScanHit, scan_aob};
 pub use seams::{SeamsOptions, SeamsReport};

@@ -149,6 +149,24 @@ pub(crate) fn covers(start: i64, stride: u32, width: u32, rva: u32, size: u32) -
     last + width.max(1) as i64 > lo
 }
 
+/// The first element of a `width`-byte access at `start` plus multiples of `stride` (not 0)
+/// that reaches past `rva`: its index, and where it starts from `rva` (0 when it starts
+/// below). For an access that covers `rva`'s bytes ([`covers`]), that element covers some.
+pub(crate) fn element(start: i64, stride: u32, width: u32, rva: u32) -> Option<(u64, u32)> {
+    if stride == 0 {
+        return None;
+    }
+    // Element k reaches past `rva` when start + k*stride + width > rva.
+    let below = rva as i64 - start - width.max(1) as i64;
+    let k = if below < 0 {
+        0
+    } else {
+        below / stride as i64 + 1
+    };
+    let at = start + k * stride as i64;
+    Some((k as u64, u32::try_from(at - rva as i64).unwrap_or(0)))
+}
+
 impl PartialEq for Val {
     fn eq(&self, o: &Self) -> bool {
         match (self, o) {
@@ -264,6 +282,15 @@ fn mask(v: u64, bytes: u32) -> u64 {
     } else {
         v & ((1u64 << (bytes * 8)) - 1)
     }
+}
+
+/// The low `bytes` of `v`, sign-extended to 64 bits.
+fn sign_extend(v: u64, bytes: u32) -> u64 {
+    if bytes >= 8 {
+        return v;
+    }
+    let shift = 64 - bytes * 8;
+    (((v << shift) as i64) >> shift) as u64
 }
 
 /// `returns` across `ret`s: unset, one value, or disagreement.
@@ -735,6 +762,36 @@ impl<'a> Pointers<'a> {
                     _ => {}
                 }
             }
+            // A number widened (`movsxd rcx, ecx` after `imul ecx, ecx, 0x58`): a constant is
+            // extended, a multiple of a 32-bit index stays one.
+            Mnemonic::Movsxd | Mnemonic::Movsx | Mnemonic::Movzx
+                if ins.op1_kind() == OpKind::Register && dest.is_some_and(|d| d.size() >= 4) =>
+            {
+                let d = dest.unwrap();
+                let src = ins.op1_register();
+                let bytes = src.size() as u32;
+                let v = match gpr(src).and_then(|s| st[s]) {
+                    Some(Val::Const(c)) => Some(Val::Const(mask(
+                        if mnem == Mnemonic::Movzx {
+                            mask(c, bytes)
+                        } else {
+                            sign_extend(c, bytes)
+                        },
+                        d.size() as u32,
+                    ))),
+                    Some(v @ Val::Multiple(_)) if bytes >= 4 => Some(v),
+                    _ => None,
+                };
+                defined = Some((gpr(d).unwrap(), v));
+            }
+            Mnemonic::Cdqe => {
+                let v = match st[0] {
+                    Some(Val::Const(c)) => Some(Val::Const(sign_extend(c, 4))),
+                    Some(v @ Val::Multiple(_)) => Some(v),
+                    _ => None,
+                };
+                defined = Some((0, v));
+            }
             // Comparing a pointer doesn't let it go.
             Mnemonic::Cmp | Mnemonic::Test => allowed = [true; 16],
             _ => {}
@@ -955,16 +1012,30 @@ impl BinDb {
     /// (`lea rcx, [g]` then `mov [rcx+8], eax`), in the function that takes the address or in a
     /// callee it passes it to; elements of an array of records starting there that cover it
     /// for some index (`[rcx+rax*8+0x10]`, `[rdx+rcx+0xc]` with either register holding the
-    /// address); and direct accesses that start below `rva` and cover it. In address order.
+    /// address); and direct accesses that start below `rva` and cover it. Without `base`, also
+    /// elements of a table at the nearest global below `rva` whose address code takes, however
+    /// far, when their stride is known (`[rcx+rax+0x40]` after `imul rax, rax, 0x11e50`), not
+    /// just a byte index, and no other address between them is taken (which would start
+    /// another object). In address order.
     pub fn xrefs_via_base(&self, rva: u32, reach: u32, base: Option<u32>) -> Result<Vec<XrefHit>> {
         let near = rva.saturating_sub(reach);
+        let nearest = match base {
+            None => match self.nearest_base(rva, near)? {
+                Some(n) if self.table_may_reach(n.rva, rva)? => Some(n.rva),
+                _ => None,
+            },
+            Some(_) => None,
+        };
         let funcs: Vec<u32> = self
             .conn
             .prepare_cached(
-                "SELECT DISTINCT from_func FROM xrefs WHERE (to_rva BETWEEN ?1 AND ?2 OR to_rva=?3) \
-                 AND from_func IS NOT NULL ORDER BY from_func",
+                "SELECT DISTINCT from_func FROM xrefs WHERE (to_rva BETWEEN ?1 AND ?2 OR to_rva=?3 \
+                 OR to_rva=?4) AND from_func IS NOT NULL ORDER BY from_func",
             )?
-            .query_map([near, rva, base.unwrap_or(near)], |r| r.get(0))?
+            .query_map(
+                [near, rva, base.unwrap_or(near), nearest.unwrap_or(near)],
+                |r| r.get(0),
+            )?
             .collect::<rusqlite::Result<_>>()?;
         let known: HashSet<u32> = self
             .conn
@@ -982,9 +1053,10 @@ impl BinDb {
                     continue;
                 };
                 let indexed = u.stride != 0;
+                let far_ok = Some(g) == base || Some(g) == nearest && u.stride > 1;
                 if !covers(at as i64, u.stride, u.width, rva, 1)
                     || (at == rva && u.via.is_none() && !indexed)
-                    || (indexed && at < near && Some(g) != base)
+                    || (indexed && at < near && !far_ok)
                     || known.contains(&u.site)
                     || !seen.insert(u.site)
                 {
@@ -1005,10 +1077,41 @@ impl BinDb {
                 });
                 h.access = Some(if indexed { "indexed" } else { "field" }.into());
                 h.stride = indexed.then_some(u.stride);
+                h.element = element(at as i64, u.stride, u.width, rva).map(|e| e.0);
                 out.push(h);
             }
         }
         out.sort_by_key(|h| h.from_rva);
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{covers, element, sign_extend};
+
+    #[test]
+    fn elements_covering_a_target() {
+        // ring[2].f40 of 0x11e50-byte records from 0x1000.
+        let (s, start) = (0x11e50u32, 0x1040i64);
+        let t = 0x1040 + 2 * 0x11e50;
+        assert!(covers(start, s, 4, t, 4));
+        assert_eq!(element(start, s, 4, t), Some((2, 0)));
+        // The upper half of 8-byte slot 150.
+        assert_eq!(element(0x1a0, 8, 8, 0x1a0 + 150 * 8 + 4), Some((150, 0)));
+        // A byte index: the first byte access reaching the target starts at it.
+        assert_eq!(element(0x100, 1, 1, 0x189), Some((0x89, 0)));
+        // A 4-byte access every 2 bytes: the first one overlapping starts 3 bytes below.
+        assert_eq!(element(0x100, 2, 4, 0x105), Some((1, 0)));
+        // A start above the target: element 0, this far in.
+        assert_eq!(element(0x108, 8, 4, 0x100), Some((0, 8)));
+        assert_eq!(element(0x100, 0, 4, 0x100), None);
+    }
+
+    #[test]
+    fn widening_keeps_the_sign() {
+        assert_eq!(sign_extend(0xffff_fff0, 4), 0xffff_ffff_ffff_fff0);
+        assert_eq!(sign_extend(0x7fff_fff0, 4), 0x7fff_fff0);
+        assert_eq!(sign_extend(0x80, 1), 0xffff_ffff_ffff_ff80);
     }
 }

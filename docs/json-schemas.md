@@ -16,7 +16,7 @@ These `--json` outputs are versioned for tools that pin them, such as fact extra
 | `occam bin ir --json` | `occam.bin.ir` | 3 |
 | `occam bin trace --json` | `occam.bin.trace` | 1 |
 | `occam bin icall --json` | `occam.bin.icall` | 1 |
-| `occam bin vcalls --json` | `occam.bin.vcalls` | 1 |
+| `occam bin vcalls --json` | `occam.bin.vcalls` | 2 |
 | `occam bin deps --json` | `occam.bin.deps` | 2 |
 | `occam bin deps --json` (several targets) | `occam.bin.deps-batch` | 2 |
 | `occam bin impact --json` | `occam.bin.impact` | 2 |
@@ -25,7 +25,7 @@ These `--json` outputs are versioned for tools that pin them, such as fact extra
 | `occam bin vcall-sources --json` | `occam.bin.vcall-sources` | 1 |
 | `occam bin rtti <addr> --json` | `occam.bin.rtti-at` | 1 |
 | `occam bin ptrs --json` | `occam.bin.ptrs` | 1 |
-| `occam bin reads --json` | `occam.bin.reads` | 1 |
+| `occam bin reads --json` | `occam.bin.reads` | 2 |
 | `occam bin flow --json` | `occam.bin.flow` | 2 |
 | `occam bin call-args --json` | `occam.bin.call-args` | 1 |
 | `occam bin split-imports --json` | `occam.bin.split-imports` | 2 |
@@ -68,7 +68,7 @@ The main list of each command, and where the fields differ:
 | `rtti` (no address) | `classes[]` | |
 | `struct-access` | `accesses[]` of `total_accesses` | `escapes[]` is never cut in JSON. |
 | `icall` | `targets[]` of `total_targets` | `--vtables` and `--installs` cut each target separately (0 lists none). |
-| `vcalls` | `sites[]` of `total_sites` | `truncated` also when `targets[]` is shorter than `total_targets`. |
+| `vcalls` | `sites[]` of `total` | `total` is `total_sites` without a filter, the sites it keeps with one. `truncated` also when `targets[]` is shorter than `total_targets`. |
 | `deps` | (none) | JSON lists every finding; `--limit` cuts text output only. |
 | `field-scan` | `matches[]` | |
 | `vcall-sources` | `calls[]` | |
@@ -115,8 +115,9 @@ Each `xrefs[]` entry has these fields:
 - `from`, the site as `function+0xoff` (for data, the nearest symbol).
 - `to`, the target label.
 - `base`, on `getter` references: `GETTER() = PATH`, what the getter returns (see `occam.bin.reads`). With `--via-base` or `--base`, on references the index does not hold (listed after the others, also `read`, `write` or `read_write`): the address the register holding the pointer held, plus the displacement (`&DAT_x+0x8` after `lea rcx, [DAT_x]`, in the function or a callee it passed the address to; for an indexed access, the start of the array), or `[label]` for a wider direct access that starts below the target.
-- `access`, with `--via-base` or `--base`: `field` for an access at a fixed offset from `base`, or `indexed` for an element of an array of records starting at `base` that covers the target for some index: `[rcx+rax*8+0x10]`, `[rdx+rcx+0xc]` with either register holding the address, or a pointer computed from those (`lea rdx, [r10+rdx+8]`, `add rdx, rax`, a pointer stepped through the array in a loop). An indexed access counts only when the array starts within the `--via-base` reach below the target, or at `--base`.
-- `stride`, on `indexed` references: the bytes between elements. It is the index's scale times what the index is known to be a multiple of (`imul rdx, rdx, 0x58`, `shl rax, 4`, `lea rax, [rcx+rcx*2]`, a loop step), and 1 when nothing is known.
+- `access`, with `--via-base` or `--base`: `field` for an access at a fixed offset from `base`, or `indexed` for an element of an array of records starting at `base` that covers the target for some index: `[rcx+rax*8+0x10]`, `[rdx+rcx+0xc]` with either register holding the address, or a pointer computed from those (`lea rdx, [r10+rdx+8]`, `add rdx, rax`, a pointer stepped through the array in a loop). An indexed access counts when the array starts within the `--via-base` reach below the target, at `--base`, or, without `--base`, at the nearest global below the target whose address code takes (however far) when its stride is known (more than 1) and no address between them is taken (`lea`, an absolute immediate, a data pointer: another object starts there): `[rcx+rax+0x40]` after `imul rax, rax, 0x11e50`, `[r9+rax*8+0x1a0]`.
+- `stride`, on `indexed` references: the bytes between elements. It is the index's scale times what the index is known to be a multiple of (`imul rdx, rdx, 0x58`, `shl rax, 4`, `lea rax, [rcx+rcx*2]`, a loop step, kept through `movsxd`/`cdqe`/`mov r32, r32`), and 1 when nothing is known.
+- `element`, on `indexed` references: which element, counted from 0 at `base`, covers the target.
 
 References to the target also include references to thunks that jump to it.
 
@@ -635,9 +636,21 @@ Forward node kinds: `flows`, `stored_to`, `read_by`, `arg`, `returned`, `branch`
 `occam bin vcalls <bin> <offset> | --slot N` lists the call sites through one vtable slot (including `dispatch_mem` sites), and every function that sits in that slot of some vtable.
 
 - `offset`, `slot`
-- `total_sites`, `sites[] {rva, va, func_rva, at, kind, form, base, idx?, disp?}`: the indirect calls with that displacement off a non-stack base.
-- `total_vtables`, `total_targets`, `targets[] {func_rva, va, func, vtables[] {rva, name, source}}`
-- `truncated`: `--limit` (default 50, applied to `sites` and to `targets` each) left out a site or a target.
+- `total_sites`: the indirect calls with that displacement off a non-stack base.
+- `filter`, with `--vtable` or `--func`: `vtables[] {rva, name}` (as given), `func?`, `exact`, `accepted[] {rva, name}` (the given vtables and, without `--exact`, the vtables of classes derived from theirs in the RTTI hierarchy at the same subobject; with `--func`, the vtables holding it in the slot), and the site counts `matched` (the receiver can have an accepted vtable), `other` (it is traced to other vtables only) and `untyped` (not traced).
+- `sites[] {rva, va, func_rva, at, kind, form, base, idx?, disp?, receiver?, matched?}`: all sites, or the `matched` ones (then the `untyped` ones with `--untyped`). `matched` is set with a filter (absent: not traced).
+- `receiver {how, object, via, vptr, vtables[] {rva, name}, total_vtables, partial?}`: the vtables the object whose vtable the call reads can have, when the calling function shows it. Without a filter it is traced for the listed sites only. `how`:
+  - `installed`: the function stores the vtable into the object before the call (`via`: the store).
+  - `constructed`: a callee given the object in `rcx` leaves the vtable in it, as a constructor does (`via`: the callee).
+  - `returned`: a callee returns a new object holding it, as a factory does (`via`: the callee).
+  - `global`: the object is a global that code installs the vtable into (`via`: an install).
+  - `stored`: the object pointer is loaded from a global (`object` `[DAT_x]`); the vtables are those of the objects stores into that global put there (`via`: the global). `partial`: some stored object is not traced.
+  - `this`: `this` of the calling function, which some vtable holds: every vtable holding it and their derived vtables (an inference, like `icall`'s `family`).
+  `object` is `this` (with `how` `this`), `rcx` (the object the function was given in `rcx`), `&DAT_x` (a global object), `[DAT_x]` (an object loaded from a global) or `object` (another value: a callee's return, a field). `vptr` is the vtable pointer's offset in the object. `vtables` lists up to 8, the accepted ones first. Objects are followed through registers, copies, added offsets and field loads, and into callees 3 calls deep; not through stack slots or other memory but globals.
+- `total`, `shown`, `truncated`: the [row limit](#row-limits-every-occam-bin-command-with---limit) over `sites`; `truncated` also when `--limit` (default 50, applied to `sites` and to `targets` each) left out a target.
+- `total_vtables`, `total_targets`, `targets[] {func_rva, va, func, vtables[] {rva, name, source}}`: the functions in the slot, of the accepted vtables only with a filter.
+
+Version 2 added `filter`, `receiver`, `matched`, `total` and `shown`.
 
 ## `occam.bin.deps`
 
@@ -733,16 +746,18 @@ Objects are followed through registers, copies, added constants and field loads,
 
 ## `occam.bin.reads`
 
-`occam bin reads <bin> <global> [--size N] [--base ADDR]` lists every access to `N` bytes (default 8) at a global, directly or through a pointer to it (a `lea` of it, of an address up to 0x400 below, or of `--base` however far below; a copy, an added offset, an argument passed to a callee, a getter's return). Elements of an array of records starting at such an address count when one covers the bytes for some index (`stride`, as in `occam.bin.xrefs`).
+`occam bin reads <bin> <global> [--size N] [--base ADDR]` lists every access to `N` bytes (default 8) at a global, directly or through a pointer to it (a `lea` of it, of an address up to 0x400 below, or of `--base` however far below; a copy, an added offset, an argument passed to a callee, a getter's return). Elements of an array of records starting at such an address count when one covers the bytes for some index (`stride`, as in `occam.bin.xrefs`). Without `--base`, so do the elements of known stride (more than 1) of a table at the nearest global below whose address code takes, however far (`nearest_base`), when no address between it and the target is taken (by a `lea`, an absolute immediate or a data pointer, which would start another object): a ring of large records (`[rcx+rax+0x40]` after `imul rax, rax, 0x11e50`) or a table of slots (`[r9+rax*8+0x1a0]`).
 
 | Field | Meaning |
 |---|---|
 | `rva`, `va`, `name`, `size`, `initial` | The global; `initial` is its first 8 bytes in the file (`null` for zero-initialized memory). |
-| `writes[] {rva, va, func_rva, at, field?, width, value?, via?, stride?}` | Its writers in address order: `field` is the offset into the global, `value` the constant written, `via` where the pointer written through was computed, `stride` (an indexed write) the bytes between the array's elements; then `field` is where its first element lies past the global's start, if it does. |
+| `writes[] {rva, va, func_rva, at, field?, width, value?, via?, stride?, element?}` | Its writers in address order: `field` is the offset into the global, `value` the constant written, `via` where the pointer written through was computed, `stride` (an indexed write) the bytes between the array's elements and `element` which of them (from 0) covers the global; then `field` is where that element's access starts past the global's start, if it does. |
 | `escapes[]` | Sites (`function+0xoff`) where its address is let go so later accesses can't be followed. |
-| `reads[]`, `total_reads`, `shown`, `total`, `truncated` | Reads, the riskiest first, cut at `--limit` (`total` is `total_reads`), as `impact`'s `reads[]`, plus `stride` as on `writes[]`. Flags: `loop`, `wait_loop`, `pointer`, `call`, `compare`, `null_checked`, and `null_pointer` (dereferenced or called unchecked where the file holds 0). |
+| `reads[]`, `total_reads`, `shown`, `total`, `truncated` | Reads, the riskiest first, cut at `--limit` (`total` is `total_reads`), as `impact`'s `reads[]`, plus `stride` and `element` as on `writes[]`. Flags: `loop`, `wait_loop`, `pointer`, `call`, `compare`, `null_checked`, and `null_pointer` (dereferenced or called unchecked where the file holds 0). |
 | `getters[] {rva, va, name, returns, how, loads, callers[] {rva, va, func_rva, at, kind}, total_callers}` | Getters of it: functions of at most 64 bytes with no side effect but storing through an argument, straight-line to a `ret`, whose result is an access path starting on the global, or indexing an array that starts at most 0x40 below it. `returns` is the path (`&DAT_x+0x8`, `[DAT_x]`, `[[DAT_x+i*8]+0x1d50]`), `how` is `rax`, `xmm0` or the out pointer stored through (`[rcx]`; of several, the deepest value, ties to `rax` then the out pointer), `loads` the loads on the path. `callers` are the calls and tail jumps (`kind` `jmp`) to it, cut at `--limit`. |
-| `nearest_base? {rva, va, name, distance, leas}` | With no write found and no `--base`: the nearest global in the same section further than 0x400 below whose address code takes (`leas` instructions), `distance` bytes below. It may be the start of a table holding this one; try it as `--base`. |
+| `nearest_base? {rva, va, name, distance, leas, followed}` | Without `--base`: the nearest global in the same section further than 0x400 below whose address code takes (`leas` instructions), `distance` bytes below, listed when `followed` (the accesses listed only as its elements, at sites) is not 0 or no write was found. It may be the start of a table holding this one; `--base` also takes its elements whose stride is not known. |
+
+Version 2 follows `nearest_base` without `--base` and added `element` and `followed`.
 
 ## `occam.bin.flow`
 

@@ -93,6 +93,8 @@ occam bin trace game.exe 0xbda689 --depth 3              # every source of a val
 occam bin trace game.exe 0x6842f80 --global 4 --forward  # where a setting ends up
 occam bin icall game.exe 0x615109                        # vtable slot, installers, certainty
 occam bin vcalls game.exe 0x258                          # call sites and targets of a vtable slot
+occam bin vcalls game.exe 0x1b8 --vtable 0x61ceed0       # only calls whose receiver can have that vtable (or a derived one)
+occam bin vcalls game.exe --func 0x2a1c40 --untyped      # calls that can reach that method; untraced receivers listed last
 occam bin deps game.exe 0x28fde40                        # transitive TLS/import/indirect/global use
 occam bin deps game.exe --targets-file cbs.txt --only strings  # per-root summary, strings in each closure
 occam bin impact game.exe 0x21b8f30 --reach 6            # globals a cut leaves unset that others wait on or dereference

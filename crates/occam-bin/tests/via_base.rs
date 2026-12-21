@@ -260,20 +260,30 @@ fn reads_list_base_pointer_and_record_writes() {
         "{:?}",
         r.reads
     );
-    // Row 20 lies past the reach: no write found, the table's start is the hint, and with it
-    // as `base` the row write is found (and slot 0xbe, which lies there too), not the cleared
-    // field +0x30.
+    // Row 20 lies past the reach. The table's start is the nearest global below whose address
+    // code takes: its elements of known stride count without `base` (the row write, and slot
+    // 0xbe lying there too), not the cleared field +0x30, and the start is named as followed.
     let far = t + 0x10 + 20 * 0x58;
     let r = db.reads(far, 4, 50, None).unwrap();
-    assert!(r.writes.is_empty(), "{:?}", r.writes);
-    let hint = r.nearest_base.expect("a hint");
-    assert_eq!((hint.rva, hint.distance), (t, far - t));
+    let writes: Vec<(u32, u32, Option<u64>)> = r
+        .writes
+        .iter()
+        .map(|w| (w.func_rva, w.stride, w.element))
+        .collect();
+    let want = [
+        (f("occam_vb_rows"), 0x58, Some(20)),
+        (f("occam_vb_slots"), 8, Some(0xbe)),
+    ];
+    assert_eq!(writes, want, "{:?}", r.writes);
+    let near = r.nearest_base.expect("the start followed");
+    assert_eq!((near.rva, near.distance, near.followed), (t, far - t, 2));
+    // Given as `base`, the same writes, and no implicit start.
     let r = db.reads(far, 4, 50, Some(t)).unwrap();
-    let writes: Vec<(u32, u32)> = r.writes.iter().map(|w| (w.func_rva, w.stride)).collect();
-    assert_eq!(
-        writes,
-        [(f("occam_vb_rows"), 0x58), (f("occam_vb_slots"), 8)],
-        "{:?}",
-        r.writes
-    );
+    let writes: Vec<(u32, u32, Option<u64>)> = r
+        .writes
+        .iter()
+        .map(|w| (w.func_rva, w.stride, w.element))
+        .collect();
+    assert_eq!(writes, want, "{:?}", r.writes);
+    assert!(r.nearest_base.is_none());
 }

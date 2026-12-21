@@ -22,7 +22,7 @@ use crate::completeness::Completeness;
 use crate::db::BinDb;
 use crate::deps::writable;
 use crate::getters::Getter;
-use crate::pointers::{Base, Body, MemUse, Origin, Pointers, covers};
+use crate::pointers::{Base, Body, MemUse, Origin, Pointers, covers, element};
 use crate::query::EdgeOptions;
 
 #[derive(Clone, Debug)]
@@ -82,16 +82,21 @@ pub struct ImpactRead {
     pub func_rva: u32,
     /// The site as `function+0xoff`.
     pub at: String,
-    /// Where in the global it reads, from its start.
+    /// Where in the global it reads, from its start (for an indexed read, where the element
+    /// covering it starts; 0 when that is below).
     #[serde(skip_serializing_if = "is_zero")]
     pub field: u32,
     /// Where the pointer it reads through was computed, for a read that isn't `[rip+g]`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
-    /// Not 0: an element of an array of records this far apart (`[rcx+rax*8+0x10]`) whose
-    /// first element starts `field` bytes in; it reads the global for some index.
+    /// Not 0: an element of an array of records this far apart (`[rcx+rax*8+0x10]`); it
+    /// reads the global for some index.
     #[serde(skip_serializing_if = "is_zero")]
     pub stride: u32,
+    /// With `stride`: the index of the element that covers the global, counted from the
+    /// table's first one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub element: Option<u64>,
     pub insn: String,
     /// - `wait_loop`: its innermost loop also sleeps, waits or spins; `loop`: it does not.
     /// - `pointer`: loaded and dereferenced; `call`: called through.
@@ -184,8 +189,9 @@ pub struct ReadsReport {
     pub total_reads: usize,
     /// Getters of it (see [`BinDb::getters`]), callers cut at `limit`.
     pub getters: Vec<Getter>,
-    /// With no write found and no `base` given: the nearest global below the reach whose
-    /// address the code takes, which may be the start of a table holding this one.
+    /// With no `base` given, the nearest global below the reach whose address the code takes,
+    /// which may be the start of a table holding this one: listed when accesses were found
+    /// through it (`followed`) or no write was found (a `base` to try).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nearest_base: Option<NearestBase>,
 }
@@ -199,6 +205,9 @@ pub struct NearestBase {
     pub distance: u32,
     /// Instructions taking its address.
     pub leas: u32,
+    /// Accesses listed only because they are elements of a table starting there, with a
+    /// known stride.
+    pub followed: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -218,6 +227,9 @@ pub struct ReadsWrite {
     /// As on [`ImpactRead`]: an indexed write to an array of records this far apart.
     #[serde(skip_serializing_if = "is_zero")]
     pub stride: u32,
+    /// As on [`ImpactRead`]: which element covers the global.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub element: Option<u64>,
 }
 
 fn is_zero(v: &u32) -> bool {
@@ -730,14 +742,31 @@ impl BinDb {
                 .unwrap_or(0)
         };
         let near = rva.saturating_sub(FIELD_REACH);
+        // Without `base`, the nearest global below whose address code takes may start a table
+        // holding the target, when no other address between them is taken: its elements
+        // count when their stride is known.
+        let nearest = match base {
+            None => self.nearest_base(rva, near)?,
+            Some(_) => None,
+        };
+        let implicit = match &nearest {
+            Some(n) => self.table_may_reach(n.rva, rva)?.then_some(n.rva),
+            None => None,
+        };
+        let mut followed = HashSet::new();
         let mut funcs: Vec<u32> = self
             .conn
             .prepare_cached(
-                "SELECT DISTINCT from_func FROM xrefs WHERE (to_rva BETWEEN ?1 AND ?2 OR to_rva=?3) \
-                 AND from_func IS NOT NULL AND kind IN ('read','write','lea','imm')",
+                "SELECT DISTINCT from_func FROM xrefs WHERE (to_rva BETWEEN ?1 AND ?2 OR to_rva=?3 \
+                 OR to_rva=?4) AND from_func IS NOT NULL AND kind IN ('read','write','lea','imm')",
             )?
             .query_map(
-                [near, rva.saturating_add(size - 1), base.unwrap_or(near)],
+                [
+                    near,
+                    rva.saturating_add(size - 1),
+                    base.unwrap_or(near),
+                    implicit.unwrap_or(near),
+                ],
                 |r| r.get(0),
             )?
             .collect::<rusqlite::Result<_>>()?;
@@ -800,24 +829,32 @@ impl BinDb {
                 let Some(addr) = global_addr(u.base, u.off) else {
                     continue;
                 };
-                // An array's element counts from a start near the target or at `base`.
+                // An array's element counts from a start near the target, at `base`, or at the
+                // nearest address-taken global below when the stride is known.
                 let from_base = matches!(u.base, Base::Global(g) if Some(g) == base);
+                let from_nearest =
+                    matches!(u.base, Base::Global(g) if Some(g) == implicit) && u.stride > 1;
                 if !covers(addr as i64, u.stride, u.width, rva, size)
-                    || u.stride != 0 && addr < near && !from_base
+                    || u.stride != 0 && addr < near && !from_base && !from_nearest
                 {
                     continue;
                 }
+                if u.stride != 0 && addr < near && from_nearest {
+                    followed.insert(u.site);
+                }
+                let el = element(addr as i64, u.stride, u.width, rva);
                 if u.write {
                     writes.push(ReadsWrite {
                         rva: u.site,
                         va: self.va(u.site),
                         func_rva: u.func,
                         at: self.site_label(u.func, u.site),
-                        field: addr.saturating_sub(rva),
+                        field: el.map_or(addr.saturating_sub(rva), |e| e.1),
                         width: u.width,
                         value: u.value,
                         via: u.via.map(|(vf, vs)| self.site_label(vf, vs)),
                         stride: u.stride,
+                        element: el.map(|e| e.0),
                     });
                 }
                 if u.read {
@@ -842,7 +879,9 @@ impl BinDb {
         for (ra, u) in &read_uses {
             let body = px.body(u.func);
             let mut r = self.judge(&body, u.func, u.site, &mut info, &mut fmt);
-            r.field = ra.saturating_sub(rva);
+            let el = element(*ra as i64, u.stride, u.width, rva);
+            r.field = el.map_or(ra.saturating_sub(rva), |e| e.1);
+            r.element = el.map(|e| e.0);
             r.via = u.via.map(|(vf, vs)| self.site_label(vf, vs));
             r.stride = u.stride;
             let has = |f: &str| r.flags.iter().any(|x| x == f);
@@ -857,11 +896,12 @@ impl BinDb {
         reads.sort_by_key(|r| (std::cmp::Reverse(rank(r)), r.rva));
         let total_reads = reads.len();
         reads.truncate(limit);
-        let nearest_base = if writes.is_empty() && base.is_none() {
-            self.nearest_base(rva, near)?
-        } else {
-            None
-        };
+        let nearest_base = nearest
+            .map(|n| NearestBase {
+                followed: followed.len() as u32,
+                ..n
+            })
+            .filter(|n| writes.is_empty() || n.followed > 0);
         Ok(ReadsReport {
             rva,
             va: self.va(rva),
@@ -889,7 +929,19 @@ impl BinDb {
 
     /// The nearest global below `below`, in `rva`'s section, whose address an instruction
     /// takes.
-    fn nearest_base(&self, rva: u32, below: u32) -> Result<Option<NearestBase>> {
+    /// Whether a table starting at `base` may reach `rva`: no address between them is taken by
+    /// code (`lea`, an absolute immediate) or pointed to by data, which would start another
+    /// object.
+    pub(crate) fn table_may_reach(&self, base: u32, rva: u32) -> Result<bool> {
+        Ok(!self
+            .conn
+            .prepare_cached(
+                "SELECT 1 FROM xrefs WHERE kind IN ('lea','imm','ptr') AND to_rva>?1 AND to_rva<?2",
+            )?
+            .exists([base, rva])?)
+    }
+
+    pub(crate) fn nearest_base(&self, rva: u32, below: u32) -> Result<Option<NearestBase>> {
         let Some(sec) = self.pe.section_for_rva(rva) else {
             return Ok(None);
         };
@@ -912,6 +964,7 @@ impl BinDb {
             name: self.data_label(b),
             distance: rva - b,
             leas,
+            followed: 0,
         }))
     }
 
@@ -1134,6 +1187,7 @@ impl BinDb {
             field: 0,
             via: None,
             stride: 0,
+            element: None,
             insn: String::new(),
             flags: Vec::new(),
             waits: Vec::new(),

@@ -74,6 +74,14 @@ impl BinDb {
         }
     }
 
+    /// Whether an indexed vtable (RTTI or stripped) starts at `rva`.
+    pub fn is_vtable(&self, rva: u32) -> Result<bool> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT 1 FROM vtables WHERE rva=?1")?
+            .exists([rva])?)
+    }
+
     /// Every vtable with a slot `slot`, and the function there.
     pub fn slot_targets(&self, slot: u32) -> Result<Vec<SlotTarget>> {
         let mut st = self.conn.prepare_cached(
