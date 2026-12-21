@@ -661,17 +661,23 @@ impl BinDb {
         Ok((hits, total))
     }
 
-    /// Strings matching a substring (case-insensitive) or regex. Returns `(hits, total_matches)`.
+    /// Strings matching a substring (always case-insensitive) or a regex (case-insensitive with
+    /// `ignore_case`). Returns `(hits, total_matches)`.
     pub fn strings(
         &self,
         filter: Option<&str>,
         regex: bool,
+        ignore_case: bool,
         with_xrefs: usize,
         limit: usize,
         offset: usize,
     ) -> Result<(Vec<StringHit>, usize)> {
         let re = match (filter, regex) {
-            (Some(f), true) => Some(regex::Regex::new(f)?),
+            (Some(f), true) => Some(
+                regex::RegexBuilder::new(f)
+                    .case_insensitive(ignore_case)
+                    .build()?,
+            ),
             _ => None,
         };
         let mut st;

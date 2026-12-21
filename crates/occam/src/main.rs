@@ -290,6 +290,39 @@ mod tests {
     }
 
     #[test]
+    fn cli_parses_bin_strings_flags() {
+        on_cli_stack(cli_parses_bin_strings_flags_body);
+    }
+
+    fn cli_parses_bin_strings_flags_body() {
+        let parse = |flags: &[&str]| {
+            let args = ["occam", "bin", "strings", "app.exe", "text"];
+            match Cli::try_parse_from(args.iter().chain(flags))
+                .expect("parse bin strings")
+                .command
+            {
+                Action::Bin {
+                    command:
+                        bin_cmd::BinCommand::Strings {
+                            with_xrefs,
+                            ignore_case,
+                            ..
+                        },
+                } => (with_xrefs, ignore_case),
+                _ => panic!("expected BinCommand::Strings"),
+            }
+        };
+        assert_eq!(parse(&[]), (None, false));
+        for flag in ["--refs", "--with-xrefs"] {
+            assert_eq!(parse(&[flag]), (Some(5), false));
+            assert_eq!(parse(&[flag, "9"]), (Some(9), false));
+        }
+        for flag in ["-i", "--ignore-case"] {
+            assert_eq!(parse(&[flag, "--regex"]), (None, true));
+        }
+    }
+
+    #[test]
     fn cli_parses_fault_decode_and_report_modes() {
         on_cli_stack(cli_parses_fault_decode_and_report_modes_body);
     }

@@ -588,7 +588,7 @@ fn indexes_functions_symbols_and_xrefs() {
 fn strings_link_to_code() {
     let db = self_db();
     let (hits, total) = db
-        .strings(Some("occam-bin-test-marker"), false, 5, 10, 0)
+        .strings(Some("occam-bin-test-marker"), false, false, 5, 10, 0)
         .unwrap();
     assert!(total >= 1, "marker string not indexed");
     let caller = db.resolve("occam_test_caller").unwrap();
@@ -597,10 +597,20 @@ fn strings_link_to_code() {
             .any(|s| s.xrefs.iter().any(|x| x.func_rva == Some(caller))),
         "{hits:?}"
     );
-    let (re, _) = db
-        .strings(Some(r"^occam-bin-test-mark\w+"), true, 0, 10, 0)
-        .unwrap();
-    assert!(!re.is_empty());
+    let count = |pattern: &str, regex, ignore_case| {
+        db.strings(Some(pattern), regex, ignore_case, 0, 10, 0)
+            .unwrap()
+            .1
+    };
+    let re = count(r"^occam-bin-test-mark\w+", true, false);
+    assert!(re >= 1);
+    // A regex is case-sensitive unless `ignore_case`; a substring never is.
+    let upper = format!("^{}\\w+", "occam-bin-test-mark".to_uppercase());
+    assert_eq!(count(&upper, true, false), 0);
+    assert!(count(&upper, true, true) >= re);
+    let upper = "occam-bin-test-marker".to_uppercase();
+    assert_eq!(count(&upper, false, false), total);
+    assert_eq!(count(&upper, false, true), total);
 }
 
 #[test]
@@ -1505,7 +1515,7 @@ fn rebased_memory_dump_loads_like_the_file() {
             .any(|h| h.func_rva == Some(caller))
     );
     assert!(
-        dbd.strings(Some("occam-bin-test-marker"), false, 5, 5, 0)
+        dbd.strings(Some("occam-bin-test-marker"), false, false, 5, 5, 0)
             .unwrap()
             .0
             .iter()

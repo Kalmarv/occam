@@ -64,7 +64,8 @@ occam bin hash game.exe player_ped weapon_pistol --fold lower         # joaat of
 occam bin hash game.exe --names names.txt --algo joaat,fnv1a-32 --table 0x7a1c000 --stride 24 --field 4 --count 300   # + a descriptor table's hash column
 occam bin hash game.exe --strings --fold lower --found    # indexed strings whose hash the binary holds
 occam bin xrefs game.exe "failed to load"                  # string literal -> referencing code
-occam bin strings game.exe "shader" --with-xrefs           # substring (or --regex) search
+occam bin strings game.exe "shader" --refs                 # case-insensitive substring search, with who references each
+occam bin strings game.exe "^shader_\w+" --regex -i        # regex search; case-sensitive without -i
 occam bin rtti game.exe --filter Weapon --vtables --slots  # classes, bases, vtables, slot methods
 occam bin const game.exe 0x9E3779B9                        # immediates by function (32-bit sign/zero extensions too)
 occam bin rtti game.exe 61ceed0                            # what a vtable/slot/RTTI address is: class, slots, constructors

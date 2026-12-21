@@ -322,10 +322,14 @@ pub enum BinCommand {
         db: DbArgs,
         /// Case-insensitive substring (or a regex with `--regex`); omit to list every string.
         pattern: Option<String>,
+        /// Match `pattern` as a regex: case-sensitive unless `-i`.
         #[arg(long)]
         regex: bool,
-        /// Include up to N references per string.
-        #[arg(long, num_args = 0..=1, default_missing_value = "5")]
+        /// Match a `--regex` pattern case-insensitively (substrings always are).
+        #[arg(short, long)]
+        ignore_case: bool,
+        /// Include up to N references per string (5 when N is omitted).
+        #[arg(long, visible_alias = "refs", value_name = "N", num_args = 0..=1, default_missing_value = "5")]
         with_xrefs: Option<usize>,
         /// Strings listed (0: all). Capped output says `TRUNCATED: showing N of M` on stderr.
         #[arg(long, default_value_t = 50)]
@@ -2231,7 +2235,8 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 None => {
                     // Up to 20 matching strings, each with up to `--limit` references.
                     let max_strings = if limit == usize::MAX { usize::MAX } else { 20 };
-                    let (strs, total) = db.strings(Some(&target), false, limit, max_strings, 0)?;
+                    let (strs, total) =
+                        db.strings(Some(&target), false, false, limit, max_strings, 0)?;
                     if strs.is_empty() {
                         bail!("'{target}' is not an address, symbol or indexed string");
                     }
@@ -2274,6 +2279,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             db,
             pattern,
             regex,
+            ignore_case,
             with_xrefs,
             limit,
             all,
@@ -2284,6 +2290,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             let (hits, total) = db.strings(
                 pattern.as_deref(),
                 regex,
+                ignore_case,
                 with_xrefs.unwrap_or(0),
                 row_cap(limit, all),
                 offset,
