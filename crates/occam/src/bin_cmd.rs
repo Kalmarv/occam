@@ -138,8 +138,10 @@ impl DbArgs {
 /// Edges `graph` and `path` follow besides direct calls, and functions they do not expand.
 #[derive(Args, Clone)]
 pub struct EdgeArgs {
-    /// Also follow vtable installs: a function storing a vtable into an object reaches every
-    /// method in its slots.
+    /// Also follow vtables. `graph`: a function storing a vtable into an object links to every
+    /// method in its slots. `path`: only real dispatch, a virtual call `call [vptr+slot*8]` in
+    /// a function on the way reaches that slot of the vtables reached code installs, so a
+    /// constructor or lazy-init getter reaches none of the methods it installs.
     #[arg(long)]
     include_vtables: bool,
     /// Also follow taken function addresses (`lea`, absolute immediates): callback
@@ -389,7 +391,8 @@ pub enum BinCommand {
         json: bool,
     },
     /// Shortest call path between two functions (with `--include-vtables` /
-    /// `--include-data-refs`, also through vtable installs and taken function addresses). A
+    /// `--include-data-refs`, also through virtual calls into installed vtables and taken
+    /// function addresses). A
     /// data target (a global) ends the path at the nearest function reading, writing or taking
     /// the address of it, then `=[read at F+0x..]=>` the global, the same edges `deps` walks
     /// to list it.
@@ -406,7 +409,9 @@ pub enum BinCommand {
         json: bool,
     },
     /// How one function reaches each of several targets: by calls alone (`direct`), only
-    /// through a vtable that code on the way installs (`vtable`), only through a function
+    /// through a virtual call `[vptr+slot*8]` into a vtable that reached code installs
+    /// (`vtable`; constructing an object alone reaches none of its methods), only through a
+    /// function pointer stored in a global (`global`), only through a function
     /// address it takes, as when registering a callback (`callback`), or not at all (`none`).
     /// Each target gets the shortest path of its most direct kind.
     ///

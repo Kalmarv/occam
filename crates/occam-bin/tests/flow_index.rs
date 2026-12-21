@@ -463,8 +463,8 @@ std::arch::global_asm!(
     "mov qword ptr [rax + 24], 0",
     "add rsp, 0x28",
     "ret",
-    // Paths: a root that registers a callback (takes its address) and builds an object
-    // (installs the vtable of vf0/vf1), never calling either directly.
+    // Paths: a root that registers a callback (takes its address), builds an object (installs
+    // the vtable of vf0/vf1) and calls its slot 1 virtually, never calling any of them directly.
     ".globl occam_flow_cb",
     ".p2align 4",
     "occam_flow_cb:",
@@ -484,9 +484,67 @@ std::arch::global_asm!(
     "call occam_flow_register",
     "mov rcx, rbx",
     "call occam_flow_ctor",
+    "mov rcx, rbx",
+    "call occam_flow_vcall",
     "pop rbx",
     "ret",
+    // A lazily initialized singleton: the getter constructs the object (installing the vtable of
+    // lazy_m0/lazy_m1) behind a guard flag. One per-frame caller only takes the instance; the
+    // other calls its slot 1 virtually.
+    ".globl occam_flow_lazy_m0",
+    ".p2align 4",
+    "occam_flow_lazy_m0:",
+    "mov eax, 40",
+    "ret",
+    ".globl occam_flow_lazy_m1",
+    ".p2align 4",
+    "occam_flow_lazy_m1:",
+    "mov eax, 41",
+    "ret",
+    ".globl occam_flow_lazy_ctor",
+    ".p2align 4",
+    "occam_flow_lazy_ctor:",
+    "lea rax, [rip + occam_flow_lazy_vtbl]",
+    "mov qword ptr [rcx], rax",
+    "mov rax, rcx",
+    "ret",
+    ".globl occam_flow_lazy_get",
+    ".p2align 4",
+    "occam_flow_lazy_get:",
+    "sub rsp, 0x28",
+    "cmp byte ptr [rip + OCCAM_FLOW_LAZY_READY], 0",
+    "jne 2f",
+    "lea rcx, [rip + OCCAM_FLOW_LAZY_OBJ]",
+    "call occam_flow_lazy_ctor",
+    "mov byte ptr [rip + OCCAM_FLOW_LAZY_READY], 1",
+    "2:",
+    "lea rax, [rip + OCCAM_FLOW_LAZY_OBJ]",
+    "add rsp, 0x28",
+    "ret",
+    ".globl occam_flow_lazy_frame",
+    ".p2align 4",
+    "occam_flow_lazy_frame:",
+    "sub rsp, 0x28",
+    "call occam_flow_lazy_get",
+    "add rsp, 0x28",
+    "ret",
+    ".globl occam_flow_lazy_frame_vcall",
+    ".p2align 4",
+    "occam_flow_lazy_frame_vcall:",
+    "sub rsp, 0x28",
+    "call occam_flow_lazy_get",
+    "mov rcx, rax",
+    "mov rax, qword ptr [rcx]",
+    "call qword ptr [rax + 8]",
+    "add rsp, 0x28",
+    "ret",
     ".section .rdata,\"dr\"",
+    ".p2align 3",
+    ".globl occam_flow_lazy_vtbl",
+    "occam_flow_lazy_vtbl:",
+    ".quad occam_flow_lazy_m0",
+    ".quad occam_flow_lazy_m1",
+    ".quad 0",
     ".p2align 3",
     ".globl occam_flow_vtbl",
     "occam_flow_vtbl:",
@@ -547,6 +605,10 @@ pub static mut OCCAM_FLOW_GCB: usize = 0;
 pub static mut OCCAM_FLOW_GCB2: usize = 0;
 #[unsafe(no_mangle)]
 pub static mut OCCAM_FLOW_IFACE: usize = 0;
+#[unsafe(no_mangle)]
+pub static mut OCCAM_FLOW_LAZY_READY: u8 = 0;
+#[unsafe(no_mangle)]
+pub static mut OCCAM_FLOW_LAZY_OBJ: usize = 0;
 
 unsafe extern "C" {
     fn occam_flow_switch(n: u32) -> u32;
@@ -576,6 +638,8 @@ unsafe extern "C" {
     fn occam_flow_vs_use();
     fn occam_flow_vs_caller();
     fn occam_flow_alloc_root();
+    fn occam_flow_lazy_frame();
+    fn occam_flow_lazy_frame_vcall() -> u32;
 }
 
 // Links kernel32's import library for the `__imp_GetTickCount` and `__imp_Sleep` slots the
@@ -620,6 +684,8 @@ fn db() -> BinDb {
     black_box(occam_flow_vs_use as unsafe extern "C" fn());
     black_box(occam_flow_vs_caller as unsafe extern "C" fn());
     black_box(occam_flow_alloc_root as unsafe extern "C" fn());
+    black_box(occam_flow_lazy_frame as unsafe extern "C" fn());
+    black_box(occam_flow_lazy_frame_vcall as unsafe extern "C" fn() -> u32);
     black_box(GetTickCount as unsafe extern "system" fn() -> u32);
     black_box(Sleep as unsafe extern "system" fn(u32));
     let opts = OpenOptions {
@@ -646,6 +712,8 @@ fn fixtures_behave() {
         occam_flow_ctor(&mut obj);
         assert_eq!(occam_flow_vcall(&mut obj), 2);
         assert!((occam_flow_float() - 0.9 / 1600.0).abs() < 1e-7);
+        occam_flow_lazy_frame();
+        assert_eq!(occam_flow_lazy_frame_vcall(), 41);
     }
 }
 
@@ -998,17 +1066,26 @@ fn paths_cross_vtable_installs_and_taken_addresses_when_asked() {
         vtables: true,
         ..Default::default()
     };
+    let vcall = db.resolve("occam_flow_vcall").unwrap();
     let p = db
         .path(reach, vf1, 8, 10_000, &vt)
         .unwrap()
-        .expect("through the install");
+        .expect("through the virtual call into the installed vtable");
     let hops: Vec<(u32, Option<&str>)> = p.iter().map(|n| (n.rva, n.via.as_deref())).collect();
-    assert_eq!(hops[..2], [(reach, None), (ctor, Some("call"))]);
+    assert_eq!(hops[..2], [(reach, None), (vcall, Some("call"))]);
     assert_eq!(hops[2].0, vf1);
+    let via = hops[2].1.unwrap();
     assert!(
-        hops[2].1.unwrap().starts_with("vtable occam_flow_vtbl+0x8"),
+        via.starts_with("vtable occam_flow_vtbl+0x8 at occam_flow_vcall+0x")
+            && via.ends_with(", installed by occam_flow_ctor"),
         "{hops:?}"
     );
+    // The constructor alone dispatches nothing, and slot 0 is never called.
+    assert!(db.path(ctor, vf1, 8, 10_000, &vt).unwrap().is_none());
+    let vf0 = db.resolve("occam_flow_vf0").unwrap();
+    assert!(db.path(reach, vf0, 8, 10_000, &vt).unwrap().is_none());
+    // Nor does the call site alone, with no vtable installed on the way.
+    assert!(db.path(vcall, vf1, 8, 10_000, &vt).unwrap().is_none());
     assert!(db.path(reach, cb, 8, 10_000, &vt).unwrap().is_none());
 
     let refs = EdgeOptions {
@@ -1021,7 +1098,7 @@ fn paths_cross_vtable_installs_and_taken_addresses_when_asked() {
         .expect("through the lea");
     assert_eq!(p.last().unwrap().via.as_deref(), Some("lea"));
 
-    // A stopped function is never expanded.
+    // A stopped function is never expanded: its installs make nothing live.
     let stopped = EdgeOptions {
         vtables: true,
         stop: [ctor].into(),
@@ -1350,6 +1427,68 @@ fn reachable_tells_direct_calls_from_vtables_and_callbacks() {
         r[2].path.as_ref().unwrap().last().unwrap().via.as_deref(),
         Some("lea")
     );
+}
+
+#[test]
+fn reachable_does_not_call_the_methods_a_lazy_constructor_installs() {
+    let db = db();
+    let name = |n: &str| db.resolve(n).unwrap();
+    let (m0, m1) = (name("occam_flow_lazy_m0"), name("occam_flow_lazy_m1"));
+    let how = |from: &str| -> Vec<(u32, String)> {
+        db.reachable(name(from), &[m0, m1], 10, 10_000, &Default::default())
+            .unwrap()
+            .into_iter()
+            .map(|t| (t.to, t.how))
+            .collect()
+    };
+    // Taking the instance constructs it once but calls none of its methods.
+    assert_eq!(
+        how("occam_flow_lazy_frame"),
+        [(m0, "none".into()), (m1, "none".into())]
+    );
+    // A virtual call through slot 1 reaches that slot only, though it is expanded before the
+    // constructor two calls below makes the vtable live.
+    assert_eq!(
+        how("occam_flow_lazy_frame_vcall"),
+        [(m0, "none".into()), (m1, "vtable".into())]
+    );
+    let r = db
+        .reachable(
+            name("occam_flow_lazy_frame_vcall"),
+            &[m1],
+            10,
+            10_000,
+            &Default::default(),
+        )
+        .unwrap();
+    let p = r[0].path.as_ref().unwrap();
+    assert_eq!(p.len(), 2, "{p:?}");
+    let via = p[1].via.as_deref().unwrap();
+    assert!(
+        via.starts_with("vtable occam_flow_lazy_vtbl+0x8 at occam_flow_lazy_frame_vcall+0x")
+            && via.ends_with(", installed by occam_flow_lazy_ctor"),
+        "{via}"
+    );
+    // The graph still shows what the constructor installs.
+    let g = db
+        .graph(
+            name("occam_flow_lazy_ctor"),
+            1,
+            occam_bin::Direction::Callees,
+            true,
+            100,
+            &EdgeOptions {
+                vtables: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    for m in [m0, m1] {
+        assert!(
+            g.edges.iter().any(|e| e.to == m && e.kind == "vtable"),
+            "{g:?}"
+        );
+    }
 }
 
 #[test]

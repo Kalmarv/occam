@@ -210,7 +210,12 @@ pub struct GraphEdge {
 /// Which edges `graph` and `path` follow besides direct calls, and where they stop.
 #[derive(Clone, Debug, Default)]
 pub struct EdgeOptions {
-    /// A function that installs a vtable (`vtable_installs`) reaches every method in its slots.
+    /// Follow vtables. In `graph` (and `impact`'s closure) a function that installs a vtable
+    /// (`vtable_installs`) links to every method in its slots. `path` and `reachable` only
+    /// follow real dispatch: once a function they reach installs a vtable, a virtual call
+    /// `call [vptr+slot*8]` in a function they reach goes to that slot's method, so code that
+    /// only constructs an object (a constructor, a lazily initialized singleton) reaches none
+    /// of its methods.
     pub vtables: bool,
     /// A function that takes a function's address (`lea`, absolute immediate) reaches it, as
     /// when it registers a callback or fills a function table.
@@ -1313,6 +1318,12 @@ impl BinDb {
 
     /// Breadth-first from `from` over `edges_out` (thunks collapsed): every function reached,
     /// with the function it was first reached from and how. Stops once `until` is reached.
+    ///
+    /// With `eo.vtables`, methods are reached by dispatch, not by installation (rapid type
+    /// analysis): a vtable is live once an expanded function installs it, and a virtual call
+    /// site `[vptr+slot*8]` in an expanded function reaches that slot of every live vtable,
+    /// whichever of the two was expanded first. The edge leaves the function holding the call
+    /// site and names the vtable slot, the site and the installer.
     fn reach_tree(
         &self,
         from: u32,
@@ -1321,10 +1332,19 @@ impl BinDb {
         eo: &EdgeOptions,
         until: &dyn Fn(u32) -> bool,
     ) -> Result<HashMap<u32, (u32, String)>> {
+        let calls = EdgeOptions {
+            vtables: false,
+            ..eo.clone()
+        };
         let mut prev: HashMap<u32, (u32, String)> = HashMap::new();
         let mut q = VecDeque::new();
         q.push_back((from, 0u32));
         prev.insert(from, (from, String::new()));
+        // Live vtables, their `(vtable, first installer, method)` by slot, and the virtual call
+        // sites `(function, site)` of expanded functions by slot.
+        let mut live: HashSet<u32> = HashSet::new();
+        let mut methods: HashMap<u32, Vec<(u32, u32, u32)>> = HashMap::new();
+        let mut sites: HashMap<u32, Vec<(u32, u32)>> = HashMap::new();
         while let Some((n, d)) = q.pop_front() {
             if until(n) {
                 break;
@@ -1332,18 +1352,95 @@ impl BinDb {
             if d >= max_depth || prev.len() > max_visit || (n != from && eo.stop.contains(&n)) {
                 continue;
             }
-            for (c, kind, detail) in self.edges_out(n, true, eo)? {
-                if let std::collections::hash_map::Entry::Vacant(e) = prev.entry(c) {
+            let mut next: Vec<(u32, u32, String)> = self
+                .edges_out(n, true, &calls)?
+                .into_iter()
+                .map(|(c, kind, detail)| {
                     let via = match detail {
                         Some(d) => format!("{kind} {d}"),
                         None => kind,
                     };
-                    e.insert((n, via));
+                    (n, c, via)
+                })
+                .collect();
+            if eo.vtables {
+                let dispatch =
+                    |(f, site): (u32, u32), (vt, inst): (u32, u32), slot: u32, m: u32| {
+                        let via = format!(
+                            "vtable {}+0x{:x} at {}, installed by {}",
+                            self.label(vt),
+                            slot * 8,
+                            self.site_label(f, site),
+                            self.func_label(inst),
+                        );
+                        (f, self.thunk_final(m), via)
+                    };
+                for vt in self.installed_vtables(n)? {
+                    if !live.insert(vt) {
+                        continue;
+                    }
+                    for (slot, m) in self.vtable_methods(vt)? {
+                        methods.entry(slot).or_default().push((vt, n, m));
+                        for &at in sites.get(&slot).into_iter().flatten() {
+                            next.push(dispatch(at, (vt, n), slot, m));
+                        }
+                    }
+                }
+                for (site, slot) in self.vcall_slots(n)? {
+                    sites.entry(slot).or_default().push((n, site));
+                    for &(vt, inst, m) in methods.get(&slot).into_iter().flatten() {
+                        next.push(dispatch((n, site), (vt, inst), slot, m));
+                    }
+                }
+            }
+            for (f, c, via) in next {
+                if let std::collections::hash_map::Entry::Vacant(e) = prev.entry(c) {
+                    e.insert((f, via));
                     q.push_back((c, d + 1));
                 }
             }
         }
         Ok(prev)
+    }
+
+    /// The vtables `func` installs.
+    fn installed_vtables(&self, func: u32) -> Result<Vec<u32>> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT DISTINCT vtable_rva FROM vtable_installs WHERE func_rva=?1 ORDER BY vtable_rva",
+            )?
+            .query_map([func], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// `(slot, method)` for each slot of a vtable.
+    fn vtable_methods(&self, vt: u32) -> Result<Vec<(u32, u32)>> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT slot, func_rva FROM vtable_slots WHERE vtable_rva=?1 ORDER BY slot",
+            )?
+            .query_map([vt], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// `(site, slot)` for each virtual call or jump in `func`: `[reg+slot*8]` through a register
+    /// other than the stack pointer, also when guard-dispatched.
+    fn vcall_slots(&self, func: u32) -> Result<Vec<(u32, u32)>> {
+        let rows: Vec<(u32, i64)> = self
+            .conn
+            .prepare_cached(
+                "SELECT rva, disp FROM icalls WHERE func_rva=?1 AND form IN ('mem','dispatch_mem') \
+                 AND idx IS NULL AND base<>'rsp' ORDER BY rva",
+            )?
+            .query_map([func], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows
+            .into_iter()
+            .filter(|&(_, d)| d >= 0 && d % 8 == 0)
+            .filter_map(|(site, d)| Some((site, u32::try_from(d / 8).ok()?)))
+            .collect())
     }
 
     /// The path from `from` to `to` in a `reach_tree`, each node after the first with `via`.
@@ -1378,9 +1475,10 @@ impl BinDb {
         )
     }
 
-    /// How `from` reaches each target: by calls alone (`direct`), only once vtables that code
-    /// on the way installs are followed (`vtable`), only once function addresses it takes are
-    /// followed (`callback`: registrations, function tables), or not within `max_depth`
+    /// How `from` reaches each target: by calls alone (`direct`), only through a virtual call
+    /// into a vtable that reached code installs (`vtable`, see `reach_tree`), only through a
+    /// function pointer stored in a global (`global`), only once function addresses it takes
+    /// are followed (`callback`: registrations, function tables), or not within `max_depth`
     /// (`none`). Each target gets the shortest path of its most direct kind.
     pub fn reachable(
         &self,
@@ -1419,8 +1517,12 @@ impl BinDb {
                     // The shortest path with more edge kinds may not need the newest kind:
                     // name it by the least direct edge it takes.
                     let uses = |k: &[&str]| {
-                        p.iter()
-                            .any(|n| n.via.as_deref().is_some_and(|v| k.contains(&v)))
+                        p.iter().any(|n| {
+                            n.via
+                                .as_deref()
+                                .and_then(|v| v.split(' ').next())
+                                .is_some_and(|v| k.contains(&v))
+                        })
                     };
                     let how = if uses(&["lea", "imm"]) {
                         "callback"
