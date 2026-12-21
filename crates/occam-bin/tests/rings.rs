@@ -100,6 +100,40 @@ std::arch::global_asm!(
     "occam_rg_split_next:",
     "lea rax, [rip + OCCAM_RG_SPLIT + 0x800]",
     "ret",
+    // Within a field offset's reach: an `int` array at `near`, another object at `near +
+    // 0x100` whose address is taken, and a scalar at `near + 0x1b0` read directly. The array's
+    // elements end where the next object starts, so its indexed read is no read of the scalar.
+    ".globl occam_rg_near_arr",
+    ".p2align 4",
+    "occam_rg_near_arr:",
+    "lea rdx, [rip + OCCAM_RG_NEAR]",
+    "mov eax, ecx",
+    "mov eax, dword ptr [rdx + rax*4]",
+    "ret",
+    ".globl occam_rg_near_mid",
+    ".p2align 4",
+    "occam_rg_near_mid:",
+    "lea rax, [rip + OCCAM_RG_NEAR + 0x100]",
+    "ret",
+    ".globl occam_rg_near_get",
+    ".p2align 4",
+    "occam_rg_near_get:",
+    "mov eax, dword ptr [rip + OCCAM_RG_NEAR + 0x1b0]",
+    "ret",
+    // The same with nothing taken between the array at `near + 0x200` and `near + 0x300`:
+    // the element covering it is listed.
+    ".globl occam_rg_near_arr2",
+    ".p2align 4",
+    "occam_rg_near_arr2:",
+    "lea rdx, [rip + OCCAM_RG_NEAR + 0x200]",
+    "mov eax, ecx",
+    "mov eax, dword ptr [rdx + rax*4]",
+    "ret",
+    ".globl occam_rg_near_get2",
+    ".p2align 4",
+    "occam_rg_near_get2:",
+    "mov eax, dword ptr [rip + OCCAM_RG_NEAR + 0x300]",
+    "ret",
 );
 
 #[unsafe(no_mangle)]
@@ -108,6 +142,8 @@ pub static mut OCCAM_RG_RING: [u8; 0x11e50 * 4] = [0; 0x11e50 * 4];
 pub static mut OCCAM_RG_OBJ: [u8; 0x1000] = [0; 0x1000];
 #[unsafe(no_mangle)]
 pub static mut OCCAM_RG_SPLIT: [u8; 0x1000] = [0; 0x1000];
+#[unsafe(no_mangle)]
+pub static mut OCCAM_RG_NEAR: [u8; 0x400] = [0; 0x400];
 
 unsafe extern "C" {
     fn occam_rg_put(p: i32, v: u32);
@@ -119,6 +155,11 @@ unsafe extern "C" {
     fn occam_rg_slot_get(i: u32) -> u64;
     fn occam_rg_split_set(i: u32, v: u64);
     fn occam_rg_split_next() -> *mut u8;
+    fn occam_rg_near_arr(i: u32) -> u32;
+    fn occam_rg_near_mid() -> *mut u8;
+    fn occam_rg_near_get() -> u32;
+    fn occam_rg_near_arr2(i: u32) -> u32;
+    fn occam_rg_near_get2() -> u32;
 }
 
 fn tmp() -> PathBuf {
@@ -137,6 +178,11 @@ fn db() -> BinDb {
     black_box(occam_rg_slot_get as unsafe extern "C" fn(u32) -> u64);
     black_box(occam_rg_split_set as unsafe extern "C" fn(u32, u64));
     black_box(occam_rg_split_next as unsafe extern "C" fn() -> *mut u8);
+    black_box(occam_rg_near_arr as unsafe extern "C" fn(u32) -> u32);
+    black_box(occam_rg_near_mid as unsafe extern "C" fn() -> *mut u8);
+    black_box(occam_rg_near_get as unsafe extern "C" fn() -> u32);
+    black_box(occam_rg_near_arr2 as unsafe extern "C" fn(u32) -> u32);
+    black_box(occam_rg_near_get2 as unsafe extern "C" fn() -> u32);
     let opts = OpenOptions {
         db: Some(tmp()),
         ..Default::default()
@@ -157,6 +203,15 @@ fn fixtures_behave() {
         occam_rg_touch_at(3);
         occam_rg_slot_set(150, 9);
         occam_rg_split_set(3, 5);
+        assert_eq!(occam_rg_near_arr(3), 0);
+        assert_eq!(
+            occam_rg_near_get() + occam_rg_near_get2() + occam_rg_near_arr2(1),
+            0
+        );
+        assert_eq!(
+            occam_rg_near_mid(),
+            (std::ptr::addr_of_mut!(OCCAM_RG_NEAR) as *mut u8).add(0x100)
+        );
         assert_eq!(
             occam_rg_split_next(),
             (std::ptr::addr_of_mut!(OCCAM_RG_SPLIT) as *mut u8).add(0x800)
@@ -309,4 +364,50 @@ fn a_table_stops_where_code_takes_another_address() {
     // Given as `--base`, the slot write is listed.
     let r = db.reads(at, 8, 50, Some(split)).unwrap();
     assert_eq!(r.writes.len(), 1, "{:?}", r.writes);
+}
+
+#[test]
+fn a_neighbouring_array_is_no_reader_of_the_next_object() {
+    let db = db();
+    let near = db.resolve("OCCAM_RG_NEAR").unwrap();
+    let f = |n: &str| db.resolve(n).unwrap();
+    // `near + 0x1b0`: only its direct reader; the array at `near` ends at `near + 0x100`.
+    assert_eq!(
+        accesses(&db, near + 0x1b0, 4),
+        [(f("occam_rg_near_get"), true, false, 0, None)]
+    );
+    assert!(
+        db.xrefs_via_base(near + 0x1b0, 0x400, None)
+            .unwrap()
+            .is_empty()
+    );
+    // Given as `--base`, the array is taken to reach it.
+    let r = db.reads(near + 0x1b0, 4, 50, Some(near)).unwrap();
+    let mut got: Vec<_> = r
+        .reads
+        .iter()
+        .map(|x| (x.func_rva, x.stride, x.element))
+        .collect();
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            (f("occam_rg_near_arr"), 4, Some(0x6c)),
+            (f("occam_rg_near_get"), 0, None)
+        ]
+    );
+    // Nothing taken between the array at `near + 0x200` and `near + 0x300`: its element 0x40.
+    assert_eq!(
+        accesses(&db, near + 0x300, 4),
+        [
+            (f("occam_rg_near_arr2"), true, false, 4, Some(0x40)),
+            (f("occam_rg_near_get2"), true, false, 0, None),
+        ]
+    );
+    let hits = db.xrefs_via_base(near + 0x300, 0x400, None).unwrap();
+    let got: Vec<_> = hits
+        .iter()
+        .map(|h| (h.func_rva, h.stride, h.element))
+        .collect();
+    assert_eq!(got, [(Some(f("occam_rg_near_arr2")), Some(4), Some(0x40))]);
 }

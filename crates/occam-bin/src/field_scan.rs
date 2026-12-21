@@ -1,7 +1,8 @@
 //! Field-access patterns across the binary (`occam bin field-scan`): every function that
 //! accesses `[reg+disp]` for each of the given displacements through the same base register
 //! value, with each access's width and kind, the mask an `and` applies to a loaded value, and
-//! whether a loaded value is dereferenced. One displacement lists every access to it.
+//! whether a loaded value is dereferenced. One displacement lists every access to it; `--reads`
+//! or `--writes` keeps only the accesses that read or write it.
 
 use std::collections::HashMap;
 
@@ -16,6 +17,16 @@ use crate::cfg::{Cfg, gpr};
 use crate::db::BinDb;
 use crate::pe::PeBinary;
 
+/// Which accesses count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessFilter {
+    /// Loads, compares and read-modify-writes.
+    Reads,
+    /// Stores and read-modify-writes.
+    Writes,
+}
+
 #[derive(Clone, Debug)]
 pub struct FieldScanOptions {
     /// `(displacement, width in bytes)`: every one must be accessed through the same base.
@@ -24,6 +35,8 @@ pub struct FieldScanOptions {
     pub base: Option<Register>,
     /// Only these functions; every function when empty.
     pub funcs: Vec<u32>,
+    /// Only accesses reading (or only writing) the field; `None`: every access, `lea` too.
+    pub access: Option<AccessFilter>,
     /// Matches to return (all are counted).
     pub limit: usize,
 }
@@ -36,7 +49,8 @@ pub struct FieldAccess {
     pub insn: String,
     /// Bytes accessed.
     pub width: u32,
-    /// `read`, `write`, `read_write`, or `address` (`lea`).
+    /// `read`, `write`, `read_write`, or `address` (`lea`, or a `prefetch`/`nop` that accesses
+    /// nothing).
     pub access: String,
     /// The constant an `and` applies to the loaded value before anything else changes it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -61,6 +75,11 @@ pub struct FieldMatch {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FieldScanReport {
     pub disps: Vec<i64>,
+    /// The accesses kept: `reads` or `writes`; absent: every one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub access: Option<AccessFilter>,
+    /// Accesses listed over every match.
+    pub accesses: usize,
     pub functions_scanned: usize,
     pub total: usize,
     /// `--limit` cut `matches` short of `total`.
@@ -105,6 +124,7 @@ impl BinDb {
         });
         found.sort_by_key(|m| (m.0, m.2.first().map(|a| a.rva)));
         let total = found.len();
+        let accesses = found.iter().take(opts.limit).map(|m| m.2.len()).sum();
         let matches = found
             .into_iter()
             .take(opts.limit)
@@ -117,6 +137,8 @@ impl BinDb {
             .collect();
         Ok(FieldScanReport {
             disps: opts.disps.iter().map(|d| d.0).collect(),
+            access: opts.access,
+            accesses,
             functions_scanned: funcs.len(),
             truncated: total > opts.limit,
             total,
@@ -229,6 +251,13 @@ fn scan_part(
                         .disps
                         .iter()
                         .position(|&(w, wd)| w == d && wd.is_none_or(|wd| wd == width))
+                        && opts.access.is_none_or(|want| {
+                            let a = access_kind(ins, &mut info);
+                            match want {
+                                AccessFilter::Reads => matches!(a, "read" | "read_write"),
+                                AccessFilter::Writes => matches!(a, "write" | "read_write"),
+                            }
+                        })
                     {
                         // `[b+x+d]`: either register may hold the object; a scaled index can't.
                         let x = ins.memory_index();
@@ -305,6 +334,30 @@ fn gpr_register(n: usize) -> Register {
     R[n]
 }
 
+/// How an instruction uses its memory operand: `read`, `write`, `read_write`, or `address`
+/// (`lea`, `prefetch`, `nop [..]`).
+fn access_kind(ins: &Instruction, info: &mut InstructionInfoFactory) -> &'static str {
+    if ins.mnemonic() == Mnemonic::Lea {
+        return "address";
+    }
+    let n = (0..ins.op_count())
+        .find(|&n| ins.op_kind(n) == OpKind::Memory)
+        .unwrap_or(0);
+    let a = info
+        .info_options(
+            ins,
+            InstructionInfoOptions::NO_REGISTER_USAGE | InstructionInfoOptions::NO_MEMORY_USAGE,
+        )
+        .op_access(n);
+    match a {
+        OpAccess::Read | OpAccess::CondRead => "read",
+        OpAccess::Write | OpAccess::CondWrite => "write",
+        // `prefetch`, `nop [..]`: an address, no access.
+        OpAccess::NoMemAccess => "address",
+        _ => "read_write",
+    }
+}
+
 fn describe(
     insns: &[Instruction],
     i: usize,
@@ -319,21 +372,7 @@ fn describe(
     let n = (0..ins.op_count())
         .find(|&n| ins.op_kind(n) == OpKind::Memory)
         .unwrap_or(0);
-    let access = if ins.mnemonic() == Mnemonic::Lea {
-        "address"
-    } else {
-        let a = info
-            .info_options(
-                ins,
-                InstructionInfoOptions::NO_REGISTER_USAGE | InstructionInfoOptions::NO_MEMORY_USAGE,
-            )
-            .op_access(n);
-        match a {
-            OpAccess::Read | OpAccess::CondRead => "read",
-            OpAccess::Write | OpAccess::CondWrite => "write",
-            _ => "read_write",
-        }
-    };
+    let access = access_kind(ins, info);
     // A load into a register: what happens to it next.
     let (mut mask, mut deref) = (None, false);
     let loads = access == "read"

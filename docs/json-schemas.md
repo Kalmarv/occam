@@ -27,7 +27,8 @@ These `--json` outputs are versioned for tools that pin them, such as fact extra
 | `occam bin ptrs --json` | `occam.bin.ptrs` | 1 |
 | `occam bin reads --json` | `occam.bin.reads` | 2 |
 | `occam bin flow --json` | `occam.bin.flow` | 2 |
-| `occam bin call-args --json` | `occam.bin.call-args` | 1 |
+| `occam bin call-args --json` | `occam.bin.call-args` | 2 |
+| `occam bin hash --json` | `occam.bin.hash` | 1 |
 | `occam bin split-imports --json` | `occam.bin.split-imports` | 2 |
 | `occam bin analyze --json` | `occam.bin.analyze` | 1 |
 | `occam bin clusters --json` | `occam.bin.clusters` | 1 |
@@ -71,6 +72,7 @@ The main list of each command, and where the fields differ:
 | `vcalls` | `sites[]` of `total` | `total` is `total_sites` without a filter, the sites it keeps with one. `truncated` also when `targets[]` is shorter than `total_targets`. |
 | `deps` | (none) | JSON lists every finding; `--limit` cuts text output only. |
 | `field-scan` | `matches[]` | |
+| `hash` | `names[]` | `total` counts the names listable (every given name, only those found with `--found`, plus the strings found with `--strings`). `--limit` also cuts `table.unmatched[]` (`unmatched_total`). |
 | `vcall-sources` | `calls[]` | |
 | `impact` | `globals[]` | `--reads` cuts each global's reads (`total_reads`); `completeness` sites are cut at `--limit` too (each kind has its `count`). |
 | `reads` | `reads[]` of `total_reads` | Getter `callers[]` are cut at `--limit` too (`total_callers`). |
@@ -714,13 +716,13 @@ Not followed: pointers passed in stack arguments or through memory (a heap field
 
 ## `occam.bin.field-scan`
 
-`occam bin field-scan <bin> --disp D[:W] ...` finds functions that access `[reg+D]` for every `--disp` through the same base register value (unwritten on every path between them, across branches), with an optional access width `W` in bytes.
+`occam bin field-scan <bin> --disp D[:W] ... [--reads|--writes]` finds functions that access `[reg+D]` for every `--disp` through the same base register value (unwritten on every path between them, across branches), with an optional access width `W` in bytes. `--reads` counts only accesses reading the field (`read`, `read_write`), `--writes` only those writing it (`write`, `read_write`); every `--disp` must be accessed that way. Accesses through `rsp` are stack slots, not fields, and are left out.
 
 | Field | Meaning |
 |---|---|
-| `disps[]`, `functions_scanned`, `total`, `shown`, `truncated` | The displacements asked for, functions scanned (`--in` limits them), matches found, matches listed, and whether `--limit` cut `matches` short of them. |
+| `disps[]`, `access?`, `functions_scanned`, `total`, `shown`, `truncated`, `accesses` | The displacements asked for, `reads` or `writes` when filtered, functions scanned (`--in` limits them), matches found, matches listed, whether `--limit` cut `matches` short of them, and the accesses listed over `matches`. |
 | `matches[] {func_rva, func, base, accesses[]}` | Up to `--limit` (default 50; 0 or `--all`: every one), by function. `base` is the shared register. |
-| `accesses[] {rva, va, disp, insn, width, access, mask?, deref, index?}` | `access` is `read`, `write`, `read_write` or `address` (`lea`); `mask` the constant an `and` applies to a loaded value; `deref` when a loaded value is used as an address before it changes; `index` the other register of an indexed access (`rax` in `[rcx+rax+0xb0]`, `rax*4` when scaled), an array element in the object. An unscaled index can be the object too, so the access counts under both registers. |
+| `accesses[] {rva, va, disp, insn, width, access, mask?, deref, index?}` | `access` is `read`, `write`, `read_write` or `address` (`lea`, or a `prefetch`/`nop` that accesses nothing); `mask` the constant an `and` applies to a loaded value; `deref` when a loaded value is used as an address before it changes; `index` the other register of an indexed access (`rax` in `[rcx+rax+0xb0]`, `rax*4` when scaled), an array element in the object. An unscaled index can be the object too, so the access counts under both registers. |
 
 ## `occam.bin.vcall-sources`
 
@@ -746,7 +748,7 @@ Objects are followed through registers, copies, added constants and field loads,
 
 ## `occam.bin.reads`
 
-`occam bin reads <bin> <global> [--size N] [--base ADDR]` lists every access to `N` bytes (default 8) at a global, directly or through a pointer to it (a `lea` of it, of an address up to 0x400 below, or of `--base` however far below; a copy, an added offset, an argument passed to a callee, a getter's return). Elements of an array of records starting at such an address count when one covers the bytes for some index (`stride`, as in `occam.bin.xrefs`). Without `--base`, so do the elements of known stride (more than 1) of a table at the nearest global below whose address code takes, however far (`nearest_base`), when no address between it and the target is taken (by a `lea`, an absolute immediate or a data pointer, which would start another object): a ring of large records (`[rcx+rax+0x40]` after `imul rax, rax, 0x11e50`) or a table of slots (`[r9+rax*8+0x1a0]`).
+`occam bin reads <bin> <global> [--size N] [--base ADDR]` lists every access to `N` bytes (default 8) at a global, directly or through a pointer to it (a `lea` of it, of an address up to 0x400 below, or of `--base` however far below; a copy, an added offset, an argument passed to a callee, a getter's return). Elements of an array of records starting at such an address count when one covers the bytes for some index (`stride`, as in `occam.bin.xrefs`) and no address between the array's start and the target is taken (by a `lea`, an absolute immediate or a data pointer): another object starts there, so a neighbouring array's indexed reads are not reads of the global after it. `--base` is taken at its word and skips that check. Without `--base`, so do the elements of known stride (more than 1) of a table at the nearest global below whose address code takes, however far (`nearest_base`), when no address between it and the target is taken (by a `lea`, an absolute immediate or a data pointer, which would start another object): a ring of large records (`[rcx+rax+0x40]` after `imul rax, rax, 0x11e50`) or a table of slots (`[r9+rax*8+0x1a0]`).
 
 | Field | Meaning |
 |---|---|
@@ -784,13 +786,14 @@ Each reader is swept once in address order, not as a dataflow over its blocks. R
 
 ## `occam.bin.call-args`
 
-`occam bin call-args <bin> <func> [--callee A,B,...]` lists, in address order, every call the function makes to one of the callees (every call without `--callee`) with what each Win64 argument holds at the call: `rcx`, `rdx`, `r8`, `r9`, then the stack slots `[rsp+0x20]`, `[rsp+0x28]`... (for callees that may take more than four; the slots from `[rsp+0x20]` up that hold a value, at most 8). Register arguments are trimmed to the ones the callee reads when that is known (registers live on entry to the callee, and none it may pass on to a later call).
+`occam bin call-args <bin> <func> [--callee A,B,...] [--depth N]` lists, in address order, every call the function makes to one of the callees (every call without `--callee`) with what each Win64 argument holds at the call: `rcx`, `rdx`, `r8`, `r9`, then the stack slots `[rsp+0x20]`, `[rsp+0x28]`... (for callees that may take more than four; the slots from `[rsp+0x20]` up that hold a value, at most 8). Register arguments are trimmed to the ones the callee reads when that is known (registers live on entry to the callee, and none it may pass on to a later call), and trailing ones that still hold what an earlier call left in them (a call overwrites `rcx`, `rdx`, `r8`, `r9`) are left out: they are no arguments.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `rva`, `va`, `function` | int, int, string | The function. |
 | `instructions` | int | Instructions decoded in it. |
 | `callees[]` | `{rva, va, name}` | The callees asked for (empty: every call). |
+| `depth` | int | Levels of callers its own arguments were followed into (`--depth`, default 0). |
 | `calls[]` | object | See below. |
 | `args_total`, `args_resolved` | int | Arguments listed, and those not `unknown`. |
 | `calls_resolved` | int | Calls with every argument resolved. |
@@ -799,15 +802,36 @@ Each `calls[]` entry: `index` (position in `calls`), `rva`, `va`, `kind` (`call`
 
 - `index` (0-3 in registers, 4.. on the stack), `loc` (`rcx`, `rdx`, `r8`, `r9`, `[rsp+0x20]`...), `text` (the value as text output prints it).
 - `kind`, with its fields:
-  - `imm`: `value` (hex string). Text `7`, `0x55`, `-0x1` for small negative 64-bit values.
+  - `imm`: `value` (hex string). Text `7`, `0x55`, `-0x1` for small negative 64-bit values. `width` when only that many low bytes of the register are known: an 8- or 16-bit write (`mov r8b, 1`) over a register whose other bytes are not known.
   - `addr`: `rva`, `va`, `target` (`function`, `string`: an indexed string starting there, with `string` its text, or `data`). Text `&FUN_x`, `"text"`, `&DAT_x`.
   - `load`: the value of `width` bytes (zero-extended) at the global `rva`/`va`. Text `[DAT_x]`, `dword[DAT_x]`.
+  - `field`: the value of `width` bytes (zero-extended) `offset` bytes past a pointer: `base` says what the pointer is: `param` (the function's own register argument `param` on entry), `ret` (the result of the call at `call_rva`, `call` its index when listed) or `load` (the pointer stored in the global `rva`/`va`). Text `dword[arg0+0x10]`, `[call#1+0x48]`, `[[DAT_x]+0x8]`. The value is the one loaded, before any later store.
   - `ret`: the return value of the call at `call_rva`; `call` is that call's `index` when it is listed. Text `call#3`, or `ret@0x<rva>` for a call not listed.
-  - `param`: the function's own register argument `param` (0-3) on entry plus `offset`. Text `arg0+0x5c8`.
+  - `param`: the function's own register argument `param` (0-3) on entry plus `offset`; with `width`, only its low `width` bytes, zero-extended, or sign-extended when `signed`. Text `arg0+0x5c8`, `(u32)arg1`, `(i32)arg2`, `(u32)(arg1+0x1)`.
   - `stack`: the address of the stack slot `offset` bytes above `rsp` at the call, with `fields[]` the values known in the object there (each an `args[]`-shaped entry whose `loc` is `+0x8`..., `width` on immediates narrower than 8 bytes), from its start up to the first gap of more than 8 bytes, at most 16. Text `&[rsp+0x40]{+0x0=0x11, +0x8=&FUN_x}`.
   - `unknown`. Text `?`.
+- With `--depth N` (N > 0), each `param` argument also has `callers[]`: what the function's callers pass as that argument, one `{rva, va, func_rva, func, arg}` per call site (direct calls and tail jumps to it or to a thunk of it), at most 64, with `arg` an `args[]` entry of the caller's call (followed `N - 1` further levels; `kind` `unknown` with text `-` when the caller passes fewer arguments), and `callers_total` the call sites found. The text adds the values, most frequent first: `(u32)arg1 <- {0x10 x2, 0x20}`. They are what `argN` is at each call site, before the `offset` and width of the argument.
 
-The values come from a forward dataflow over the function's blocks: immediates, `xor r, r`, `lea` of RIP-relative and absolute addresses, loads from globals, register copies, constant offsets, the stack pointer through `push`/`pop`, `sub rsp` and frame pointers, and stack slots written with a register or an immediate. Where paths meet, a value survives only when every path agrees. A call overwrites `rax`, `rcx`, `rdx`, `r8`-`r11` (a stack probe keeps all but `r10`/`r11`), leaves its return token in `rax`, forgets its outgoing argument area and every slot at or above a stack pointer it is passed. Stores through registers not known to point into the stack are assumed not to touch stack slots. `xmm` arguments are not followed.
+The values come from a forward dataflow over the function's blocks: immediates (8- to 64-bit writes, `xor r, r`, `movzx`/`movsx`/`movsxd`/`cdqe`, and `or`/`and`/`shl`/`shr`/`inc`/`dec`/`not`/`neg` of known values), `lea` of RIP-relative and absolute addresses, loads from globals, fields loaded through a pointer, register copies, constant offsets, the stack pointer through `push`/`pop`, `sub rsp` and frame pointers, and stack slots written with a register or an immediate. Where paths meet, a value survives only when every path agrees. A call overwrites `rax`, `rcx`, `rdx`, `r8`-`r11` (a stack probe keeps all but `r10`/`r11`), leaves its return token in `rax`, forgets its outgoing argument area and every slot at or above a stack pointer it is passed. Stores through registers not known to point into the stack are assumed not to touch stack slots. `xmm` arguments are not followed.
+
+Version 2 added `field`, `width`/`signed` on `param` and partial `imm`, `depth` and `callers`, and leaves out trailing registers an earlier call overwrote (version 1 listed them as `unknown`).
+
+## `occam.bin.hash`
+
+`occam bin hash <bin> [NAME...] [--names FILE] [--strings] [--algo A,...] [--fold lower|upper] [--seed N] [--table ADDR --stride N [--field OFF] [--count N]] [--unaligned] [--found]` hashes each name with each `--algo` (default `joaat`) and finds the values in the binary: immediates in code (the index's `consts`, as `const` finds them; a 32-bit value also sign-extended, as in `and rcx, imm32`; not 8- or 16-bit immediates), the little-endian bytes in every section that isn't code (at offsets aligned to the hash's width, or every offset with `--unaligned`), and the hash column of a table of records. `--strings` also hashes every indexed string and lists those found. Names are folded to ASCII lower or upper case first with `--fold`.
+
+Hashes: `joaat` (Jenkins one-at-a-time, 32-bit), `fnv1-32`, `fnv1a-32`, `fnv1-64`, `fnv1a-64`, `murmur3-32` (MurmurHash3 x86, 32-bit), `crc32` (IEEE, as zlib). `--seed` replaces the starting state: one-at-a-time's and FNV's initial hash (FNV's offset basis), Murmur3's seed, CRC-32's initial register (default `0xffffffff`, inverted at the end).
+
+| Field | Meaning |
+|---|---|
+| `algos[]`, `fold`, `seed?` | As given (`fold` is `none`, `lower` or `upper`; `seed` hex). |
+| `hashed`, `found` | Names hashed (given ones plus every indexed string with `--strings`), and those with a hit. |
+| `total`, `shown`, `truncated` | Names listable, listed, and whether `--limit` (default 50) cut `names`. Every given name is listable (only those found with `--found`); of the strings, those found. |
+| `names[] {name, hashed?, string_rva?, hits, hashes[]}` | Given names in order, then strings found in address order. `hashed` is what was hashed when folding changed it, `string_rva` where a string is, `hits` the hits over every hash. |
+| `hashes[] {algo, value, code[], data[], rows[]}` | `value` is hex. `code[] {rva, va, func_rva?, at, width}`: instructions with the value as an immediate (`width` its bytes). `data[] {rva, va, section, aligned, label}`: where its bytes are (`label` a symbol or `DAT_x`). `rows[] {index, rva, va}`: table records whose hash column holds it (`rva` the record's start). |
+| `table? {rva, va, stride, field, rows, matched, unmatched[] {index, rva, value}, unmatched_total}` | With `--table`: `rows` records read (`--count`, or up to the end of the section's file bytes), `matched` those whose hash column (as wide as the hashes) holds a name's hash, and the others with their value, up to `--limit`. |
+
+A 32-bit value matches by chance once per 2^32 offsets checked, so a lone data hit in a large binary, with `--strings` especially, may be chance; code and table hits are rarer by chance.
 
 ## `occam.bin.split-imports`
 

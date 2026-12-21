@@ -100,11 +100,14 @@ occam bin deps game.exe --targets-file cbs.txt --only strings  # per-root summar
 occam bin impact game.exe 0x21b8f30 --reach 6            # globals a cut leaves unset that others wait on or dereference
 occam bin flow game.exe 0x928e5e0                        # a global's value through getters, globals and job callbacks
 occam bin call-args game.exe 0x1ef8b50 --callee 0x1c86590 # each call's args in order: a registration/builder table
+occam bin call-args game.exe 0x1ef8b50 --depth 1         # ... with its own args followed into its callers
+occam bin hash game.exe --names names.txt --fold lower   # joaat/fnv/murmur3/crc32 of names: code immediates, data, table rows
 occam bin split-imports game.exe 0x574d1a0 --by d3d12_xs # which callees bring in an import, and the one call cutting it
 occam bin analyze game.exe                               # whole-binary pass once: subsystems, locks, callbacks, couplings
 occam bin seams game.exe --by d3d12_xs --sink 0xad0ad0  # whole-binary cut points towards imports and internal sinks
 occam bin reachable game.exe --from 0x81b270 --to 0x5a75e50,0x1adcc20  # direct call, vtable, global or callback?
 occam bin field-scan game.exe --disp 0xc:2 --disp 0x18:8  # functions reading both fields through one base
+occam bin field-scan game.exe --disp 0x194 --writes      # every store to [reg+0x194] in the binary
 occam bin vcall-sources game.exe --tls 0x12a8 --slot 0x48  # vtable calls on objects from a TLS slot
 occam bin xrefs game.exe "failed to load"                # who references a string / symbol / address
 occam bin struct-access game.exe Player::Tick --depth 2  # struct layout from [rcx+off] accesses

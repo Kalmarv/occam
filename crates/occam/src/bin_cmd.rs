@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use occam_bin::{
-    Annotation, AobPattern, BinDb, DataRecord, Direction, DisasmOptions, EdgeOptions,
+    AccessFilter, Annotation, AobPattern, BinDb, DataRecord, Direction, DisasmOptions, EdgeOptions,
     FieldScanOptions, Layout, LayoutOptions, LayoutRoot, LoadOptions, OpenOptions, PeBinary,
     RawFile, ReadOptions, SourceOptions, StopReason, StructAccessOptions, SymbolIndex,
     UNBOUNDED_CAP, disassemble, disassemble_around, looks_like_pe, parse_field_spec,
@@ -91,6 +91,18 @@ fn signed_hex(v: i64) -> String {
     } else {
         format!("0x{v:x}")
     }
+}
+
+fn parse_hash_algo(s: &str) -> Result<occam_bin::HashAlgo, String> {
+    s.parse().map_err(|e: anyhow::Error| e.to_string())
+}
+
+/// Case folding before hashing.
+#[derive(Clone, Copy, ValueEnum)]
+pub enum FoldArg {
+    None,
+    Lower,
+    Upper,
 }
 
 fn parse_u64(s: &str) -> Result<u64, String> {
@@ -278,7 +290,8 @@ pub enum BinCommand {
         /// BYTES (default 0x100) below the target (`lea rcx, [g]` then `mov [rcx+8], eax`),
         /// here or in a callee it is passed to, elements of an array of records starting there
         /// that cover it (`[rcx+rax*8+0x10]`, `[rdx+rcx+0xc]` with either register holding the
-        /// address), and wider direct accesses covering it. Without `--base`, also elements of
+        /// address) when no address between its start and the target is taken, and wider direct
+        /// accesses covering it. Without `--base`, also elements of
         /// known stride of a table at the nearest global below whose address code takes,
         /// however far, when no address between them is taken (a ring `[rcx+rax+0x40]` after
         /// `imul rax, rax, 0x11e50`); `element` says which covers the target.
@@ -367,6 +380,70 @@ pub enum BinCommand {
         #[arg(long, default_value_t = 100)]
         limit: usize,
         /// List every function (`--limit 0`).
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Hash names with a standard string hash and find each value in the binary at once: as a
+    /// code immediate (as `const` finds it, a 32-bit value also sign-extended), as bytes in
+    /// every section that isn't code (aligned to the hash's width; `--unaligned`: at any
+    /// offset), and as the hash column of a table of records (`--table`). `--fold lower` hashes
+    /// `Player_Name` as `player_name`. Hashes (`--algo`, comma-separated): `joaat` (Jenkins
+    /// one-at-a-time), `fnv1-32`, `fnv1a-32`, `fnv1-64`, `fnv1a-64`, `murmur3-32`, `crc32`.
+    /// With `--strings`, every indexed string is hashed too and those found are listed; a lone
+    /// data hit can be chance in a large binary (one in 2^32 per offset checked).
+    ///
+    /// `--json` (`occam.bin.hash`): `algos[]`, `fold`, `seed?`, `hashed`, `found`, `total`,
+    /// `shown`, `truncated`, `names[] {name, hashed?, string_rva?, hits, hashes[] {algo, value,
+    /// code[] {rva, va, func_rva?, at, width}, data[] {rva, va, section, aligned, label},
+    /// rows[] {index, rva, va}}}`, `table? {rva, va, stride, field, rows, matched, unmatched[]
+    /// {index, rva, value}, unmatched_total}`.
+    #[command(group(clap::ArgGroup::new("inputs").required(true).multiple(true).args(["names", "names_file", "strings"])))]
+    Hash {
+        #[command(flatten)]
+        db: DbArgs,
+        /// Names to hash.
+        names: Vec<String>,
+        /// More names, one per line, taken whole (`-` reads stdin; blank lines skipped).
+        #[arg(long = "names", value_name = "PATH")]
+        names_file: Option<PathBuf>,
+        /// Also hash every indexed string, listing the ones found.
+        #[arg(long)]
+        strings: bool,
+        /// Hashes to compute (comma-separated or repeated).
+        #[arg(long, value_delimiter = ',', default_value = "joaat", value_parser = parse_hash_algo)]
+        algo: Vec<occam_bin::HashAlgo>,
+        /// Case folding before hashing (ASCII letters).
+        #[arg(long, value_enum, default_value_t = FoldArg::None)]
+        fold: FoldArg,
+        /// Starting state: one-at-a-time's and FNV's initial hash, Murmur3's seed, CRC-32's
+        /// initial register.
+        #[arg(long, value_parser = parse_u64)]
+        seed: Option<u64>,
+        /// A table of records holding a hash column: its first record (RVA/VA or symbol).
+        #[arg(long, value_name = "ADDR", requires = "stride")]
+        table: Option<String>,
+        /// Bytes from one record to the next.
+        #[arg(long, value_parser = parse_u64, requires = "table")]
+        stride: Option<u64>,
+        /// Offset of the hash in each record.
+        #[arg(long, default_value_t = 0, value_parser = parse_u64, requires = "table")]
+        field: u64,
+        /// Records in the table (default: up to the end of its section's bytes).
+        #[arg(long, requires = "table")]
+        count: Option<u32>,
+        /// Look for data hits at every byte offset, not only aligned ones.
+        #[arg(long)]
+        unaligned: bool,
+        /// List only the names found somewhere.
+        #[arg(long)]
+        found: bool,
+        /// Names listed, and unmatched table records (0: all). Capped output says `TRUNCATED:
+        /// showing N of M` on stderr.
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        /// List every name (`--limit 0`).
         #[arg(long, conflicts_with = "limit")]
         all: bool,
         #[arg(long)]
@@ -843,16 +920,18 @@ pub enum BinCommand {
     },
     /// Functions that access `[reg+disp]` for every `--disp` through the same base register
     /// value (unwritten on every path between them, across branches), e.g. `--disp 0xc:2 --disp 0x18:8` for a
-    /// word at +0xc and a qword at +0x18 of one object. One `--disp` lists every access to it.
+    /// word at +0xc and a qword at +0x18 of one object. One `--disp` lists every access to it
+    /// (`--disp 0x194 --writes`: every store to `[reg+0x194]` in the binary).
     /// Each access shows its width, `read`/`write`/`read_write`/`address`, the mask an `and`
     /// applies to a loaded value, and `deref` when a loaded value is used as an address.
     /// Indexed accesses count (`[rcx+rax+0xb0]`, an array element in the object, under either
-    /// register unless the index is scaled) and name the other register.
+    /// register unless the index is scaled) and name the other register. `rsp`-based (stack)
+    /// accesses are not fields.
     ///
-    /// `--json` (`occam.bin.field-scan`): `disps[]`, `functions_scanned`, `total`, `shown`,
-    /// `truncated` (`--limit` cut `matches` short), `matches[]
-    /// {func_rva, func, base, accesses[] {rva, va, disp, insn, width, access, mask?, deref,
-    /// index?}}`.
+    /// `--json` (`occam.bin.field-scan`): `disps[]`, `access?` (`reads`/`writes`),
+    /// `functions_scanned`, `total`, `shown`, `truncated` (`--limit` cut `matches` short),
+    /// `accesses` (listed over `matches`), `matches[] {func_rva, func, base, accesses[] {rva, va,
+    /// disp, insn, width, access, mask?, deref, index?}}`.
     FieldScan {
         #[command(flatten)]
         db: DbArgs,
@@ -866,6 +945,13 @@ pub enum BinCommand {
         /// Only these functions (comma-separated or repeated).
         #[arg(long = "in", value_delimiter = ',')]
         funcs: Vec<String>,
+        /// Only accesses reading the field: loads, compares, read-modify-writes (`add [rcx+8],
+        /// eax`). Not `lea`.
+        #[arg(long, conflicts_with = "writes")]
+        reads: bool,
+        /// Only accesses writing the field: stores and read-modify-writes. Not `lea`.
+        #[arg(long)]
+        writes: bool,
         /// Matching functions listed (0: all). Capped output says `TRUNCATED: showing N of M` on stderr.
         #[arg(long, default_value_t = 50)]
         limit: usize,
@@ -988,7 +1074,9 @@ pub enum BinCommand {
     /// of `--base`, a copy, an added offset, an argument passed to a callee, a getter's
     /// return), and elements of an array of records starting there that cover it for some
     /// index (`[rcx+rax*8+0x10]`, `[rdx+rcx+0xc]`; `stride` says how far apart, `element`
-    /// which one covers it). Without `--base`, the nearest global further below whose address
+    /// which one covers it) when no address between the array's start and the global is taken
+    /// (another object starts there: a neighbouring array's elements are no reads of the global
+    /// after it; `--base` skips this check). Without `--base`, the nearest global further below whose address
     /// the code takes is followed as a table start for elements of known stride, however far,
     /// unless an address between them is taken (another object starts there): a ring of
     /// records `[rcx+rax+0x40]` after `imul rax, rax, 0x11e50`, slots `[r9+rax*8+0x1a0]`. It
@@ -1073,14 +1161,20 @@ pub enum BinCommand {
     /// copies, constant offsets, the stack pointer and stack slots written with a register or
     /// an immediate; where paths meet, a value survives only if every path agrees. A call
     /// overwrites the volatile registers and leaves a token for its result in `rax`, so a later
-    /// call passing it on shows `call#k` (the k-th listed call) or `ret@0x<call rva>`. Register
-    /// arguments are trimmed to what the callee reads when that is known; stack arguments are
-    /// shown for callees taking four or more. `xmm` arguments are not followed (`?`).
+    /// call passing it on shows `call#k` (the k-th listed call) or `ret@0x<call rva>`. Also
+    /// 8- to 64-bit immediates, sign and zero extension, constant `or`/`and`/`shl`/`inc`, the
+    /// function's own arguments narrowed (`(u32)arg1`, `(i32)arg2`) and fields loaded through an
+    /// argument, a call's result or a global pointer (`dword[arg0+0x10]`, `[call#1+0x48]`); an 8-
+    /// or 16-bit write (`mov r8b, 1`) knows only its low bytes. Register arguments are trimmed
+    /// to what the callee reads when that is known, and trailing ones still holding what an
+    /// earlier call left are dropped; stack arguments are shown for callees taking four or more.
+    /// `xmm` arguments are not followed (`?`).
     ///
-    /// `--json` (`occam.bin.call-args`): `rva`, `va`, `function`, `instructions`, `callees[]
-    /// {rva, va, name}`, `calls[] {index, rva, va, kind, callee_rva?, callee_va?, callee,
-    /// args[] {index, loc, kind, value?, width?, rva?, va?, target?, string?, call_rva?, call?,
-    /// offset?, text}, resolved}`, `args_total`, `args_resolved`, `calls_resolved`.
+    /// `--json` (`occam.bin.call-args` v2): `rva`, `va`, `function`, `instructions`, `callees[]
+    /// {rva, va, name}`, `depth`, `calls[] {index, rva, va, kind, callee_rva?, callee_va?,
+    /// callee, args[] {index, loc, kind, value?, width?, signed?, base?, rva?, va?, target?,
+    /// string?, call_rva?, call?, param?, offset?, fields[]?, callers[]? {rva, va, func_rva, func,
+    /// arg}, callers_total?, text}, resolved}`, `args_total`, `args_resolved`, `calls_resolved`.
     CallArgs {
         #[command(flatten)]
         db: DbArgs,
@@ -1091,6 +1185,11 @@ pub enum BinCommand {
         /// known function).
         #[arg(long, value_delimiter = ',')]
         callee: Vec<String>,
+        /// Follow the function's own arguments (`arg1`) into its callers, this many levels
+        /// up: each lists what every caller passes there (`arg1 <- {0x10 x3, ?}`, at most 64
+        /// call sites).
+        #[arg(long, default_value_t = 0)]
+        depth: u32,
         #[arg(long)]
         json: bool,
     },
@@ -2385,6 +2484,177 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             }
             truncated_notice(funcs.len(), count, "functions");
         }
+        BinCommand::Hash {
+            db,
+            mut names,
+            names_file,
+            strings,
+            algo,
+            fold,
+            seed,
+            table,
+            stride,
+            field,
+            count,
+            unaligned,
+            found,
+            limit,
+            all,
+            json,
+        } => {
+            let db = db.open(false)?;
+            if let Some(path) = names_file {
+                let text = if path.as_os_str() == "-" {
+                    std::io::read_to_string(std::io::stdin())?
+                } else {
+                    std::fs::read_to_string(&path)
+                        .with_context(|| format!("reading {}", path.display()))?
+                };
+                names.extend(
+                    text.lines()
+                        .map(|l| l.trim())
+                        .filter(|l| !l.is_empty())
+                        .map(String::from),
+                );
+            }
+            let table = match table {
+                Some(t) => Some(occam_bin::HashTable {
+                    rva: db.resolve(&t)?,
+                    stride: u32::try_from(stride.unwrap_or(0)).context("--stride too large")?,
+                    field: u32::try_from(field).context("--field too large")?,
+                    count,
+                }),
+                None => None,
+            };
+            let fold = match fold {
+                FoldArg::None => occam_bin::Fold::None,
+                FoldArg::Lower => occam_bin::Fold::Lower,
+                FoldArg::Upper => occam_bin::Fold::Upper,
+            };
+            let r = db.hash_lookup(&occam_bin::HashOptions {
+                algos: algo,
+                fold,
+                seed,
+                names,
+                strings,
+                table,
+                unaligned,
+                found_only: found,
+                limit: row_cap(limit, all),
+            })?;
+            if json {
+                let v = report(&db, "hash", 1, json!(r));
+                return json_out(out, &with_cap(v, r.names.len(), r.total));
+            }
+            let fold = match r.fold {
+                occam_bin::Fold::None => String::new(),
+                occam_bin::Fold::Lower => " (lowercased)".into(),
+                occam_bin::Fold::Upper => " (uppercased)".into(),
+            };
+            let seed = r
+                .seed
+                .as_ref()
+                .map_or(String::new(), |s| format!(" seed {s}"));
+            writeln!(
+                out,
+                "HASH {}{fold}{seed} | {} of {} name(s) found",
+                r.algos.join(","),
+                r.found,
+                r.hashed
+            )?;
+            let width = r
+                .names
+                .iter()
+                .map(|n| n.name.len())
+                .max()
+                .unwrap_or(0)
+                .min(40);
+            for n in &r.names {
+                let hashes: Vec<String> = n
+                    .hashes
+                    .iter()
+                    .map(|h| format!("{}={}", h.algo, h.value))
+                    .collect();
+                let at = n
+                    .string_rva
+                    .map_or(String::new(), |s| format!(" (string 0x{s:x})"));
+                writeln!(
+                    out,
+                    "  {:<width$}  {}{at}{}",
+                    n.name,
+                    hashes.join(" "),
+                    if n.hits == 0 { "  -" } else { "" }
+                )?;
+                for h in n
+                    .hashes
+                    .iter()
+                    .filter(|h| !(h.code.is_empty() && h.data.is_empty() && h.rows.is_empty()))
+                {
+                    let few = |v: Vec<String>| -> String {
+                        let more = v.len().saturating_sub(6);
+                        let mut s: Vec<String> = v.into_iter().take(6).collect();
+                        if more > 0 {
+                            s.push(format!("+{more}"));
+                        }
+                        s.join(", ")
+                    };
+                    let tag = if n.hashes.len() > 1 {
+                        format!("{} ", h.algo)
+                    } else {
+                        String::new()
+                    };
+                    if !h.code.is_empty() {
+                        let v = h.code.iter().map(|c| c.at.clone()).collect();
+                        writeln!(out, "    {tag}code {}: {}", h.code.len(), few(v))?;
+                    }
+                    if !h.data.is_empty() {
+                        let v = h
+                            .data
+                            .iter()
+                            .map(|d| {
+                                format!(
+                                    "{} 0x{:x} {}{}",
+                                    d.section,
+                                    d.rva,
+                                    d.label,
+                                    if d.aligned { "" } else { " (unaligned)" }
+                                )
+                            })
+                            .collect();
+                        writeln!(out, "    {tag}data {}: {}", h.data.len(), few(v))?;
+                    }
+                    if !h.rows.is_empty() {
+                        let v = h.rows.iter().map(|x| format!("#{}", x.index)).collect();
+                        writeln!(out, "    {tag}rows {}: {}", h.rows.len(), few(v))?;
+                    }
+                }
+            }
+            if let Some(t) = &r.table {
+                let un: Vec<String> = t
+                    .unmatched
+                    .iter()
+                    .map(|u| format!("#{}={}", u.index, u.value))
+                    .collect();
+                writeln!(
+                    out,
+                    "TABLE 0x{:x} stride 0x{:x} field 0x{:x} | {} row(s), {} matched, {} unmatched{}{}",
+                    t.rva,
+                    t.stride,
+                    t.field,
+                    t.rows,
+                    t.matched,
+                    t.unmatched_total,
+                    if un.is_empty() { "" } else { ": " },
+                    un.join(" ")
+                )?;
+                truncated_notice(
+                    t.unmatched.len(),
+                    t.unmatched_total as usize,
+                    "unmatched rows",
+                );
+            }
+            truncated_notice(r.names.len(), r.total, "names");
+        }
         BinCommand::Graph {
             db,
             target,
@@ -3163,6 +3433,8 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             disps,
             base,
             funcs,
+            reads,
+            writes,
             limit,
             all,
             json,
@@ -3181,10 +3453,16 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                         .ok_or_else(|| anyhow::anyhow!("'{b}' is not a 64-bit register"))
                 })
                 .transpose()?;
+            let access = match (reads, writes) {
+                (true, _) => Some(AccessFilter::Reads),
+                (_, true) => Some(AccessFilter::Writes),
+                _ => None,
+            };
             let r = db.field_scan(&FieldScanOptions {
                 disps,
                 base,
                 funcs,
+                access,
                 limit: row_cap(limit, all),
             })?;
             if json {
@@ -3192,9 +3470,14 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 return json_out(out, &with_cap(v, r.matches.len(), r.total));
             }
             let disps: Vec<String> = r.disps.iter().map(|&d| signed_hex(d)).collect();
+            let only = match r.access {
+                Some(AccessFilter::Reads) => " reads",
+                Some(AccessFilter::Writes) => " writes",
+                None => "",
+            };
             writeln!(
                 out,
-                "FIELD-SCAN [reg+{}] | {} match(es) in {} function(s)",
+                "FIELD-SCAN [reg+{}]{only} | {} match(es) in {} function(s)",
                 disps.join("], [reg+"),
                 r.total,
                 r.functions_scanned
@@ -3446,6 +3729,7 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             db,
             func,
             callee,
+            depth,
             json,
         } => {
             let db = db.open(false)?;
@@ -3455,10 +3739,10 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
                 .map(|c| db.resolve(c))
                 .collect::<Result<Vec<_>>>()?;
             let started = std::time::Instant::now();
-            let r = db.call_args(f, &occam_bin::CallArgsOptions { callees })?;
+            let r = db.call_args(f, &occam_bin::CallArgsOptions { callees, depth })?;
             let elapsed = started.elapsed();
             if json {
-                return json_out(out, &report(&db, "call-args", 1, json!(r)));
+                return json_out(out, &report(&db, "call-args", 2, json!(r)));
             }
             let to = if r.callees.is_empty() {
                 String::new()

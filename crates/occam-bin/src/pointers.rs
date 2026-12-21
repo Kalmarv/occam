@@ -149,6 +149,22 @@ pub(crate) fn covers(start: i64, stride: u32, width: u32, rva: u32, size: u32) -
     last + width.max(1) as i64 > lo
 }
 
+/// [`BinDb::table_may_reach`], remembered by table start for one target.
+#[derive(Default)]
+pub(crate) struct TableReach(HashMap<u32, bool>);
+
+impl TableReach {
+    /// Whether the elements of a table starting at `start` may reach `rva`.
+    pub(crate) fn ok(&mut self, db: &BinDb, start: u32, rva: u32) -> Result<bool> {
+        if let Some(&ok) = self.0.get(&start) {
+            return Ok(ok);
+        }
+        let ok = db.table_may_reach(start, rva)?;
+        self.0.insert(start, ok);
+        Ok(ok)
+    }
+}
+
 /// The first element of a `width`-byte access at `start` plus multiples of `stride` (not 0)
 /// that reaches past `rva`: its index, and where it starts from `rva` (0 when it starts
 /// below). For an access that covers `rva`'s bytes ([`covers`]), that element covers some.
@@ -1044,6 +1060,7 @@ impl BinDb {
             .collect::<rusqlite::Result<_>>()?;
         let mut pointers = Pointers::new(self);
         let mut seen = HashSet::new();
+        let mut reach_ok = TableReach::default();
         let mut out = Vec::new();
         for f in funcs {
             let a = pointers.analyze(f);
@@ -1054,9 +1071,12 @@ impl BinDb {
                 };
                 let indexed = u.stride != 0;
                 let far_ok = Some(g) == base || Some(g) == nearest && u.stride > 1;
+                // A table below the target reaches it only when no address between them is
+                // taken, which would start another object (`base` is taken at its word).
                 if !covers(at as i64, u.stride, u.width, rva, 1)
                     || (at == rva && u.via.is_none() && !indexed)
                     || (indexed && at < near && !far_ok)
+                    || (indexed && at < rva && Some(g) != base && !reach_ok.ok(self, at, rva)?)
                     || known.contains(&u.site)
                     || !seen.insert(u.site)
                 {

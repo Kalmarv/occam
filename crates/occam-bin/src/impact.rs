@@ -22,7 +22,7 @@ use crate::completeness::Completeness;
 use crate::db::BinDb;
 use crate::deps::writable;
 use crate::getters::Getter;
-use crate::pointers::{Base, Body, MemUse, Origin, Pointers, covers, element};
+use crate::pointers::{Base, Body, MemUse, Origin, Pointers, TableReach, covers, element};
 use crate::query::EdgeOptions;
 
 #[derive(Clone, Debug)]
@@ -754,6 +754,7 @@ impl BinDb {
             None => None,
         };
         let mut followed = HashSet::new();
+        let mut reach = TableReach::default();
         let mut funcs: Vec<u32> = self
             .conn
             .prepare_cached(
@@ -830,12 +831,15 @@ impl BinDb {
                     continue;
                 };
                 // An array's element counts from a start near the target, at `base`, or at the
-                // nearest address-taken global below when the stride is known.
+                // nearest address-taken global below when the stride is known; and, but from
+                // `base`, only when no address between its start and the target is taken (a
+                // neighbouring array's elements end where the next object starts).
                 let from_base = matches!(u.base, Base::Global(g) if Some(g) == base);
                 let from_nearest =
                     matches!(u.base, Base::Global(g) if Some(g) == implicit) && u.stride > 1;
                 if !covers(addr as i64, u.stride, u.width, rva, size)
                     || u.stride != 0 && addr < near && !from_base && !from_nearest
+                    || u.stride != 0 && addr < rva && !from_base && !reach.ok(self, addr, rva)?
                 {
                     continue;
                 }

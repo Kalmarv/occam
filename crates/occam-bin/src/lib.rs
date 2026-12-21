@@ -11,6 +11,7 @@
 //! - [`impact`]: the globals only a set of functions writes, and how the rest reads them.
 //! - [`getters`] / [`flow`]: thin accessors of a global, and where its value goes a few hops out.
 //! - [`call_args`]: the Win64 arguments of each call a function makes, in program order.
+//! - [`hash`]: standard string hashes of names, found as code immediates, data bytes and table columns.
 //! - [`completeness`]: the indirect edges a set of functions leaves the direct call graph by.
 //! - [`split`]: which direct callees bring in given imports, and the one call that cuts them.
 //! - [`switch`]: switch jump tables; [`vtables`]: vtable slots, installs and indirect call sites.
@@ -33,6 +34,7 @@ mod func_scan;
 pub mod getters;
 pub mod globals;
 mod graphs;
+pub mod hash;
 pub mod impact;
 pub mod index;
 pub mod layout;
@@ -61,7 +63,7 @@ pub(crate) fn walk_cap(n: usize) -> usize {
 
 pub use analyze::{AnalyzeOptions, AnalyzeReport};
 pub use arity::{ArgCount, ArgCounter};
-pub use call_args::{CallArg, CallArgsOptions, CallArgsReport, CallSite, Callee};
+pub use call_args::{ArgSource, CallArg, CallArgsOptions, CallArgsReport, CallSite, Callee};
 pub use completeness::{Completeness, IndirectSite, IndirectSites};
 pub use data::{
     ByteSource, DataField, DataRecord, RawFile, ReadOptions, Schema, looks_like_pe, parse_schema,
@@ -73,9 +75,10 @@ pub use disasm::{
     DisasmInstruction, DisasmOptions, DisasmResult, StopReason, UNBOUNDED_CAP, disassemble,
     disassemble_around,
 };
-pub use field_scan::{FieldScanOptions, FieldScanReport};
+pub use field_scan::{AccessFilter, FieldScanOptions, FieldScanReport};
 pub use flow::{FlowNode, FlowOptions, FlowReport, FlowSite};
 pub use getters::{Getter, GetterCaller};
+pub use hash::{Fold, HashAlgo, HashOptions, HashReport, HashTable};
 pub use impact::{
     ImpactOptions, ImpactReport, ImpactSkipped, NearestBase, ReadsReport, ReadsWrite,
 };

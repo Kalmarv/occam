@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::sync::Once;
 
 use occam_bin::{
-    BinDb, DepsOptions, EdgeOptions, FieldScanOptions, ImpactOptions, OpenOptions, SourceOptions,
+    AccessFilter, BinDb, DepsOptions, EdgeOptions, FieldScanOptions, ImpactOptions, OpenOptions,
+    SourceOptions,
 };
 
 std::arch::global_asm!(
@@ -407,6 +408,18 @@ std::arch::global_asm!(
     "add r8d, dword ptr [rcx + 0x8]",
     "mov eax, r8d",
     "ret",
+    // field-scan --reads/--writes: every kind of access to +0x194.
+    ".globl occam_flow_fields_rw",
+    ".p2align 4",
+    "occam_flow_fields_rw:",
+    "mov eax, dword ptr [rcx + 0x194]",
+    "cmp dword ptr [rcx + 0x194], 3",
+    "mov dword ptr [rdx + 0x194], eax",
+    "add dword ptr [rcx + 0x194], 1",
+    "lea r8, [rcx + 0x194]",
+    "prefetcht0 byte ptr [rcx + 0x194]",
+    "mov qword ptr [rcx + 0x8], r8",
+    "ret",
     // vcall-sources: calls on the object in a global, directly, on a field of it a getter
     // returns, and on a field of it passed to a callee.
     ".globl occam_flow_vs_use",
@@ -635,6 +648,7 @@ unsafe extern "C" {
     fn occam_flow_gcb_call();
     fn occam_flow_fields(p: usize) -> u32;
     fn occam_flow_fields_indexed(p: usize, i: u32) -> u32;
+    fn occam_flow_fields_rw(p: usize, q: usize) -> u32;
     fn occam_flow_vs_use();
     fn occam_flow_vs_caller();
     fn occam_flow_alloc_root();
@@ -681,6 +695,7 @@ fn db() -> BinDb {
     black_box(occam_flow_gcb_call as unsafe extern "C" fn());
     black_box(occam_flow_fields as unsafe extern "C" fn(usize) -> u32);
     black_box(occam_flow_fields_indexed as unsafe extern "C" fn(usize, u32) -> u32);
+    black_box(occam_flow_fields_rw as unsafe extern "C" fn(usize, usize) -> u32);
     black_box(occam_flow_vs_use as unsafe extern "C" fn());
     black_box(occam_flow_vs_caller as unsafe extern "C" fn());
     black_box(occam_flow_alloc_root as unsafe extern "C" fn());
@@ -1279,6 +1294,7 @@ fn field_scan_finds_one_base_with_every_displacement() {
             disps,
             base: None,
             funcs: vec![f],
+            access: None,
             limit,
         })
         .unwrap()
@@ -1311,6 +1327,7 @@ fn field_scan_counts_indexed_accesses() {
             disps,
             base: None,
             funcs: vec![f],
+            access: None,
             limit: 10,
         })
         .unwrap()
@@ -1576,4 +1593,68 @@ fn path_ends_at_a_global_through_its_accessor() {
     );
     // One hop short of the global.
     assert!(db.path(init, g, 1, 10_000, &eo).unwrap().is_none());
+}
+
+#[test]
+fn field_scan_keeps_only_reads_or_writes() {
+    let db = db();
+    let f = db.resolve("occam_flow_fields_rw").unwrap();
+    let scan = |disps: Vec<(i64, Option<u32>)>, access| {
+        let r = db
+            .field_scan(&FieldScanOptions {
+                disps,
+                base: None,
+                funcs: vec![f],
+                access,
+                limit: 10,
+            })
+            .unwrap();
+        let mut got: Vec<(String, String)> = r
+            .matches
+            .iter()
+            .flat_map(|m| {
+                m.accesses
+                    .iter()
+                    .map(|a| (m.base.clone(), a.access.clone()))
+            })
+            .collect();
+        got.sort();
+        (got, r.accesses)
+    };
+    let pair = |b: &str, a: &str| (b.to_string(), a.to_string());
+    let (all, n) = scan(vec![(0x194, None)], None);
+    assert_eq!(
+        all,
+        [
+            pair("rcx", "address"),
+            pair("rcx", "address"),
+            pair("rcx", "read"),
+            pair("rcx", "read"),
+            pair("rcx", "read_write"),
+            pair("rdx", "write"),
+        ]
+    );
+    assert_eq!(n, 6);
+    assert_eq!(
+        scan(vec![(0x194, None)], Some(AccessFilter::Reads)).0,
+        [
+            pair("rcx", "read"),
+            pair("rcx", "read"),
+            pair("rcx", "read_write")
+        ]
+    );
+    assert_eq!(
+        scan(vec![(0x194, None)], Some(AccessFilter::Writes)).0,
+        [pair("rcx", "read_write"), pair("rdx", "write")]
+    );
+    // Every displacement must be accessed that way through the same base.
+    assert_eq!(
+        scan(vec![(0x194, None), (0x8, None)], Some(AccessFilter::Writes)).0,
+        [pair("rcx", "read_write"), pair("rcx", "write")]
+    );
+    assert!(
+        scan(vec![(0x194, None), (0x8, None)], Some(AccessFilter::Reads))
+            .0
+            .is_empty()
+    );
 }

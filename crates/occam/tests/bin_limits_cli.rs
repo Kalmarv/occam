@@ -1,5 +1,5 @@
 //! `occam bin` row limits on this test binary (`xrefs`, `const`, `sql`, `scan`, `field-scan`,
-//! `impact`, `strings`, `sym --find`): `--limit 0` and `--all` list everything, capped output
+//! `hash`, `impact`, `strings`, `sym --find`): `--limit 0` and `--all` list everything, capped output
 //! says `TRUNCATED` on stderr (stdout keeps the rows), `--json` reports
 //! `truncated`/`shown`/`total`, and `sql --plain` prints bare rows. Walk caps (`deps`,
 //! `split-imports` `--max-functions`, `graph --max-nodes`): a capped walk says `TRUNCATED` on
@@ -317,6 +317,41 @@ fn field_scan_limits() {
     let v = json(&occam("field-scan", &with(&["--limit", "0", "--json"])).0);
     assert_eq!(caps(&v), (false, 3, 3));
     assert_eq!(v["matches"].as_array().unwrap().len(), 3);
+    // Every access is a load: all are reads, none writes.
+    let v = json(&occam("field-scan", &with(&["--reads", "--json"])).0);
+    assert_eq!(
+        (v["access"].as_str(), v["total"].as_u64()),
+        (Some("reads"), Some(3))
+    );
+    let (out, _) = occam("field-scan", &with(&["--writes"]));
+    assert!(
+        out.starts_with("FIELD-SCAN [reg+0x1238] writes | 0 match(es)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn hash_limits() {
+    let names = ["lim7str1", "lim7str2", "lim7str3"];
+    let rows = rows_with("lim7str");
+    let (out, err) = occam("hash", &[&names[..], &["--limit", "2"]].concat());
+    assert!(
+        out.starts_with("HASH joaat | 0 of 3 name(s) found"),
+        "{out}"
+    );
+    assert_eq!(rows(&out), 2, "{out}");
+    assert_truncated(&err, 2, 3, "names");
+    all_forms("hash", &names, 3, &rows);
+    let v = json(&occam("hash", &[&names[..], &["--limit", "1", "--json"]].concat()).0);
+    assert_eq!(
+        (v["schema"].as_str(), v["schema_version"].as_u64()),
+        (Some("occam.bin.hash"), Some(1))
+    );
+    assert_eq!(caps(&v), (true, 1, 3));
+    assert_eq!(v["names"][0]["hashes"][0]["algo"].as_str(), Some("joaat"));
+    // Found only: none of them.
+    let v = json(&occam("hash", &[&names[..], &["--found", "--json"]].concat()).0);
+    assert_eq!(caps(&v), (false, 0, 0));
 }
 
 #[test]

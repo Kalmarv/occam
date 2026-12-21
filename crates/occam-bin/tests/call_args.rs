@@ -113,6 +113,107 @@ std::arch::global_asm!(
     "add rsp, 0x20",
     "pop rsi",
     "ret",
+    // Reads four register arguments.
+    ".globl occam_ca_four",
+    ".p2align 4",
+    "occam_ca_four:",
+    "lea rax, [rcx + rdx]",
+    "add rax, r8",
+    "add rax, r9",
+    "ret",
+    // Immediates of each width, sign and zero extension, constant folding, and 8- and 16-bit
+    // writes leaving only the low bytes known.
+    ".globl occam_ca_widths",
+    ".p2align 4",
+    "occam_ca_widths:",
+    "push rbx",
+    "sub rsp, 0x30",
+    "mov rbx, rcx",
+    "mov ecx, 0x80000000",
+    "mov rdx, -2",
+    "movabs r8, 0x123456789",
+    "mov eax, 0x44",
+    "mov r9d, eax",
+    "call occam_ca_four", // #0
+    "mov al, 0xf0",
+    "movsx ecx, al",
+    "movzx edx, al",
+    "mov eax, -5",
+    "cdqe",
+    "mov r8, rax",
+    "or r9d, -1",
+    "call occam_ca_four", // #1
+    "xor ecx, ecx",
+    "mov dl, 7",
+    "mov r8b, 1",
+    "mov r9w, 0x1234",
+    "call occam_ca_four", // #2
+    "mov ecx, 1",
+    "shl ecx, 4",
+    "or ecx, 3",
+    "mov rdx, rbx",
+    "call occam_ca_make", // #3: takes one argument
+    "add rsp, 0x30",
+    "pop rbx",
+    "ret",
+    // The function's own arguments narrowed and extended, and fields loaded through an
+    // argument, a call's result and a global pointer.
+    ".globl occam_ca_fields",
+    ".p2align 4",
+    "occam_ca_fields:",
+    "push rbx",
+    "push rsi",
+    "sub rsp, 0x28",
+    "mov rbx, rcx",
+    "mov esi, edx",
+    "movsxd r9, r8d",
+    "mov r8d, esi",
+    "mov rdx, qword ptr [rbx + 0x20]",
+    "mov ecx, dword ptr [rbx + 0x10]",
+    "call occam_ca_four", // #0
+    "mov rcx, rax",
+    "call occam_ca_make", // #1
+    "mov rcx, qword ptr [rax + 0x48]",
+    "lea edx, [rsi + 1]",
+    "mov r8, qword ptr [rip + OCCAM_CA_DATA]",
+    "mov r9d, dword ptr [r8 + 8]",
+    "call occam_ca_four", // #2
+    "add rsp, 0x28",
+    "pop rsi",
+    "pop rbx",
+    "ret",
+    // Passes its own arguments on; three callers give them values.
+    ".globl occam_ca_fwd",
+    ".p2align 4",
+    "occam_ca_fwd:",
+    "sub rsp, 0x28",
+    "mov r8d, edx",
+    "xor edx, edx",
+    "call occam_ca_three",
+    "add rsp, 0x28",
+    "ret",
+    ".globl occam_ca_fwd_a",
+    ".p2align 4",
+    "occam_ca_fwd_a:",
+    "mov edx, 0x10",
+    "jmp occam_ca_fwd",
+    ".globl occam_ca_fwd_b",
+    ".p2align 4",
+    "occam_ca_fwd_b:",
+    "sub rsp, 0x28",
+    "lea rcx, [rip + OCCAM_CA_DATA]",
+    "mov edx, 0x20",
+    "call occam_ca_fwd",
+    "add rsp, 0x28",
+    "ret",
+    ".globl occam_ca_fwd_c",
+    ".p2align 4",
+    "occam_ca_fwd_c:",
+    "sub rsp, 0x28",
+    "mov edx, 0x10",
+    "call occam_ca_fwd",
+    "add rsp, 0x28",
+    "ret",
     // A tail call.
     ".globl occam_ca_tail",
     ".p2align 4",
@@ -134,6 +235,11 @@ unsafe extern "C" {
     fn occam_ca_tail();
     fn occam_ca_object();
     fn occam_ca_param(this: u64);
+    fn occam_ca_widths(this: u64);
+    fn occam_ca_fields(this: u64, a: u32, b: i32);
+    fn occam_ca_fwd_a(this: u64);
+    fn occam_ca_fwd_b();
+    fn occam_ca_fwd_c(this: u64);
 }
 
 fn tmp() -> PathBuf {
@@ -148,6 +254,11 @@ fn db() -> BinDb {
     black_box(occam_ca_tail as unsafe extern "C" fn());
     black_box(occam_ca_object as unsafe extern "C" fn());
     black_box(occam_ca_param as unsafe extern "C" fn(u64));
+    black_box(occam_ca_widths as unsafe extern "C" fn(u64));
+    black_box(occam_ca_fields as unsafe extern "C" fn(u64, u32, i32));
+    black_box(occam_ca_fwd_a as unsafe extern "C" fn(u64));
+    black_box(occam_ca_fwd_b as unsafe extern "C" fn());
+    black_box(occam_ca_fwd_c as unsafe extern "C" fn(u64));
     black_box(&OCCAM_CA_STR);
     let opts = OpenOptions {
         db: Some(tmp()),
@@ -161,9 +272,16 @@ fn db() -> BinDb {
 }
 
 fn run(db: &BinDb, func: &str, callees: &[&str]) -> CallArgsReport {
+    run_depth(db, func, callees, 0)
+}
+
+fn run_depth(db: &BinDb, func: &str, callees: &[&str], depth: u32) -> CallArgsReport {
     let callees = callees.iter().map(|c| db.resolve(c).unwrap()).collect();
-    db.call_args(db.resolve(func).unwrap(), &CallArgsOptions { callees })
-        .unwrap()
+    db.call_args(
+        db.resolve(func).unwrap(),
+        &CallArgsOptions { callees, depth },
+    )
+    .unwrap()
 }
 
 fn texts(r: &CallArgsReport) -> Vec<(String, Vec<String>)> {
@@ -204,7 +322,8 @@ fn builder_calls_in_program_order() {
                     "&OCCAM_CA_DATA",
                 ],
             ),
-            call("occam_ca_sink", &["1", "[OCCAM_CA_DATA]", "?", "?"]),
+            // `r8`, `r9` and the stack arguments hold what the call before left: no arguments.
+            call("occam_ca_sink", &["1", "[OCCAM_CA_DATA]"]),
             call(
                 "occam_ca_sink",
                 &[&ret_other, "&[rsp+0x30]", "call#0", "0xffffffff"],
@@ -222,8 +341,8 @@ fn builder_calls_in_program_order() {
     assert_eq!(r.calls[4].args[1].offset, Some(0x30));
     assert_eq!(r.calls[4].args[0].call, None);
     assert_eq!(r.calls[4].args[0].call_rva, Some(other));
-    assert_eq!((r.args_total, r.args_resolved), (16, 14));
-    assert_eq!(r.calls_resolved, 4);
+    assert_eq!((r.args_total, r.args_resolved), (14, 14));
+    assert_eq!(r.calls_resolved, 5);
 }
 
 #[test]
@@ -290,4 +409,143 @@ fn own_arguments() {
         (a.kind.as_str(), a.param, a.offset),
         ("param", Some(0), Some(0x5c8))
     );
+}
+
+#[test]
+fn immediates_of_every_width() {
+    let db = db();
+    let r = run(&db, "occam_ca_widths", &["occam_ca_four", "occam_ca_make"]);
+    assert_eq!(
+        texts(&r),
+        [
+            // 32-bit writes zero-extend; a 32-bit immediate to a 64-bit register
+            // sign-extends; a 64-bit immediate; a copy of a register holding a constant.
+            call(
+                "occam_ca_four",
+                &["0x80000000", "-0x2", "0x123456789", "0x44"]
+            ),
+            // `movsx`, `movzx`, `cdqe`, and `or r32, -1`.
+            call(
+                "occam_ca_four",
+                &["0xfffffff0", "0xf0", "-0x5", "0xffffffff"]
+            ),
+            // Only the low bytes the 8- and 16-bit writes set are known.
+            call("occam_ca_four", &["0", "7", "1", "0x1234"]),
+            // `(1 << 4) | 3`.
+            call("occam_ca_make", &["0x13"]),
+        ]
+    );
+    let widths =
+        |k: usize| -> Vec<Option<u8>> { r.calls[k].args.iter().map(|a| a.width).collect() };
+    assert_eq!(widths(0), [None; 4]);
+    assert_eq!(widths(2), [None, Some(1), Some(1), Some(2)]);
+    assert!(
+        r.calls
+            .iter()
+            .flat_map(|c| &c.args)
+            .all(|a| a.kind == "imm")
+    );
+    assert_eq!(r.calls[1].args[0].value.as_deref(), Some("0xfffffff0"));
+    assert_eq!(
+        r.calls[1].args[2].value.as_deref(),
+        Some("0xfffffffffffffffb")
+    );
+    assert_eq!(r.calls_resolved, 4);
+}
+
+#[test]
+fn narrowed_arguments_and_fields() {
+    let db = db();
+    let r = run(&db, "occam_ca_fields", &["occam_ca_four", "occam_ca_make"]);
+    assert_eq!(
+        texts(&r),
+        [
+            call(
+                "occam_ca_four",
+                &["dword[arg0+0x10]", "[arg0+0x20]", "(u32)arg1", "(i32)arg2"],
+            ),
+            call("occam_ca_make", &["call#0"]),
+            call(
+                "occam_ca_four",
+                &[
+                    "[call#1+0x48]",
+                    "(u32)(arg1+0x1)",
+                    "[OCCAM_CA_DATA]",
+                    "dword[[OCCAM_CA_DATA]+0x8]",
+                ],
+            ),
+        ]
+    );
+    let a = &r.calls[0].args;
+    assert_eq!(
+        (
+            a[0].kind.as_str(),
+            a[0].base.as_deref(),
+            a[0].param,
+            a[0].offset,
+            a[0].width
+        ),
+        ("field", Some("param"), Some(0), Some(0x10), Some(4))
+    );
+    assert_eq!(
+        (a[2].kind.as_str(), a[2].width, a[2].signed),
+        ("param", Some(4), false)
+    );
+    assert_eq!(
+        (a[3].kind.as_str(), a[3].width, a[3].signed),
+        ("param", Some(4), true)
+    );
+    let b = &r.calls[2].args;
+    assert_eq!(
+        (b[0].base.as_deref(), b[0].call, b[0].offset),
+        (Some("ret"), Some(1), Some(0x48))
+    );
+    let data = db.resolve("OCCAM_CA_DATA").unwrap();
+    assert_eq!(
+        (b[3].base.as_deref(), b[3].rva, b[3].offset, b[3].width),
+        (Some("load"), Some(data), Some(8), Some(4))
+    );
+}
+
+#[test]
+fn arguments_followed_into_callers() {
+    let db = db();
+    let r = run(&db, "occam_ca_fwd", &["occam_ca_three"]);
+    assert_eq!(
+        texts(&r),
+        [call("occam_ca_three", &["arg0", "0", "(u32)arg1"])]
+    );
+    let r = run_depth(&db, "occam_ca_fwd", &["occam_ca_three"], 1);
+    assert_eq!(r.depth, 1);
+    assert_eq!(
+        texts(&r),
+        [call(
+            "occam_ca_three",
+            &[
+                "arg0 <- {arg0 x2, &OCCAM_CA_DATA}",
+                "0",
+                "(u32)arg1 <- {0x10 x2, 0x20}"
+            ]
+        )]
+    );
+    let a = &r.calls[0].args[2];
+    assert_eq!(a.callers_total, Some(3));
+    let from: Vec<(&str, &str)> = a
+        .callers
+        .iter()
+        .map(|s| (s.func.as_str(), s.arg.text.as_str()))
+        .collect();
+    assert_eq!(
+        from,
+        [
+            ("occam_ca_fwd_a", "0x10"),
+            ("occam_ca_fwd_b", "0x20"),
+            ("occam_ca_fwd_c", "0x10")
+        ]
+    );
+    // Two levels: the callers' own arguments are followed too (nobody calls them).
+    let r = run_depth(&db, "occam_ca_fwd", &["occam_ca_three"], 2);
+    let a = &r.calls[0].args[0];
+    assert_eq!(a.callers[0].arg.text, "arg0 <- {}");
+    assert_eq!(a.callers[0].arg.callers_total, Some(0));
 }
