@@ -62,7 +62,10 @@ pub use analyze::{AnalyzeOptions, AnalyzeReport};
 pub use arity::{ArgCount, ArgCounter};
 pub use call_args::{CallArg, CallArgsOptions, CallArgsReport, CallSite, Callee};
 pub use completeness::{Completeness, IndirectSite, IndirectSites};
-pub use data::{DataField, DataRecord, Schema};
+pub use data::{
+    ByteSource, DataField, DataRecord, RawFile, ReadOptions, Schema, looks_like_pe, parse_schema,
+    read_records, scan_records,
+};
 pub use db::{BinDb, BinaryMeta, IndexInfo, OpenOptions, TableDoc, schema_tables};
 pub use deps::{DepsOptions, DepsReport};
 pub use disasm::{

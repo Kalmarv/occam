@@ -10,10 +10,11 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use occam_bin::{
-    Annotation, AobPattern, BinDb, Direction, DisasmOptions, EdgeOptions, FieldScanOptions, Layout,
-    LayoutOptions, LayoutRoot, LoadOptions, OpenOptions, PeBinary, SourceOptions, StopReason,
-    StructAccessOptions, SymbolIndex, UNBOUNDED_CAP, disassemble, disassemble_around,
-    parse_field_spec, parse_hex_or_dec_u64, scan_aob,
+    Annotation, AobPattern, BinDb, DataRecord, Direction, DisasmOptions, EdgeOptions,
+    FieldScanOptions, Layout, LayoutOptions, LayoutRoot, LoadOptions, OpenOptions, PeBinary,
+    RawFile, ReadOptions, SourceOptions, StopReason, StructAccessOptions, SymbolIndex,
+    UNBOUNDED_CAP, disassemble, disassemble_around, looks_like_pe, parse_field_spec,
+    parse_hex_or_dec_u64, parse_schema, read_records, scan_aob, scan_records,
 };
 use occam_decomp::trace::{Start, TraceOptions};
 use occam_decomp::{
@@ -26,7 +27,8 @@ use crate::sql_cmd;
 /// Which binary, where its index lives, and how to load it.
 #[derive(Args, Clone)]
 pub struct DbArgs {
-    /// Path to the PE binary (`.exe`/`.dll`, or a memory-dumped image).
+    /// Path to the PE binary (`.exe`/`.dll`, or a memory-dumped image); `bin data` also reads
+    /// any other file as plain bytes.
     pub binary: PathBuf,
     /// Index DB: a `.sqlite` file or a directory for `<sha256>.sqlite`
     /// (default `OCCAM_BIN_DB`, else `%LOCALAPPDATA%\occam\bin-db`).
@@ -35,7 +37,8 @@ pub struct DbArgs {
     /// Explicit PDB path (auto-discovers adjacent/CodeView PDB if omitted).
     #[arg(long)]
     pub pdb: Option<PathBuf>,
-    /// Section layout: `auto` detects memory dumps (raw offset == RVA).
+    /// Section layout: `auto` detects memory dumps (raw offset == RVA); `raw` reads the file
+    /// as plain bytes at file offsets (`bin data` only, which also picks it for non-PE files).
     #[arg(long, value_enum, default_value_t = LayoutArg::Auto)]
     pub layout: LayoutArg,
     /// Runtime image base for absolute pointers (a dump's load address).
@@ -63,6 +66,8 @@ pub enum LayoutArg {
     Auto,
     File,
     Virtual,
+    /// Plain file bytes at file offsets, no PE parsing (`bin data`).
+    Raw,
 }
 
 /// `DISP[:WIDTH]`, hex or decimal, optionally negative.
@@ -92,12 +97,27 @@ fn parse_u64(s: &str) -> Result<u64, String> {
     parse_hex_or_dec_u64(s).map_err(|e| e.to_string())
 }
 
+/// A signed hex or decimal integer (`-8`, `-0x10`, `+4`).
+fn parse_i64(s: &str) -> Result<i64, String> {
+    let t = s.trim();
+    let (neg, digits) = match t.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, t.strip_prefix('+').unwrap_or(t)),
+    };
+    let v = parse_hex_or_dec_u64(digits).map_err(|e| e.to_string())?;
+    let v = i64::try_from(v).map_err(|_| format!("'{s}' is out of range"))?;
+    Ok(if neg { -v } else { v })
+}
+
 impl DbArgs {
     fn open(&self, force: bool) -> Result<BinDb> {
         let layout = match self.layout {
             LayoutArg::Auto => None,
             LayoutArg::File => Some(Layout::File),
             LayoutArg::Virtual => Some(Layout::Virtual),
+            LayoutArg::Raw => {
+                bail!("`--layout raw` reads plain file bytes and works only with `bin data`")
+            }
         };
         BinDb::open(
             &self.binary,
@@ -476,20 +496,67 @@ pub enum BinCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Read typed records: `--schema "id:u32,name:ptr,cb:ptr"` or `--schema @UserStruct`.
+    /// Read typed records from a PE image or any binary file: `--schema "id:u32,name:ptr"` or
+    /// `--schema @UserStruct`.
+    ///
+    /// A file that is not a PE (or `--layout raw`) is read as plain bytes: targets are file
+    /// offsets, and pointers are not resolved.
+    ///
+    /// Schema: `name:type[:hex|:bin|:BITS][@off],...`; offsets follow sequentially and `@off`
+    /// pins one from the record start. Types: `u8`..`u64`, `i8`..`i64`, `f32`, `f64` (append
+    /// `be` for big-endian: `u32be`), `ptr`, `rva`, `char[N]`/`cstr[N]` (fixed, cut at NUL),
+    /// `cstr` (inline, up to and past its NUL), `off_cstr`/`off_cstr64` (u32/u64 file offset of
+    /// a NUL-terminated string, plus `--str-base`), `rel_cstr`/`rel_cstr64` (signed offset from
+    /// the field itself), `lenstr8`/`lenstr16`/`lenstr32` (length-prefixed), `bytes[N]` (hex),
+    /// `skip[N]`/`pad[N]` (stepped over, not shown), `T[N]` (hex bytes), `T *` (pointer).
+    /// `:hex`/`:bin` show an integer in hex or binary; `:N` makes it an N-bit field, and
+    /// consecutive ones pack into one integer C-style (`lo:u8:4,hi:u8:4`). A schema with
+    /// `cstr` or `lenstrN` has variable-size records, read back to back unless `--stride`.
+    ///
+    /// `--scan-magic` decodes a record at every non-overlapping match of a byte pattern
+    /// instead (a PE's section bytes, or the whole raw file): `--offset-delta` from the match,
+    /// from `target` (default: the start).
+    ///
+    /// `--json`: `rva`/`va` (PE) or `file`, `layout: "raw"`, `offset`; `record_size`,
+    /// `variable`, `records[] {index, rva?, va?, offset?, size, magic_at?, fields[] {name,
+    /// offset, type, value, desc?}}`, `stopped?`; sequential reads add `requested`; scans add
+    /// `pattern`, `offset_delta`, `shown`, `total`, `truncated`.
     Data {
         #[command(flatten)]
         db: DbArgs,
-        target: String,
+        /// First record: RVA/VA or symbol in a PE, a file offset in a raw file. With
+        /// `--scan-magic`, where the scan starts.
+        #[arg(required_unless_present = "scan_magic")]
+        target: Option<String>,
         #[arg(long)]
         schema: String,
-        #[arg(long, default_value_t = 1)]
+        #[arg(long, default_value_t = 1, conflicts_with = "scan_magic")]
         count: u32,
-        /// Record stride (defaults to the schema size).
-        #[arg(long, value_parser = parse_u64)]
+        /// Record stride (default: each record's size).
+        #[arg(long, value_parser = parse_u64, conflicts_with = "scan_magic")]
         stride: Option<u64>,
-        #[arg(long)]
+        /// Decode a record at every match of this byte pattern (`"52 43 ?? 01"` or
+        /// `"5243??01"`, `??` any byte).
+        #[arg(long, value_name = "HEX")]
+        scan_magic: Option<String>,
+        /// Where each scanned record starts relative to its match (`-8`, `0x10`).
+        #[arg(long, default_value_t = 0, value_parser = parse_i64, allow_hyphen_values = true, requires = "scan_magic")]
+        offset_delta: i64,
+        /// Scanned records shown (0: all); every match is counted. Capped output says
+        /// `TRUNCATED: showing N of M` on stderr.
+        #[arg(long, default_value_t = 100, requires = "scan_magic")]
+        limit: usize,
+        /// Show every scanned record (same as `--limit 0`).
+        #[arg(long, requires = "scan_magic")]
+        all: bool,
+        /// File offset added to every `off_cstr` (a string table's start).
+        #[arg(long, default_value_t = 0, value_parser = parse_u64)]
+        str_base: u64,
+        #[arg(long, conflicts_with = "plain")]
         json: bool,
+        /// One tab-separated line per record: its address, then each field value.
+        #[arg(long)]
+        plain: bool,
     },
     /// Index-annotated disassembly of a function to its end (or from an address: one inside an
     /// instruction starts at that instruction); `--around` shows the instructions around one
@@ -1770,6 +1837,16 @@ fn report(db: &BinDb, schema: &str, version: u32, body: serde_json::Value) -> se
 fn json_out(out: &mut impl Write, v: &impl serde::Serialize) -> Result<()> {
     writeln!(out, "{}", serde_json::to_string_pretty(v)?)?;
     Ok(())
+}
+
+/// Where the record after the last one read would start, when fewer than `count` were read.
+fn next_record(recs: &[DataRecord], stride: Option<u64>, count: u32) -> Option<u64> {
+    if recs.len() >= count as usize {
+        return None;
+    }
+    let last = recs.last()?;
+    let at = last.offset.or(last.rva.map(u64::from))?;
+    at.checked_add(stride.unwrap_or(last.size).max(1))
 }
 
 /// `--limit N` (0: no limit) or `--all` as a row cap.
@@ -4016,53 +4093,161 @@ pub fn run(cmd: BinCommand, out: &mut impl Write) -> Result<()> {
             schema,
             count,
             stride,
+            scan_magic,
+            offset_delta,
+            limit,
+            all,
+            str_base,
             json,
+            plain,
         } => {
-            let db = db.open(false)?;
-            let rva = db.resolve(&target)?;
-            let sch = db.parse_schema(&schema)?;
-            let count = count.min(10_000);
-            let stride = stride.map(|s| s as u32);
-            let recs = db.read_data(rva, &sch, count, stride)?;
-            // Why the read stopped short of `count` records.
-            let stopped = (recs.len() < count as usize)
-                .then(|| {
-                    let next = rva + recs.len() as u32 * stride.unwrap_or(sch.size).max(1);
-                    db.pe.unbacked_reason(next)
-                })
-                .flatten();
-            if json {
-                return json_out(
-                    out,
-                    &json!({ "rva": rva, "record_size": sch.size, "requested": count, "records": recs, "stopped": stopped }),
-                );
-            }
-            writeln!(
-                out,
-                "DATA {} (0x{rva:x}) record_size=0x{:x} count={}",
-                db.label(rva),
-                sch.size,
-                recs.len()
-            )?;
-            for r in &recs {
-                let fields: Vec<String> = r
-                    .fields
-                    .iter()
-                    .map(|f| {
-                        let v = match &f.value {
-                            serde_json::Value::String(s) => s.clone(),
-                            v => v.to_string(),
-                        };
-                        match &f.desc {
-                            Some(d) => format!("{}={v} ({d})", f.name),
-                            None => format!("{}={v}", f.name),
+            let opts = ReadOptions { str_base };
+            let pat = scan_magic.as_deref().map(AobPattern::parse).transpose()?;
+            let cap = row_cap(limit, all);
+            let data = std::fs::read(&db.binary)
+                .with_context(|| format!("reading {}", db.binary.display()))?;
+            let raw = match db.layout {
+                LayoutArg::Raw => true,
+                LayoutArg::Auto => !looks_like_pe(&data),
+                LayoutArg::File | LayoutArg::Virtual => false,
+            };
+            // The records, the matches in all (scans), why a sequential read stopped short,
+            // and the JSON fields saying where they were read.
+            let (sch, recs, total, stopped, mut body, title) = if raw {
+                if schema.trim_start().starts_with('@') {
+                    bail!(
+                        "user structs (`@Name`) live in a PE's index; give a raw file an inline schema"
+                    );
+                }
+                let sch = parse_schema(&schema, 8)?;
+                let file = RawFile { data };
+                let start = match &target {
+                    Some(t) => parse_hex_or_dec_u64(t)
+                        .with_context(|| format!("'{t}': a raw file's target is a file offset"))?,
+                    None => 0,
+                };
+                let path = db.binary.display().to_string();
+                let body = json!({ "file": path, "layout": "raw", "offset": start });
+                let title = format!("{path} @0x{start:x} (raw)");
+                match &pat {
+                    Some(p) => {
+                        let (recs, total) =
+                            scan_records(&file, &sch, p, start, offset_delta, cap, &opts);
+                        (sch, recs, Some(total), None, body, title)
+                    }
+                    None => {
+                        if let Some(why) = file.unbacked_reason(start) {
+                            bail!("{why}");
                         }
-                    })
-                    .collect();
-                writeln!(out, "  [{}] 0x{:<8x} {}", r.index, r.rva, fields.join(", "))?;
+                        let recs = read_records(&file, &sch, start, count, stride, &opts);
+                        let stopped =
+                            next_record(&recs, stride, count).and_then(|n| file.unbacked_reason(n));
+                        (sch, recs, None, stopped, body, title)
+                    }
+                }
+            } else {
+                drop(data);
+                let bdb = db.open(false)?;
+                let sch = bdb.parse_schema(&schema)?;
+                let rva = match &target {
+                    Some(t) => bdb.resolve(t)?,
+                    None => 0,
+                };
+                let body = json!({ "rva": rva, "va": bdb.va(rva) });
+                let title = format!("{} (0x{rva:x})", bdb.label(rva));
+                match &pat {
+                    Some(p) => {
+                        let (recs, total) = bdb.scan_data(&sch, p, rva, offset_delta, cap, &opts);
+                        (sch, recs, Some(total), None, body, title)
+                    }
+                    None => {
+                        let recs = bdb.read_data(rva, &sch, count, stride, &opts)?;
+                        let stopped = next_record(&recs, stride, count)
+                            .and_then(|n| u32::try_from(n).ok())
+                            .and_then(|n| bdb.pe.unbacked_reason(n));
+                        (sch, recs, None, stopped, body, title)
+                    }
+                }
+            };
+            if let serde_json::Value::Object(m) = &mut body {
+                m.insert("record_size".into(), json!(sch.size));
+                m.insert("variable".into(), json!(sch.variable));
+                match (&pat, total) {
+                    (Some(p), _) => {
+                        m.insert("pattern".into(), json!(p.raw));
+                        m.insert("offset_delta".into(), json!(offset_delta));
+                    }
+                    (None, _) => {
+                        m.insert("requested".into(), json!(count));
+                    }
+                }
+                m.insert("records".into(), json!(recs));
+                m.insert("stopped".into(), json!(stopped));
             }
-            if let Some(why) = &stopped {
-                writeln!(out, "  stopped after {} of {count}: {why}", recs.len())?;
+            if json {
+                let body = match total {
+                    Some(t) => with_cap(body, recs.len(), t),
+                    None => body,
+                };
+                return json_out(out, &body);
+            }
+            let pos = |r: &DataRecord| r.offset.or(r.rva.map(u64::from)).unwrap_or(0);
+            if plain {
+                for r in &recs {
+                    let mut cells = vec![format!("0x{:x}", pos(r))];
+                    cells.extend(r.fields.iter().map(|f| sql_cmd::plain_cell(&f.value)));
+                    writeln!(out, "{}", cells.join("\t"))?;
+                }
+                if let Some(why) = &stopped {
+                    eprintln!("stopped after {} of {count}: {why}", recs.len());
+                }
+            } else {
+                let size = if sch.variable {
+                    format!("record_size>=0x{:x}", sch.size)
+                } else {
+                    format!("record_size=0x{:x}", sch.size)
+                };
+                match (&pat, total) {
+                    (Some(p), Some(t)) => writeln!(
+                        out,
+                        "DATA {title} scan-magic='{}' delta={} {size} matches={t}",
+                        p.raw,
+                        signed_hex(offset_delta)
+                    )?,
+                    _ => writeln!(out, "DATA {title} {size} count={}", recs.len())?,
+                }
+                for r in &recs {
+                    let fields: Vec<String> = r
+                        .fields
+                        .iter()
+                        .map(|f| {
+                            let v = match &f.value {
+                                serde_json::Value::String(s) if f.text => {
+                                    format!("\"{}\"", s.escape_debug())
+                                }
+                                serde_json::Value::String(s) => s.clone(),
+                                v => v.to_string(),
+                            };
+                            match &f.desc {
+                                Some(d) => format!("{}={v} ({d})", f.name),
+                                None => format!("{}={v}", f.name),
+                            }
+                        })
+                        .collect();
+                    writeln!(
+                        out,
+                        "  [{}] 0x{:<8x} {}",
+                        r.index,
+                        pos(r),
+                        fields.join(", ")
+                    )?;
+                }
+                if let Some(why) = &stopped {
+                    writeln!(out, "  stopped after {} of {count}: {why}", recs.len())?;
+                }
+            }
+            if let Some(t) = total {
+                truncated_notice(recs.len(), t, "records");
             }
         }
         BinCommand::Disasm {

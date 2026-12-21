@@ -14,6 +14,7 @@ Pure-Rust binary reverse engineering for Windows PE images: a persistent SQLite 
 ### Memory dumps and rebased images
 
 - **Layout.** `--layout auto` (the default) detects memory-dumped images, whose raw offsets equal RVAs, from the section table and `.pdata` sanity.
+- **Raw files.** `bin data` reads any file that is not a PE (or any file with `--layout raw`) as plain bytes at file offsets, so asset tables, archive TOCs and databases decode without scripts. Schema types beyond integers, floats and pointers: `cstr` (inline, NUL-terminated), `cstr[N]`, `off_cstr`/`off_cstr64` (file offset of a string, plus `--str-base`), `rel_cstr`/`rel_cstr64` (self-relative), `lenstr8/16/32`, `bytes[N]`, `skip[N]`/`pad[N]`, a `be` suffix for big-endian, `:hex`/`:bin` display and `:N` C-style bitfields. `--scan-magic <hex>` decodes a record at every match of a byte pattern (`--offset-delta`, `--limit`/`--all`).
 - **Image base.** For dumps, the runtime image base is detected by voting over absolute pointers to `.pdata` function starts.
 - **Rebased images.** For a rebased image in normal file layout, pass `--rebased` to run the same detection.
 - **Explicit overrides.** `--image-base` and `--layout file|virtual` set these directly.
@@ -78,6 +79,10 @@ occam bin struct-layout game.exe --rtti Player             # ... every vtable me
 occam bin struct-layout game.exe --root-fn Player::Tick:rcx  # ... one function argument
 occam bin data game.exe 0x1402A0000 --schema "id:u32,name:ptr,fn:ptr" --count 16
 occam bin data game.exe g_Player --schema @Player          # read with a user struct
+occam bin data assets.toc 0x10 --schema "name:off_cstr,kind:u16,flags:u16:hex" --count 64 --str-base 0x800   # any non-PE file: file offsets
+occam bin data assets.toc 0 --schema "id:u32be,name:lenstr16,path:cstr" --count 100 --plain   # variable records back to back, tab-separated
+occam bin data shaders.db --scan-magic "44 58 42 43" --offset-delta -8 --schema "size:u32,hash:bytes[8],skip[4],ver:u8:4,kind:u8:4" --all --json
+occam bin data game.exe 0 --layout raw --schema "mz:cstr[2],e_lfanew:u32@0x3c:hex"   # a PE read as plain bytes
 occam bin disasm game.exe Player::Tick                     # the whole function, annotated with names, strings, vtables, comments
 occam bin disasm game.exe 0x1662454 --count 12             # 12 instructions from an address, never past the function end
 occam bin disasm game.exe 0x1662454 --count 40 --past-end  # ... continuing into what follows the function

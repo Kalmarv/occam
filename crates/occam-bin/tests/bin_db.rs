@@ -60,6 +60,10 @@ pub static mut OCCAM_TEST_CMOVG: *mut Marked = std::ptr::null_mut();
 #[unsafe(no_mangle)]
 pub static mut OCCAM_TEST_SLOT: usize = 0;
 
+/// Two magic-tagged records `{magic, u16 id, cstr name}` for typed data reads.
+#[unsafe(no_mangle)]
+pub static OCCAM_TEST_RECORDS: [u8; 21] = *b"OcR\x7f\x01\x00alpha\0OcR\x7f\x02\x00be\0";
+
 /// Large enough that its end lies in `.data`'s uninitialized (`.bss`) tail.
 #[unsafe(no_mangle)]
 pub static mut OCCAM_TEST_BSS: [u8; 0x10000] = [0; 0x10000];
@@ -1329,10 +1333,36 @@ fn data_reads_refuse_zero_initialized_memory() {
         .unbacked_reason(slot)
         .expect("a zero static lives in the section's uninitialized tail");
     assert!(why.contains("zero-initialized"), "{why}");
-    let err = db.read_data(slot, &sch, 1, None).unwrap_err().to_string();
+    let err = db
+        .read_data(slot, &sch, 1, None, &Default::default())
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("zero-initialized"), "{err}");
     let f = db.resolve("occam_test_top").unwrap();
     assert!(db.pe.unbacked_reason(f).is_none());
+}
+
+#[test]
+fn data_reads_variable_records_and_magic_scans_in_a_pe() {
+    let db = self_db();
+    black_box(&OCCAM_TEST_RECORDS);
+    let at = db.resolve("OCCAM_TEST_RECORDS").unwrap();
+    let sch = db.parse_schema("magic:bytes[4],id:u16,name:cstr").unwrap();
+    assert!(sch.variable);
+    let opts = occam_bin::ReadOptions::default();
+    let recs = db.read_data(at, &sch, 2, None, &opts).unwrap();
+    let names: Vec<_> = recs.iter().map(|r| r.fields[2].value.clone()).collect();
+    assert_eq!(names, ["alpha", "be"]);
+    assert_eq!(recs[1].rva, Some(at + 12));
+    assert_eq!(recs[1].va, Some(db.va(at + 12)));
+    // The same records by their magic, the id read 4 bytes past it.
+    let pat = occam_bin::AobPattern::parse("4f 63 52 7f").unwrap();
+    let id = db.parse_schema("id:u16:hex").unwrap();
+    let (recs, total) = db.scan_data(&id, &pat, at, 4, 10, &opts);
+    assert!(total >= 2, "{total}");
+    assert_eq!(recs[0].magic_at, Some(at as u64));
+    assert_eq!(recs[0].rva, Some(at + 4));
+    assert_eq!(recs[1].fields[0].value, "0x2");
 }
 
 #[test]
@@ -1354,7 +1384,13 @@ fn msvc_rtti_and_vtables() {
     assert_eq!(db.label(vt.rva), "std::bad_alloc::vftable");
     // A pointer to the vtable reads back as the vtable; its slots as functions.
     let recs = db
-        .read_data(vt.rva, &db.parse_schema("a:ptr,b:ptr").unwrap(), 1, None)
+        .read_data(
+            vt.rva,
+            &db.parse_schema("a:ptr,b:ptr").unwrap(),
+            1,
+            None,
+            &Default::default(),
+        )
         .unwrap();
     assert!(
         recs[0].fields[0]

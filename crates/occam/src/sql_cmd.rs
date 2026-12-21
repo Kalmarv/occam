@@ -91,7 +91,7 @@ fn truncated_notice(page: &QueryPage) {
 }
 
 /// One cell of `--plain` output.
-fn plain_cell(v: &Value) -> String {
+pub(crate) fn plain_cell(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
         Value::String(s) => s
