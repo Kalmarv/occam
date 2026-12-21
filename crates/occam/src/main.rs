@@ -75,7 +75,7 @@ enum Action {
         #[arg(long)]
         json: bool,
     },
-    /// SPIR-V opcode census, VK_KHR_pipeline_executable_properties Register/Stack/LMEM/SMEM/SASS + compile ms, and VK_EXT_memory_budget VRAM-jump scan.
+    /// SPIR-V opcode census, VK_KHR_pipeline_executable_properties Register/Stack/LMEM/SMEM/SASS + compile ms, VK_EXT_memory_budget VRAM-jump scan, and SM120 SASS pattern audit.
     Spv {
         #[command(subcommand)]
         command: spv_cmd::SpvCommand,

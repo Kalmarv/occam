@@ -3,6 +3,7 @@
 //! - `VK_EXT_memory_budget`: per-shader VRAM & host-heap jump scanning across `.spv` / shader binaries
 
 use crate::census::{self, SpirvCensus};
+use crate::sass::{self, AuditOptions, SassAudit};
 use anyhow::{Context, Result, bail, ensure};
 use ash::{Entry, vk};
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,9 @@ pub struct InternalRep {
     pub byte_size: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// SM120 SASS pattern audit of this representation (`--audit`), when it is SASS text.
+    #[serde(skip_serializing_if = "Option::is_none", skip_deserializing)]
+    pub sass_audit: Option<SassAudit>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -120,6 +124,8 @@ pub struct StatsOptions {
     pub stage_override: Option<String>,
     pub include_sass_text: bool,
     pub out_sass_dir: Option<PathBuf>,
+    /// Run the SASS pattern audit on text representations.
+    pub sass_audit: Option<AuditOptions>,
 }
 
 pub struct VramScanOptions {
@@ -972,6 +978,12 @@ impl VulkanShaderProfiler {
                     }
                 }
 
+                let sass_audit = opts.sass_audit.as_ref().and_then(|ao| {
+                    let listing = sass::parse_sass(text_full.as_deref()?);
+                    (listing.instruction_count() > 0).then(|| {
+                        sass::audit_listing(&listing, &format!("exec#{idx} IR '{ir_name}'"), ao)
+                    })
+                });
                 internal_representations.push(InternalRep {
                     name: ir_name,
                     description: ir_desc,
@@ -982,6 +994,7 @@ impl VulkanShaderProfiler {
                     } else {
                         None
                     },
+                    sass_audit,
                 });
             }
 
@@ -999,7 +1012,8 @@ impl VulkanShaderProfiler {
     }
 }
 
-pub fn format_stats_text(r: &ShaderStatsReport, show_sass: bool) -> String {
+/// `audit`: `--audit` was requested, so say when the driver returned no SASS text.
+pub fn format_stats_text(r: &ShaderStatsReport, show_sass: bool, audit: bool) -> String {
     use std::fmt::Write;
     let mut out = String::new();
     let label = r.path.as_deref().unwrap_or("<memory>");
@@ -1034,6 +1048,20 @@ pub fn format_stats_text(r: &ShaderStatsReport, show_sass: bool) -> String {
             if show_sass && let Some(txt) = &ir.text {
                 let _ = writeln!(out, "{txt}");
             }
+            if let Some(a) = &ir.sass_audit {
+                out.push_str(&sass::format_audit_text(a));
+            }
+        }
+        if audit
+            && ex
+                .internal_representations
+                .iter()
+                .all(|ir| ir.sass_audit.is_none())
+        {
+            let _ = writeln!(
+                out,
+                "    SASS audit: the driver returned no SASS text for this executable; audit a cuobjdump/nvdisasm listing with `occam spv sass-audit`"
+            );
         }
     }
     out

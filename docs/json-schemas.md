@@ -35,6 +35,7 @@ These `--json` outputs are versioned for tools that pin them, such as fact extra
 | `occam bin couplings --json` | `occam.bin.couplings` | 1 |
 | `occam bin seams --json` | `occam.bin.seams` | 1 |
 | `occam spv census --json` | `occam.spv.census` | 1 |
+| `occam spv sass-audit --json` | `occam.spv.sass-audit` | 1 |
 
 ## The `binary` object (all `occam.bin.*` reports)
 
@@ -1010,3 +1011,24 @@ Each `pure_roots[]` entry is `{rva, va, name, cluster?, closure, tainted_callers
 - `descriptor_bindings[]`: `{set, binding, storage_class, kind}`
 - `indicators` (counts of calls, loops, branches, phis, atomics, image ops, barriers, BDA ops and variables by storage class)
 - `opcodes[]`: `{opcode, name, count}`
+
+## `occam.spv.sass-audit`
+
+`occam spv sass-audit --json` audits SM120 SASS text against the 29 SASS King patterns.
+
+- `patterns[]`: the catalog, `{id, slug, name, category}` for ids 1–29.
+- `listings[]`: one per input.
+  - `source`: the path, or `<stdin>`.
+  - `warnings[]`: no instructions found, architectures other than `sm_120*`, functions without scheduling control.
+  - `listing_findings[]`: findings across functions (pattern 15).
+  - `functions[]`: `{name, arch?, instructions, control, max_register?, findings[]}`. `control` is true when every instruction has a stall/scoreboard field; `max_register` is the highest `R` index named.
+
+A finding is `{pattern, slug, name, category, signal, summary, metrics, evidence[], evidence_total}`:
+
+| Field | Meaning |
+|---|---|
+| `signal` | `structure` (signature recognised) or `cost` (static runtime-cost signal: local-memory traffic, slowpath calls, reconvergence regions, R2UR, rematerialized constants, unfused multiply-add, vectorizable scalar accesses). |
+| `metrics` | Counts keyed by name (`stl`, `ldl_lu`, `frame_bytes`, `max_group`, `producer.LDG`, `mufu.RCP`, `op.<mnemonic>`, ...). |
+| `evidence[]` | `{offset, text}` instructions, at most `--evidence`; `evidence_total` counts them all. |
+
+`occam spv stats --audit --json` puts the same listing object (without `schema`) under `executables[].internal_representations[].sass_audit` for text representations the driver returns as SASS.

@@ -1,6 +1,6 @@
 [package]
 name = "occam-spv"
-description = "SPIR-V static opcode census, VK_KHR_pipeline_executable_properties Register/Stack/LMEM/SMEM/SASS and compile-time profiler, and VK_EXT_memory_budget per-shader VRAM-jump scanner."
+description = "SPIR-V static opcode census, VK_KHR_pipeline_executable_properties Register/Stack/LMEM/SMEM/SASS and compile-time profiler, VK_EXT_memory_budget per-shader VRAM-jump scanner, and SM120 SASS pattern audit."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

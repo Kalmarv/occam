@@ -2,7 +2,7 @@
 //!
 //! Combines:
 //! - [`fault`] (`occam-fault`): zero-bloat Vulkan GPU fault-guard engine (`VK_NV_device_diagnostic_checkpoints` + `VK_EXT_device_fault` + BDA/sparse VA reverse-lookup)
-//! - [`spv`] (`occam-spv`): SPIR-V static opcode census, `VK_KHR_pipeline_executable_properties` (Register/Stack/LMEM/SMEM/SASS + compile ms), and `VK_EXT_memory_budget` VRAM-jump scanner
+//! - [`spv`] (`occam-spv`): SPIR-V static opcode census, `VK_KHR_pipeline_executable_properties` (Register/Stack/LMEM/SMEM/SASS + compile ms), `VK_EXT_memory_budget` VRAM-jump scanner, and SM120 SASS pattern audit
 //! - [`bin`] (`occam-bin`): pure-Rust PE/PDB symbolization, `.pdata`-bounded x64 disassembly with string/import annotations, PE inspection, and AOB pattern scanning
 //! - [`dump`] (`occam-dump`): minidump `.dmp` inspection, out-of-process hung-PID diagnostic minidump/live-stack snapshots, and second-chance exception catcher
 //! - [`profile`] (`occam-profile`): non-admin Windows CPU sampling profiler with folded stacks, self/inclusive top-N, `--module` charging, and `--raw-rva` mode

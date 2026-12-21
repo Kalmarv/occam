@@ -1,9 +1,10 @@
 //! `occam-spv`: SPIR-V opcode census, `VK_KHR_pipeline_executable_properties`
-//! (Register / Stack / LMEM / SMEM / SASS + compile ms), and `VK_EXT_memory_budget`
-//! per-shader VRAM-jump scanning.
+//! (Register / Stack / LMEM / SMEM / SASS + compile ms), `VK_EXT_memory_budget`
+//! per-shader VRAM-jump scanning, and the SM120 SASS pattern audit ([`sass`]).
 
 pub mod census;
 pub mod gpu;
+pub mod sass;
 
 #[cfg(test)]
 mod tests {
